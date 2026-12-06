@@ -76,7 +76,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [url_parse, http_response, update_manifest, github_release]
+        target:
+          - url_parse
+          - http_response
+          - update_manifest
+          - github_release
+          # phase 2 (docs/design/phase-2.md §13)
+          - css_syntax
+          - css_selector
+          - css_cascade
+          - font_tables
+          - font_shape
+          - linebreak
+          - thai_segment
+          - layout_tree
+          - display_list
+          - raster
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
