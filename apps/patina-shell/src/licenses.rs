@@ -54,7 +54,8 @@ pub fn notices() -> String {
     section(
         "Thai word list (ICU 79.1 thaidict.txt) and tables generated from Unicode data\n\
          (Unicode Character Database 18.0: line breaking, grapheme clusters; UTS #46 IDNA)\n\
-         Unicode License V3.",
+         Unicode License V3; the word list also falls under the ICU License (ICU 1.8.1 to\n\
+         ICU 57.1). Both texts follow, as ICU ships them.",
         UNICODE_LICENSE,
     );
     section(
@@ -77,6 +78,7 @@ mod tests {
             "{n}"
         );
         assert!(n.contains("UNICODE LICENSE V3"));
+        assert!(n.contains("ICU License - ICU 1.8.1 to ICU 57.1"));
         assert!(n.contains("WHATWG"));
         assert!(n.contains("GNU Affero"));
         // Test-only font: not in the binary, not in its notices.
