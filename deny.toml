@@ -1,0 +1,55 @@
+# cargo-deny policy: https://embarkstudios.github.io/cargo-deny/
+[graph]
+all-features = false
+
+[advisories]
+# RustSec advisory database (same data cargo-audit uses).
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+]
+
+# Our own (unpublished) crates are AGPL-3.0-only; the allow list above is for dependencies.
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    # Non-negotiable #1: no third-party browser engines, JS engines or webviews.
+    { crate = "servo", reason = "own engine only" },
+    { crate = "html5ever", reason = "own HTML parser only" },
+    { crate = "markup5ever", reason = "own HTML parser only" },
+    { crate = "cssparser", reason = "own CSS parser only" },
+    { crate = "selectors", reason = "own selector engine only" },
+    { crate = "stylo", reason = "own style engine only" },
+    { crate = "taffy", reason = "own layout engine only" },
+    { crate = "v8", reason = "own JS engine only" },
+    { crate = "mozjs", reason = "own JS engine only" },
+    { crate = "boa_engine", reason = "own JS engine only" },
+    { crate = "rquickjs", reason = "own JS engine only" },
+    { crate = "quick-js", reason = "own JS engine only" },
+    { crate = "wry", reason = "no webviews" },
+    { crate = "webview2-com", reason = "no webviews" },
+    { crate = "webkit2gtk", reason = "no webviews" },
+    # TLS policy: rustls only.
+    { crate = "openssl", reason = "TLS must be rustls" },
+    { crate = "native-tls", reason = "TLS must be rustls" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

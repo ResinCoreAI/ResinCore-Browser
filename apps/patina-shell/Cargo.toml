@@ -1,0 +1,22 @@
+[package]
+name = "patina-shell"
+description = "The Patina web browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "patina"
+path = "src/main.rs"
+
+[dependencies]
+patina-net.workspace = true
+patina-update.workspace = true
+patina-url.workspace = true
+
+[lints]
+workspace = true
