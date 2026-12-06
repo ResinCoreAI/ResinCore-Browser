@@ -538,6 +538,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
+ "patina-net",
  "patina-update",
  "serde_json",
 ]

@@ -143,6 +143,10 @@ fn hosts() {
         Some(&Host::Opaque("Ex%41mple".into()))
     );
     assert_eq!(p("http://ไทย.com/").host_str(), Some("xn--o3cw4h.com"));
+    assert_eq!(
+        p("http://ทดสอบ.ไทย/").as_str(),
+        "http://xn--l3cfk7dp.xn--o3cw4h/"
+    );
     assert_eq!(p("http://ex%41mple.com/").host_str(), Some("example.com"));
     assert_eq!(fails("http://a b/"), ParseErrorKind::InvalidDomainCharacter);
     assert_eq!(

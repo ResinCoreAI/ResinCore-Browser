@@ -18,23 +18,16 @@
 //!   domain code point checks), IPv4 including the legacy number forms
 //!   (`0x7f.1`, `0177.0.0.1`, `2130706433`), IPv6 with `::` compression and
 //!   embedded IPv4, and opaque hosts for non-special schemes.
+//! * Domain to ASCII: all-ASCII domains are ASCII-lowercased, as the URL
+//!   Standard requires; other domains go through full UTS #46 processing
+//!   (Unicode 18.0.0 mapping table, NFC, Punycode, the ContextJ and Bidi
+//!   rules) with the URL Standard's flags, e.g. `ทดสอบ.ไทย` →
+//!   `xn--l3cfk7dp.xn--o3cw4h`. The Unicode tables are static data generated
+//!   by `cargo xtask gen idna`.
 //! * Origins ([`Url::origin`]).
 //!
 //! # Known gaps
 //!
-//! * **IDNA is reduced.** All-ASCII domains are simply ASCII-lowercased, as
-//!   the URL Standard requires. For domains containing non-ASCII code points,
-//!   domain-to-ASCII performs ASCII and Unicode lowercasing, maps full-width
-//!   ASCII forms, mathematical alphanumeric Latin letters/digits and
-//!   ideographic full stops, drops a small set of default-ignorable code
-//!   points, rejects a small set of disallowed code points, validates `xn--`
-//!   labels and Punycode-encodes non-ASCII labels. It does **not** include
-//!   the full UTS #46 mapping table, NFC normalization, the Bidi rule or
-//!   detection of unassigned code points.
-//!   Common internationalized domains (e.g. `ไทย.com` → `xn--o3cw4h.com`,
-//!   `bücher.de` → `xn--bcher-kva.de`) work; inputs that depend on
-//!   compatibility mappings (e.g. `ﬁ` → `fi`) or normalization may differ
-//!   from browsers.
 //! * Only UTF-8 query encoding is supported (no legacy document encodings).
 //! * There are no setters (the "state override" paths of the parser are not
 //!   implemented) and validation errors that do not cause failure are not
