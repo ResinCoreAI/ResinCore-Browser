@@ -18,6 +18,9 @@ patina-dom = { path = "../crates/patina-dom", features = ["invariants"] }
 patina-html = { path = "../crates/patina-html" }
 patina-dump = { path = "../crates/patina-dump" }
 patina-inflate = { path = "../crates/patina-inflate" }
+# Reference decoder for the `inflate_diff` differential target only (ADR 0011 build/test tool,
+# ADR 0013); never a dependency of any shipped crate.
+miniz_oxide = "0.8"
 
 [[bin]]
 name = "url_parse"
