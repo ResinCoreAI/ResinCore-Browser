@@ -43,6 +43,29 @@ const CASES: &[(&str, &str, &str, &str, &str, &str)] = &[
     ("generators yield", "function*g(){", "}", "yield ", "", "0"),
     ("switch", "", "", "switch(0){case 0:", "}", ""),
     ("try", "", "", "try{", "}finally{}", ""),
+    ("heritage chain", "(", ");", "class extends ", "{}", "X"),
+    ("for", "", "", "for(;;)", "", ";"),
+    ("for in", "", "", "for(a in b)", "", ";"),
+    ("for of", "", "", "for(a of b)", "", ";"),
+    ("do while", "", "", "do ", " while(0);", ";"),
+    ("with", "", "", "with(a)", "", ";"),
+    ("catch", "", "", "try{}catch(e){", "}", ""),
+    ("computed keys", "", ";", "({[", "]:0})", "0"),
+    ("class computed keys", "", ";", "(class{[", "](){}})", "0"),
+    ("getters", "", ";", "({get a(){return ", "}})", "0"),
+    (
+        "async gen methods",
+        "",
+        ";",
+        "({async*m(){return ",
+        "}})",
+        "0",
+    ),
+    ("block arrows", "", ";", "()=>{", "}", ""),
+    ("default parameter arrows", "", ";", "(a=", ")=>0", "0"),
+    ("new arguments", "", ";", "new a(", ")", ""),
+    ("spread arguments", "", ";", "f(...", ")", "a"),
+    ("optional calls", "", ";", "a?.(", ")", ""),
 ];
 
 fn build(case: &(&str, &str, &str, &str, &str, &str), n: usize) -> String {
@@ -103,6 +126,7 @@ fn deepest_accepted_nesting_parses_on_a_small_stack() {
         let n = max_accepted(case);
         // Every construct allows a useful depth.
         assert!(n >= 40, "{}: only {n} levels accepted", case.0);
+        eprintln!("{}: {n} repetitions accepted", case.0);
         let src = build(case, n);
         let name = case.0;
         let r = on_small_stack(move || parse_script(&src, &ParseLimits::default()).map(|_| ()));
