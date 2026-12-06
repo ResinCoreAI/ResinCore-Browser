@@ -9,8 +9,10 @@
 //! a frame — is in [`Browser`], which knows nothing about `winit`; [`App`] only translates
 //! window events into [`Input`]s and presents the frames.
 //!
-//! The chrome (address bar, back and forward buttons) is drawn by [`draw_chrome`] through a
-//! [`TextPainter`]; the page through the seams of `render.rs`. Loading is blocking, on the
+//! The chrome (address bar, back and forward buttons) is drawn by [`draw_chrome`] as a
+//! display list, with its text shaped by [`UiText`] (the embedded UI font), and rastered by
+//! the same rasterizer as the page, which `patina-render` draws. Scrolling moves the rows
+//! that stay visible and paints only the rows that scroll in. Loading is blocking, on the
 //! main thread (phase 2 has no worker threads).
 
 use std::path::Path;
@@ -18,6 +20,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use patina_gfx::present::Presenter;
+use patina_gfx::{Canvas, DisplayList, Item, Rgba};
+use patina_render::{PxRect, UiText, Viewport};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -26,10 +30,7 @@ use winit::keyboard::{Key as WKey, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
 use crate::dump::{self, EXIT_GENERAL, EXIT_USAGE, Failure};
-use crate::render::{
-    self, BlockText, Canvas, DEFAULT_HEIGHT, DEFAULT_WIDTH, Document, LINE_H, MAX_CANVAS,
-    PageLayout, Rect, TextPainter, blit_rows, fill_rect, new_canvas,
-};
+use crate::render::{self, DEFAULT_HEIGHT, DEFAULT_WIDTH, Document, MAX_CANVAS};
 
 /// Exit code: no display, or the window or its drawing surface could not be created.
 /// (Not in the phase-0 table, which stops at 8 here; 10-19 belong to `update`.)
@@ -43,26 +44,31 @@ const USAGE: &str = "\
 
 /// Height of the chrome strip at the top of the window.
 pub const CHROME_H: u32 = 40;
+/// Height of one text line for scrolling (arrow keys, wheel notches, page overlap).
+const LINE_H: u32 = 18;
 /// Scroll step of the arrow keys and of one wheel notch line.
 const LINE_STEP: i64 = 3 * LINE_H as i64;
+/// Size of the address bar text (px).
+const UI_TEXT_PX: u32 = 14;
 
-// Chrome colours, `0xRRGGBBAA`.
-const CHROME_BG: u32 = 0xF1F3_F4FF;
-const CHROME_LINE: u32 = 0xDADC_E0FF;
-const BUTTON_FG: u32 = 0x3C40_43FF;
-const BUTTON_OFF: u32 = 0xBDC1_C6FF;
-const FIELD_BG: u32 = 0xFFFF_FFFF;
-const FOCUS: u32 = 0x1A73_E8FF;
-const SELECTION: u32 = 0xC6DA_FCFF;
+// Chrome colours.
+const CHROME_BG: Rgba = Rgba::rgb(0xF1, 0xF3, 0xF4);
+const CHROME_LINE: Rgba = Rgba::rgb(0xDA, 0xDC, 0xE0);
+const BUTTON_FG: Rgba = Rgba::rgb(0x3C, 0x40, 0x43);
+const BUTTON_OFF: Rgba = Rgba::rgb(0xBD, 0xC1, 0xC6);
+const FIELD_BG: Rgba = Rgba::WHITE;
+const FOCUS: Rgba = Rgba::rgb(0x1A, 0x73, 0xE8);
+const SELECTION: Rgba = Rgba::rgb(0xC6, 0xDA, 0xFC);
+const TEXT: Rgba = Rgba::rgb(0x20, 0x21, 0x24);
 
 /// Back button.
-const BACK: Rect = Rect::new(8, 6, 28, 28);
+const BACK: PxRect = PxRect::new(8, 6, 28, 28);
 /// Forward button.
-const FORWARD: Rect = Rect::new(40, 6, 28, 28);
+const FORWARD: PxRect = PxRect::new(40, 6, 28, 28);
 
 /// The address field for a window `width` pixels wide.
-fn address_rect(width: u32) -> Rect {
-    Rect::new(76, 6, width.saturating_sub(84).max(1), 28)
+fn address_rect(width: u32) -> PxRect {
+    PxRect::new(76, 6, width.saturating_sub(84).max(1), 28)
 }
 
 /// What `open` was asked to do.
@@ -145,11 +151,11 @@ impl App {
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
-        let frame = self.browser.frame(&BlockText);
+        let frame = self.browser.frame();
         let Some(presenter) = self.presenter.as_mut() else {
             return;
         };
-        if let Err(e) = presenter.present(&frame) {
+        if let Err(e) = presenter.present(frame) {
             let f = Failure::new(EXIT_GENERAL, format!("cannot draw the window: {e}"));
             self.fail(event_loop, f);
             return;
@@ -584,16 +590,23 @@ pub struct ChromeState<'a> {
     pub can_forward: bool,
 }
 
-/// Draw the chrome strip (`CHROME_H` pixels high) at the top of `canvas`. Text goes through
-/// `text`, so real glyphs replace the placeholder blocks without changes here.
-pub fn draw_chrome(canvas: &mut Canvas, state: &ChromeState<'_>, text: &dyn TextPainter) {
+/// A filled rectangle item (whole pixels).
+fn fill(list: &mut DisplayList, r: PxRect, color: Rgba) {
+    list.items.push(Item::FillRect {
+        rect: r.to_units(),
+        color,
+    });
+}
+
+/// Draw the chrome strip (`CHROME_H` pixels high) at the top of `canvas`: a display list of
+/// rectangles and [`UiText`] glyphs, rastered like a page.
+pub fn draw_chrome(canvas: &mut Canvas, state: &ChromeState<'_>, text: &mut UiText) {
     let width = canvas.width;
-    let all = Rect::new(0, 0, width, canvas.height);
-    fill_rect(canvas, Rect::new(0, 0, width, CHROME_H - 1), all, CHROME_BG);
-    fill_rect(
-        canvas,
-        Rect::new(0, CHROME_H as i32 - 1, width, 1),
-        all,
+    let mut list = DisplayList::default();
+    fill(&mut list, PxRect::new(0, 0, width, CHROME_H - 1), CHROME_BG);
+    fill(
+        &mut list,
+        PxRect::new(0, CHROME_H as i32 - 1, width, 1),
         CHROME_LINE,
     );
 
@@ -602,7 +615,7 @@ pub fn draw_chrome(canvas: &mut Canvas, state: &ChromeState<'_>, text: &dyn Text
         (FORWARD, state.can_forward, false),
     ] {
         draw_arrow(
-            canvas,
+            &mut list,
             rect,
             left,
             if enabled { BUTTON_FG } else { BUTTON_OFF },
@@ -612,45 +625,52 @@ pub fn draw_chrome(canvas: &mut Canvas, state: &ChromeState<'_>, text: &dyn Text
     let field = address_rect(width);
     let a = state.address;
     let border = if a.focused { FOCUS } else { CHROME_LINE };
-    fill_rect(canvas, field, all, border);
-    let inner = Rect::new(
+    fill(&mut list, field, border);
+    let inner = PxRect::new(
         field.x + 1,
         field.y + 1,
-        field.w.saturating_sub(2),
-        field.h.saturating_sub(2),
+        field.width.saturating_sub(2),
+        field.height.saturating_sub(2),
     );
-    fill_rect(canvas, inner, all, FIELD_BG);
-    let text_box = Rect::new(inner.x + 7, inner.y, inner.w.saturating_sub(14), inner.h);
+    fill(&mut list, inner, FIELD_BG);
+    let text_box = PxRect::new(
+        inner.x + 7,
+        inner.y,
+        inner.width.saturating_sub(14),
+        inner.height,
+    );
     // Scroll the text so that the caret stays visible.
     let caret_x = text.advance(&a.text[..a.cursor.min(a.text.len())]);
-    let shift = caret_x.saturating_sub(text_box.w.saturating_sub(2));
+    let shift = caret_x.saturating_sub(text_box.width.saturating_sub(2));
     let x = text_box.x.saturating_sub(shift.min(i32::MAX as u32) as i32);
-    let line_top = inner.y + (inner.h.saturating_sub(text.line_height()) / 2) as i32;
+    let line_h = text.line_height();
+    let line_top = inner.y + (inner.height.saturating_sub(line_h) / 2) as i32;
+    list.items.push(Item::PushClip {
+        rect: text_box.to_units(),
+    });
     if a.focused && a.all_selected && !a.text.is_empty() {
         let w = text.advance(&a.text);
-        fill_rect(
-            canvas,
-            Rect::new(x, line_top, w, text.line_height()),
-            text_box,
-            SELECTION,
-        );
+        fill(&mut list, PxRect::new(x, line_top, w, line_h), SELECTION);
     }
-    text.draw(canvas, x, line_top, &a.text, render::TEXT, text_box);
+    text.draw(&mut list, x, line_top, &a.text, TEXT);
+    list.items.push(Item::PopClip);
     if a.focused {
         let cx = x.saturating_add(caret_x.min(i32::MAX as u32) as i32);
-        fill_rect(
-            canvas,
-            Rect::new(cx, line_top, 2, text.line_height()),
-            inner,
-            render::TEXT,
-        );
+        list.items.push(Item::PushClip {
+            rect: inner.to_units(),
+        });
+        fill(&mut list, PxRect::new(cx, line_top, 2, line_h), TEXT);
+        list.items.push(Item::PopClip);
     }
+    text.raster(&list, canvas, PxRect::new(0, 0, width, CHROME_H));
 }
 
 /// An arrow pointing left or right, centred in `rect`: a triangle head and a short shaft.
-fn draw_arrow(canvas: &mut Canvas, rect: Rect, left: bool, color: u32) {
-    let clip = Rect::new(0, 0, canvas.width, canvas.height);
-    let (cx, cy) = (rect.x + rect.w as i32 / 2, rect.y + rect.h as i32 / 2);
+fn draw_arrow(list: &mut DisplayList, rect: PxRect, left: bool, color: Rgba) {
+    let (cx, cy) = (
+        rect.x + rect.width as i32 / 2,
+        rect.y + rect.height as i32 / 2,
+    );
     let half: i32 = 6;
     for dy in -half..=half {
         // The head's flat side is the column `cx`; its tip is `half` pixels away.
@@ -660,13 +680,12 @@ fn draw_arrow(canvas: &mut Canvas, rect: Rect, left: bool, color: u32) {
         } else {
             cx + half - dy.abs() - w as i32 + 1
         };
-        fill_rect(canvas, Rect::new(x, cy + dy, w, 1), clip, color);
+        fill(list, PxRect::new(x, cy + dy, w, 1), color);
     }
     let shaft_x = if left { cx } else { cx - half };
-    fill_rect(
-        canvas,
-        Rect::new(shaft_x, cy - 1, half as u32 + 1, 3),
-        clip,
+    fill(
+        list,
+        PxRect::new(shaft_x, cy - 1, half as u32 + 1, 3),
         color,
     );
 }
@@ -677,11 +696,19 @@ pub struct Browser {
     /// The address bar.
     pub address: AddressBar,
     doc: Document,
-    layout: PageLayout,
     scroll_y: u32,
     width: u32,
     height: u32,
     load: fn(&str) -> Result<Document, Failure>,
+    ui: UiText,
+    /// The last frame and what it shows: `None` until the first frame.
+    canvas: Option<Canvas>,
+    /// Scroll offset the page area of `canvas` shows.
+    painted_scroll: u32,
+    /// The page area must be repainted (new page, new size).
+    page_dirty: bool,
+    /// The chrome must be repainted.
+    chrome_dirty: bool,
 }
 
 impl Browser {
@@ -691,11 +718,15 @@ impl Browser {
             history: History::default(),
             address: AddressBar::default(),
             doc: Document::blank(),
-            layout: PageLayout::default(),
             scroll_y: 0,
             width: 1,
             height: 1,
             load,
+            ui: UiText::new(UI_TEXT_PX),
+            canvas: None,
+            painted_scroll: 0,
+            page_dirty: true,
+            chrome_dirty: true,
         };
         b.resize(width, height);
         b
@@ -712,26 +743,40 @@ impl Browser {
     }
 
     fn max_scroll(&self) -> u32 {
-        self.layout.height.saturating_sub(self.viewport_h())
+        self.doc
+            .page
+            .content_height()
+            .saturating_sub(self.viewport_h())
+    }
+
+    /// The page viewport for the current window size.
+    fn page_viewport(&self) -> Viewport {
+        Viewport::new(self.width, self.viewport_h())
     }
 
     /// The window has a new size (each side clamped to 1..=MAX_CANVAS).
     pub fn resize(&mut self, width: u32, height: u32) {
         let width = width.clamp(1, MAX_CANVAS);
-        self.height = height.clamp(1, MAX_CANVAS);
-        if width != self.width || self.layout.width != width {
+        let height = height.clamp(1, MAX_CANVAS);
+        if (width, height) != (self.width, self.height) {
             self.width = width;
-            self.layout = render::layout_page(&self.doc, width);
+            self.height = height;
+            let viewport = self.page_viewport();
+            self.doc.page.resize(viewport);
+            self.page_dirty = true;
+            self.chrome_dirty = true;
         }
         self.scroll_y = self.scroll_y.min(self.max_scroll());
     }
 
-    /// Show `doc` and lay it out.
-    fn show(&mut self, doc: Document) {
-        self.layout = render::layout_page(&doc, self.width);
+    /// Show `doc` and lay it out for the window.
+    fn show(&mut self, mut doc: Document) {
+        doc.page.resize(self.page_viewport());
         self.address.set(&doc.address);
         self.doc = doc;
         self.scroll_y = 0;
+        self.page_dirty = true;
+        self.chrome_dirty = true;
     }
 
     /// Load `target` without touching history (a failure shows an error page).
@@ -799,6 +844,15 @@ impl Browser {
 
     /// Apply one input; `true` if the frame changed.
     pub fn handle(&mut self, input: Input) -> bool {
+        let changed = self.handle_inner(input);
+        // Anything but a scroll may change the chrome (focus, text, history buttons).
+        if changed && self.painted_scroll == self.scroll_y {
+            self.chrome_dirty = true;
+        }
+        changed
+    }
+
+    fn handle_inner(&mut self, input: Input) -> bool {
         let page = i64::from(self.viewport_h().saturating_sub(LINE_H * 2).max(LINE_H));
         match input {
             Input::Back => self.back(),
@@ -856,20 +910,44 @@ impl Browser {
         }
     }
 
-    /// Compose the whole window: chrome on top, the page viewport below.
-    pub fn frame(&self, text: &dyn TextPainter) -> Canvas {
-        let mut canvas = new_canvas(self.width, self.height, render::WHITE);
-        let state = ChromeState {
-            address: &self.address,
-            can_back: self.history.can_back(),
-            can_forward: self.history.can_forward(),
-        };
-        draw_chrome(&mut canvas, &state, text);
-        let vh = self.viewport_h();
-        if vh > 0 {
-            let page = render::paint_page(&self.layout, text, self.scroll_y, self.width, vh);
-            blit_rows(&mut canvas, &page, CHROME_H);
+    /// Compose the whole window: chrome on top, the page viewport below. Only what changed
+    /// since the last frame is drawn: after a scroll, the rows that stay visible are moved
+    /// and the rows that scroll in are painted.
+    pub fn frame(&mut self) -> &Canvas {
+        let (w, h) = (self.width, self.height);
+        let fresh = self
+            .canvas
+            .as_ref()
+            .is_none_or(|c| (c.width, c.height) != (w, h));
+        if fresh {
+            self.canvas = Some(Canvas::new(w, h).unwrap_or_default());
+            self.page_dirty = true;
+            self.chrome_dirty = true;
         }
+        let vh = self.viewport_h();
+        let viewport = PxRect::new(0, CHROME_H as i32, w, vh);
+        let scroll = self.scroll_y.min(i32::MAX as u32) as i32;
+        let canvas = self.canvas.get_or_insert_with(Canvas::default);
+        if vh > 0 {
+            if self.page_dirty {
+                self.doc.page.paint(scroll, viewport, canvas);
+            } else if self.painted_scroll != self.scroll_y {
+                let from = self.painted_scroll.min(i32::MAX as u32) as i32;
+                self.doc.page.scroll_paint(from, scroll, viewport, canvas);
+            }
+        }
+        if self.chrome_dirty {
+            let state = ChromeState {
+                address: &self.address,
+                can_back: self.history.can_back(),
+                can_forward: self.history.can_forward(),
+            };
+            canvas.fill_rect_px(0, 0, w as i32, CHROME_H as i32, Rgba::WHITE);
+            draw_chrome(canvas, &state, &mut self.ui);
+        }
+        self.page_dirty = false;
+        self.chrome_dirty = false;
+        self.painted_scroll = self.scroll_y;
         canvas
     }
 }
@@ -886,6 +964,10 @@ mod tests {
             .map(|i| format!("<p>line {i} of {target}</p>"))
             .collect();
         Ok(Document::from_html(target, &lines))
+    }
+
+    fn dark(p: u32) -> bool {
+        p & 0xFF < 0x80
     }
 
     fn browser() -> Browser {
@@ -1048,22 +1130,43 @@ mod tests {
     fn frames() {
         let mut b = browser();
         b.open("page.html");
-        let f = b.frame(&BlockText);
+        let f = b.frame().clone();
         assert_eq!((f.width, f.height), (1280, 800));
-        assert_eq!(f.pixels[0], CHROME_BG);
-        // Page text below the chrome.
-        assert!(f.pixels[CHROME_H as usize * 1280..].contains(&render::TEXT));
+        assert_eq!(f.pixels[0], patina_gfx::premultiply(CHROME_BG));
+        // Page text below the chrome, address text in it.
+        assert!(
+            f.pixels[CHROME_H as usize * 1280..]
+                .iter()
+                .any(|&p| dark(p))
+        );
+        assert!(
+            f.pixels[..CHROME_H as usize * 1280]
+                .iter()
+                .any(|&p| dark(p))
+        );
+        // Scrolling moves rows and paints the rest: the same pixels as a full repaint.
+        for step in [
+            Input::Key(Key::Down),
+            Input::Key(Key::PageDown),
+            Input::Scroll(-7),
+        ] {
+            b.handle(step);
+            let scrolled = b.frame().clone();
+            b.page_dirty = true;
+            let full = b.frame().clone();
+            assert!(scrolled == full, "scroll blit differs from a full repaint");
+        }
         b.handle(Input::Key(Key::End));
-        let _ = b.frame(&BlockText);
+        let _ = b.frame();
         // Degenerate window sizes do not panic.
         for (w, h) in [(0, 0), (1, 1), (5, 39), (90, 41), (u32::MAX, 3)] {
             b.resize(w, h);
-            let f = b.frame(&BlockText);
+            let f = b.frame();
             assert_eq!(f.pixels.len(), f.width as usize * f.height as usize);
         }
         b.handle(Input::FocusAddress);
         b.handle(Input::Text("x".repeat(500)));
         b.resize(300, 100);
-        let _ = b.frame(&BlockText);
+        let _ = b.frame();
     }
 }

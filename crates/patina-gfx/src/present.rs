@@ -12,21 +12,7 @@ use std::num::NonZeroU32;
 
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
-/// A CPU image: `width × height` pixels, row-major from the top-left corner, premultiplied
-/// RGBA with 8 bits per channel packed as `0xRRGGBBAA` (red in the most significant byte).
-///
-/// TEMPORARY (WP-W): the field layout is the one of phase-2 design §8.2. WP-G owns the real
-/// `patina_gfx::Canvas`; when it lands, delete this definition, `use crate::Canvas;` here and
-/// keep the channel order of [`to_window_pixel`] in step with WP-G's.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Canvas {
-    /// Width in pixels.
-    pub width: u32,
-    /// Height in pixels.
-    pub height: u32,
-    /// `width * height` pixels, `0xRRGGBBAA`, premultiplied alpha.
-    pub pixels: Vec<u32>,
-}
+use crate::Canvas;
 
 /// Why a [`Presenter`] could not be created or could not present.
 #[derive(Debug)]
@@ -67,9 +53,10 @@ impl<W: HasDisplayHandle + HasWindowHandle + Clone> Presenter<W> {
 }
 
 impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
-    /// Copy `canvas` to the window, composited over opaque white, and show it. The surface
-    /// takes the size of the canvas; an empty canvas (a minimised window) presents nothing.
-    /// A canvas whose `pixels` are shorter than `width * height` is padded with white.
+    /// Copy `canvas` to the window, composited over opaque white ([`Canvas::copy_to_xrgb`]),
+    /// and show it. The surface takes the size of the canvas; an empty canvas (a minimised
+    /// window) presents nothing. A canvas whose `pixels` are shorter than `width * height` is
+    /// padded with white.
     pub fn present(&mut self, canvas: &Canvas) -> Result<(), PresentError> {
         let (Some(width), Some(height)) = (
             NonZeroU32::new(canvas.width),
@@ -79,38 +66,29 @@ impl<W: HasDisplayHandle + HasWindowHandle> Presenter<W> {
         };
         self.surface.resize(width, height)?;
         let mut buffer = self.surface.buffer_mut()?;
-        let mut src = canvas.pixels.iter();
-        for dst in buffer.iter_mut() {
-            *dst = src.next().map_or(0x00FF_FFFF, |&p| to_window_pixel(p));
-        }
+        let n = canvas.pixels.len().min(buffer.len());
+        canvas.copy_to_xrgb(&mut buffer[..n]);
+        buffer[n..].fill(0x00FF_FFFF);
         buffer.present()?;
         Ok(())
     }
 }
 
-/// One canvas pixel (`0xRRGGBBAA`, premultiplied) as a window pixel (`0x00RRGGBB`, the
-/// `softbuffer` format), composited over opaque white.
-#[inline]
-pub fn to_window_pixel(p: u32) -> u32 {
-    let [r, g, b, a] = p.to_be_bytes();
-    // Premultiplied "source over" on white: c + (255 - a). Saturating, so a pixel that is
-    // not validly premultiplied (c > a) cannot wrap.
-    let white = 255 - a;
-    let [r, g, b] = [r, g, b].map(|c| u32::from(c.saturating_add(white)));
-    (r << 16) | (g << 8) | b
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::{Canvas, Rgba};
 
+    /// The window format is `0x00RRGGBB` over white, from the canvas's `0xAARRGGBB`.
     #[test]
     fn window_pixel_format() {
-        assert_eq!(to_window_pixel(0x1234_56FF), 0x0012_3456);
-        // Transparent is white; half-transparent black is mid grey.
-        assert_eq!(to_window_pixel(0x0000_0000), 0x00FF_FFFF);
-        assert_eq!(to_window_pixel(0x0000_0080), 0x007F_7F7F);
-        // Not validly premultiplied: saturates instead of wrapping.
-        assert_eq!(to_window_pixel(0xFFFF_FF00), 0x00FF_FFFF);
+        let mut c = Canvas::new(3, 1).expect("canvas");
+        c.pixels = vec![
+            crate::premultiply(Rgba::rgb(0x12, 0x34, 0x56)),
+            0,
+            0x8000_0000,
+        ];
+        let mut out = [0u32; 3];
+        c.copy_to_xrgb(&mut out);
+        assert_eq!(out, [0x0012_3456, 0x00FF_FFFF, 0x007F_7F7F]);
     }
 }
