@@ -20,7 +20,7 @@
 
 | ส่วน | สถานะ |
 |---|---|
-| `patina-url` | WHATWG URL parser เขียนเอง ไม่มี dependency · ผ่าน WPT `urltestdata.json` 915/915 · รองรับ domain ไทย (IDNA แบบลดรูป) |
+| `patina-url` | WHATWG URL parser เขียนเอง ไม่มี dependency · ผ่าน WPT `urltestdata.json` 915/915 · UTS #46 ครบ (Unicode 18.0.0, ผ่าน `IdnaTestV2.json` 2675/2675) รองรับ domain ไทย |
 | `patina-net` | HTTP/1.1 client บน rustls (TLS 1.3, post-quantum key exchange `X25519MLKEM768`) · chunked, redirect, เพดานขนาดทุกจุด |
 | `patina-update` | อัปเดตตัวเองจาก GitHub Releases · manifest ลงลายเซ็น ed25519 · ตรวจ SHA-256 · กันดาวน์เกรด · ทดสอบ binary ใหม่ก่อนสลับ |
 | `resincore` CLI | `resincore fetch <url>`, `resincore update check/apply` |

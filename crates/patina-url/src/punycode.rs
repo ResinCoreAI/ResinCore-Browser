@@ -97,9 +97,11 @@ pub(crate) fn encode(input: &[char]) -> Option<String> {
 /// Decode Punycode (without the `xn--` prefix) into code points.
 /// Returns `None` if the input is malformed.
 pub(crate) fn decode(input: &str) -> Option<Vec<char>> {
+    // RFC 3492 section 6.2: the last delimiter is consumed only when at least
+    // one basic code point precedes it, so a leading `-` is an invalid digit.
     let (basic, extended) = match input.rfind('-') {
-        Some(pos) => (&input[..pos], &input[pos + 1..]),
-        None => ("", input),
+        Some(pos) if pos > 0 => (&input[..pos], &input[pos + 1..]),
+        _ => ("", input),
     };
     if !basic.is_ascii() {
         return None;
@@ -176,5 +178,8 @@ mod tests {
         assert_eq!(dec("a-!"), None);
         assert_eq!(dec("99999999999"), None);
         assert_eq!(dec("\u{e9}-a"), None);
+        assert_eq!(dec("-o3cw4h"), None);
+        assert_eq!(dec("-"), None);
+        assert_eq!(dec("--").as_deref(), Some("-"));
     }
 }

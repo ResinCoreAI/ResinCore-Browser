@@ -18,6 +18,9 @@
 //!   wall-clock time to run the binary to exit; fails above `M` ms.
 //! - `gen <atoms|entities|encoding|idna|width|all> [--check]`: generate static tables.
 //! - `vendor-check [--write]`: verify (or rewrite) `MANIFEST.sha256` of vendored test data.
+//! - `fetch-data [--only <name>]`: download the files of `xtask/data-sources.lock` into
+//!   `target/data-cache/` and check their SHA-256 (the only command that uses the network).
+//! - `verify-unicode`: run the whole cached `NormalizationTest.txt` against `patina-url`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -33,6 +36,7 @@ use patina_update::{Version, keys::TRUSTED_KEYS};
 
 #[path = "gen/mod.rs"]
 mod codegen;
+mod data;
 mod vendor;
 
 type Result<T> = std::result::Result<T, String>;
@@ -56,7 +60,9 @@ fn main() -> ExitCode {
         Some("bench-startup") => bench_startup(&args[1..]),
         Some("gen") => codegen::run(&workspace_root(), &args[1..]),
         Some("vendor-check") => vendor::run(&workspace_root(), &args[1..]),
-        _ => Err("usage: cargo xtask <ci|gen|vendor-check|keygen|pubkey|make-manifest|sign-manifest|verify-manifest|bench-startup> [options]".into()),
+        Some("fetch-data") => data::fetch(&workspace_root(), &args[1..]),
+        Some("verify-unicode") => data::verify_unicode(&workspace_root(), &args[1..]),
+        _ => Err("usage: cargo xtask <ci|gen|vendor-check|fetch-data|verify-unicode|keygen|pubkey|make-manifest|sign-manifest|verify-manifest|bench-startup> [options]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
