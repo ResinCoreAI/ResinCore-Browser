@@ -1,0 +1,92 @@
+# UTF-8 decoder cases: malformed and boundary input.
+#
+# Format: one case per line, `<hex bytes> → <expected code points>` where bytes are
+# space-separated hex pairs and code points are space-separated hex scalar values (no `U+`).
+# An empty side means empty input / output. `#` starts a comment line.
+#
+# Derived from the Web Platform Tests encoding cases (encoding/textdecoder-fatal.any.js,
+# "utf-8 invalid sequences": invalid code, ends early, invalid trail, > 0x10FFFF, obsolete
+# lead byte, overlong forms, surrogates encoded in UTF-8) and from the "maximal subpart"
+# example of the Unicode Standard §3.9. WPT only asserts that fatal decoding throws; the
+# expected replacement output here was worked out by hand from the Encoding Standard's UTF-8
+# decoder (one U+FFFD per maximal subpart, the offending byte is processed again).
+# Decoded with `new_decoder()` (no BOM removal).
+
+# --- textdecoder-fatal: invalid code / ends early / invalid trail
+ff → fffd
+c0 → fffd
+e0 → fffd
+c0 00 → fffd 0
+c0 c0 → fffd fffd
+e0 00 → fffd 0
+e0 c0 → fffd fffd
+e0 80 00 → fffd fffd 0
+e0 80 c0 → fffd fffd fffd
+fc 80 80 80 80 80 → fffd fffd fffd fffd fffd fffd
+fe 80 80 80 80 80 → fffd fffd fffd fffd fffd fffd
+ff 80 80 80 80 80 → fffd fffd fffd fffd fffd fffd
+
+# --- textdecoder-fatal: overlong encodings
+c0 80 → fffd fffd
+e0 80 80 → fffd fffd fffd
+f0 80 80 80 → fffd fffd fffd fffd
+f8 80 80 80 80 → fffd fffd fffd fffd fffd
+c1 bf → fffd fffd
+e0 81 bf → fffd fffd fffd
+f0 80 81 bf → fffd fffd fffd fffd
+f8 80 80 81 bf → fffd fffd fffd fffd fffd
+fc 80 80 80 81 bf → fffd fffd fffd fffd fffd fffd
+e0 9f bf → fffd fffd fffd
+f0 80 9f bf → fffd fffd fffd fffd
+f8 80 80 9f bf → fffd fffd fffd fffd fffd
+fc 80 80 80 9f bf → fffd fffd fffd fffd fffd fffd
+f0 8f bf bf → fffd fffd fffd fffd
+f8 80 8f bf bf → fffd fffd fffd fffd fffd
+fc 80 80 8f bf bf → fffd fffd fffd fffd fffd fffd
+f8 84 8f bf bf → fffd fffd fffd fffd fffd
+fc 80 84 8f bf bf → fffd fffd fffd fffd fffd fffd
+
+# --- textdecoder-fatal: UTF-16 surrogates encoded as code points
+ed a0 80 → fffd fffd fffd
+ed b0 80 → fffd fffd fffd
+ed a0 80 ed b0 80 → fffd fffd fffd fffd fffd fffd
+
+# --- beyond U+10FFFF and invalid lead bytes
+f4 90 80 80 → fffd fffd fffd fffd
+f5 80 80 80 → fffd fffd fffd fffd
+f7 bf bf bf → fffd fffd fffd fffd
+80 → fffd
+bf → fffd
+80 80 → fffd fffd
+
+# --- truncated sequences: one U+FFFD per maximal subpart
+c2 → fffd
+e1 80 → fffd
+f0 90 80 → fffd
+f4 8f bf → fffd
+f0 90 80 41 → fffd 41
+e1 80 41 → fffd 41
+c2 41 → fffd 41
+41 c2 → 41 fffd
+e1 80 e1 80 → fffd fffd
+f1 80 80 f1 80 80 → fffd fffd
+c2 c2 80 → fffd 80
+
+# --- Unicode §3.9 maximal subpart example
+61 f1 80 80 e1 80 c2 62 80 63 80 bf 64 → 61 fffd fffd fffd 62 fffd 63 fffd fffd 64
+
+# --- valid boundaries (no replacement)
+ →
+00 → 0
+7f → 7f
+c2 80 → 80
+df bf → 7ff
+e0 a0 80 → 800
+ed 9f bf → d7ff
+ee 80 80 → e000
+ef bf bf → ffff
+ef bb bf → feff
+f0 90 80 80 → 10000
+f4 8f bf bf → 10ffff
+e0 b8 aa e0 b8 a7 e0 b8 b1 e0 b8 aa e0 b8 94 e0 b8 b5 → e2a e27 e31 e2a e14 e35
+61 f0 9f 98 80 62 → 61 1f600 62
