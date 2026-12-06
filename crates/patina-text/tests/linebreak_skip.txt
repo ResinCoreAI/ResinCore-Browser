@@ -1,0 +1,5 @@
+# case-id<TAB>reason — see docs/design/phase-1.md §11.2
+# Skip list of tests/linebreak_conformance.rs (LineBreakTest.txt 18.0.0, line-break: strict).
+# The case id is the test line's code points in hex, separated by spaces.
+# Empty: all 19,346 cases pass, including the 1,624 with SA characters (the Thai dictionary
+# layer does not change any of them).
