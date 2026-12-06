@@ -1,0 +1,324 @@
+//! Width measurement: text widths from cached glyph prefix sums, box edges, and intrinsic
+//! (min-content / max-content) widths for shrink-to-fit (CSS 2.1 §10.3.5).
+//!
+//! Intrinsic widths do not depend on the available width (percentages count as 0 / `auto`), so
+//! they are computed once per box, bottom-up with an explicit stack, and cached across
+//! relayouts.
+
+use crate::boxtree::{BoxKind, Ifc, ItemKind, NONE, State};
+use crate::geom::{Edges, add, clamp, sub};
+use crate::style::{BoxSizing, LayoutStyle, Length, OverflowWrap};
+
+/// Width of paragraph bytes `[a, b)` of a text item whose spans are `spans`.
+pub(crate) fn text_width(ifc: &Ifc, spans: (u32, u32), a: u32, b: u32) -> i32 {
+    let mut w: i64 = 0;
+    for s in ifc
+        .spans
+        .get(spans.0 as usize..spans.1 as usize)
+        .unwrap_or(&[])
+    {
+        let (lo, hi) = (a.max(s.start), b.min(s.end));
+        if lo >= hi {
+            continue;
+        }
+        let (ga, gb) = glyph_range(ifc, s, lo, hi);
+        let p = |g: u32| -> i64 {
+            ifc.prefix
+                .get((s.p0 + (g - s.g0)) as usize)
+                .copied()
+                .map_or(0, i64::from)
+        };
+        w += p(gb) - p(ga);
+    }
+    clamp(w)
+}
+
+/// Glyphs of span `s` whose cluster lies in `[a, b)`.
+pub(crate) fn glyph_range(ifc: &Ifc, s: &crate::boxtree::Span, a: u32, b: u32) -> (u32, u32) {
+    let cl = ifc
+        .clusters
+        .get(s.g0 as usize..s.g1 as usize)
+        .unwrap_or(&[]);
+    let ga = s.g0 + cl.partition_point(|&c| c < a) as u32;
+    let gb = s.g0 + cl.partition_point(|&c| c < b) as u32;
+    (ga, gb.max(ga))
+}
+
+/// Margins (auto = 0), borders and paddings of a box, resolved against `cb_w`.
+pub(crate) struct BoxEdges {
+    pub margin: Edges,
+    pub border: Edges,
+    pub padding: Edges,
+    pub auto_left: bool,
+    pub auto_right: bool,
+}
+
+pub(crate) fn edges(s: &LayoutStyle, cb_w: i32) -> BoxEdges {
+    let m = |i: usize| s.margin[i].resolve_or_zero(cb_w);
+    let p = |i: usize| s.padding[i].resolve_or_zero(cb_w).max(0);
+    let b = s.used_border();
+    BoxEdges {
+        margin: Edges {
+            top: m(0),
+            right: m(1),
+            bottom: m(2),
+            left: m(3),
+        },
+        border: Edges {
+            top: b[0],
+            right: b[1],
+            bottom: b[2],
+            left: b[3],
+        },
+        padding: Edges {
+            top: p(0),
+            right: p(1),
+            bottom: p(2),
+            left: p(3),
+        },
+        auto_left: s.margin[3].is_auto(),
+        auto_right: s.margin[1].is_auto(),
+    }
+}
+
+/// Content width from a specified `width` value, honoring `box-sizing`.
+pub(crate) fn content_from_spec(s: &LayoutStyle, spec: i32, pb_h: i32) -> i32 {
+    match s.box_sizing {
+        BoxSizing::ContentBox => spec.max(0),
+        BoxSizing::BorderBox => sub(spec, pb_h).max(0),
+    }
+}
+
+/// Apply `min-width` / `max-width` (resolved against `cb_w`) to a content width.
+pub(crate) fn clamp_width(s: &LayoutStyle, w: i32, cb_w: Option<i32>, pb_h: i32) -> i32 {
+    let mut w = w;
+    if let Some(max) = s.max_width.resolve_opt(cb_w) {
+        w = w.min(content_from_spec(s, max, pb_h));
+    }
+    let min = s.min_width.resolve_opt(cb_w).unwrap_or(0);
+    w.max(content_from_spec(s, min, pb_h)).max(0)
+}
+
+/// Apply `min-height` / `max-height` to a content height.
+pub(crate) fn clamp_height(s: &LayoutStyle, h: i32, cb_h: Option<i32>, pb_v: i32) -> i32 {
+    let mut h = h;
+    if let Some(max) = s.max_height.resolve_opt(cb_h) {
+        h = h.min(content_from_spec(s, max, pb_v));
+    }
+    let min = s.min_height.resolve_opt(cb_h).unwrap_or(0);
+    h.max(content_from_spec(s, min, pb_v)).max(0)
+}
+
+/// Content-box `(min-content, max-content)` widths of box `bx` (cached).
+pub(crate) fn intrinsic(st: &State, cache: &mut [Option<(i32, i32)>], bx: u32) -> (i32, i32) {
+    if let Some(Some(v)) = cache.get(bx as usize) {
+        return *v;
+    }
+    let mut stack: Vec<(u32, bool)> = vec![(bx, false)];
+    let mut guard = 0usize;
+    while let Some((b, expanded)) = stack.pop() {
+        guard += 1;
+        if guard > st.boxes.len().saturating_mul(4).saturating_add(16) {
+            break;
+        }
+        if cache.get(b as usize).is_some_and(|c| c.is_some()) {
+            continue;
+        }
+        if !expanded {
+            stack.push((b, true));
+            for_each_intrinsic_child(st, b, |c| {
+                if cache.get(c as usize).is_some_and(|v| v.is_none()) {
+                    stack.push((c, false));
+                }
+            });
+            continue;
+        }
+        let v = compute_content(st, cache, b);
+        if let Some(slot) = cache.get_mut(b as usize) {
+            *slot = Some(v);
+        }
+    }
+    cache.get(bx as usize).copied().flatten().unwrap_or((0, 0))
+}
+
+fn for_each_intrinsic_child(st: &State, b: u32, mut f: impl FnMut(u32)) {
+    let Some(lb) = st.bx(b) else { return };
+    let mut c = lb.first_child;
+    let mut n = 0usize;
+    while c != NONE && n <= st.boxes.len() {
+        f(c);
+        c = st.bx(c).map_or(NONE, |x| x.next_sibling);
+        n += 1;
+    }
+    if let Some(ifc) = st.ifcs.get(lb.ifc as usize) {
+        for it in &ifc.items {
+            if let ItemKind::Atomic(x) | ItemKind::Float(x) = it.kind {
+                f(x);
+            }
+        }
+    }
+}
+
+/// Margin-box `(min, max)` contribution of a child box (percentages ignored).
+pub(crate) fn outer(st: &State, cache: &mut [Option<(i32, i32)>], bx: u32) -> (i32, i32) {
+    let s = *st.style(bx);
+    let e = edges(&s, 0);
+    let px = |l: Length| match l {
+        Length::Px(v) => v,
+        _ => 0,
+    };
+    let pb = add(e.padding.horizontal(), e.border.horizontal());
+    let margins = add(px(s.margin[1]), px(s.margin[3]));
+    let attr_w = match st.bx(bx) {
+        Some(b) if b.kind == BoxKind::Replaced => b.attr_size.0,
+        _ => None,
+    };
+    let (mut lo, mut hi) = match (s.width, attr_w) {
+        (Length::Px(v), _) => {
+            let c = content_from_spec(&s, v, pb);
+            (c, c)
+        }
+        (Length::Auto, Some(a)) => (a, a),
+        _ => intrinsic(st, cache, bx),
+    };
+    let fixed_cb = Some(0);
+    if matches!(s.max_width, Length::Px(_)) || matches!(s.min_width, Length::Px(_)) {
+        lo = clamp_width(&s, lo, fixed_cb, pb);
+        hi = clamp_width(&s, hi, fixed_cb, pb);
+    }
+    let extra = add(pb, margins);
+    (add(lo, extra).max(0), add(hi, extra).max(0))
+}
+
+fn compute_content(st: &State, cache: &mut [Option<(i32, i32)>], b: u32) -> (i32, i32) {
+    let Some(lb) = st.bx(b) else { return (0, 0) };
+    let mut min = 0;
+    let mut max = 0;
+    let mut c = lb.first_child;
+    let mut n = 0usize;
+    while c != NONE && n <= st.boxes.len() {
+        let (lo, hi) = outer(st, cache, c);
+        min = min.max(lo);
+        max = max.max(hi);
+        c = st.bx(c).map_or(NONE, |x| x.next_sibling);
+        n += 1;
+    }
+    if let Some(ifc) = st.ifcs.get(lb.ifc as usize) {
+        let (lo, hi) = ifc_intrinsic(st, cache, ifc);
+        min = min.max(lo);
+        max = max.max(hi);
+    }
+    (min, max)
+}
+
+/// Inline content: min-content = widest unbreakable segment, max-content = widest line between
+/// forced breaks. Trailing collapsible spaces do not count.
+fn ifc_intrinsic(st: &State, cache: &mut [Option<(i32, i32)>], ifc: &Ifc) -> (i32, i32) {
+    let mut min = 0i32;
+    let mut max = 0i32;
+    let mut seg = 0i32; // width of the current unbreakable segment
+    let mut seg_trail = 0i32;
+    let mut line = 0i32; // width of the current line (max-content)
+    let mut line_trail = 0i32;
+    let mut bi = 0usize;
+    let breaks = &ifc.breaks;
+    let flush_seg = |seg: &mut i32, trail: &mut i32, min: &mut i32| {
+        *min = (*min).max(sub(*seg, *trail));
+        *seg = 0;
+        *trail = 0;
+    };
+    for it in &ifc.items {
+        // Break opportunities at or before the start of this item end the segment.
+        while bi < breaks.len() && breaks[bi] <= it.start {
+            flush_seg(&mut seg, &mut seg_trail, &mut min);
+            bi += 1;
+        }
+        match it.kind {
+            ItemKind::Text {
+                style,
+                span_start,
+                span_end,
+                ..
+            } => {
+                let anywhere = st.style_at(style).overflow_wrap == OverflowWrap::Anywhere;
+                let removable = it.ws != crate::style::WhiteSpace::Pre;
+                let mut p = it.start;
+                while p < it.end {
+                    let next_b = breaks.get(bi).copied().filter(|&o| o < it.end);
+                    let q = next_b.unwrap_or(it.end);
+                    let w = text_width(ifc, (span_start, span_end), p, q);
+                    let piece = ifc.text.get(p as usize..q as usize).unwrap_or("");
+                    let trailing = piece.len() - piece.trim_end_matches(' ').len();
+                    let tw = if removable && trailing > 0 {
+                        text_width(ifc, (span_start, span_end), q - trailing as u32, q)
+                    } else {
+                        0
+                    };
+                    if trailing == piece.len() && removable {
+                        seg_trail = add(seg_trail, w);
+                        line_trail = add(line_trail, w);
+                    } else {
+                        seg_trail = tw;
+                        line_trail = tw;
+                    }
+                    seg = add(seg, w);
+                    line = add(line, w);
+                    if anywhere {
+                        // Any cluster may start a line: min-content is the widest glyph.
+                        for s in ifc
+                            .spans
+                            .get(span_start as usize..span_end as usize)
+                            .unwrap_or(&[])
+                        {
+                            for g in s.g0..s.g1 {
+                                min = min.max(ifc.advances.get(g as usize).copied().unwrap_or(0));
+                            }
+                        }
+                        seg = 0;
+                        seg_trail = 0;
+                    }
+                    p = q;
+                    if next_b.is_some() {
+                        flush_seg(&mut seg, &mut seg_trail, &mut min);
+                        bi += 1;
+                    }
+                }
+            }
+            ItemKind::Start { bx, cont } | ItemKind::End { bx, cont } => {
+                if !cont {
+                    let s = st.style(bx);
+                    let e = edges(s, 0);
+                    let w = if matches!(it.kind, ItemKind::Start { .. }) {
+                        add(add(e.margin.left, e.border.left), e.padding.left)
+                    } else {
+                        add(add(e.margin.right, e.border.right), e.padding.right)
+                    };
+                    seg = add(seg, w);
+                    line = add(line, w);
+                }
+            }
+            ItemKind::Atomic(bx) => {
+                let (lo, hi) = outer(st, cache, bx);
+                seg = add(seg, lo);
+                line = add(line, hi);
+                seg_trail = 0;
+                line_trail = 0;
+            }
+            ItemKind::Float(bx) => {
+                let (lo, hi) = outer(st, cache, bx);
+                min = min.max(lo);
+                max = max.max(hi);
+            }
+            ItemKind::Abs(_) => {}
+            ItemKind::Break => {
+                flush_seg(&mut seg, &mut seg_trail, &mut min);
+                max = max.max(sub(line, line_trail));
+                line = 0;
+                line_trail = 0;
+            }
+        }
+    }
+    flush_seg(&mut seg, &mut seg_trail, &mut min);
+    max = max.max(sub(line, line_trail));
+    (min.max(0), max.max(min).max(0))
+}

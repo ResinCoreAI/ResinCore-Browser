@@ -1019,6 +1019,7 @@ dependencies = [
  "patina-common",
  "patina-css",
  "patina-dom",
+ "patina-html",
  "patina-testutil",
  "patina-text",
 ]
