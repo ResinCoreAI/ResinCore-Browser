@@ -68,8 +68,9 @@ fn static10_groups_per_element() {
         groups += styles.group_count();
         elements += styles.element_count();
     }
-    // The gate is over the corpus (a small page with varied em-based sizes, such as
-    // en-article, can be above 0.10 on its own).
+    // Asserted over the whole corpus: the §12 table gives no per-page qualifier for this
+    // metric (unlike `layout.static10_ms`, "per page, max"). Per page, en-article.html is
+    // about 0.12 (a small page with many em-based sizes); M2.1 should confirm the reading.
     let ratio = groups as f64 / elements as f64;
     eprintln!("static-10 total: {groups} / {elements} = {ratio:.3}");
     assert!(

@@ -594,6 +594,37 @@ fn nested_media_limit() {
     assert_eq!(s.rule_count(), 1);
 }
 
+/// Saturated integers and huge values never overflow (selectors, lengths, media).
+#[test]
+fn extreme_numbers() {
+    for sel in [
+        "li:nth-child(-n-2147483648)",
+        "li:nth-child(2147483647n+2147483647)",
+        "li:nth-last-of-type(-2147483648n-2147483648)",
+        "li:nth-child(-2147483648n+1)",
+        "li:nth-of-type(99999999999n-99999999999)",
+    ] {
+        let _ = matched(TREE, sel);
+    }
+    assert_eq!(matched(TREE, "li:nth-child(-2147483648n+1)"), vec!["l"]);
+    let css = "#a { width: 1e39px; height: 99999999999999999999%; font-size: 1e30em;
+                    line-height: 1e30; margin-left: -1e39px; text-indent: 1e30vw;
+                    border-left: 1e39px solid; padding-top: 1e39in }
+               #b { font-size: 1e30%; line-height: 1e30%; margin: 1e30rem }
+               @media (min-width: 1e39px) { #a { color: red } }
+               @media (max-width: -1e39px) { #a { color: red } }";
+    let (d, s) = style("<!DOCTYPE html><div id=a><p id=b>x</p></div>", css);
+    let a = get(&d, &s, "a");
+    let b = get(&d, &s, "b");
+    assert!(matches!(a.width, Length::Px(w) if w > 0));
+    assert_ne!(a.color, Rgba::new(255, 0, 0, 255));
+    let _ = a.line_height_px(0);
+    let _ = b.line_height_px(0);
+    let _ = a.height.resolve(i32::MAX);
+    let _ = a.width.resolve(i32::MIN);
+    let _ = b.margin.left.resolve(i32::MAX);
+}
+
 #[test]
 fn stylesheet_limits() {
     let l = CssLimits {
@@ -684,6 +715,11 @@ fn random_input_smoke() {
         "rgb(",
         "#fff",
         "inherit",
+        "-2147483648",
+        "1e39",
+        ":nth-child(-n-2147483648)",
+        "99999999999999999999%",
+        "-1e30em",
         "e9",
         "u+1?",
         "\u{e01}",

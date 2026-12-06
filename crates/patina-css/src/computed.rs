@@ -502,7 +502,8 @@ impl ComputedStyle {
             LineHeight::Normal => normal_px,
             LineHeight::Px(v) => v,
             LineHeight::Number(n) => {
-                ((self.font_size as i64 * n as i64) / LineHeight::NUMBER_SCALE as i64) as i32
+                let v = (self.font_size as i64 * n as i64) / LineHeight::NUMBER_SCALE as i64;
+                v.clamp(0, crate::values::MAX_LENGTH as i64) as i32
             }
         }
     }

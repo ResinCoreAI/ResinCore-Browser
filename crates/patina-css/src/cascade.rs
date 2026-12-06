@@ -388,7 +388,8 @@ impl<'e, 'd> Pass<'e, 'd> {
             self.collect(i as u16 + 1, origin, el);
         }
         self.matched.sort();
-        // A rule matched by several of its selectors counts once, at the highest specificity.
+        // A rule matched by several of its selectors counts once (the cascade position is
+        // the same for all of its entries, which are adjacent after the sort).
         self.matched
             .dedup_by(|a, b| a.sheet == b.sheet && a.rule == b.rule);
         let style_attr = if el.namespace() == Namespace::Html || el.namespace() == Namespace::Svg {
