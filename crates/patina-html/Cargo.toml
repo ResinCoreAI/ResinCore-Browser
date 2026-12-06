@@ -1,0 +1,21 @@
+[package]
+name = "patina-html"
+description = "HTML Standard tokenizer and tree builder for the Patina browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-common.workspace = true
+patina-encoding.workspace = true
+patina-dom.workspace = true
+
+[dev-dependencies]
+patina-testutil.workspace = true
+
+[lints]
+workspace = true

@@ -16,6 +16,8 @@
 //!   compiled-in trusted keys.
 //! - `bench-startup --bin <exe> [--runs N] [--max-ms M] [-- args...]`: median
 //!   wall-clock time to run the binary to exit; fails above `M` ms.
+//! - `gen <atoms|entities|encoding|idna|width|all> [--check]`: generate static tables.
+//! - `vendor-check [--write]`: verify (or rewrite) `MANIFEST.sha256` of vendored test data.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -29,7 +31,18 @@ use patina_update::encoding::{base64_decode, base64_encode};
 use patina_update::manifest::{self, AssetEntry, Manifest, SCHEMA};
 use patina_update::{Version, keys::TRUSTED_KEYS};
 
+#[path = "gen/mod.rs"]
+mod codegen;
+mod vendor;
+
 type Result<T> = std::result::Result<T, String>;
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -41,7 +54,9 @@ fn main() -> ExitCode {
         Some("sign-manifest") => sign_manifest(&args[1..]),
         Some("verify-manifest") => verify_manifest(&args[1..]),
         Some("bench-startup") => bench_startup(&args[1..]),
-        _ => Err("usage: cargo xtask <ci|keygen|pubkey|make-manifest|sign-manifest|verify-manifest|bench-startup> [options]".into()),
+        Some("gen") => codegen::run(&workspace_root(), &args[1..]),
+        Some("vendor-check") => vendor::run(&workspace_root(), &args[1..]),
+        _ => Err("usage: cargo xtask <ci|gen|vendor-check|keygen|pubkey|make-manifest|sign-manifest|verify-manifest|bench-startup> [options]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -92,6 +107,21 @@ fn ci() -> Result<()> {
     };
     let started = Instant::now();
     run("format", &["fmt", "--all", "--check"])?;
+    println!(
+        "
+=== generated tables up to date"
+    );
+    codegen::run(&root, &["all".into(), "--check".into()])?;
+    println!(
+        "
+=== vendored data integrity"
+    );
+    vendor::run(&root, &[])?;
+    println!(
+        "
+=== shipped binary has no test-only dependencies"
+    );
+    shell_deps_clean(&cargo, &root)?;
     run(
         "clippy",
         &[
@@ -166,6 +196,38 @@ all checks passed in {:.0} s{}",
             " (cargo-deny skipped)"
         }
     );
+    Ok(())
+}
+
+/// `patina-testutil` (and its unsafe allocator) must never reach the shipped binary.
+fn shell_deps_clean(cargo: &str, root: &Path) -> Result<()> {
+    let out = Command::new(cargo)
+        .args([
+            "tree",
+            "-p",
+            "patina-shell",
+            "-e",
+            "normal",
+            "--prefix",
+            "none",
+        ])
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("cargo tree: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "cargo tree failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let tree = String::from_utf8_lossy(&out.stdout);
+    if tree
+        .lines()
+        .any(|l| l.starts_with("patina-testutil") || l.starts_with("patina-bench"))
+    {
+        return Err("patina-shell depends on a test-only crate".into());
+    }
+    println!("ok");
     Ok(())
 }
 
