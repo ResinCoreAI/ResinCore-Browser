@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>คู่มือ Example Weather API v2 — เอกสารสำหรับนักพัฒนา</title>
+<link rel="stylesheet" href="/docs/assets/theme.css">
+<style>
+pre { background: #f6f8fa; padding: 12px; overflow-x: auto; tab-size: 4 }
+code { font-family: "Sarabun Mono", Menlo, monospace }
+table.data td.num { text-align: right; font-variant-numeric: tabular-nums }
+details > summary { cursor: pointer; font-weight: 600 }
+</style>
+</head>
+<body>
+<header class="docs-header">
+  <a class="brand" href="/docs/">Example Weather <span lang="en">Developer</span></a>
+  <nav aria-label="ผลิตภัณฑ์"><a href="/docs/api/">API</a> <a href="/docs/sdk/">SDK</a> <a href="/status/">สถานะระบบ</a> <a href="/pricing/">ราคา</a></nav>
+  <form action="/docs/search" role="search"><input type="search" name="q" placeholder="ค้นหาในเอกสาร" aria-label="ค้นหาในเอกสาร"></form>
+</header>
+<div class="docs-layout">
+<nav class="docs-toc" aria-label="สารบัญ">
+<p class="toc-title">ในหน้านี้</p>
+<ol>
+  <li><a href="#overview">ภาพรวม</a></li>
+  <li><a href="#getting-started">เริ่มต้นใช้งาน</a>
+    <ol><li><a href="#api-key">การขอคีย์ API</a></li><li><a href="#auth">การยืนยันตัวตน</a></li></ol></li>
+  <li><a href="#endpoints">Endpoint</a>
+    <ol><li><a href="#current"><code>GET /v2/current</code></a></li><li><a href="#forecast"><code>GET /v2/forecast</code></a></li><li><a href="#stations-ep"><code>GET /v2/stations</code></a></li></ol></li>
+  <li><a href="#errors">รหัสข้อผิดพลาด</a></li>
+  <li><a href="#rate-limit">การจำกัดอัตรา</a></li>
+  <li><a href="#samples">ตัวอย่างโค้ด</a></li>
+  <li><a href="#stations">รายชื่อสถานี</a></li>
+  <li><a href="#faq">คำถามที่พบบ่อย</a></li>
+  <li><a href="#changelog">ประวัติการเปลี่ยนแปลง</a></li>
+</ol>
+</nav>
+<main class="docs-content">
+<h1>คู่มือการใช้งาน Example Weather API เวอร์ชัน 2</h1>
+<p class="lead">เอกสารนี้อธิบายวิธีเรียกใช้ <abbr title="Application Programming Interface">API</abbr> สำหรับดึงข้อมูลสภาพอากาศปัจจุบันและพยากรณ์ล่วงหน้าเจ็ดวันของสถานีตรวจวัดทั่วประเทศ เหมาะสำหรับนักพัฒนาที่คุ้นเคยกับ <abbr title="Hypertext Transfer Protocol">HTTP</abbr> และรูปแบบข้อมูล <abbr title="JavaScript Object Notation">JSON</abbr> เบื้องต้น</p>
+<p class="meta">ปรับปรุงล่าสุด <time datetime="2026-11-20">20 พฤศจิกายน 2569</time> · เวอร์ชันเอกสาร 2.4.1</p>
+
+<h2 id="overview">ภาพรวม</h2>
+<p>Example Weather API เป็นบริการแบบ <span lang="en">REST</span> ที่ตอบกลับเป็น JSON เข้ารหัส UTF-8 ทุกครั้ง ทุกคำขอต้องส่งผ่าน HTTPS ไปยังโฮสต์ <code>api.example.co.th</code> เท่านั้น คำขอที่ส่งผ่าน HTTP ธรรมดาจะถูกปฏิเสธด้วยรหัส <code>403</code> ข้อมูลอุณหภูมิใช้หน่วยองศาเซลเซียส ความเร็วลมใช้หน่วยกิโลเมตรต่อชั่วโมง และเวลาทั้งหมดเป็นรูปแบบ <a href="https://www.example.org/iso8601">ISO&nbsp;8601</a> ในเขตเวลา <code>+07:00</code> เว้นแต่จะระบุพารามิเตอร์ <var>tz</var></p>
+<p>ข้อความภาษาไทยในผลลัพธ์ เช่น ชื่อสถานีและคำอธิบายสภาพอากาศ จะส่งกลับตามลำดับอักขระแบบยูนิโคดมาตรฐาน หากแอปพลิเคชันของคุณต้องการแสดงผลเป็นภาษาอังกฤษ ให้ส่งส่วนหัว <code>Accept-Language: en</code> มาด้วย</p>
+
+<h2 id="getting-started">เริ่มต้นใช้งาน</h2>
+<h3 id="api-key">การขอคีย์ API</h3>
+<p>สมัครบัญชีนักพัฒนาที่ <a href="/console/">คอนโซล</a> แล้วเลือกเมนู <b>โครงการ</b> &rarr; <b>สร้างคีย์ใหม่</b> ระบบจะแสดงคีย์เพียงครั้งเดียว ให้คัดลอกเก็บไว้ในที่ปลอดภัยทันที หากทำคีย์หายต้องสร้างคีย์ใหม่และยกเลิกคีย์เดิม คีย์มีรูปแบบดังนี้</p>
+<pre><code>ewk_live_<var>XXXXXXXXXXXXXXXXXXXXXXXX</var></code></pre>
+<p>คีย์ที่ขึ้นต้นด้วย <code>ewk_test_</code> ใช้กับสภาพแวดล้อมทดสอบ ซึ่งคืนข้อมูลจำลองและไม่นับโควตา</p>
+<h3 id="auth">การยืนยันตัวตน</h3>
+<p>แนบคีย์ไปกับทุกคำขอในส่วนหัว <code>Authorization</code> ตามรูปแบบ <span lang="en">Bearer token</span></p>
+<h4>ส่วนหัว Authorization</h4>
+<pre>
+Authorization: Bearer ewk_live_<var>คีย์ของคุณ</var>
+Accept: application/json
+Accept-Language: th
+</pre>
+<h5>ข้อควรระวังเรื่องความปลอดภัย</h5>
+<p>อย่าฝังคีย์ไว้ในโค้ดฝั่งเบราว์เซอร์หรือแอปมือถือที่ผู้ใช้ถอดรหัสได้ ให้เรียก API ผ่านเซิร์ฟเวอร์ของคุณเองแล้วส่งเฉพาะข้อมูลที่จำเป็นต่อไปยังไคลเอนต์</p>
+<h6>หมายเหตุ</h6>
+<p><small>คีย์ที่ไม่ได้ใช้งานติดต่อกันเกินหนึ่งร้อยแปดสิบวันจะถูกระงับโดยอัตโนมัติ และจะมีอีเมลแจ้งเตือนล่วงหน้าสิบสี่วัน</small></p>
+
+<h2 id="endpoints">Endpoint</h2>
+<h3 id="current"><code>GET /v2/current</code></h3>
+<p>ดึงสภาพอากาศปัจจุบันของสถานีเดียว ข้อมูลอัปเดตทุกสิบนาที</p>
+<h4>พารามิเตอร์</h4>
+<dl class="params">
+  <dt><code>station</code> <span class="type">string</span> <span class="req">จำเป็น</span></dt>
+  <dd>รหัสสถานี เช่น <code>TH-WX-0001</code> ดูรายชื่อได้ที่ <a href="#stations">ตารางสถานี</a></dd>
+  <dt><code>units</code> <span class="type">string</span> <span class="req">ไม่จำเป็น</span></dt>
+  <dd><code>metric</code> (ค่าเริ่มต้น) หรือ <code>imperial</code></dd>
+  <dt><code>tz</code> <span class="type">string</span> <span class="req">ไม่จำเป็น</span></dt>
+  <dd>เขตเวลาของผลลัพธ์ เช่น <code>Asia/Bangkok</code> หรือ <code>UTC</code></dd>
+</dl>
+<h4>ตัวอย่างคำขอ</h4>
+<pre><code class="language-shell">curl -s "https://api.example.co.th/v2/current?station=TH-WX-0014" \
+  -H "Authorization: Bearer $EWK_KEY" \
+  -H "Accept-Language: th"</code></pre>
+<h4>ตัวอย่างผลลัพธ์</h4>
+<pre><code class="language-json">{
+  "station": "TH-WX-0014",
+  "name": "เชียงใหม่",
+  "observed_at": "2026-11-20T09:40:00+07:00",
+  "temperature": 21.4,
+  "humidity": 78,
+  "wind": { "speed": 6.5, "direction": "NE" },
+  "condition": { "code": 801, "text": "มีเมฆบางส่วน" },
+  "pm25": 31
+}</code></pre>
+<h3 id="forecast"><code>GET /v2/forecast</code></h3>
+<p>พยากรณ์รายวันล่วงหน้าสูงสุดเจ็ดวัน</p>
+<h4>พารามิเตอร์</h4>
+<dl class="params">
+  <dt><code>station</code> <span class="type">string</span> <span class="req">จำเป็น</span></dt>
+  <dd>รหัสสถานี</dd>
+  <dt><code>days</code> <span class="type">integer</span> <span class="req">ไม่จำเป็น</span></dt>
+  <dd>จำนวนวัน 1&ndash;7 ค่าเริ่มต้นคือ 3</dd>
+  <dt><code>fields</code> <span class="type">string</span> <span class="req">ไม่จำเป็น</span></dt>
+  <dd>รายชื่อฟิลด์คั่นด้วยจุลภาค เช่น <code>tmin,tmax,rain</code> เพื่อลดขนาดผลลัพธ์</dd>
+</dl>
+<h4>ตัวอย่างคำขอ</h4>
+<pre><code class="language-shell">curl -s "https://api.example.co.th/v2/forecast?station=TH-WX-0014" \
+  -H "Authorization: Bearer $EWK_KEY" \
+  -H "Accept-Language: th"</code></pre>
+<h4>ตัวอย่างผลลัพธ์</h4>
+<pre><code class="language-json">{
+  "station": "TH-WX-0001",
+  "days": [
+    { "date": "2026-11-21", "tmin": 24.0, "tmax": 33.5, "rain": 20, "text": "ฝนฟ้าคะนองบางแห่ง" },
+    { "date": "2026-11-22", "tmin": 23.5, "tmax": 33.0, "rain": 10, "text": "มีเมฆมาก" }
+  ]
+}</code></pre>
+<h3 id="stations-ep"><code>GET /v2/stations</code></h3>
+<p>รายชื่อสถานีทั้งหมด รองรับการแบ่งหน้าด้วย <var>cursor</var></p>
+<h4>พารามิเตอร์</h4>
+<dl class="params">
+  <dt><code>region</code> <span class="type">string</span> <span class="req">ไม่จำเป็น</span></dt>
+  <dd>กรองตามภาค เช่น <code>north</code>, <code>south</code></dd>
+  <dt><code>cursor</code> <span class="type">string</span> <span class="req">ไม่จำเป็น</span></dt>
+  <dd>ค่าที่ได้จากฟิลด์ <code>next</code> ของหน้าก่อนหน้า</dd>
+  <dt><code>limit</code> <span class="type">integer</span> <span class="req">ไม่จำเป็น</span></dt>
+  <dd>จำนวนรายการต่อหน้า สูงสุด 100</dd>
+</dl>
+<h4>ตัวอย่างคำขอ</h4>
+<pre><code class="language-shell">curl -s "https://api.example.co.th/v2/stations?region=north&amp;limit=2" \
+  -H "Authorization: Bearer $EWK_KEY" \
+  -H "Accept-Language: th"</code></pre>
+<h4>ตัวอย่างผลลัพธ์</h4>
+<pre><code class="language-json">{
+  "items": [ { "id": "TH-WX-0001", "name": "กรุงเทพมหานคร" } ],
+  "next": "eyJvZmZzZXQiOjEwMH0"
+}</code></pre>
+<h2 id="errors">รหัสข้อผิดพลาด</h2>
+<p>เมื่อเกิดข้อผิดพลาด API จะตอบกลับด้วยรหัสสถานะ HTTP ที่เหมาะสม และเนื้อหาเป็น JSON ที่มีฟิลด์ <code>error.code</code> กับ <code>error.message</code> เสมอ ข้อความใน <code>message</code> เป็นภาษาไทยหรืออังกฤษตามส่วนหัว <code>Accept-Language</code></p>
+<table class="data">
+<caption>รหัสข้อผิดพลาดที่พบบ่อย</caption>
+<thead><tr><th scope="col">HTTP</th><th scope="col"><code>error.code</code></th><th scope="col">ความหมาย</th><th scope="col">วิธีแก้</th></tr></thead>
+<tbody>
+<tr><td class="num">400</td><td><code>invalid_parameter</code></td><td>พารามิเตอร์ไม่ถูกต้องหรือขาดหาย</td><td>ตรวจสอบชื่อและชนิดของพารามิเตอร์</td></tr>
+<tr><td class="num">401</td><td><code>missing_key</code></td><td>ไม่ได้แนบคีย์ API</td><td>เพิ่มส่วนหัว <code>Authorization</code></td></tr>
+<tr><td class="num">401</td><td><code>invalid_key</code></td><td>คีย์ไม่ถูกต้องหรือถูกยกเลิก</td><td>สร้างคีย์ใหม่ในคอนโซล</td></tr>
+<tr><td class="num">403</td><td><code>insecure_transport</code></td><td>เรียกผ่าน HTTP ธรรมดา</td><td>เปลี่ยนเป็น HTTPS</td></tr>
+<tr><td class="num">403</td><td><code>plan_restricted</code></td><td>แผนบริการไม่รองรับ endpoint นี้</td><td>อัปเกรดแผนหรือใช้ endpoint อื่น</td></tr>
+<tr><td class="num">404</td><td><code>station_not_found</code></td><td>ไม่พบรหัสสถานี</td><td>ดูรายชื่อสถานีจาก <code>/v2/stations</code></td></tr>
+<tr><td class="num">409</td><td><code>duplicate_webhook</code></td><td>ลงทะเบียน webhook ซ้ำ</td><td>ลบรายการเดิมก่อน</td></tr>
+<tr><td class="num">422</td><td><code>date_out_of_range</code></td><td>ช่วงวันที่เกินกว่าที่รองรับ</td><td>ใช้ค่า <var>days</var> ไม่เกิน 7</td></tr>
+<tr><td class="num">429</td><td><code>rate_limited</code></td><td>เรียกเกินอัตราที่กำหนด</td><td>รอตามค่าในส่วนหัว <code>Retry-After</code></td></tr>
+<tr><td class="num">500</td><td><code>internal_error</code></td><td>ข้อผิดพลาดภายในระบบ</td><td>ลองใหม่ภายหลัง หากยังพบให้แจ้งทีมสนับสนุน</td></tr>
+<tr><td class="num">503</td><td><code>maintenance</code></td><td>ปิดปรับปรุงระบบชั่วคราว</td><td>ดูกำหนดการที่หน้าสถานะระบบ</td></tr>
+</tbody>
+</table>
+<p>ตัวอย่างเนื้อหาเมื่อเกิดข้อผิดพลาด:</p>
+<pre><code class="language-json">{
+  "error": {
+    "code": "station_not_found",
+    "message": "ไม่พบสถานีรหัส TH-WX-9999",
+    "docs": "https://example.co.th/docs/api/#errors"
+  }
+}</code></pre>
+
+<h2 id="rate-limit">การจำกัดอัตรา</h2>
+<p>แต่ละแผนบริการมีโควตาต่างกัน ทุกคำตอบจะมีส่วนหัว <code>X-RateLimit-Remaining</code> บอกจำนวนคำขอที่เหลือในช่วงเวลาปัจจุบัน เมื่อเกินโควตาจะได้รหัส <code>429</code> พร้อมส่วนหัว <code>Retry-After</code> เป็นจำนวนวินาทีที่ต้องรอ</p>
+<table class="data">
+<thead><tr><th>แผน</th><th>คำขอต่อนาที</th><th>คำขอต่อวัน</th><th>ข้อมูลย้อนหลัง</th><th>ราคา (บาท/เดือน)</th></tr></thead>
+<tbody>
+<tr><td>ฟรี</td><td class="num">30</td><td class="num">1,000</td><td>ไม่มี</td><td class="num">0</td></tr>
+<tr><td>เริ่มต้น</td><td class="num">120</td><td class="num">20,000</td><td>30 วัน</td><td class="num">490</td></tr>
+<tr><td>มืออาชีพ</td><td class="num">600</td><td class="num">200,000</td><td>1 ปี</td><td class="num">2,900</td></tr>
+<tr><td>องค์กร</td><td colspan="3">ตามข้อตกลง</td><td>ติดต่อฝ่ายขาย</td></tr>
+</tbody>
+</table>
+<p>เคล็ดลับ: เก็บผลลัพธ์ไว้ในแคชอย่างน้อยสิบนาที เพราะข้อมูลปัจจุบันอัปเดตทุกสิบนาทีอยู่แล้ว การเรียกถี่กว่านั้นไม่ได้ข้อมูลใหม่</p>
+
+<h2 id="samples">ตัวอย่างโค้ด</h2>
+<p>ตัวอย่างต่อไปนี้เรียก <code>/v2/current</code> แล้วพิมพ์อุณหภูมิ ผู้อ่านควรเปลี่ยนรหัสสถานีและอ่านคีย์จากตัวแปรสภาพแวดล้อม <code>EWK_KEY</code></p>
+<h3>Python</h3>
+<pre><code class="language-python">import os
+import json
+import urllib.request
+
+req = urllib.request.Request(
+	"https://api.example.co.th/v2/current?station=TH-WX-0014",
+	headers={"Authorization": "Bearer " + os.environ["EWK_KEY"]},
+)
+with urllib.request.urlopen(req) as resp:
+	data = json.load(resp)
+print(f"{data['name']}: {data['temperature']} °C")   # เชียงใหม่: 21.4 °C
+</code></pre>
+<h3>Rust</h3>
+<pre><code class="language-rust">// ใช้ไลบรารี HTTP ใดก็ได้ ตัวอย่างนี้ละการจัดการข้อผิดพลาดไว้
+fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let key = std::env::var("EWK_KEY")?;
+    let body = http_get(
+        "https://api.example.co.th/v2/current?station=TH-WX-0014",
+        &amp;[("Authorization", &amp;format!("Bearer {key}"))],
+    )?;
+    if body.len() &lt; 2 &amp;&amp; !body.is_empty() {
+        eprintln!("ผลลัพธ์สั้นผิดปกติ");
+    }
+    println!("{body}");
+    Ok(())
+}
+</code></pre>
+<h3>HTML (แสดงผลในหน้าเว็บ)</h3>
+<p>ถ้าจะแสดงข้อมูลในหน้าเว็บ ให้ escape ข้อความทุกครั้ง เช่น ชื่อสถานีที่มีอักขระ <code>&lt;</code> หรือ <code>&amp;</code> ตัวอย่างโครง HTML:</p>
+<pre><code class="language-html">&lt;div class="weather-card"&gt;
+  &lt;h2&gt;เชียงใหม่&lt;/h2&gt;
+  &lt;p class="temp"&gt;21.4&amp;nbsp;°C&lt;/p&gt;
+  &lt;p&gt;มีเมฆบางส่วน &amp;middot; ความชื้น 78%&lt;/p&gt;
+&lt;/div&gt;</code></pre>
+<p>คีย์ลัดในคอนโซล: กด <kbd><kbd>Ctrl</kbd>+<kbd>K</kbd></kbd> เพื่อค้นหา และกด <kbd>Esc</kbd> เพื่อปิดหน้าต่าง ผลลัพธ์ของคำสั่ง <code>ewk ping</code> ควรเป็น <samp>pong (12 ms)</samp></p>
+
+<h2 id="stations">รายชื่อสถานี</h2>
+<p>ตารางต่อไปนี้แสดงสถานีหลักประจำจังหวัด <strong>ค่าพิกัดและสถิติเป็นข้อมูลสมมติสำหรับทดสอบเท่านั้น</strong> ไม่ควรนำไปใช้อ้างอิงจริง</p>
+<table class="data stations">
+<caption>สถานีตรวจวัดหลัก 77 แห่ง</caption>
+<thead>
+<tr><th scope="col">รหัส</th><th scope="col">จังหวัด</th><th scope="col">ภาค</th><th scope="col">ละติจูด</th><th scope="col">ลองจิจูด</th><th scope="col">ความสูง (ม.)</th><th scope="col">อุณหภูมิเฉลี่ย (°C)</th><th scope="col">ฝนรายปี (มม.)</th></tr>
+</thead>
+<tbody>
+<tr><td><code>TH-WX-0001</code></td><td>กรุงเทพมหานคร</td><td>กลาง</td><td class="num">6.6692</td><td class="num">100.5386</td><td class="num">34</td><td class="num">28.5</td><td class="num">979</td></tr>
+<tr><td><code>TH-WX-0002</code></td><td>กระบี่</td><td>ใต้</td><td class="num">10.0417</td><td class="num">102.1749</td><td class="num">435</td><td class="num">28.7</td><td class="num">2,183</td></tr>
+<tr><td><code>TH-WX-0003</code></td><td>กาญจนบุรี</td><td>ตะวันตก</td><td class="num">6.2595</td><td class="num">105.3454</td><td class="num">872</td><td class="num">26.8</td><td class="num">2,191</td></tr>
+<tr><td><code>TH-WX-0004</code></td><td>กาฬสินธุ์</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">20.1683</td><td class="num">103.0660</td><td class="num">397</td><td class="num">26.3</td><td class="num">2,026</td></tr>
+<tr><td><code>TH-WX-0005</code></td><td>กำแพงเพชร</td><td>กลาง</td><td class="num">14.4700</td><td class="num">103.4603</td><td class="num">211</td><td class="num">25.5</td><td class="num">1,024</td></tr>
+<tr><td><code>TH-WX-0006</code></td><td>ขอนแก่น</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">9.5191</td><td class="num">101.8609</td><td class="num">567</td><td class="num">26.4</td><td class="num">1,422</td></tr>
+<tr><td><code>TH-WX-0007</code></td><td>จันทบุรี</td><td>ตะวันออก</td><td class="num">11.4540</td><td class="num">105.1810</td><td class="num">703</td><td class="num">28.8</td><td class="num">1,054</td></tr>
+<tr><td><code>TH-WX-0008</code></td><td>ฉะเชิงเทรา</td><td>ตะวันออก</td><td class="num">11.3325</td><td class="num">100.3719</td><td class="num">3</td><td class="num">26.1</td><td class="num">2,196</td></tr>
+<tr><td><code>TH-WX-0009</code></td><td>ชลบุรี</td><td>ตะวันออก</td><td class="num">8.9542</td><td class="num">104.9441</td><td class="num">808</td><td class="num">29.1</td><td class="num">2,046</td></tr>
+<tr><td><code>TH-WX-0010</code></td><td>ชัยนาท</td><td>กลาง</td><td class="num">6.5784</td><td class="num">100.1886</td><td class="num">707</td><td class="num">29.0</td><td class="num">1,446</td></tr>
+<tr><td><code>TH-WX-0011</code></td><td>ชัยภูมิ</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">18.2175</td><td class="num">103.3100</td><td class="num">719</td><td class="num">28.4</td><td class="num">2,157</td></tr>
+<tr><td><code>TH-WX-0012</code></td><td>ชุมพร</td><td>ใต้</td><td class="num">12.3807</td><td class="num">100.5961</td><td class="num">282</td><td class="num">26.5</td><td class="num">2,011</td></tr>
+<tr><td><code>TH-WX-0013</code></td><td>เชียงราย</td><td>เหนือ</td><td class="num">18.0773</td><td class="num">105.5057</td><td class="num">283</td><td class="num">26.2</td><td class="num">2,871</td></tr>
+<tr><td><code>TH-WX-0014</code></td><td>เชียงใหม่</td><td>เหนือ</td><td class="num">18.8821</td><td class="num">103.0587</td><td class="num">107</td><td class="num">24.4</td><td class="num">2,969</td></tr>
+<tr><td><code>TH-WX-0015</code></td><td>ตรัง</td><td>ใต้</td><td class="num">6.5202</td><td class="num">99.9295</td><td class="num">806</td><td class="num">29.3</td><td class="num">1,003</td></tr>
+<tr><td><code>TH-WX-0016</code></td><td>ตราด</td><td>ตะวันออก</td><td class="num">8.5847</td><td class="num">105.3175</td><td class="num">846</td><td class="num">27.6</td><td class="num">1,518</td></tr>
+<tr><td><code>TH-WX-0017</code></td><td>ตาก</td><td>ตะวันตก</td><td class="num">12.0317</td><td class="num">102.9851</td><td class="num">404</td><td class="num">27.1</td><td class="num">2,736</td></tr>
+<tr><td><code>TH-WX-0018</code></td><td>นครนายก</td><td>กลาง</td><td class="num">16.8609</td><td class="num">103.1679</td><td class="num">846</td><td class="num">24.8</td><td class="num">2,593</td></tr>
+<tr><td><code>TH-WX-0019</code></td><td>นครปฐม</td><td>กลาง</td><td class="num">11.6290</td><td class="num">100.0059</td><td class="num">273</td><td class="num">26.8</td><td class="num">2,048</td></tr>
+<tr><td><code>TH-WX-0020</code></td><td>นครพนม</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">9.5887</td><td class="num">104.5049</td><td class="num">868</td><td class="num">28.0</td><td class="num">2,568</td></tr>
+<tr><td><code>TH-WX-0021</code></td><td>นครราชสีมา</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">10.5475</td><td class="num">99.5670</td><td class="num">123</td><td class="num">25.8</td><td class="num">2,168</td></tr>
+<tr><td><code>TH-WX-0022</code></td><td>นครศรีธรรมราช</td><td>ใต้</td><td class="num">13.3710</td><td class="num">97.5458</td><td class="num">304</td><td class="num">26.4</td><td class="num">922</td></tr>
+<tr><td><code>TH-WX-0023</code></td><td>นครสวรรค์</td><td>กลาง</td><td class="num">11.3891</td><td class="num">97.9161</td><td class="num">866</td><td class="num">24.9</td><td class="num">2,812</td></tr>
+<tr><td><code>TH-WX-0024</code></td><td>นนทบุรี</td><td>กลาง</td><td class="num">16.9648</td><td class="num">103.4232</td><td class="num">838</td><td class="num">25.9</td><td class="num">1,935</td></tr>
+<tr><td><code>TH-WX-0025</code></td><td>นราธิวาส</td><td>ใต้</td><td class="num">6.2052</td><td class="num">101.3869</td><td class="num">844</td><td class="num">25.8</td><td class="num">2,635</td></tr>
+<tr><td><code>TH-WX-0026</code></td><td>น่าน</td><td>เหนือ</td><td class="num">15.8461</td><td class="num">102.0487</td><td class="num">849</td><td class="num">27.3</td><td class="num">2,000</td></tr>
+<tr><td><code>TH-WX-0027</code></td><td>บึงกาฬ</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">11.1536</td><td class="num">104.1834</td><td class="num">857</td><td class="num">28.3</td><td class="num">1,255</td></tr>
+<tr><td><code>TH-WX-0028</code></td><td>บุรีรัมย์</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">15.0320</td><td class="num">100.3049</td><td class="num">225</td><td class="num">24.7</td><td class="num">2,472</td></tr>
+<tr><td><code>TH-WX-0029</code></td><td>ปทุมธานี</td><td>กลาง</td><td class="num">19.2211</td><td class="num">97.6955</td><td class="num">429</td><td class="num">27.7</td><td class="num">2,217</td></tr>
+<tr><td><code>TH-WX-0030</code></td><td>ประจวบคีรีขันธ์</td><td>ตะวันตก</td><td class="num">20.1256</td><td class="num">98.3715</td><td class="num">325</td><td class="num">25.4</td><td class="num">1,307</td></tr>
+<tr><td><code>TH-WX-0031</code></td><td>ปราจีนบุรี</td><td>ตะวันออก</td><td class="num">19.9570</td><td class="num">100.0675</td><td class="num">117</td><td class="num">24.4</td><td class="num">1,781</td></tr>
+<tr><td><code>TH-WX-0032</code></td><td>ปัตตานี</td><td>ใต้</td><td class="num">19.5983</td><td class="num">98.1317</td><td class="num">586</td><td class="num">26.0</td><td class="num">2,982</td></tr>
+<tr><td><code>TH-WX-0033</code></td><td>พระนครศรีอยุธยา</td><td>กลาง</td><td class="num">7.3908</td><td class="num">98.5294</td><td class="num">215</td><td class="num">27.7</td><td class="num">1,005</td></tr>
+<tr><td><code>TH-WX-0034</code></td><td>พะเยา</td><td>เหนือ</td><td class="num">14.0350</td><td class="num">102.8058</td><td class="num">203</td><td class="num">27.3</td><td class="num">983</td></tr>
+<tr><td><code>TH-WX-0035</code></td><td>พังงา</td><td>ใต้</td><td class="num">14.4748</td><td class="num">102.3289</td><td class="num">313</td><td class="num">28.8</td><td class="num">1,024</td></tr>
+<tr><td><code>TH-WX-0036</code></td><td>พัทลุง</td><td>ใต้</td><td class="num">9.6558</td><td class="num">99.2467</td><td class="num">287</td><td class="num">27.9</td><td class="num">1,324</td></tr>
+<tr><td><code>TH-WX-0037</code></td><td>พิจิตร</td><td>กลาง</td><td class="num">19.2925</td><td class="num">105.3554</td><td class="num">233</td><td class="num">26.4</td><td class="num">2,177</td></tr>
+<tr><td><code>TH-WX-0038</code></td><td>พิษณุโลก</td><td>กลาง</td><td class="num">8.8428</td><td class="num">103.8757</td><td class="num">111</td><td class="num">29.3</td><td class="num">3,112</td></tr>
+<tr><td><code>TH-WX-0039</code></td><td>เพชรบุรี</td><td>ตะวันตก</td><td class="num">14.5313</td><td class="num">99.4184</td><td class="num">219</td><td class="num">27.5</td><td class="num">1,407</td></tr>
+<tr><td><code>TH-WX-0040</code></td><td>เพชรบูรณ์</td><td>กลาง</td><td class="num">14.2895</td><td class="num">104.8167</td><td class="num">358</td><td class="num">26.6</td><td class="num">3,023</td></tr>
+<tr><td><code>TH-WX-0041</code></td><td>แพร่</td><td>เหนือ</td><td class="num">20.0850</td><td class="num">100.9723</td><td class="num">366</td><td class="num">24.6</td><td class="num">2,385</td></tr>
+<tr><td><code>TH-WX-0042</code></td><td>ภูเก็ต</td><td>ใต้</td><td class="num">14.6379</td><td class="num">102.8066</td><td class="num">135</td><td class="num">24.7</td><td class="num">1,429</td></tr>
+<tr><td><code>TH-WX-0043</code></td><td>มหาสารคาม</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">8.7603</td><td class="num">104.8404</td><td class="num">22</td><td class="num">24.3</td><td class="num">2,294</td></tr>
+<tr><td><code>TH-WX-0044</code></td><td>มุกดาหาร</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">8.0339</td><td class="num">104.6649</td><td class="num">440</td><td class="num">26.0</td><td class="num">2,044</td></tr>
+<tr><td><code>TH-WX-0045</code></td><td>แม่ฮ่องสอน</td><td>เหนือ</td><td class="num">15.5883</td><td class="num">98.8896</td><td class="num">23</td><td class="num">24.3</td><td class="num">2,375</td></tr>
+<tr><td><code>TH-WX-0046</code></td><td>ยโสธร</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">19.6637</td><td class="num">100.0744</td><td class="num">396</td><td class="num">25.6</td><td class="num">1,941</td></tr>
+<tr><td><code>TH-WX-0047</code></td><td>ยะลา</td><td>ใต้</td><td class="num">12.5924</td><td class="num">99.9370</td><td class="num">890</td><td class="num">27.5</td><td class="num">2,154</td></tr>
+<tr><td><code>TH-WX-0048</code></td><td>ร้อยเอ็ด</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">13.7050</td><td class="num">98.7773</td><td class="num">619</td><td class="num">25.2</td><td class="num">2,340</td></tr>
+<tr><td><code>TH-WX-0049</code></td><td>ระนอง</td><td>ใต้</td><td class="num">8.1391</td><td class="num">98.5021</td><td class="num">792</td><td class="num">26.8</td><td class="num">2,505</td></tr>
+<tr><td><code>TH-WX-0050</code></td><td>ระยอง</td><td>ตะวันออก</td><td class="num">7.8197</td><td class="num">97.6802</td><td class="num">812</td><td class="num">24.2</td><td class="num">1,002</td></tr>
+<tr><td><code>TH-WX-0051</code></td><td>ราชบุรี</td><td>ตะวันตก</td><td class="num">6.1683</td><td class="num">97.6294</td><td class="num">279</td><td class="num">27.5</td><td class="num">1,532</td></tr>
+<tr><td><code>TH-WX-0052</code></td><td>ลพบุรี</td><td>กลาง</td><td class="num">13.8124</td><td class="num">104.7906</td><td class="num">332</td><td class="num">25.6</td><td class="num">2,473</td></tr>
+<tr><td><code>TH-WX-0053</code></td><td>ลำปาง</td><td>เหนือ</td><td class="num">6.3649</td><td class="num">103.0844</td><td class="num">352</td><td class="num">26.7</td><td class="num">1,035</td></tr>
+<tr><td><code>TH-WX-0054</code></td><td>ลำพูน</td><td>เหนือ</td><td class="num">11.6368</td><td class="num">98.3044</td><td class="num">436</td><td class="num">27.8</td><td class="num">2,543</td></tr>
+<tr><td><code>TH-WX-0055</code></td><td>เลย</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">15.2035</td><td class="num">104.5340</td><td class="num">358</td><td class="num">27.7</td><td class="num">1,702</td></tr>
+<tr><td><code>TH-WX-0056</code></td><td>ศรีสะเกษ</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">7.5313</td><td class="num">101.9006</td><td class="num">285</td><td class="num">28.9</td><td class="num">2,501</td></tr>
+<tr><td><code>TH-WX-0057</code></td><td>สกลนคร</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">18.9473</td><td class="num">102.1681</td><td class="num">298</td><td class="num">27.7</td><td class="num">1,762</td></tr>
+<tr><td><code>TH-WX-0058</code></td><td>สงขลา</td><td>ใต้</td><td class="num">15.0673</td><td class="num">105.4265</td><td class="num">856</td><td class="num">27.9</td><td class="num">1,344</td></tr>
+<tr><td><code>TH-WX-0059</code></td><td>สตูล</td><td>ใต้</td><td class="num">13.2025</td><td class="num">98.8704</td><td class="num">445</td><td class="num">26.5</td><td class="num">3,138</td></tr>
+<tr><td><code>TH-WX-0060</code></td><td>สมุทรปราการ</td><td>กลาง</td><td class="num">15.8151</td><td class="num">101.2798</td><td class="num">55</td><td class="num">25.0</td><td class="num">1,563</td></tr>
+<tr><td><code>TH-WX-0061</code></td><td>สมุทรสงคราม</td><td>กลาง</td><td class="num">8.8232</td><td class="num">103.8771</td><td class="num">267</td><td class="num">24.3</td><td class="num">2,072</td></tr>
+<tr><td><code>TH-WX-0062</code></td><td>สมุทรสาคร</td><td>กลาง</td><td class="num">13.7886</td><td class="num">103.6745</td><td class="num">367</td><td class="num">25.7</td><td class="num">1,539</td></tr>
+<tr><td><code>TH-WX-0063</code></td><td>สระแก้ว</td><td>ตะวันออก</td><td class="num">8.9801</td><td class="num">99.7180</td><td class="num">122</td><td class="num">27.8</td><td class="num">2,445</td></tr>
+<tr><td><code>TH-WX-0064</code></td><td>สระบุรี</td><td>กลาง</td><td class="num">7.2259</td><td class="num">104.8745</td><td class="num">211</td><td class="num">26.7</td><td class="num">1,150</td></tr>
+<tr><td><code>TH-WX-0065</code></td><td>สิงห์บุรี</td><td>กลาง</td><td class="num">19.5514</td><td class="num">105.2507</td><td class="num">392</td><td class="num">25.3</td><td class="num">1,327</td></tr>
+<tr><td><code>TH-WX-0066</code></td><td>สุโขทัย</td><td>กลาง</td><td class="num">18.7893</td><td class="num">104.8367</td><td class="num">440</td><td class="num">24.0</td><td class="num">1,325</td></tr>
+<tr><td><code>TH-WX-0067</code></td><td>สุพรรณบุรี</td><td>กลาง</td><td class="num">12.2179</td><td class="num">104.9872</td><td class="num">849</td><td class="num">24.4</td><td class="num">2,387</td></tr>
+<tr><td><code>TH-WX-0068</code></td><td>สุราษฎร์ธานี</td><td>ใต้</td><td class="num">12.3756</td><td class="num">98.0378</td><td class="num">217</td><td class="num">27.6</td><td class="num">3,168</td></tr>
+<tr><td><code>TH-WX-0069</code></td><td>สุรินทร์</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">6.5809</td><td class="num">104.5692</td><td class="num">666</td><td class="num">29.0</td><td class="num">1,649</td></tr>
+<tr><td><code>TH-WX-0070</code></td><td>หนองคาย</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">14.4775</td><td class="num">100.5149</td><td class="num">330</td><td class="num">25.0</td><td class="num">2,524</td></tr>
+<tr><td><code>TH-WX-0071</code></td><td>หนองบัวลำภู</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">14.0399</td><td class="num">99.7396</td><td class="num">614</td><td class="num">27.1</td><td class="num">1,359</td></tr>
+<tr><td><code>TH-WX-0072</code></td><td>อ่างทอง</td><td>กลาง</td><td class="num">17.3981</td><td class="num">104.7805</td><td class="num">401</td><td class="num">26.9</td><td class="num">949</td></tr>
+<tr><td><code>TH-WX-0073</code></td><td>อำนาจเจริญ</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">8.9851</td><td class="num">101.9820</td><td class="num">656</td><td class="num">27.1</td><td class="num">1,441</td></tr>
+<tr><td><code>TH-WX-0074</code></td><td>อุดรธานี</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">14.8211</td><td class="num">103.7867</td><td class="num">235</td><td class="num">25.0</td><td class="num">1,593</td></tr>
+<tr><td><code>TH-WX-0075</code></td><td>อุตรดิตถ์</td><td>เหนือ</td><td class="num">20.2534</td><td class="num">99.4022</td><td class="num">741</td><td class="num">27.7</td><td class="num">2,790</td></tr>
+<tr><td><code>TH-WX-0076</code></td><td>อุทัยธานี</td><td>กลาง</td><td class="num">10.5778</td><td class="num">98.1206</td><td class="num">775</td><td class="num">27.5</td><td class="num">2,621</td></tr>
+<tr><td><code>TH-WX-0077</code></td><td>อุบลราชธานี</td><td>ตะวันออกเฉียงเหนือ</td><td class="num">10.7954</td><td class="num">100.1756</td><td class="num">173</td><td class="num">27.8</td><td class="num">2,483</td></tr>
+</tbody>
+<tfoot><tr><td colspan="8">ที่มา: ข้อมูลสมมติที่สร้างขึ้นสำหรับเอกสารนี้</td></tr></tfoot>
+</table>
+
+<h2 id="faq">คำถามที่พบบ่อย</h2>
+<details open>
+<summary>ข้อมูลอัปเดตบ่อยแค่ไหน?</summary>
+<p>ข้อมูลสภาพอากาศปัจจุบันอัปเดตทุกสิบนาที ส่วนพยากรณ์รายวันอัปเดตวันละสี่ครั้ง เวลา 01:00, 07:00, 13:00 และ 19:00 น.</p>
+</details>
+<details>
+<summary>รองรับการเรียกจากเบราว์เซอร์โดยตรงหรือไม่?</summary>
+<p>รองรับ CORS เฉพาะโดเมนที่ลงทะเบียนไว้ในคอนโซล แต่ไม่แนะนำ เพราะจะเปิดเผยคีย์ API ต่อผู้ใช้</p>
+</details>
+<details>
+<summary>ทำไมชื่อสถานีภาษาไทยแสดงเป็นเครื่องหมายคำถาม?</summary>
+<p>แอปพลิเคชันของคุณอาจถอดรหัสผลลัพธ์ด้วย encoding อื่น เช่น TIS-620 ให้ถอดรหัสเป็น UTF-8 ตามส่วนหัว <code>Content-Type: application/json; charset=utf-8</code></p>
+</details>
+<details>
+<summary>ขอข้อมูลย้อนหลังเกินหนึ่งปีได้ไหม?</summary>
+<p>ได้ในแผนองค์กร โดยส่งคำขอผ่านฝ่ายขาย ข้อมูลจะส่งให้เป็นไฟล์ CSV บีบอัด</p>
+</details>
+<details>
+<summary>ค่า pm25 คืออะไร?</summary>
+<p>ความเข้มข้นของฝุ่นละอองขนาดไม่เกิน 2.5 ไมครอน หน่วยไมโครกรัมต่อลูกบาศก์เมตร (µg/m³) เฉลี่ยหนึ่งชั่วโมง</p>
+</details>
+<details>
+<summary>ยกเลิกแผนกลางเดือนได้หรือไม่?</summary>
+<p>ได้ ระบบจะคิดค่าบริการตามจำนวนวันที่ใช้จริงและคืนส่วนต่างในรอบบิลถัดไป</p>
+</details>
+<details>
+<summary>มี SDK ภาษาอะไรบ้าง?</summary>
+<p>ปัจจุบันมี SDK ทางการสำหรับ Python, JavaScript และ Go ส่วน Rust และ Kotlin เป็นโครงการของชุมชน</p>
+</details>
+<details>
+<summary>ถ้า API ล่มจะทราบได้อย่างไร?</summary>
+<p>ติดตามได้ที่หน้าสถานะระบบ หรือสมัครรับการแจ้งเตือนทางอีเมลและ webhook</p>
+</details>
+
+<h2 id="changelog">ประวัติการเปลี่ยนแปลง</h2>
+<dl class="changelog">
+<dt>v2.4.1 <time datetime="2026-11-20">2026-11-20</time></dt>
+<dd><ul><li>แก้คำอธิบายพารามิเตอร์ <code>fields</code></li><li>เพิ่มตัวอย่างโค้ด Rust</li></ul></dd>
+<dt>v2.4.0 <time datetime="2026-09-02">2026-09-02</time></dt>
+<dd><ul><li>เพิ่มฟิลด์ <code>pm25</code> ในผลลัพธ์ปัจจุบัน</li><li>รองรับ <code>Accept-Language: en</code></li></ul></dd>
+<dt>v2.3.0 <time datetime="2026-05-15">2026-05-15</time></dt>
+<dd><ul><li>เพิ่ม endpoint <code>/v2/stations</code> แบบแบ่งหน้า</li><li>เลิกใช้ <code>/v1/list</code> <del>(จะปิดใน 2026-12-31)</del> <ins>เลื่อนเป็น 2027-03-31</ins></li></ul></dd>
+<dt>v2.2.0 <time datetime="2026-01-10">2026-01-10</time></dt>
+<dd><ul><li>เพิ่มรหัสข้อผิดพลาด <code>date_out_of_range</code></li></ul></dd>
+<dt>v2.0.0 <time datetime="2025-07-01">2025-07-01</time></dt>
+<dd><ul><li>เปิดตัวเวอร์ชัน 2: เปลี่ยนรูปแบบเวลาเป็น ISO 8601 ทั้งหมด</li><li>ยกเลิกการยืนยันตัวตนผ่านพารามิเตอร์ใน URL</li></ul></dd>
+</dl>
+<hr>
+<p class="feedback">หน้านี้มีประโยชน์หรือไม่? <a href="/docs/feedback?page=api&amp;v=yes">มีประโยชน์</a> · <a href="/docs/feedback?page=api&amp;v=no">ไม่มีประโยชน์</a> · <a href="https://git.example.org/example-weather/docs/edit/main/api.md">แก้ไขหน้านี้</a></p>
+</main>
+</div>
+<footer class="docs-footer">
+<p>&copy; 2569 Example Weather · บริการและเอกสารนี้เป็นเรื่องสมมติที่เขียนขึ้นเพื่อใช้ทดสอบโปรแกรม · <a href="/terms/">ข้อกำหนด</a> · <a href="/privacy/">ความเป็นส่วนตัว</a></p>
+</footer>
+</body>
+</html>

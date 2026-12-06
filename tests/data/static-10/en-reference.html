@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Reference Tables: HTTP Status Codes, ASCII Controls, Units, Thai Characters &amp; Rainfall | Example Handbook</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/handbook/handbook.css">
+</head>
+<body>
+<header>
+<p class="site"><a href="/handbook/">Example Handbook</a> &rsaquo; <a href="/handbook/reference/">Reference</a></p>
+</header>
+<main>
+<h1>Reference Tables</h1>
+<p>This page collects several reference tables in one place. Tables 1, 2, 4 and 5 describe published standards and definitions; Table 3 contains <strong>fictional</strong> measurements made up for this test page. Numbers are right-aligned, and every table has a caption.</p>
+<nav aria-label="Tables on this page">
+<ol>
+<li><a href="#t-http">HTTP status codes</a></li>
+<li><a href="#t-ascii">ASCII control characters</a></li>
+<li><a href="#t-rain">Monthly rainfall by station (fictional)</a></li>
+<li><a href="#t-thai">The Unicode Thai block</a></li>
+<li><a href="#t-units">Unit conversions</a></li>
+<li><a href="#t-compare">Comparison with a nested table</a></li>
+</ol>
+</nav>
+
+<h2 id="t-http">1. HTTP status codes</h2>
+<p>The codes most often seen in practice, grouped by class. The first digit of a status code defines its class; the reason phrase is informative only and clients must not depend on it.</p>
+<table class="ref">
+<caption>Table 1. Common HTTP status codes</caption>
+<colgroup><col style="width:6em"><col style="width:16em"><col></colgroup>
+<thead>
+<tr><th scope="col">Code</th><th scope="col">Reason phrase</th><th scope="col">Meaning</th></tr>
+</thead>
+<tbody>
+<tr class="group"><th colspan="3" scope="rowgroup">1xx Informational</th></tr>
+<tr><td class="num">100</td><th scope="row">Continue</th><td>The client should continue with its request.</td></tr>
+<tr><td class="num">101</td><th scope="row">Switching Protocols</th><td>The server agrees to switch protocols as requested in the Upgrade header.</td></tr>
+<tr><td class="num">103</td><th scope="row">Early Hints</th><td>Preliminary headers sent before the final response.</td></tr>
+</tbody>
+<tbody>
+<tr class="group"><th colspan="3" scope="rowgroup">2xx Success</th></tr>
+<tr><td class="num">200</td><th scope="row">OK</th><td>The request succeeded.</td></tr>
+<tr><td class="num">201</td><th scope="row">Created</th><td>A new resource was created.</td></tr>
+<tr><td class="num">202</td><th scope="row">Accepted</th><td>The request was accepted for processing, which has not finished.</td></tr>
+<tr><td class="num">204</td><th scope="row">No Content</th><td>Success, with no body in the response.</td></tr>
+<tr><td class="num">206</td><th scope="row">Partial Content</th><td>The response carries only the requested byte range.</td></tr>
+</tbody>
+<tbody>
+<tr class="group"><th colspan="3" scope="rowgroup">3xx Redirection</th></tr>
+<tr><td class="num">301</td><th scope="row">Moved Permanently</th><td>The resource has a new permanent URL.</td></tr>
+<tr><td class="num">302</td><th scope="row">Found</th><td>The resource is temporarily at another URL.</td></tr>
+<tr><td class="num">303</td><th scope="row">See Other</th><td>Retrieve the result from another URL with GET.</td></tr>
+<tr><td class="num">304</td><th scope="row">Not Modified</th><td>The cached copy is still valid.</td></tr>
+<tr><td class="num">307</td><th scope="row">Temporary Redirect</th><td>Like 302, but the method and body must not change.</td></tr>
+<tr><td class="num">308</td><th scope="row">Permanent Redirect</th><td>Like 301, but the method and body must not change.</td></tr>
+</tbody>
+<tbody>
+<tr class="group"><th colspan="3" scope="rowgroup">4xx Client error</th></tr>
+<tr><td class="num">400</td><th scope="row">Bad Request</th><td>The request is malformed.</td></tr>
+<tr><td class="num">401</td><th scope="row">Unauthorized</th><td>Authentication is required or has failed.</td></tr>
+<tr><td class="num">403</td><th scope="row">Forbidden</th><td>The server refuses to fulfil the request.</td></tr>
+<tr><td class="num">404</td><th scope="row">Not Found</th><td>No resource exists at this URL.</td></tr>
+<tr><td class="num">405</td><th scope="row">Method Not Allowed</th><td>The method is not supported for this resource.</td></tr>
+<tr><td class="num">408</td><th scope="row">Request Timeout</th><td>The server gave up waiting for the request.</td></tr>
+<tr><td class="num">409</td><th scope="row">Conflict</th><td>The request conflicts with the current state of the resource.</td></tr>
+<tr><td class="num">410</td><th scope="row">Gone</th><td>The resource existed but has been removed permanently.</td></tr>
+<tr><td class="num">413</td><th scope="row">Content Too Large</th><td>The request body exceeds what the server accepts.</td></tr>
+<tr><td class="num">415</td><th scope="row">Unsupported Media Type</th><td>The body is in a format the server does not support.</td></tr>
+<tr><td class="num">429</td><th scope="row">Too Many Requests</th><td>The client has sent too many requests in a given time.</td></tr>
+</tbody>
+<tbody>
+<tr class="group"><th colspan="3" scope="rowgroup">5xx Server error</th></tr>
+<tr><td class="num">500</td><th scope="row">Internal Server Error</th><td>An unexpected condition prevented the server from responding.</td></tr>
+<tr><td class="num">501</td><th scope="row">Not Implemented</th><td>The server does not support the functionality required.</td></tr>
+<tr><td class="num">502</td><th scope="row">Bad Gateway</th><td>An upstream server sent an invalid response.</td></tr>
+<tr><td class="num">503</td><th scope="row">Service Unavailable</th><td>The server is temporarily unable to handle the request.</td></tr>
+<tr><td class="num">504</td><th scope="row">Gateway Timeout</th><td>An upstream server did not respond in time.</td></tr>
+</tbody>
+<tfoot>
+<tr><td colspan="3">30 codes listed. Codes not listed here are either rarely used or reserved.</td></tr>
+</tfoot>
+</table>
+
+<h2 id="t-ascii">2. ASCII control characters</h2>
+<p>The 33 control characters of ASCII: code points 0 to 31 and 127. The caret notation is the traditional way of typing them on a terminal keyboard with the Control key. The escape column shows the C language escape sequence where one exists.</p>
+<table class="ref">
+<caption>Table 2. ASCII control characters</caption>
+<thead>
+<tr><th scope="col">Dec</th><th scope="col">Hex</th><th scope="col">Abbr.</th><th scope="col">Name</th><th scope="col">Caret</th><th scope="col">C escape</th></tr>
+</thead>
+<tbody>
+<tr><td class="num">0</td><td class="num"><code>00</code></td><td><abbr title="Null">NUL</abbr></td><td>Null</td><td><kbd>^@</kbd></td><td><code>\0</code></td></tr>
+<tr><td class="num">1</td><td class="num"><code>01</code></td><td><abbr title="Start of Heading">SOH</abbr></td><td>Start of Heading</td><td><kbd>^A</kbd></td><td></td></tr>
+<tr><td class="num">2</td><td class="num"><code>02</code></td><td><abbr title="Start of Text">STX</abbr></td><td>Start of Text</td><td><kbd>^B</kbd></td><td></td></tr>
+<tr><td class="num">3</td><td class="num"><code>03</code></td><td><abbr title="End of Text">ETX</abbr></td><td>End of Text</td><td><kbd>^C</kbd></td><td></td></tr>
+<tr><td class="num">4</td><td class="num"><code>04</code></td><td><abbr title="End of Transmission">EOT</abbr></td><td>End of Transmission</td><td><kbd>^D</kbd></td><td></td></tr>
+<tr><td class="num">5</td><td class="num"><code>05</code></td><td><abbr title="Enquiry">ENQ</abbr></td><td>Enquiry</td><td><kbd>^E</kbd></td><td></td></tr>
+<tr><td class="num">6</td><td class="num"><code>06</code></td><td><abbr title="Acknowledge">ACK</abbr></td><td>Acknowledge</td><td><kbd>^F</kbd></td><td></td></tr>
+<tr><td class="num">7</td><td class="num"><code>07</code></td><td><abbr title="Bell">BEL</abbr></td><td>Bell</td><td><kbd>^G</kbd></td><td><code>\a</code></td></tr>
+<tr><td class="num">8</td><td class="num"><code>08</code></td><td><abbr title="Backspace">BS</abbr></td><td>Backspace</td><td><kbd>^H</kbd></td><td><code>\b</code></td></tr>
+<tr><td class="num">9</td><td class="num"><code>09</code></td><td><abbr title="Horizontal Tab">HT</abbr></td><td>Horizontal Tab</td><td><kbd>^I</kbd></td><td><code>\t</code></td></tr>
+<tr><td class="num">10</td><td class="num"><code>0A</code></td><td><abbr title="Line Feed">LF</abbr></td><td>Line Feed</td><td><kbd>^J</kbd></td><td><code>\n</code></td></tr>
+<tr><td class="num">11</td><td class="num"><code>0B</code></td><td><abbr title="Vertical Tab">VT</abbr></td><td>Vertical Tab</td><td><kbd>^K</kbd></td><td><code>\v</code></td></tr>
+<tr><td class="num">12</td><td class="num"><code>0C</code></td><td><abbr title="Form Feed">FF</abbr></td><td>Form Feed</td><td><kbd>^L</kbd></td><td><code>\f</code></td></tr>
+<tr><td class="num">13</td><td class="num"><code>0D</code></td><td><abbr title="Carriage Return">CR</abbr></td><td>Carriage Return</td><td><kbd>^M</kbd></td><td><code>\r</code></td></tr>
+<tr><td class="num">14</td><td class="num"><code>0E</code></td><td><abbr title="Shift Out">SO</abbr></td><td>Shift Out</td><td><kbd>^N</kbd></td><td></td></tr>
+<tr><td class="num">15</td><td class="num"><code>0F</code></td><td><abbr title="Shift In">SI</abbr></td><td>Shift In</td><td><kbd>^O</kbd></td><td></td></tr>
+<tr><td class="num">16</td><td class="num"><code>10</code></td><td><abbr title="Data Link Escape">DLE</abbr></td><td>Data Link Escape</td><td><kbd>^P</kbd></td><td></td></tr>
+<tr><td class="num">17</td><td class="num"><code>11</code></td><td><abbr title="Device Control 1">DC1</abbr></td><td>Device Control 1</td><td><kbd>^Q</kbd></td><td></td></tr>
+<tr><td class="num">18</td><td class="num"><code>12</code></td><td><abbr title="Device Control 2">DC2</abbr></td><td>Device Control 2</td><td><kbd>^R</kbd></td><td></td></tr>
+<tr><td class="num">19</td><td class="num"><code>13</code></td><td><abbr title="Device Control 3">DC3</abbr></td><td>Device Control 3</td><td><kbd>^S</kbd></td><td></td></tr>
+<tr><td class="num">20</td><td class="num"><code>14</code></td><td><abbr title="Device Control 4">DC4</abbr></td><td>Device Control 4</td><td><kbd>^T</kbd></td><td></td></tr>
+<tr><td class="num">21</td><td class="num"><code>15</code></td><td><abbr title="Negative Acknowledge">NAK</abbr></td><td>Negative Acknowledge</td><td><kbd>^U</kbd></td><td></td></tr>
+<tr><td class="num">22</td><td class="num"><code>16</code></td><td><abbr title="Synchronous Idle">SYN</abbr></td><td>Synchronous Idle</td><td><kbd>^V</kbd></td><td></td></tr>
+<tr><td class="num">23</td><td class="num"><code>17</code></td><td><abbr title="End of Transmission Block">ETB</abbr></td><td>End of Transmission Block</td><td><kbd>^W</kbd></td><td></td></tr>
+<tr><td class="num">24</td><td class="num"><code>18</code></td><td><abbr title="Cancel">CAN</abbr></td><td>Cancel</td><td><kbd>^X</kbd></td><td></td></tr>
+<tr><td class="num">25</td><td class="num"><code>19</code></td><td><abbr title="End of Medium">EM</abbr></td><td>End of Medium</td><td><kbd>^Y</kbd></td><td></td></tr>
+<tr><td class="num">26</td><td class="num"><code>1A</code></td><td><abbr title="Substitute">SUB</abbr></td><td>Substitute</td><td><kbd>^Z</kbd></td><td></td></tr>
+<tr><td class="num">27</td><td class="num"><code>1B</code></td><td><abbr title="Escape">ESC</abbr></td><td>Escape</td><td><kbd>^[</kbd></td><td></td></tr>
+<tr><td class="num">28</td><td class="num"><code>1C</code></td><td><abbr title="File Separator">FS</abbr></td><td>File Separator</td><td><kbd>^\</kbd></td><td></td></tr>
+<tr><td class="num">29</td><td class="num"><code>1D</code></td><td><abbr title="Group Separator">GS</abbr></td><td>Group Separator</td><td><kbd>^]</kbd></td><td></td></tr>
+<tr><td class="num">30</td><td class="num"><code>1E</code></td><td><abbr title="Record Separator">RS</abbr></td><td>Record Separator</td><td><kbd>^^</kbd></td><td></td></tr>
+<tr><td class="num">31</td><td class="num"><code>1F</code></td><td><abbr title="Unit Separator">US</abbr></td><td>Unit Separator</td><td><kbd>^_</kbd></td><td></td></tr>
+<tr><td class="num">127</td><td class="num"><code>7F</code></td><td><abbr title="Delete">DEL</abbr></td><td>Delete</td><td><kbd>^?</kbd></td><td></td></tr>
+</tbody>
+</table>
+
+<h2 id="t-rain">3. Monthly rainfall by station</h2>
+<p>This table is deliberately wide: fourteen numeric columns plus two label columns, far more than fits in an 80-column terminal. A text renderer must decide whether to wrap cells, shrink columns, or let the table overflow. <strong>All values are invented.</strong></p>
+<table class="ref wide">
+<caption>Table 3. Monthly rainfall in millimetres, by station (fictional data, year 2025)</caption>
+<colgroup><col span="2"><col span="12" class="month"><col class="total"><col class="mean"></colgroup>
+<thead>
+<tr><th scope="col" rowspan="2">Region</th><th scope="col" rowspan="2">Station</th><th scope="colgroup" colspan="3">Q1</th><th scope="colgroup" colspan="3">Q2</th><th scope="colgroup" colspan="3">Q3</th><th scope="colgroup" colspan="3">Q4</th><th scope="col" rowspan="2">Total</th><th scope="col" rowspan="2">Mean</th></tr>
+<tr><th scope="col">Jan</th><th scope="col">Feb</th><th scope="col">Mar</th><th scope="col">Apr</th><th scope="col">May</th><th scope="col">Jun</th><th scope="col">Jul</th><th scope="col">Aug</th><th scope="col">Sep</th><th scope="col">Oct</th><th scope="col">Nov</th><th scope="col">Dec</th></tr>
+</thead>
+<tbody>
+<tr><th scope="rowgroup" rowspan="4">North</th><th scope="row">Hillcrest</th><td class="num">101</td><td class="num">49</td><td class="num">41</td><td class="num">57</td><td class="num">159</td><td class="num">226</td><td class="num">167</td><td class="num">243</td><td class="num">200</td><td class="num">147</td><td class="num">64</td><td class="num">75</td><td class="num"><b>1,529</b></td><td class="num">127.4</td></tr>
+<tr><th scope="row">Pine Ridge</th><td class="num">0</td><td class="num">106</td><td class="num">7</td><td class="num">45</td><td class="num">216</td><td class="num">197</td><td class="num">228</td><td class="num">232</td><td class="num">253</td><td class="num">220</td><td class="num">80</td><td class="num">38</td><td class="num"><b>1,622</b></td><td class="num">135.2</td></tr>
+<tr><th scope="row">Upper Ford</th><td class="num">42</td><td class="num">94</td><td class="num">37</td><td class="num">94</td><td class="num">155</td><td class="num">173</td><td class="num">226</td><td class="num">259</td><td class="num">132</td><td class="num">254</td><td class="num">47</td><td class="num">0</td><td class="num"><b>1,513</b></td><td class="num">126.1</td></tr>
+<tr><th scope="row">Cold Spring</th><td class="num">109</td><td class="num">41</td><td class="num">97</td><td class="num">114</td><td class="num">192</td><td class="num">199</td><td class="num">155</td><td class="num">150</td><td class="num">207</td><td class="num">212</td><td class="num">54</td><td class="num">78</td><td class="num"><b>1,608</b></td><td class="num">134.0</td></tr>
+<tr><th scope="rowgroup" rowspan="5">Central</th><th scope="row">Riverside</th><td class="num">17</td><td class="num">63</td><td class="num">129</td><td class="num">35</td><td class="num">180</td><td class="num">224</td><td class="num">193</td><td class="num">211</td><td class="num">143</td><td class="num">247</td><td class="num">53</td><td class="num">55</td><td class="num"><b>1,550</b></td><td class="num">129.2</td></tr>
+<tr><th scope="row">Old Mill</th><td class="num">113</td><td class="num">8</td><td class="num">130</td><td class="num">34</td><td class="num">260</td><td class="num">170</td><td class="num">195</td><td class="num">174</td><td class="num">293</td><td class="num">126</td><td class="num">70</td><td class="num">58</td><td class="num"><b>1,631</b></td><td class="num">135.9</td></tr>
+<tr><th scope="row">Market Cross</th><td class="num">59</td><td class="num">59</td><td class="num">0</td><td class="num">51</td><td class="num">172</td><td class="num">185</td><td class="num">203</td><td class="num">226</td><td class="num">232</td><td class="num">145</td><td class="num">31</td><td class="num">40</td><td class="num"><b>1,403</b></td><td class="num">116.9</td></tr>
+<tr><th scope="row">Kingsbridge</th><td class="num">128</td><td class="num">114</td><td class="num">36</td><td class="num">79</td><td class="num">162</td><td class="num">179</td><td class="num">152</td><td class="num">205</td><td class="num">145</td><td class="num">221</td><td class="num">42</td><td class="num">22</td><td class="num"><b>1,485</b></td><td class="num">123.8</td></tr>
+<tr><th scope="row">Elm Park</th><td class="num">21</td><td class="num">59</td><td class="num">39</td><td class="num">0</td><td class="num">188</td><td class="num">246</td><td class="num">228</td><td class="num">232</td><td class="num">227</td><td class="num">219</td><td class="num">86</td><td class="num">77</td><td class="num"><b>1,622</b></td><td class="num">135.2</td></tr>
+<tr><th scope="rowgroup" rowspan="4">Coast</th><th scope="row">Harbour Point</th><td class="num">66</td><td class="num">71</td><td class="num">14</td><td class="num">43</td><td class="num">246</td><td class="num">253</td><td class="num">174</td><td class="num">241</td><td class="num">214</td><td class="num">219</td><td class="num">50</td><td class="num">64</td><td class="num"><b>1,655</b></td><td class="num">137.9</td></tr>
+<tr><th scope="row">Saltmarsh</th><td class="num">82</td><td class="num">33</td><td class="num">102</td><td class="num">74</td><td class="num">198</td><td class="num">237</td><td class="num">200</td><td class="num">195</td><td class="num">179</td><td class="num">101</td><td class="num">55</td><td class="num">42</td><td class="num"><b>1,498</b></td><td class="num">124.8</td></tr>
+<tr><th scope="row">Lighthouse Hill</th><td class="num">64</td><td class="num">91</td><td class="num">87</td><td class="num">88</td><td class="num">206</td><td class="num">173</td><td class="num">159</td><td class="num">226</td><td class="num">212</td><td class="num">156</td><td class="num">0</td><td class="num">49</td><td class="num"><b>1,511</b></td><td class="num">125.9</td></tr>
+<tr><th scope="row">Westbay</th><td class="num">66</td><td class="num">98</td><td class="num">30</td><td class="num">78</td><td class="num">163</td><td class="num">225</td><td class="num">224</td><td class="num">156</td><td class="num">169</td><td class="num">250</td><td class="num">67</td><td class="num">101</td><td class="num"><b>1,627</b></td><td class="num">135.6</td></tr>
+</tbody>
+<tfoot>
+<tr><th scope="row" colspan="2">Average</th><td class="num">66.8</td><td class="num">68.2</td><td class="num">57.6</td><td class="num">60.9</td><td class="num">192.1</td><td class="num">206.7</td><td class="num">192.6</td><td class="num">211.5</td><td class="num">200.5</td><td class="num">193.6</td><td class="num">53.8</td><td class="num">53.8</td><td class="num">1,558.0</td><td class="num">129.8</td></tr>
+</tfoot>
+</table>
+
+<h2 id="t-thai">4. The Unicode Thai block</h2>
+<p>All assigned characters of the Thai block, U+0E00 to U+0E7F. Combining marks are shown on a dotted circle (U+25CC), as in the Unicode code charts. The general category column uses the Unicode abbreviations: <code>Lo</code> other letter, <code>Lm</code> modifier letter, <code>Mn</code> non-spacing mark, <code>Nd</code> decimal digit, <code>Po</code> other punctuation, <code>Sc</code> currency symbol. Character names are given without the common prefix <q>THAI CHARACTER</q>, except where the name differs.</p>
+<table class="ref thai">
+<caption>Table 4. Characters of the Thai block</caption>
+<thead><tr><th scope="col">Code point</th><th scope="col">Glyph</th><th scope="col">Name</th><th scope="col">GC</th><th scope="col">UTF-8</th><th scope="col">TIS-620</th></tr></thead>
+<tbody>
+<tr><td><code>U+0E01</code></td><td lang="th" class="glyph">ก</td><td>KO KAI</td><td><code>Lo</code></td><td><code>E0 B8 81</code></td><td><code>A1</code></td></tr>
+<tr><td><code>U+0E02</code></td><td lang="th" class="glyph">ข</td><td>KHO KHAI</td><td><code>Lo</code></td><td><code>E0 B8 82</code></td><td><code>A2</code></td></tr>
+<tr><td><code>U+0E03</code></td><td lang="th" class="glyph">ฃ</td><td>KHO KHUAT</td><td><code>Lo</code></td><td><code>E0 B8 83</code></td><td><code>A3</code></td></tr>
+<tr><td><code>U+0E04</code></td><td lang="th" class="glyph">ค</td><td>KHO KHWAI</td><td><code>Lo</code></td><td><code>E0 B8 84</code></td><td><code>A4</code></td></tr>
+<tr><td><code>U+0E05</code></td><td lang="th" class="glyph">ฅ</td><td>KHO KHON</td><td><code>Lo</code></td><td><code>E0 B8 85</code></td><td><code>A5</code></td></tr>
+<tr><td><code>U+0E06</code></td><td lang="th" class="glyph">ฆ</td><td>KHO RAKHANG</td><td><code>Lo</code></td><td><code>E0 B8 86</code></td><td><code>A6</code></td></tr>
+<tr><td><code>U+0E07</code></td><td lang="th" class="glyph">ง</td><td>NGO NGU</td><td><code>Lo</code></td><td><code>E0 B8 87</code></td><td><code>A7</code></td></tr>
+<tr><td><code>U+0E08</code></td><td lang="th" class="glyph">จ</td><td>CHO CHAN</td><td><code>Lo</code></td><td><code>E0 B8 88</code></td><td><code>A8</code></td></tr>
+<tr><td><code>U+0E09</code></td><td lang="th" class="glyph">ฉ</td><td>CHO CHING</td><td><code>Lo</code></td><td><code>E0 B8 89</code></td><td><code>A9</code></td></tr>
+<tr><td><code>U+0E0A</code></td><td lang="th" class="glyph">ช</td><td>CHO CHANG</td><td><code>Lo</code></td><td><code>E0 B8 8A</code></td><td><code>AA</code></td></tr>
+<tr><td><code>U+0E0B</code></td><td lang="th" class="glyph">ซ</td><td>SO SO</td><td><code>Lo</code></td><td><code>E0 B8 8B</code></td><td><code>AB</code></td></tr>
+<tr><td><code>U+0E0C</code></td><td lang="th" class="glyph">ฌ</td><td>CHO CHOE</td><td><code>Lo</code></td><td><code>E0 B8 8C</code></td><td><code>AC</code></td></tr>
+<tr><td><code>U+0E0D</code></td><td lang="th" class="glyph">ญ</td><td>YO YING</td><td><code>Lo</code></td><td><code>E0 B8 8D</code></td><td><code>AD</code></td></tr>
+<tr><td><code>U+0E0E</code></td><td lang="th" class="glyph">ฎ</td><td>DO CHADA</td><td><code>Lo</code></td><td><code>E0 B8 8E</code></td><td><code>AE</code></td></tr>
+<tr><td><code>U+0E0F</code></td><td lang="th" class="glyph">ฏ</td><td>TO PATAK</td><td><code>Lo</code></td><td><code>E0 B8 8F</code></td><td><code>AF</code></td></tr>
+<tr><td><code>U+0E10</code></td><td lang="th" class="glyph">ฐ</td><td>THO THAN</td><td><code>Lo</code></td><td><code>E0 B8 90</code></td><td><code>B0</code></td></tr>
+<tr><td><code>U+0E11</code></td><td lang="th" class="glyph">ฑ</td><td>THO NANGMONTHO</td><td><code>Lo</code></td><td><code>E0 B8 91</code></td><td><code>B1</code></td></tr>
+<tr><td><code>U+0E12</code></td><td lang="th" class="glyph">ฒ</td><td>THO PHUTHAO</td><td><code>Lo</code></td><td><code>E0 B8 92</code></td><td><code>B2</code></td></tr>
+<tr><td><code>U+0E13</code></td><td lang="th" class="glyph">ณ</td><td>NO NEN</td><td><code>Lo</code></td><td><code>E0 B8 93</code></td><td><code>B3</code></td></tr>
+<tr><td><code>U+0E14</code></td><td lang="th" class="glyph">ด</td><td>DO DEK</td><td><code>Lo</code></td><td><code>E0 B8 94</code></td><td><code>B4</code></td></tr>
+<tr><td><code>U+0E15</code></td><td lang="th" class="glyph">ต</td><td>TO TAO</td><td><code>Lo</code></td><td><code>E0 B8 95</code></td><td><code>B5</code></td></tr>
+<tr><td><code>U+0E16</code></td><td lang="th" class="glyph">ถ</td><td>THO THUNG</td><td><code>Lo</code></td><td><code>E0 B8 96</code></td><td><code>B6</code></td></tr>
+<tr><td><code>U+0E17</code></td><td lang="th" class="glyph">ท</td><td>THO THAHAN</td><td><code>Lo</code></td><td><code>E0 B8 97</code></td><td><code>B7</code></td></tr>
+<tr><td><code>U+0E18</code></td><td lang="th" class="glyph">ธ</td><td>THO THONG</td><td><code>Lo</code></td><td><code>E0 B8 98</code></td><td><code>B8</code></td></tr>
+<tr><td><code>U+0E19</code></td><td lang="th" class="glyph">น</td><td>NO NU</td><td><code>Lo</code></td><td><code>E0 B8 99</code></td><td><code>B9</code></td></tr>
+<tr><td><code>U+0E1A</code></td><td lang="th" class="glyph">บ</td><td>BO BAIMAI</td><td><code>Lo</code></td><td><code>E0 B8 9A</code></td><td><code>BA</code></td></tr>
+<tr><td><code>U+0E1B</code></td><td lang="th" class="glyph">ป</td><td>PO PLA</td><td><code>Lo</code></td><td><code>E0 B8 9B</code></td><td><code>BB</code></td></tr>
+<tr><td><code>U+0E1C</code></td><td lang="th" class="glyph">ผ</td><td>PHO PHUNG</td><td><code>Lo</code></td><td><code>E0 B8 9C</code></td><td><code>BC</code></td></tr>
+<tr><td><code>U+0E1D</code></td><td lang="th" class="glyph">ฝ</td><td>FO FA</td><td><code>Lo</code></td><td><code>E0 B8 9D</code></td><td><code>BD</code></td></tr>
+<tr><td><code>U+0E1E</code></td><td lang="th" class="glyph">พ</td><td>PHO PHAN</td><td><code>Lo</code></td><td><code>E0 B8 9E</code></td><td><code>BE</code></td></tr>
+<tr><td><code>U+0E1F</code></td><td lang="th" class="glyph">ฟ</td><td>FO FAN</td><td><code>Lo</code></td><td><code>E0 B8 9F</code></td><td><code>BF</code></td></tr>
+<tr><td><code>U+0E20</code></td><td lang="th" class="glyph">ภ</td><td>PHO SAMPHAO</td><td><code>Lo</code></td><td><code>E0 B8 A0</code></td><td><code>C0</code></td></tr>
+<tr><td><code>U+0E21</code></td><td lang="th" class="glyph">ม</td><td>MO MA</td><td><code>Lo</code></td><td><code>E0 B8 A1</code></td><td><code>C1</code></td></tr>
+<tr><td><code>U+0E22</code></td><td lang="th" class="glyph">ย</td><td>YO YAK</td><td><code>Lo</code></td><td><code>E0 B8 A2</code></td><td><code>C2</code></td></tr>
+<tr><td><code>U+0E23</code></td><td lang="th" class="glyph">ร</td><td>RO RUA</td><td><code>Lo</code></td><td><code>E0 B8 A3</code></td><td><code>C3</code></td></tr>
+<tr><td><code>U+0E24</code></td><td lang="th" class="glyph">ฤ</td><td>RU</td><td><code>Lo</code></td><td><code>E0 B8 A4</code></td><td><code>C4</code></td></tr>
+<tr><td><code>U+0E25</code></td><td lang="th" class="glyph">ล</td><td>LO LING</td><td><code>Lo</code></td><td><code>E0 B8 A5</code></td><td><code>C5</code></td></tr>
+<tr><td><code>U+0E26</code></td><td lang="th" class="glyph">ฦ</td><td>LU</td><td><code>Lo</code></td><td><code>E0 B8 A6</code></td><td><code>C6</code></td></tr>
+<tr><td><code>U+0E27</code></td><td lang="th" class="glyph">ว</td><td>WO WAEN</td><td><code>Lo</code></td><td><code>E0 B8 A7</code></td><td><code>C7</code></td></tr>
+<tr><td><code>U+0E28</code></td><td lang="th" class="glyph">ศ</td><td>SO SALA</td><td><code>Lo</code></td><td><code>E0 B8 A8</code></td><td><code>C8</code></td></tr>
+<tr><td><code>U+0E29</code></td><td lang="th" class="glyph">ษ</td><td>SO RUSI</td><td><code>Lo</code></td><td><code>E0 B8 A9</code></td><td><code>C9</code></td></tr>
+<tr><td><code>U+0E2A</code></td><td lang="th" class="glyph">ส</td><td>SO SUA</td><td><code>Lo</code></td><td><code>E0 B8 AA</code></td><td><code>CA</code></td></tr>
+<tr><td><code>U+0E2B</code></td><td lang="th" class="glyph">ห</td><td>HO HIP</td><td><code>Lo</code></td><td><code>E0 B8 AB</code></td><td><code>CB</code></td></tr>
+<tr><td><code>U+0E2C</code></td><td lang="th" class="glyph">ฬ</td><td>LO CHULA</td><td><code>Lo</code></td><td><code>E0 B8 AC</code></td><td><code>CC</code></td></tr>
+<tr><td><code>U+0E2D</code></td><td lang="th" class="glyph">อ</td><td>O ANG</td><td><code>Lo</code></td><td><code>E0 B8 AD</code></td><td><code>CD</code></td></tr>
+<tr><td><code>U+0E2E</code></td><td lang="th" class="glyph">ฮ</td><td>HO NOKHUK</td><td><code>Lo</code></td><td><code>E0 B8 AE</code></td><td><code>CE</code></td></tr>
+<tr><td><code>U+0E2F</code></td><td lang="th" class="glyph">ฯ</td><td>PAIYANNOI</td><td><code>Lo</code></td><td><code>E0 B8 AF</code></td><td><code>CF</code></td></tr>
+<tr><td><code>U+0E30</code></td><td lang="th" class="glyph">ะ</td><td>SARA A</td><td><code>Lo</code></td><td><code>E0 B8 B0</code></td><td><code>D0</code></td></tr>
+<tr><td><code>U+0E31</code></td><td lang="th" class="glyph">&#x25CC;ั</td><td>MAI HAN-AKAT</td><td><code>Mn</code></td><td><code>E0 B8 B1</code></td><td><code>D1</code></td></tr>
+<tr><td><code>U+0E32</code></td><td lang="th" class="glyph">า</td><td>SARA AA</td><td><code>Lo</code></td><td><code>E0 B8 B2</code></td><td><code>D2</code></td></tr>
+<tr><td><code>U+0E33</code></td><td lang="th" class="glyph">ำ</td><td>SARA AM</td><td><code>Lo</code></td><td><code>E0 B8 B3</code></td><td><code>D3</code></td></tr>
+<tr><td><code>U+0E34</code></td><td lang="th" class="glyph">&#x25CC;ิ</td><td>SARA I</td><td><code>Mn</code></td><td><code>E0 B8 B4</code></td><td><code>D4</code></td></tr>
+<tr><td><code>U+0E35</code></td><td lang="th" class="glyph">&#x25CC;ี</td><td>SARA II</td><td><code>Mn</code></td><td><code>E0 B8 B5</code></td><td><code>D5</code></td></tr>
+<tr><td><code>U+0E36</code></td><td lang="th" class="glyph">&#x25CC;ึ</td><td>SARA UE</td><td><code>Mn</code></td><td><code>E0 B8 B6</code></td><td><code>D6</code></td></tr>
+<tr><td><code>U+0E37</code></td><td lang="th" class="glyph">&#x25CC;ื</td><td>SARA UEE</td><td><code>Mn</code></td><td><code>E0 B8 B7</code></td><td><code>D7</code></td></tr>
+<tr><td><code>U+0E38</code></td><td lang="th" class="glyph">&#x25CC;ุ</td><td>SARA U</td><td><code>Mn</code></td><td><code>E0 B8 B8</code></td><td><code>D8</code></td></tr>
+<tr><td><code>U+0E39</code></td><td lang="th" class="glyph">&#x25CC;ู</td><td>SARA UU</td><td><code>Mn</code></td><td><code>E0 B8 B9</code></td><td><code>D9</code></td></tr>
+<tr><td><code>U+0E3A</code></td><td lang="th" class="glyph">&#x25CC;ฺ</td><td>PHINTHU</td><td><code>Mn</code></td><td><code>E0 B8 BA</code></td><td><code>DA</code></td></tr>
+<tr><td><code>U+0E3F</code></td><td lang="th" class="glyph">฿</td><td>THAI CURRENCY SYMBOL BAHT</td><td><code>Sc</code></td><td><code>E0 B8 BF</code></td><td><code>DF</code></td></tr>
+<tr><td><code>U+0E40</code></td><td lang="th" class="glyph">เ</td><td>SARA E</td><td><code>Lo</code></td><td><code>E0 B9 80</code></td><td><code>E0</code></td></tr>
+<tr><td><code>U+0E41</code></td><td lang="th" class="glyph">แ</td><td>SARA AE</td><td><code>Lo</code></td><td><code>E0 B9 81</code></td><td><code>E1</code></td></tr>
+<tr><td><code>U+0E42</code></td><td lang="th" class="glyph">โ</td><td>SARA O</td><td><code>Lo</code></td><td><code>E0 B9 82</code></td><td><code>E2</code></td></tr>
+<tr><td><code>U+0E43</code></td><td lang="th" class="glyph">ใ</td><td>SARA AI MAIMUAN</td><td><code>Lo</code></td><td><code>E0 B9 83</code></td><td><code>E3</code></td></tr>
+<tr><td><code>U+0E44</code></td><td lang="th" class="glyph">ไ</td><td>SARA AI MAIMALAI</td><td><code>Lo</code></td><td><code>E0 B9 84</code></td><td><code>E4</code></td></tr>
+<tr><td><code>U+0E45</code></td><td lang="th" class="glyph">ๅ</td><td>LAKKHANGYAO</td><td><code>Lo</code></td><td><code>E0 B9 85</code></td><td><code>E5</code></td></tr>
+<tr><td><code>U+0E46</code></td><td lang="th" class="glyph">ๆ</td><td>MAIYAMOK</td><td><code>Lm</code></td><td><code>E0 B9 86</code></td><td><code>E6</code></td></tr>
+<tr><td><code>U+0E47</code></td><td lang="th" class="glyph">&#x25CC;็</td><td>MAITAIKHU</td><td><code>Mn</code></td><td><code>E0 B9 87</code></td><td><code>E7</code></td></tr>
+<tr><td><code>U+0E48</code></td><td lang="th" class="glyph">&#x25CC;่</td><td>MAI EK</td><td><code>Mn</code></td><td><code>E0 B9 88</code></td><td><code>E8</code></td></tr>
+<tr><td><code>U+0E49</code></td><td lang="th" class="glyph">&#x25CC;้</td><td>MAI THO</td><td><code>Mn</code></td><td><code>E0 B9 89</code></td><td><code>E9</code></td></tr>
+<tr><td><code>U+0E4A</code></td><td lang="th" class="glyph">&#x25CC;๊</td><td>MAI TRI</td><td><code>Mn</code></td><td><code>E0 B9 8A</code></td><td><code>EA</code></td></tr>
+<tr><td><code>U+0E4B</code></td><td lang="th" class="glyph">&#x25CC;๋</td><td>MAI CHATTAWA</td><td><code>Mn</code></td><td><code>E0 B9 8B</code></td><td><code>EB</code></td></tr>
+<tr><td><code>U+0E4C</code></td><td lang="th" class="glyph">&#x25CC;์</td><td>THANTHAKHAT</td><td><code>Mn</code></td><td><code>E0 B9 8C</code></td><td><code>EC</code></td></tr>
+<tr><td><code>U+0E4D</code></td><td lang="th" class="glyph">&#x25CC;ํ</td><td>NIKHAHIT</td><td><code>Mn</code></td><td><code>E0 B9 8D</code></td><td><code>ED</code></td></tr>
+<tr><td><code>U+0E4E</code></td><td lang="th" class="glyph">&#x25CC;๎</td><td>YAMAKKAN</td><td><code>Mn</code></td><td><code>E0 B9 8E</code></td><td><code>EE</code></td></tr>
+<tr><td><code>U+0E4F</code></td><td lang="th" class="glyph">๏</td><td>FONGMAN</td><td><code>Po</code></td><td><code>E0 B9 8F</code></td><td><code>EF</code></td></tr>
+<tr><td><code>U+0E50</code></td><td lang="th" class="glyph">๐</td><td>THAI DIGIT ZERO</td><td><code>Nd</code></td><td><code>E0 B9 90</code></td><td><code>F0</code></td></tr>
+<tr><td><code>U+0E51</code></td><td lang="th" class="glyph">๑</td><td>THAI DIGIT ONE</td><td><code>Nd</code></td><td><code>E0 B9 91</code></td><td><code>F1</code></td></tr>
+<tr><td><code>U+0E52</code></td><td lang="th" class="glyph">๒</td><td>THAI DIGIT TWO</td><td><code>Nd</code></td><td><code>E0 B9 92</code></td><td><code>F2</code></td></tr>
+<tr><td><code>U+0E53</code></td><td lang="th" class="glyph">๓</td><td>THAI DIGIT THREE</td><td><code>Nd</code></td><td><code>E0 B9 93</code></td><td><code>F3</code></td></tr>
+<tr><td><code>U+0E54</code></td><td lang="th" class="glyph">๔</td><td>THAI DIGIT FOUR</td><td><code>Nd</code></td><td><code>E0 B9 94</code></td><td><code>F4</code></td></tr>
+<tr><td><code>U+0E55</code></td><td lang="th" class="glyph">๕</td><td>THAI DIGIT FIVE</td><td><code>Nd</code></td><td><code>E0 B9 95</code></td><td><code>F5</code></td></tr>
+<tr><td><code>U+0E56</code></td><td lang="th" class="glyph">๖</td><td>THAI DIGIT SIX</td><td><code>Nd</code></td><td><code>E0 B9 96</code></td><td><code>F6</code></td></tr>
+<tr><td><code>U+0E57</code></td><td lang="th" class="glyph">๗</td><td>THAI DIGIT SEVEN</td><td><code>Nd</code></td><td><code>E0 B9 97</code></td><td><code>F7</code></td></tr>
+<tr><td><code>U+0E58</code></td><td lang="th" class="glyph">๘</td><td>THAI DIGIT EIGHT</td><td><code>Nd</code></td><td><code>E0 B9 98</code></td><td><code>F8</code></td></tr>
+<tr><td><code>U+0E59</code></td><td lang="th" class="glyph">๙</td><td>THAI DIGIT NINE</td><td><code>Nd</code></td><td><code>E0 B9 99</code></td><td><code>F9</code></td></tr>
+<tr><td><code>U+0E5A</code></td><td lang="th" class="glyph">๚</td><td>THAI CHARACTER ANGKHANKHU</td><td><code>Po</code></td><td><code>E0 B9 9A</code></td><td><code>FA</code></td></tr>
+<tr><td><code>U+0E5B</code></td><td lang="th" class="glyph">๛</td><td>THAI CHARACTER KHOMUT</td><td><code>Po</code></td><td><code>E0 B9 9B</code></td><td><code>FB</code></td></tr>
+</tbody>
+<tfoot><tr><td colspan="6">87 assigned code points. U+0E00, U+0E3B&ndash;U+0E3E and U+0E5C&ndash;U+0E7F are unassigned.</td></tr></tfoot>
+</table>
+
+<h2 id="t-units">5. Unit conversions</h2>
+<p>Conversion factors to SI units. Every factor in this table is exact by definition. The Thai land units <i>rai</i>, <i>ngan</i> and <i>square wa</i> are still used in property records.</p>
+<table class="ref">
+<caption>Table 5. Exact conversion factors</caption>
+<thead><tr><th scope="col">Quantity</th><th scope="col">Unit</th><th scope="col">Symbol</th><th scope="col">Equals</th><th scope="col">Status</th></tr></thead>
+<tbody>
+<tr><th scope="rowgroup" rowspan="6">Length</th><td>inch</td><td>in</td><td class="num">25.4 mm</td><td>exact</td></tr>
+<tr><td>foot</td><td>ft</td><td class="num">0.3048 m</td><td>exact</td></tr>
+<tr><td>yard</td><td>yd</td><td class="num">0.9144 m</td><td>exact</td></tr>
+<tr><td>mile</td><td>mi</td><td class="num">1.609344 km</td><td>exact</td></tr>
+<tr><td>nautical mile</td><td>nmi</td><td class="num">1852 m</td><td>exact</td></tr>
+<tr><td>wa (Thai)</td><td>&ndash;</td><td class="num">2 m</td><td>exact</td></tr>
+</tbody>
+<tbody>
+<tr><th scope="rowgroup" rowspan="5">Area</th><td>acre</td><td>ac</td><td class="num">4046.8564224 m&sup2;</td><td>exact</td></tr>
+<tr><td>hectare</td><td>ha</td><td class="num">10&#8239;000 m&sup2;</td><td>exact</td></tr>
+<tr><td>rai (Thai)</td><td>&ndash;</td><td class="num">1600 m&sup2;</td><td>exact</td></tr>
+<tr><td>ngan (Thai)</td><td>&ndash;</td><td class="num">400 m&sup2;</td><td>exact</td></tr>
+<tr><td>square wa (Thai)</td><td>&ndash;</td><td class="num">4 m&sup2;</td><td>exact</td></tr>
+</tbody>
+<tbody>
+<tr><th scope="rowgroup" rowspan="4">Mass</th><td>pound</td><td>lb</td><td class="num">0.45359237 kg</td><td>exact</td></tr>
+<tr><td>ounce</td><td>oz</td><td class="num">28.349523125 g</td><td>exact</td></tr>
+<tr><td>stone</td><td>st</td><td class="num">6.35029318 kg</td><td>exact</td></tr>
+<tr><td>tonne</td><td>t</td><td class="num">1000 kg</td><td>exact</td></tr>
+</tbody>
+<tbody>
+<tr><th scope="rowgroup" rowspan="4">Volume</th><td>US gallon</td><td>gal</td><td class="num">3.785411784 L</td><td>exact</td></tr>
+<tr><td>imperial gallon</td><td>gal</td><td class="num">4.54609 L</td><td>exact</td></tr>
+<tr><td>US fluid ounce</td><td>fl&nbsp;oz</td><td class="num">29.5735295625 mL</td><td>exact</td></tr>
+<tr><td>litre</td><td>L</td><td class="num">1 dm&sup3;</td><td>exact</td></tr>
+</tbody>
+</table>
+
+<h2 id="t-compare">6. Comparison with a nested table</h2>
+<p>Some reference pages place a small table inside a cell of a larger one. Text renderers often handle this poorly; the nested table below lists encodings that each plan supports.</p>
+<table class="ref compare">
+<caption>Table 6. Feature comparison of three imaginary document formats</caption>
+<thead><tr><th scope="col">Feature</th><th scope="col">Format A</th><th scope="col">Format B</th><th scope="col">Format C</th></tr></thead>
+<tbody>
+<tr><th scope="row">Maximum file size</th><td class="num">2 GiB</td><td class="num">4 GiB</td><td>unlimited</td></tr>
+<tr><th scope="row">Compression</th><td>deflate</td><td>none</td><td>deflate, zstd</td></tr>
+<tr><th scope="row">Text encodings</th><td colspan="2">
+<table class="inner">
+<thead><tr><th>Encoding</th><th>A</th><th>B</th></tr></thead>
+<tbody>
+<tr><td>UTF-8</td><td>yes</td><td>yes</td></tr>
+<tr><td>UTF-16</td><td>yes</td><td>no</td></tr>
+<tr><td>windows-874</td><td>no</td><td>read only</td></tr>
+<tr><td>windows-1252</td><td>read only</td><td>read only</td></tr>
+</tbody>
+</table>
+</td><td>UTF-8 only</td></tr>
+<tr><th scope="row">Embedded fonts</th><td>yes</td><td></td><td>subset only</td></tr>
+<tr><th scope="row">Digital signatures</th><td colspan="3" class="center">planned for all three formats</td></tr>
+<tr><th scope="row">Licence</th><td>open</td><td>proprietary</td><td>open</td></tr>
+</tbody>
+</table>
+<p class="note">An empty cell (Format B, embedded fonts) means the feature is not documented.</p>
+</main>
+<footer>
+<p>Example Handbook reference section &middot; Last reviewed <time datetime="2026-11-15">15 November 2026</time> &middot; Table 3 and Table 6 contain fictional data for testing.</p>
+</footer>
+</body>
+</html>

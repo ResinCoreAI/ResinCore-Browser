@@ -1,0 +1,129 @@
+# static-10: the ten hand-written article pages of phase 1 (docs/design/phase-1.md §11.5,
+# ADR 0012). One [[page]] table per file.
+#
+#   file               page file name in this directory
+#   sha256             SHA-256 of the bytes on disk (tools/build.py update rewrites these)
+#   encoding           canonical WHATWG name of the encoding the bytes on disk are written in
+#   content_type       simulated HTTP Content-Type that tests pass as the transport label ("" = no header)
+#   host               simulated URL host (the TLD feeds sniff step 6)
+#   expected_encoding  encoding that patina_encoding::sniff must choose
+#   expected_source    sniff step that must decide it (Bom, Transport, MetaPrescan, Utf8Heuristic,
+#                      TldDefault, LocaleDefault, Fallback), given content_type and host above,
+#                      no --charset override and no locale
+#   text_source        where the text comes from
+#   license            licence of markup and text (see LICENSE.md)
+#
+# Alternative sniff paths that tests should also cover, with content_type = "" and the same bytes:
+#   th-blog-874-nometa.html  host example.co.th          -> windows-874 via TldDefault
+#   th-blog-874-nometa.html  host example.com, locale th -> windows-874 via LocaleDefault
+#   th-blog-874-nometa.html  host example.com, no locale -> windows-1252 via Fallback (wrong on purpose)
+
+[[page]]
+file = "th-news.html"
+sha256 = "f35c4193a4bd811b9d1fc6311558a54cbf5e2163714b0d068a07ad19a547ea4f"
+encoding = "UTF-8"
+content_type = "text/html"
+host = "www.example.co.th"
+expected_encoding = "UTF-8"
+expected_source = "MetaPrescan"
+text_source = "original Thai text written for Patina; all people, places and events are fictional"
+license = "AGPL-3.0-only"
+
+[[page]]
+file = "th-gov-874.html"
+sha256 = "2c438290e4c5e3b1864f981723652fddb8e73f5d89ec0986549aa53f05a9600a"
+encoding = "windows-874"
+content_type = "text/html"
+host = "www.example.go.th"
+expected_encoding = "windows-874"
+expected_source = "MetaPrescan"
+text_source = "original Thai text written for Patina in the style of a municipal regulation and notice; the municipality and the regulation are fictional (no statute text is reproduced)"
+license = "AGPL-3.0-only"
+
+[[page]]
+file = "th-wiki.html"
+sha256 = "6d8ddf426c68a3393203aca80dbb494e362cbc14fdf849506b0b1ea90d69b4da"
+encoding = "UTF-8"
+content_type = "text/html; charset=tis-620"
+host = "th.example.co.th"
+expected_encoding = "UTF-8"
+expected_source = "Bom"
+text_source = "original Thai encyclopedia-style text written for Patina; the cited books, journals and authors are fictional"
+license = "AGPL-3.0-only"
+
+[[page]]
+file = "th-literature.html"
+sha256 = "e2399103c8c0e67c1f67222a5441280eb163d07732e4855ec4cbf949ff4d53ee"
+encoding = "UTF-8"
+content_type = "text/html"
+host = "library.example.co.th"
+expected_encoding = "UTF-8"
+expected_source = "Utf8Heuristic"
+text_source = "original Thai poetry (klon paet and kap yani 11) and prose written for Patina in the style of a classical nirat; no classical text is reproduced"
+license = "AGPL-3.0-only"
+
+[[page]]
+file = "th-blog-874-nometa.html"
+sha256 = "d199000afd74e216aadd4726e2f1bcf1ff06324795d2e2879846432c0722fc7c"
+encoding = "windows-874"
+content_type = "text/html; charset=windows-874"
+host = "blog.example.co.th"
+expected_encoding = "windows-874"
+expected_source = "Transport"
+text_source = "original Thai blog post, recipe and reader comments written for Patina; fictional"
+license = "AGPL-3.0-only"
+
+[[page]]
+file = "th-docs.html"
+sha256 = "bb48318649246ac0b8a8342d9b96301b234e1b93c02a75b3d0cae084bf8bdf06"
+encoding = "UTF-8"
+content_type = "text/html; charset=utf-8"
+host = "developer.example.co.th"
+expected_encoding = "UTF-8"
+expected_source = "Transport"
+text_source = "original Thai/English technical documentation written for Patina for a fictional API; station coordinates and statistics are invented"
+license = "AGPL-3.0-only"
+
+[[page]]
+file = "en-article.html"
+sha256 = "6e89430c1bfb732d7dd6c1cdd6d19ac6c9ba1b37b50ad7fd234b8e0a5bb1e766"
+encoding = "UTF-8"
+content_type = "text/html"
+host = "www.example.com"
+expected_encoding = "UTF-8"
+expected_source = "MetaPrescan"
+text_source = "original English essay written for Patina; the author and publication are fictional"
+license = "AGPL-3.0-only"
+
+[[page]]
+file = "en-reference.html"
+sha256 = "81017824e67f8d55bdc719585813745fb9f418181cd535c43bd6638fee68f7cb"
+encoding = "UTF-8"
+content_type = "text/html; charset=UTF-8"
+host = "handbook.example.com"
+expected_encoding = "UTF-8"
+expected_source = "Transport"
+text_source = "original English text written for Patina; tables 1, 2, 4 and 5 list facts from published standards (HTTP status codes, ASCII control names, Unicode Thai block names, exact unit definitions), tables 3 and 6 are invented"
+license = "AGPL-3.0-only"
+
+[[page]]
+file = "en-legacy-1252.html"
+sha256 = "9077fe86de4049de344582fb64b3e14609ce8e1e0042e0628777e7f9f5faaabf"
+encoding = "windows-1252"
+content_type = "text/html"
+host = "www.example.com"
+expected_encoding = "windows-1252"
+expected_source = "Fallback"
+text_source = "original English text written for Patina (fictional club), plus one quoted sentence: the opening sentence of the United States Declaration of Independence (1776), public domain"
+license = "AGPL-3.0-only; the quoted 1776 sentence is in the public domain"
+
+[[page]]
+file = "en-forms-misc.html"
+sha256 = "cb8499a4f6140388aac775aa08e0d348400512c30bc40fdddfeee90070affd04"
+encoding = "UTF-8"
+content_type = ""
+host = "accounts.example.com"
+expected_encoding = "UTF-8"
+expected_source = "MetaPrescan"
+text_source = "original English text written for Patina; country names are factual, everything else is fictional"
+license = "AGPL-3.0-only"
