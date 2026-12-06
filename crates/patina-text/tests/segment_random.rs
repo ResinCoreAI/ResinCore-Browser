@@ -128,6 +128,14 @@ fn random_thai_properties() {
                         "{opts:?} {text:?} split at {b}"
                     );
                 }
+                // A mandatory break follows every line feed.
+                for (i, _) in text.match_indices('\n') {
+                    let at = (i + 1) as u32;
+                    assert!(
+                        out.contains(&(at, BreakKind::Mandatory)),
+                        "{opts:?} {text:?}: no mandatory break after LF at {i}"
+                    );
+                }
             }
         }
     }
