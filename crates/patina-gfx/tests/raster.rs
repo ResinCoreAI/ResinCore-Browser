@@ -322,7 +322,8 @@ fn deep_and_unbalanced_clips_do_not_panic() {
     let area = vp(&c);
     raster(&l, &TestFont, &mut c, area);
     assert_eq!(c.pixel(0, 0), Some(0));
-    assert_eq!(c.pixel(5, 5), Some(0xFF00_0000));
+    // The fill sits deeper than MAX_CLIP_DEPTH, so it is not drawn.
+    assert_eq!(c.pixel(5, 5), Some(0));
     assert_eq!(c.pixel(17, 17), Some(0xFF00_0000));
     assert!(l.validate().is_err());
 }
@@ -436,6 +437,66 @@ fn hostile_input_does_not_panic() {
             ras.raster(&l, &TestFont, &mut c, viewport);
         }
     }
+}
+
+#[test]
+fn inconsistent_canvases_do_not_panic() {
+    let bad = [
+        Canvas {
+            width: u32::MAX,
+            height: 2,
+            pixels: vec![],
+        },
+        Canvas {
+            width: 3,
+            height: u32::MAX,
+            pixels: vec![7; 4],
+        },
+        Canvas {
+            width: 0,
+            height: 9,
+            pixels: vec![1; 9],
+        },
+        Canvas {
+            width: 5,
+            height: 5,
+            pixels: vec![u32::MAX; 40],
+        },
+    ];
+    for mut c in bad {
+        let _ = c.pixel(u32::MAX, u32::MAX);
+        let _ = c.pixel(2, 1);
+        c.fill_rect_px(i32::MIN, i32::MIN, i32::MAX, i32::MAX, Rgba::BLACK);
+        c.scroll_rows(i32::MIN);
+        c.scroll_rows(1);
+        c.scroll_rows(-1);
+        let mut out = vec![0u32; 7];
+        c.copy_to_xrgb(&mut out);
+        let rgba = c.to_rgba8();
+        assert_eq!(
+            rgba.len(),
+            c.width.min(MAX_CANVAS_SIDE) as usize * c.height.min(MAX_CANVAS_SIDE) as usize * 4
+        );
+        let mut png = Vec::new();
+        encode_png(&c, &mut png);
+        c.fill(Rgba::WHITE);
+    }
+    // Both sides u32::MAX: every method stays within the 16384 x 16384 limit (1 GiB for the
+    // byte exports, so only the cheap methods are exercised here).
+    let mut c = Canvas {
+        width: u32::MAX,
+        height: u32::MAX,
+        pixels: vec![0; 3],
+    };
+    let _ = c.pixel(1, 1);
+    c.fill_rect_px(0, 0, 10, 10, Rgba::BLACK);
+    c.scroll_rows(5);
+    raster(
+        &DisplayList::new(),
+        &TestFont,
+        &mut c,
+        Rect::from_px(0, 0, 9, 9),
+    );
 }
 
 #[test]

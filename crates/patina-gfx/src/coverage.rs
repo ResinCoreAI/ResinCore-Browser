@@ -72,9 +72,11 @@ fn clamp_coord(v: i64) -> i64 {
     v.clamp(-COORD_MAX, COORD_MAX)
 }
 
-/// `round(a / b)` for `b > 0`, half away from negative infinity (deterministic).
+/// `round(a / b)` with halves rounded towards positive infinity, for any sign of `b`
+/// (`b != 0`). Integer only, so deterministic.
 #[inline]
 pub(crate) fn div_round(a: i64, b: i64) -> i64 {
+    let (a, b) = if b < 0 { (-a, -b) } else { (a, b) };
     (a + b / 2).div_euclid(b)
 }
 
@@ -433,6 +435,17 @@ mod tests {
             out.push(row.to_vec())
         });
         out
+    }
+
+    #[test]
+    fn div_round_handles_both_signs() {
+        assert_eq!(div_round(-32768, -256), 128);
+        assert_eq!(div_round(32768, -256), -128);
+        assert_eq!(div_round(-32768, 256), -128);
+        assert_eq!(div_round(384, 256), 2);
+        assert_eq!(div_round(-384, 256), -1);
+        assert_eq!(div_round(384, -256), -1);
+        assert_eq!(div_round(-383, -256), 1);
     }
 
     #[test]

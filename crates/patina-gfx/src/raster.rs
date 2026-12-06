@@ -8,9 +8,12 @@ use crate::glyph::{
     self, GlyphCache, GlyphKey, GlyphMask, GlyphSource, MAX_GLYPH_CACHE_BYTES, mask_box, place,
 };
 
-/// Deepest clip nesting the rasterizer tracks; deeper `PushClip`s do not narrow the clip (they
-/// still pair with their `PopClip`).
+/// Deepest clip nesting the rasterizer tracks. Content inside a deeper `PushClip` is not
+/// drawn (clipped content never escapes); the push still pairs with its `PopClip`.
 pub const MAX_CLIP_DEPTH: usize = 4096;
+
+/// Most items one `raster` call reads (phase-2 design §13); later items are ignored.
+pub const MAX_RASTER_ITEMS: usize = 10_000_000;
 
 /// A rasterizer that keeps a glyph cache between frames (phase-2 design §8.2).
 ///
@@ -85,7 +88,7 @@ impl Rasterizer {
         let mut clips: Vec<IRect> = Vec::new();
         let mut ignored_pushes = 0usize;
         let mut clip = base;
-        for item in &list.items {
+        for item in list.items.iter().take(MAX_RASTER_ITEMS) {
             match item {
                 Item::PushClip { rect } => {
                     if clips.len() < MAX_CLIP_DEPTH {
@@ -102,7 +105,7 @@ impl Rasterizer {
                         clip = prev;
                     }
                 }
-                _ if clip.is_empty() => {}
+                _ if clip.is_empty() || ignored_pushes > 0 => {}
                 Item::FillRect { rect, color } => fill_rect(target, rect, *color, clip),
                 Item::Border {
                     rect,

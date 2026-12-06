@@ -195,12 +195,23 @@ impl Canvas {
 
     /// Straight-alpha RGBA bytes, row by row (`width * height * 4` bytes; missing pixels are
     /// transparent). Un-premultiplies with integer rounding: `c = round(c * 255 / a)`.
+    ///
+    /// Sides above [`MAX_CANVAS_SIDE`] are cut to it (like [`crate::encode_png`]).
     pub fn to_rgba8(&self) -> Vec<u8> {
-        let n = self.width as usize * self.height as usize;
-        let mut out = Vec::with_capacity(n * 4);
-        for i in 0..n {
-            let (a, r, g, b) = unpack(self.pixels.get(i).copied().unwrap_or(0));
-            out.extend_from_slice(&[unpremul(r, a), unpremul(g, a), unpremul(b, a), a as u8]);
+        let w = self.width.min(MAX_CANVAS_SIDE) as usize;
+        let h = self.height.min(MAX_CANVAS_SIDE) as usize;
+        let stride = self.width as usize;
+        let mut out = Vec::with_capacity(w * h * 4);
+        for y in 0..h {
+            for x in 0..w {
+                let p = y
+                    .checked_mul(stride)
+                    .and_then(|i| self.pixels.get(i + x))
+                    .copied()
+                    .unwrap_or(0);
+                let (a, r, g, b) = unpack(p);
+                out.extend_from_slice(&[unpremul(r, a), unpremul(g, a), unpremul(b, a), a as u8]);
+            }
         }
         out
     }
