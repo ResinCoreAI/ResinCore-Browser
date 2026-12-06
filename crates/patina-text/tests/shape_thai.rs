@@ -8,6 +8,10 @@
 //! and checked by eye for overlaps, wrong forms and misplaced marks. Glyph names from the font's
 //! `post` table are in the comments.
 //!
+//! **Coverage.** Each of the four tone marks appears alone, on each upper vowel (ั ิ ี ึ ื),
+//! with each lower vowel (ุ ู) and with SARA AM. MAITAIKHU, PHINTHU and a bare NIKHAHIT never
+//! carry a tone mark in Thai spelling, so those pairs are not listed.
+//!
 //! **Units.** Fonts are shaped at 15.625 px, where 1/64 px equals one font unit (both fonts have
 //! 1000 units per em), so the numbers are the font's own. Offsets are y-down (screen), so a
 //! positive y moves a mark down.
@@ -1296,6 +1300,48 @@ static CASES: &[Case] = &[
             g(472, 484, 0, 0, 0), // uni0E23
             g(769, 0, -27, 0, 0), // uni0E39
             g(464, 655, 0, 0, 6), // uni0E1B
+        ],
+    },
+    Case {
+        name: "tall_po_sara_uu_ek",
+        text: "\u{0E1B}\u{0E39}\u{0E48}", // ปู่
+        noto: &[
+            g(80, 605, 0, 0, 0),  // uni0E1B
+            g(103, 0, -14, 0, 0), // uni0E39
+            g(43, 0, 1, 0, 0),    // uni0E48.narrow
+        ],
+        sarabun: &[
+            g(464, 655, 0, 0, 0), // uni0E1B
+            g(769, 0, -10, 0, 0), // uni0E39
+            g(737, 0, 0, 0, 0),   // uni0E48.narrow
+        ],
+    },
+    Case {
+        name: "tone_tri_sara_u",
+        text: "\u{0E01}\u{0E38}\u{0E4A}", // กุ๊
+        noto: &[
+            g(29, 600, 0, 0, 0), // uni0E01
+            g(97, 0, 9, 0, 0),   // uni0E38
+            g(50, 0, -2, 0, 0),  // uni0E4A
+        ],
+        sarabun: &[
+            g(432, 576, 0, 0, 0), // uni0E01
+            g(767, 0, 0, 0, 0),   // uni0E38
+            g(741, 0, -10, 0, 0), // uni0E4A
+        ],
+    },
+    Case {
+        name: "tone_chattawa_sara_u",
+        text: "\u{0E01}\u{0E38}\u{0E4B}", // กุ๋
+        noto: &[
+            g(29, 600, 0, 0, 0), // uni0E01
+            g(97, 0, 9, 0, 0),   // uni0E38
+            g(39, 0, -2, 0, 0),  // uni0E4B
+        ],
+        sarabun: &[
+            g(432, 576, 0, 0, 0), // uni0E01
+            g(767, 0, 0, 0, 0),   // uni0E38
+            g(744, 0, -10, 0, 0), // uni0E4B
         ],
     },
 ];

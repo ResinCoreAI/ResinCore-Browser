@@ -135,11 +135,13 @@ fn font_index_decode_rejects_damage() {
     let mut extra = bytes.clone();
     extra.push(0);
     assert_eq!(FontIndex::decode(&extra), Err(FontIndexError::Malformed));
-    // Flipping any single byte never panics.
+    // Flipping any single byte never panics, and whatever still decodes re-encodes exactly.
     for i in 0..bytes.len() {
         let mut b = bytes.clone();
         b[i] ^= 0xA5;
-        let _ = FontIndex::decode(&b);
+        if let Ok(index) = FontIndex::decode(&b) {
+            assert_eq!(index.encode(), b);
+        }
     }
 }
 

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use patina_text::{
     Feature, Font, FontError, FontLimits, GlyphBox, GlyphRun, OutlineBuilder, Script, ShapeRequest,
-    embedded_thai_font, embedded_ui_font, shape,
+    embedded_thai_font, embedded_ui_font, shape_with_stats,
 };
 
 const SARABUN: &[u8] = include_bytes!("../data/fonts/Sarabun-Regular.ttf");
@@ -358,11 +358,13 @@ fn exercise(bytes: Vec<u8>) {
         return;
     };
     let _ = font.validate();
-    let _ = font.metrics();
+    assert!(font.metrics().units_per_em > 0);
     let _ = font.family_name();
     for gid in (0..font.num_glyphs()).step_by(7) {
         let mut c = Counter::default();
-        let _ = font.glyph_outline(gid, &mut c);
+        if font.glyph_outline(gid, &mut c).is_ok() {
+            assert!(!c.open);
+        }
         let _ = font.glyph_name(gid);
         let _ = font.glyph_bbox(gid);
     }
@@ -376,7 +378,10 @@ fn exercise(bytes: Vec<u8>) {
             script: Script::Thai,
             features: &[Feature::new(b"liga", 1)],
         };
-        if shape(&req, &mut out).is_ok() {
+        if let Ok(stats) = shape_with_stats(&req, &mut out) {
+            assert!(!out.is_empty() || stats.truncated);
+            assert!(out.glyphs.iter().all(|&g| g < font.num_glyphs().max(1)));
+            assert!(stats.lookup_applications <= font.limits().max_lookup_applications);
             assert_eq!(out.glyphs.len(), out.advances.len());
             assert_eq!(out.glyphs.len(), out.offsets.len());
             assert_eq!(out.glyphs.len(), out.clusters.len());
