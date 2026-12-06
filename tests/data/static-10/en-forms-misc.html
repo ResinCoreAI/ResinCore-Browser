@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Account Settings &amp; Kitchen-Sink Form &ndash; Example Services</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/css/forms.css">
+<noscript><link rel="stylesheet" href="/css/noscript.css"></noscript>
+<template id="tpl-head-note"><p>Templates may appear in the head too.</p></template>
+<style>
+  fieldset { margin: 1em 0; border: 1px solid #bbb }
+  label { display: inline-block; min-width: 10em }
+  .row { margin: .4em 0 }
+  ruby rt { font-size: 50% }
+</style>
+<!-- No scripts on this page: every control works with a plain form submission. -->
+</head>
+<body>
+<header>
+  <a href="/" class="logo">Example Services</a>
+  <nav aria-label="Account"><a href="/account/">Account</a> | <a href="/billing/">Billing</a> | <a href="/help/">Help</a> | <a href="/logout">Sign out</a></nav>
+</header>
+<noscript><p class="banner">This page works without JavaScript. Some conveniences, such as live validation hints, are unavailable.</p></noscript>
+<!---->
+<!-- a comment -- with a double hyphen inside -->
+<!--[if lt IE 9]><p class="old-ie">You are using an outdated browser.</p><![endif]-->
+<?php echo "leftover server tag"; ?>
+<main>
+<hgroup>
+  <h1>Account settings</h1>
+  <p>Every kind of form control, plus a few unusual elements</p>
+</hgroup>
+<p>Fields marked <abbr title="required">*</abbr> are required. Your changes are saved only when you press <kbd>Save changes</kbd>. See the <a href="#misc">miscellaneous section</a> for SVG, MathML, ruby and other elements.</p>
+
+<form id="settings" action="/account/settings" method="post" enctype="multipart/form-data" autocomplete="on">
+<input type="hidden" name="csrf" value="0123456789abcdef">
+<fieldset>
+  <legend>Profile</legend>
+  <div class="row"><label for="name">Full name <abbr title="required">*</abbr></label> <input type="text" id="name" name="name" required minlength="2" maxlength="80" autocomplete="name" placeholder="e.g. Alex Doe" dirname="name.dir"></div>
+  <div class="row"><label for="nick">Display name</label> <input id="nick" name="nick" value="alex &amp; co" spellcheck="false"></div>
+  <div class="row"><label for="email">E-mail <abbr title="required">*</abbr></label> <input type="email" id="email" name="email" required autocomplete="email" multiple></div>
+  <div class="row"><label for="pw">Password</label> <input type="password" id="pw" name="pw" autocomplete="new-password" minlength="12"> <small>At least 12 characters.</small></div>
+  <div class="row"><label for="url">Website</label> <input type="url" id="url" name="url" placeholder="https://"></div>
+  <div class="row"><label for="tel">Phone</label> <input type="tel" id="tel" name="tel" pattern="[0-9 +()-]{6,20}" inputmode="tel"></div>
+  <div class="row"><label for="bio">About you</label><br>
+  <textarea id="bio" name="bio" rows="5" cols="60" maxlength="2000">
+The first newline after the start tag is ignored.
+Text here is RCDATA: <b>this is not bold</b> &amp; this ampersand is decoded,
+and a fake end tag like </textare> does not close the element.</textarea></div>
+  <div class="row"><label for="avatar">Profile picture</label> <input type="file" id="avatar" name="avatar" accept="image/png, image/jpeg" capture="user"></div>
+  <div class="row"><label for="color">Theme colour</label> <input type="color" id="color" name="color" value="#3366cc"></div>
+</fieldset>
+
+<fieldset>
+  <legend>Location &amp; time</legend>
+  <div class="row"><label for="country">Country</label>
+  <select id="country" name="country" autocomplete="country-name">
+    <option value="">&mdash; choose a country &mdash;</option>
+    <optgroup label="Africa">
+      <option value="algeria">Algeria
+      <option value="angola">Angola
+      <option value="benin">Benin
+      <option value="botswana">Botswana
+      <option value="burkina-faso">Burkina Faso
+      <option value="burundi">Burundi
+      <option value="cabo-verde">Cabo Verde
+      <option value="cameroon">Cameroon
+      <option value="central-african-republic">Central African Republic
+      <option value="chad">Chad
+      <option value="comoros">Comoros
+      <option value="congo">Congo
+      <option value="democratic-republic-of-the-congo">Democratic Republic of the Congo
+      <option value="cote-divoire">Côte d’Ivoire
+      <option value="djibouti">Djibouti
+      <option value="egypt">Egypt
+      <option value="equatorial-guinea">Equatorial Guinea
+      <option value="eritrea">Eritrea
+      <option value="eswatini">Eswatini
+      <option value="ethiopia">Ethiopia
+      <option value="gabon">Gabon
+      <option value="gambia">Gambia
+      <option value="ghana">Ghana
+      <option value="guinea">Guinea
+      <option value="guinea-bissau">Guinea-Bissau
+      <option value="kenya">Kenya
+      <option value="lesotho">Lesotho
+      <option value="liberia">Liberia
+      <option value="libya">Libya
+      <option value="madagascar">Madagascar
+      <option value="malawi">Malawi
+      <option value="mali">Mali
+      <option value="mauritania">Mauritania
+      <option value="mauritius">Mauritius
+      <option value="morocco">Morocco
+      <option value="mozambique">Mozambique
+      <option value="namibia">Namibia
+      <option value="niger">Niger
+      <option value="nigeria">Nigeria
+      <option value="rwanda">Rwanda
+      <option value="sao-tome-and-principe">São Tomé and Príncipe
+      <option value="senegal">Senegal
+      <option value="seychelles">Seychelles
+      <option value="sierra-leone">Sierra Leone
+      <option value="somalia">Somalia
+      <option value="south-africa">South Africa
+      <option value="south-sudan">South Sudan
+      <option value="sudan">Sudan
+      <option value="tanzania">Tanzania
+      <option value="togo">Togo
+      <option value="tunisia">Tunisia
+      <option value="uganda">Uganda
+      <option value="zambia">Zambia
+      <option value="zimbabwe">Zimbabwe
+    </optgroup>
+    <optgroup label="Americas">
+      <option value="antigua-and-barbuda">Antigua and Barbuda
+      <option value="argentina">Argentina
+      <option value="bahamas">Bahamas
+      <option value="barbados">Barbados
+      <option value="belize">Belize
+      <option value="bolivia">Bolivia
+      <option value="brazil">Brazil
+      <option value="canada">Canada
+      <option value="chile">Chile
+      <option value="colombia">Colombia
+      <option value="costa-rica">Costa Rica
+      <option value="cuba">Cuba
+      <option value="dominica">Dominica
+      <option value="dominican-republic">Dominican Republic
+      <option value="ecuador">Ecuador
+      <option value="el-salvador">El Salvador
+      <option value="grenada">Grenada
+      <option value="guatemala">Guatemala
+      <option value="guyana">Guyana
+      <option value="haiti">Haiti
+      <option value="honduras">Honduras
+      <option value="jamaica">Jamaica
+      <option value="mexico">Mexico
+      <option value="nicaragua">Nicaragua
+      <option value="panama">Panama
+      <option value="paraguay">Paraguay
+      <option value="peru">Peru
+      <option value="saint-kitts-and-nevis">Saint Kitts and Nevis
+      <option value="saint-lucia">Saint Lucia
+      <option value="saint-vincent-and-the-grenadines">Saint Vincent and the Grenadines
+      <option value="suriname">Suriname
+      <option value="trinidad-and-tobago">Trinidad and Tobago
+      <option value="united-states">United States
+      <option value="uruguay">Uruguay
+      <option value="venezuela">Venezuela
+    </optgroup>
+    <optgroup label="Asia">
+      <option value="afghanistan">Afghanistan
+      <option value="armenia">Armenia
+      <option value="azerbaijan">Azerbaijan
+      <option value="bahrain">Bahrain
+      <option value="bangladesh">Bangladesh
+      <option value="bhutan">Bhutan
+      <option value="brunei">Brunei
+      <option value="cambodia">Cambodia
+      <option value="china">China
+      <option value="cyprus">Cyprus
+      <option value="georgia">Georgia
+      <option value="india">India
+      <option value="indonesia">Indonesia
+      <option value="iran">Iran
+      <option value="iraq">Iraq
+      <option value="israel">Israel
+      <option value="japan">Japan
+      <option value="jordan">Jordan
+      <option value="kazakhstan">Kazakhstan
+      <option value="kuwait">Kuwait
+      <option value="kyrgyzstan">Kyrgyzstan
+      <option value="laos">Laos
+      <option value="lebanon">Lebanon
+      <option value="malaysia">Malaysia
+      <option value="maldives">Maldives
+      <option value="mongolia">Mongolia
+      <option value="myanmar">Myanmar
+      <option value="nepal">Nepal
+      <option value="north-korea">North Korea
+      <option value="oman">Oman
+      <option value="pakistan">Pakistan
+      <option value="philippines">Philippines
+      <option value="qatar">Qatar
+      <option value="saudi-arabia">Saudi Arabia
+      <option value="singapore">Singapore
+      <option value="south-korea">South Korea
+      <option value="sri-lanka">Sri Lanka
+      <option value="syria">Syria
+      <option value="tajikistan">Tajikistan
+      <option value="thailand" selected>Thailand
+      <option value="timor-leste">Timor-Leste
+      <option value="turkmenistan">Turkmenistan
+      <option value="united-arab-emirates">United Arab Emirates
+      <option value="uzbekistan">Uzbekistan
+      <option value="vietnam">Vietnam
+      <option value="yemen">Yemen
+    </optgroup>
+    <optgroup label="Europe">
+      <option value="albania">Albania
+      <option value="andorra">Andorra
+      <option value="austria">Austria
+      <option value="belarus">Belarus
+      <option value="belgium">Belgium
+      <option value="bosnia-and-herzegovina">Bosnia and Herzegovina
+      <option value="bulgaria">Bulgaria
+      <option value="croatia">Croatia
+      <option value="czechia">Czechia
+      <option value="denmark">Denmark
+      <option value="estonia">Estonia
+      <option value="finland">Finland
+      <option value="france">France
+      <option value="germany">Germany
+      <option value="greece">Greece
+      <option value="hungary">Hungary
+      <option value="iceland">Iceland
+      <option value="ireland">Ireland
+      <option value="italy">Italy
+      <option value="latvia">Latvia
+      <option value="liechtenstein">Liechtenstein
+      <option value="lithuania">Lithuania
+      <option value="luxembourg">Luxembourg
+      <option value="malta">Malta
+      <option value="moldova">Moldova
+      <option value="monaco">Monaco
+      <option value="montenegro">Montenegro
+      <option value="netherlands">Netherlands
+      <option value="north-macedonia">North Macedonia
+      <option value="norway">Norway
+      <option value="poland">Poland
+      <option value="portugal">Portugal
+      <option value="romania">Romania
+      <option value="russia">Russia
+      <option value="san-marino">San Marino
+      <option value="serbia">Serbia
+      <option value="slovakia">Slovakia
+      <option value="slovenia">Slovenia
+      <option value="spain">Spain
+      <option value="sweden">Sweden
+      <option value="switzerland">Switzerland
+      <option value="turkiye">Türkiye
+      <option value="ukraine">Ukraine
+      <option value="united-kingdom">United Kingdom
+    </optgroup>
+    <optgroup label="Oceania">
+      <option value="australia">Australia
+      <option value="fiji">Fiji
+      <option value="kiribati">Kiribati
+      <option value="marshall-islands">Marshall Islands
+      <option value="micronesia">Micronesia
+      <option value="nauru">Nauru
+      <option value="new-zealand">New Zealand
+      <option value="palau">Palau
+      <option value="papua-new-guinea">Papua New Guinea
+      <option value="samoa">Samoa
+      <option value="solomon-islands">Solomon Islands
+      <option value="tonga">Tonga
+      <option value="tuvalu">Tuvalu
+      <option value="vanuatu">Vanuatu
+    </optgroup>
+  </select></div>
+  <div class="row"><label for="tz">Time zone</label>
+  <select id="tz" name="tz">
+    <option>UTC−12:00</option>
+    <option>UTC−10:00 Hawaii</option>
+    <option>UTC−08:00 Pacific</option>
+    <option>UTC−05:00 Eastern</option>
+    <option>UTC−03:00 Buenos Aires</option>
+    <option>UTC±00:00 London</option>
+    <option>UTC+01:00 Paris</option>
+    <option>UTC+02:00 Cairo</option>
+    <option>UTC+03:00 Nairobi</option>
+    <option>UTC+05:30 India</option>
+    <option selected>UTC+07:00 Bangkok</option>
+    <option>UTC+08:00 Singapore</option>
+    <option>UTC+09:00 Tokyo</option>
+    <option>UTC+10:00 Sydney</option>
+    <option>UTC+12:00 Auckland</option>
+  </select></div>
+  <div class="row"><label for="langs">Languages you read</label>
+  <select id="langs" name="langs" multiple size="5">
+    <option value="th" selected>ไทย (Thai)</option>
+    <option value="en" selected>English</option>
+    <option value="ja">日本語 (Japanese)</option>
+    <option value="ar" dir="rtl">العربية (Arabic)</option>
+    <option value="he" dir="rtl">עברית (Hebrew)</option>
+    <option value="hi">हिन्दी (Hindi)</option>
+    <option value="km">ខ្មែរ (Khmer)</option>
+    <option value="lo">ລາວ (Lao)</option>
+    <option value="my">မြန်မာ (Burmese)</option>
+    <option value="disabled" disabled>More coming soon</option>
+  </select></div>
+  <div class="row"><label for="city">City</label> <input id="city" name="city" list="cities"><datalist id="cities"><option value="Bangkok"><option value="Chiang Mai"><option value="Khon Kaen"><option value="Hat Yai"><option value="Phuket"></datalist></div>
+  <div class="row"><label for="dob">Date of birth</label> <input type="date" id="dob" name="dob" min="1900-01-01" max="2026-12-31"></div>
+  <div class="row"><label for="wake">Wake-up time</label> <input type="time" id="wake" name="wake" step="900" value="06:30"></div>
+  <div class="row"><label for="meet">Next meeting</label> <input type="datetime-local" id="meet" name="meet"></div>
+  <div class="row"><label for="month">Billing month</label> <input type="month" id="month" name="month"></div>
+  <div class="row"><label for="week">Holiday week</label> <input type="week" id="week" name="week"></div>
+</fieldset>
+
+<fieldset>
+  <legend>Preferences</legend>
+  <div class="row"><label for="age">Age</label> <input type="number" id="age" name="age" min="13" max="120" step="1" value="30"></div>
+  <div class="row"><label for="vol">Notification volume</label> <input type="range" id="vol" name="vol" min="0" max="10" value="7"> <output for="vol" name="volout">7</output></div>
+  <div class="row"><label for="q">Search history</label> <input type="search" id="q" name="q" enterkeyhint="search"></div>
+  <fieldset>
+    <legend>Newsletter</legend>
+    <label><input type="radio" name="news" value="daily"> Daily</label>
+    <label><input type="radio" name="news" value="weekly" checked> Weekly</label>
+    <label><input type="radio" name="news" value="never"> Never</label>
+  </fieldset>
+  <fieldset>
+    <legend>Topics</legend>
+    <label><input type="checkbox" name="topic" value="tech" checked> Technology</label>
+    <label><input type="checkbox" name="topic" value="travel"> Travel</label>
+    <label><input type="checkbox" name="topic" value="food" checked> Food</label>
+    <label><input type="checkbox" name="topic" value="thai" checked> ภาษาไทย</label>
+    <label><input type="checkbox" name="terms" required> I accept the <a href="/terms">terms</a> <abbr title="required">*</abbr></label>
+  </fieldset>
+  <fieldset disabled>
+    <legend>Beta features (unavailable)</legend>
+    <label><input type="checkbox" name="beta1"> Offline mode</label>
+    <label><input type="checkbox" name="beta2"> Smart replies</label>
+  </fieldset>
+  <div class="row">Storage used: <progress value="72" max="100">72%</progress> 7.2 GB of 10 GB</div>
+  <div class="row">Password strength: <meter min="0" max="100" low="33" high="66" optimum="100" value="58">58 out of 100</meter></div>
+</fieldset>
+
+<fieldset>
+  <legend>Addresses</legend>
+  <fieldset class="address">
+    <legend>Shipping address</legend>
+    <div class="row"><label for="ship-line1">Address line 1</label> <input id="ship-line1" name="ship-line1" autocomplete="shipping address-line1"></div>
+    <div class="row"><label for="ship-line2">Address line 2</label> <input id="ship-line2" name="ship-line2" autocomplete="shipping address-line2"></div>
+    <div class="row"><label for="ship-city">City or district</label> <input id="ship-city" name="ship-city"></div>
+    <div class="row"><label for="ship-postal">Postal code</label> <input id="ship-postal" name="ship-postal" inputmode="numeric" pattern="[0-9]{5}" size="6"></div>
+    <div class="row"><label for="ship-notes">Delivery notes</label> <textarea id="ship-notes" name="ship-notes" rows="2" cols="40" placeholder="Gate code, landmarks&hellip;"></textarea></div>
+  </fieldset>
+  <fieldset class="address">
+    <legend>Billing address</legend>
+    <div class="row"><label for="bill-line1">Address line 1</label> <input id="bill-line1" name="bill-line1" autocomplete="billing address-line1"></div>
+    <div class="row"><label for="bill-line2">Address line 2</label> <input id="bill-line2" name="bill-line2" autocomplete="billing address-line2"></div>
+    <div class="row"><label for="bill-city">City or district</label> <input id="bill-city" name="bill-city"></div>
+    <div class="row"><label for="bill-postal">Postal code</label> <input id="bill-postal" name="bill-postal" inputmode="numeric" pattern="[0-9]{5}" size="6"></div>
+    <div class="row"><label for="bill-notes">Delivery notes</label> <textarea id="bill-notes" name="bill-notes" rows="2" cols="40" placeholder="Gate code, landmarks&hellip;"></textarea></div>
+  </fieldset>
+  <label><input type="checkbox" name="same-address" checked> Billing address is the same as shipping</label>
+</fieldset>
+
+<fieldset>
+  <legend>Notifications</legend>
+  <table class="matrix">
+    <caption>Choose how we contact you about each event</caption>
+    <thead><tr><th scope="col">Event</th><th scope="col">E-mail</th><th scope="col">SMS</th><th scope="col">Push</th><th scope="col">Never</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">New sign-in from an unknown device</th><td><input type="checkbox" name="n0" value="email" checked aria-label="New sign-in from an unknown device: email"></td><td><input type="checkbox" name="n0" value="sms" aria-label="New sign-in from an unknown device: sms"></td><td><input type="checkbox" name="n0" value="push" aria-label="New sign-in from an unknown device: push"></td><td><input type="radio" name="never0" value="1" aria-label="New sign-in from an unknown device: never"></td></tr>
+      <tr><th scope="row">Password changed</th><td><input type="checkbox" name="n1" value="email" aria-label="Password changed: email"></td><td><input type="checkbox" name="n1" value="sms" aria-label="Password changed: sms"></td><td><input type="checkbox" name="n1" value="push" checked aria-label="Password changed: push"></td><td><input type="radio" name="never1" value="1" aria-label="Password changed: never"></td></tr>
+      <tr><th scope="row">Payment received</th><td><input type="checkbox" name="n2" value="email" aria-label="Payment received: email"></td><td><input type="checkbox" name="n2" value="sms" checked aria-label="Payment received: sms"></td><td><input type="checkbox" name="n2" value="push" aria-label="Payment received: push"></td><td><input type="radio" name="never2" value="1" aria-label="Payment received: never"></td></tr>
+      <tr><th scope="row">Payment failed</th><td><input type="checkbox" name="n3" value="email" checked aria-label="Payment failed: email"></td><td><input type="checkbox" name="n3" value="sms" aria-label="Payment failed: sms"></td><td><input type="checkbox" name="n3" value="push" aria-label="Payment failed: push"></td><td><input type="radio" name="never3" value="1" aria-label="Payment failed: never"></td></tr>
+      <tr><th scope="row">Invoice available</th><td><input type="checkbox" name="n4" value="email" aria-label="Invoice available: email"></td><td><input type="checkbox" name="n4" value="sms" aria-label="Invoice available: sms"></td><td><input type="checkbox" name="n4" value="push" checked aria-label="Invoice available: push"></td><td><input type="radio" name="never4" value="1" aria-label="Invoice available: never"></td></tr>
+      <tr><th scope="row">Storage almost full</th><td><input type="checkbox" name="n5" value="email" aria-label="Storage almost full: email"></td><td><input type="checkbox" name="n5" value="sms" checked aria-label="Storage almost full: sms"></td><td><input type="checkbox" name="n5" value="push" aria-label="Storage almost full: push"></td><td><input type="radio" name="never5" value="1" aria-label="Storage almost full: never"></td></tr>
+      <tr><th scope="row">Shared file updated</th><td><input type="checkbox" name="n6" value="email" checked aria-label="Shared file updated: email"></td><td><input type="checkbox" name="n6" value="sms" aria-label="Shared file updated: sms"></td><td><input type="checkbox" name="n6" value="push" aria-label="Shared file updated: push"></td><td><input type="radio" name="never6" value="1" aria-label="Shared file updated: never"></td></tr>
+      <tr><th scope="row">Comment on your document</th><td><input type="checkbox" name="n7" value="email" aria-label="Comment on your document: email"></td><td><input type="checkbox" name="n7" value="sms" aria-label="Comment on your document: sms"></td><td><input type="checkbox" name="n7" value="push" checked aria-label="Comment on your document: push"></td><td><input type="radio" name="never7" value="1" aria-label="Comment on your document: never"></td></tr>
+      <tr><th scope="row">Someone mentions you</th><td><input type="checkbox" name="n8" value="email" aria-label="Someone mentions you: email"></td><td><input type="checkbox" name="n8" value="sms" checked aria-label="Someone mentions you: sms"></td><td><input type="checkbox" name="n8" value="push" aria-label="Someone mentions you: push"></td><td><input type="radio" name="never8" value="1" aria-label="Someone mentions you: never"></td></tr>
+      <tr><th scope="row">Weekly activity summary</th><td><input type="checkbox" name="n9" value="email" checked aria-label="Weekly activity summary: email"></td><td><input type="checkbox" name="n9" value="sms" aria-label="Weekly activity summary: sms"></td><td><input type="checkbox" name="n9" value="push" aria-label="Weekly activity summary: push"></td><td><input type="radio" name="never9" value="1" aria-label="Weekly activity summary: never"></td></tr>
+      <tr><th scope="row">Product news</th><td><input type="checkbox" name="n10" value="email" aria-label="Product news: email"></td><td><input type="checkbox" name="n10" value="sms" aria-label="Product news: sms"></td><td><input type="checkbox" name="n10" value="push" checked aria-label="Product news: push"></td><td><input type="radio" name="never10" value="1" aria-label="Product news: never"></td></tr>
+      <tr><th scope="row">Scheduled maintenance</th><td><input type="checkbox" name="n11" value="email" aria-label="Scheduled maintenance: email"></td><td><input type="checkbox" name="n11" value="sms" checked aria-label="Scheduled maintenance: sms"></td><td><input type="checkbox" name="n11" value="push" aria-label="Scheduled maintenance: push"></td><td><input type="radio" name="never11" value="1" aria-label="Scheduled maintenance: never"></td></tr>
+    </tbody>
+  </table>
+</fieldset>
+
+<fieldset>
+  <legend>Devices</legend>
+  <table class="devices">
+    <caption>Signed-in devices</caption>
+    <input type="hidden" name="devices-version" value="3">
+    <thead><tr><th>Device</th><th>Last seen</th><th>Keep?</th></tr></thead>
+    <tbody>
+      <tr><td>Laptop (Firefox)</td><td><time datetime="2026-12-01T21:14">yesterday</time></td><td><input type="checkbox" name="keep" value="1" checked aria-label="Keep laptop"></td></tr>
+      <tr><td>Phone</td><td><time datetime="2026-12-02T07:02">today</time></td><td><input type="checkbox" name="keep" value="2" checked aria-label="Keep phone"></td></tr>
+      <tr><td>Old tablet</td><td><time datetime="2025-03-18">last year</time></td><td><input type="checkbox" name="keep" value="3" aria-label="Keep old tablet"></td></tr>
+    </tbody>
+  </table>
+  <template id="tpl-device-row">
+    <tr><td class="device"></td><td class="seen"></td><td><input type="checkbox" name="keep"></td></tr>
+  </template>
+</fieldset>
+
+<div class="actions">
+  <button type="submit" name="action" value="save">Save changes</button>
+  <button type="reset">Undo all</button>
+  <button type="button" disabled>Export (soon)</button>
+  <input type="submit" name="action" value="Save and exit">
+  <input type="reset" value="Reset form">
+  <input type="button" value="Does nothing">
+  <input type="image" src="/img/save.png" alt="Save (image button)" width="24" height="24">
+</div>
+<form action="/nested" id="inner"><p>A form start tag nested inside another form is ignored by the parser.</p></form>
+</form>
+
+<form id="danger" action="/account/delete" method="post">
+  <p><label for="confirm">Type <q>DELETE</q> to remove your account:</label> <input id="confirm" name="confirm" pattern="DELETE" required form="danger"></p>
+  <button type="submit" formaction="/account/delete?really=1" formmethod="post" formnovalidate>Delete my account</button>
+  <button>outer button <button>inner button closes the outer one</button>
+</form>
+<p><label for="outside">An input outside its form, associated by the form attribute:</label> <input id="outside" name="outside" form="settings" value="still submitted with settings"></p>
+
+<section id="misc">
+<h2>Miscellaneous elements</h2>
+
+<h3>Inline SVG</h3>
+<p>A chart drawn in SVG, with a <code>foreignObject</code> that contains HTML. The attribute <code>viewbox</code> is written in lowercase in the source and the parser must correct it to <code>viewBox</code>.</p>
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewbox="0 0 320 180" role="img" aria-labelledby="chart-title chart-desc">
+  <title id="chart-title">Monthly sign-ups</title>
+  <desc id="chart-desc">Bar chart of sign-ups for four months: <b>120</b>, 180, 150 and 210.</desc>
+  <defs>
+    <lineargradient id="bar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6699ff"/>
+      <stop offset="100%" stop-color="#3355aa"/>
+    </lineargradient>
+    <clipPath id="clip"><rect x="0" y="0" width="320" height="180"/></clipPath>
+  </defs>
+  <g clip-path="url(#clip)" font-family="sans-serif" font-size="12">
+    <rect x="20" y="100" width="50" height="60" fill="url(#bar)"/>
+    <rect x="90" y="70" width="50" height="90" fill="url(#bar)"/>
+    <rect x="160" y="85" width="50" height="75" fill="url(#bar)"/>
+    <rect x="230" y="55" width="50" height="105" fill="url(#bar)"/>
+    <path d="M20 160 H300" stroke="#333" stroke-width="1"/>
+    <text x="45" y="175" text-anchor="middle">Aug</text>
+    <text x="115" y="175" text-anchor="middle">Sep</text>
+    <text x="185" y="175" text-anchor="middle">Oct</text>
+    <text x="255" y="175" text-anchor="middle">Nov<tspan dx="4" font-weight="bold">&#9733;</tspan></text>
+    <foreignObject x="200" y="5" width="115" height="40">
+      <div xmlns="http://www.w3.org/1999/xhtml"><p style="margin:0">HTML inside <em>SVG</em></p></div>
+    </foreignObject>
+  </g>
+  <a href="/stats/signups"><circle cx="300" cy="20" r="8" fill="#c33"/></a>
+</svg>
+<p>The next SVG contains an HTML <code>b</code> element, which breaks out of foreign content: the <code>svg</code> element is closed early and the bold text becomes an HTML sibling.</p>
+<svg width="40" height="20"><circle cx="10" cy="10" r="8" fill="green"/><b>bold text that escapes the SVG</b></svg>
+
+<h3>MathML</h3>
+<p>The quadratic formula:</p>
+<math display="block" xmlns="http://www.w3.org/1998/Math/MathML">
+  <mrow>
+    <mi>x</mi><mo>=</mo>
+    <mfrac>
+      <mrow><mo>&minus;</mo><mi>b</mi><mo>&PlusMinus;</mo><msqrt><msup><mi>b</mi><mn>2</mn></msup><mo>&minus;</mo><mn>4</mn><mi>a</mi><mi>c</mi></msqrt></mrow>
+      <mrow><mn>2</mn><mi>a</mi></mrow>
+    </mfrac>
+  </mrow>
+</math>
+<p>Inline maths with an HTML integration point: <math><semantics><mrow><msub><mi>a</mi><mi>n</mi></msub><mo>=</mo><msup><mn>2</mn><mi>n</mi></msup></mrow><annotation-xml encoding="text/html"><span>a<sub>n</sub> = 2<sup>n</sup></span></annotation-xml></semantics></math>, and an <code>mtext</code> with HTML inside: <math><mtext>area <b>in square metres</b></mtext><mo>=</mo><mi definitionurl="https://example.com/def/pi">&pi;</mi><msup><mi>r</mi><mn>2</mn></msup></math>.</p>
+
+<h3>Ruby annotations</h3>
+<p>Japanese with fallback parentheses: <ruby>漢<rp>(</rp><rt>かん</rt><rp>)</rp>字<rp>(</rp><rt>じ</rt><rp>)</rp></ruby>.
+Grouped bases with a text container: <ruby><rb>東</rb><rb>京</rb><rtc><rt>とう</rt><rt>きょう</rt></rtc></ruby>.
+Thai with a romanised reading: <ruby lang="th">สุนทรภู่<rp> (</rp><rt lang="en">Sunthon Phu</rt><rp>)</rp></ruby>.
+Unclosed <code>rt</code> elements: <ruby>明<rt>めい<rb>日<rt>にち</ruby>.</p>
+
+<h3>Text-level semantics</h3>
+<p><s>Old price 990 baht</s> <ins datetime="2026-11-01">now 790 baht</ins>. <del>Removed sentence.</del> <mark>Highlighted</mark>, <small>fine print</small>, H<sub>2</sub>O, E = mc<sup>2</sup>, <cite>The Example Review</cite>, <dfn>a definition</dfn>, <abbr title="HyperText Markup Language">HTML</abbr>, <time datetime="2026-12-02">2 December</time>, <data value="8851234567890">product 8851234567890</data>, <kbd>Ctrl</kbd>+<kbd>S</kbd>, <samp>Saved.</samp>, <var>n</var>, <code>printf()</code>, <q>a short quote</q>, <u>an annotation</u>, <i>an idiomatic phrase</i>, <b>keywords</b>, <em>stress</em>, <strong>importance</strong>.</p>
+<p>Bidirectional text: user <bdi>إيان</bdi> scored 90 points; user <bdi>Alex</bdi> scored 85. <bdo dir="rtl">This text is forced right to left.</bdo> Hebrew in a sentence: <span lang="he" dir="rtl">שלום עולם</span>.</p>
+<p>Line break opportunities: Super<wbr>cali<wbr>fragilistic<wbr>expiali<wbr>docious, and a very long URL https://example.com/a/very/long/path/<wbr>that/keeps/<wbr>going/and/going/index.html. A soft hyphen: inter&shy;nation&shy;al&shy;isation.</p>
+<address>Example Services Ltd, 1 Sample Street, Exampletown. <a href="mailto:help@example.com">help@example.com</a></address>
+
+<h3>Embedded content</h3>
+<picture>
+  <source srcset="/img/team.avif" type="image/avif">
+  <source srcset="/img/team.webp" type="image/webp">
+  <img src="/img/team.jpg" alt="Our support team at the summer picnic" width="400" height="225">
+</picture>
+<image src="/img/legacy.png" alt="An image tag spelled image, which the parser renames to img">
+<video controls width="320" height="180" poster="/video/intro.jpg">
+  <source src="/video/intro.webm" type="video/webm">
+  <source src="/video/intro.mp4" type="video/mp4">
+  <track kind="captions" src="/video/intro.en.vtt" srclang="en" label="English">
+  <track kind="captions" src="/video/intro.th.vtt" srclang="th" label="ไทย">
+  <p>Your browser cannot play this video. <a href="/video/intro.mp4">Download it</a> instead.</p>
+</video>
+<audio controls src="/audio/welcome.ogg">Audio fallback text: <a href="/audio/welcome.ogg">welcome message</a>.</audio>
+<canvas width="200" height="100">Canvas fallback: a sparkline of daily visits, rising from 40 to 95.</canvas>
+<object data="/docs/manual.pdf" type="application/pdf" width="300" height="200"><param name="view" value="fit"><p>Object fallback: <a href="/docs/manual.pdf">read the manual (PDF)</a>.</p></object>
+<embed src="/media/legacy.swf" type="application/x-shockwave-flash" width="1" height="1">
+<iframe srcdoc="<p>This paragraph lives in an <b>srcdoc</b> attribute.</p>" title="Inline frame" width="300" height="60">Iframe content is raw text: <b>not bold</b></iframe>
+<p><img src="/img/map.png" usemap="#office-map" alt="Office floor plan" width="300" height="150"></p>
+<map name="office-map">
+  <area shape="rect" coords="0,0,150,150" href="/office/north" alt="North wing">
+  <area shape="rect" coords="150,0,300,150" href="/office/south" alt="South wing">
+</map>
+
+<h3>Raw text and legacy elements</h3>
+<xmp>The xmp element is raw text: <b>tags</b> and &amp; entities stay as written.</xmp>
+<noembed><p>noembed content is raw text in browsers that support embed.</p></noembed>
+<noframes><p>noframes content is raw text too.</p></noframes>
+<listing>
+listing behaves like pre,
+and drops one leading newline.</listing>
+
+<h3>Interactive elements</h3>
+<details>
+  <summary>What happens to my data when I delete my account?</summary>
+  <p>It is removed from our servers within 30 days. Backups are overwritten within 90 days.</p>
+</details>
+<details open>
+  <summary>Can I change my e-mail address?</summary>
+  <p>Yes. A confirmation message is sent to both the old and the new address.</p>
+</details>
+<dialog open>
+  <p>This is an open dialog element with a form that closes it.</p>
+  <form method="dialog"><button value="ok">OK</button></form>
+</dialog>
+<menu>
+  <li><button type="button">Copy</button></li>
+  <li><button type="button">Paste</button></li>
+</menu>
+<search>
+  <form action="/help/search"><label for="hs">Search help</label> <input type="search" id="hs" name="q"><button>Go</button></form>
+</search>
+</section>
+</main>
+<footer>
+  <p>&copy; 2026 Example Services. A fictional company; this page is test data. <a href="/privacy">Privacy</a> &middot; <a href="/accessibility">Accessibility</a></p>
+</footer>
+<!-- last comment, after the footer
+spanning two lines -->
+</body>
+</html>
