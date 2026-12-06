@@ -540,7 +540,11 @@ pub(super) fn breaks(text: &str, opts: &LineBreakOptions, out: &mut Vec<(u32, Br
             }
             _ => {
                 run = (b.sa != Sa::No).then(|| Run::new(text, &b, opts));
-                decide(&st, &a, &b, text, opts)
+                if glued_follow(text, b.start) {
+                    None
+                } else {
+                    decide(&st, &a, &b, text, opts)
+                }
             }
         };
         if let Some(k) = kind {
@@ -550,6 +554,18 @@ pub(super) fn breaks(text: &str, opts: &LineBreakOptions, out: &mut Vec<(u32, Br
         a = b;
     }
     out.push((text.len() as u32, BreakKind::Mandatory));
+}
+
+/// Does a following vowel (`ะ า ำ ๅ`) at `at` continue the Thai mark or ZWJ before it? A Thai
+/// mark can close a unit of another script (LB9, `🏽ั`), and the vowel then starts a new run;
+/// a break there would still split a Thai cluster.
+fn glued_follow(text: &str, at: usize) -> bool {
+    let follows = char_at(text, at).is_some_and(|c| tcc::cat(c) == tcc::Cat::Follow);
+    follows
+        && text
+            .get(..at)
+            .and_then(|s| s.chars().next_back())
+            .is_some_and(|p| tcc::is_thai_sa(p) || p == '\u{200D}')
 }
 
 /// Is `c` a mandatory break character (BK, CR, LF, NL)?
@@ -597,7 +613,9 @@ pub(super) fn anywhere(text: &str, out: &mut Vec<(u32, BreakKind)>) {
         if end <= pos {
             break;
         }
-        out.push((end as u32, anywhere_kind(text, end)));
+        if !glued_follow(text, end) {
+            out.push((end as u32, anywhere_kind(text, end)));
+        }
         pos = end;
     }
 }

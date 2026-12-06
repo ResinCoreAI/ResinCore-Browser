@@ -39,6 +39,9 @@ output. It is one annotator's work and still needs review by a second Thai reade
 8. A person's given name and surname are separate words. Titles are separate (`นาย|สมชาย`).
    Place names are written as they are used: `กรุงเทพมหานคร` and `เชียงใหม่` are one word each;
    `จังหวัด|เชียงใหม่` is two.
+9. Fixed function expressions are one word (`ดังนี้`, `ดังต่อไปนี้`, `ดังกล่าว`, `เป็นต้นไป`,
+   `ทั้งนี้`, `นอกจากนี้`, `อย่างไรก็ตาม`).
+10. Office titles are one word (`ผู้อำนวยการ`, `ผู้ว่าราชการ`); rule 3 does not split them.
 
 ## Measuring
 

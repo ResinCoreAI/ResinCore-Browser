@@ -123,15 +123,16 @@ pub(crate) fn cluster_end(s: &str, i: usize) -> usize {
     };
     j += base.len_utf8();
     if base == 'ฯ' && lead.is_none() && s.get(j..).is_some_and(|r| r.starts_with("ลฯ")) {
-        return j + "ลฯ".len();
+        j += "ลฯ".len();
+        while let Some(c) = char_at(s, j).filter(|&c| trailing(c)) {
+            j += c.len_utf8();
+        }
+        return j;
     }
 
     let (mut han, mut sara_i, mut tk, mut ii, mut uee) = (false, false, false, false, false);
     while let Some(c) = char_at(s, j) {
-        if !matches!(
-            cat(c),
-            Cat::Vowel | Cat::Tone | Cat::Mark | Cat::Follow | Cat::Attach
-        ) {
+        if !trailing(c) {
             break;
         }
         match c {
@@ -170,14 +171,29 @@ pub(crate) fn cluster_end(s: &str, i: usize) -> usize {
             }
         }
     }
+    // Silenced consonants, and any mark or following vowel after what was taken in (so no
+    // boundary ever falls before a mark, even in malformed text such as `ฃ์ำ`).
     loop {
         let n = silenced_len(s, j);
-        if n == 0 {
-            break;
+        if n > 0 {
+            j += n;
+            continue;
         }
-        j += n;
+        match char_at(s, j) {
+            Some(c) if trailing(c) => j += c.len_utf8(),
+            _ => break,
+        }
     }
     j
+}
+
+/// Marks and following vowels: never the start of a cluster.
+#[inline]
+fn trailing(c: char) -> bool {
+    matches!(
+        cat(c),
+        Cat::Vowel | Cat::Tone | Cat::Mark | Cat::Follow | Cat::Attach
+    )
 }
 
 /// Calls `emit` with the end of every cluster of `s` after `from`, ending with `s.len()`.
@@ -237,5 +253,10 @@ mod tests {
         assert_eq!(split("ก\u{0301}ข"), ["ก\u{0301}", "ข"]);
         assert_eq!(split(""), Vec::<&str>::new());
         assert_eq!(cluster_end("ก", 5), 3);
+        // Marks after a silenced consonant or after ฯลฯ stay in the cluster (found by the
+        // random property test).
+        assert_eq!(split("ฅฃ\u{0E4C}ำก"), ["ฅฃ\u{0E4C}ำ", "ก"]);
+        assert_eq!(split("ฯลฯะก"), ["ฯลฯะ", "ก"]);
+        assert_eq!(split("กัน\u{0E47}ข"), ["กัน\u{0E47}", "ข"]);
     }
 }

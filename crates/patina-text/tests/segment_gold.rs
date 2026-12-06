@@ -44,10 +44,13 @@ fn never_ends(c: char) -> bool {
 /// Does a boundary at `b` split a Thai cluster?
 fn splits_cluster(text: &str, b: usize) -> bool {
     let before = text[..b].chars().next_back();
+    // A ZWJ continues the cluster only after a Thai letter.
+    let zwj_after_thai =
+        before == Some('\u{200D}') && text[..b].chars().rev().nth(1).is_some_and(is_thai_letter);
     let after = text[b..].chars().next();
     match (before, after) {
         (Some(p), Some(n)) => {
-            (never_starts(n) && (is_thai_letter(p) || p == '\u{200D}'))
+            (never_starts(n) && (is_thai_letter(p) || zwj_after_thai))
                 || never_ends(p) && is_thai_letter(n)
         }
         _ => false,
@@ -242,6 +245,15 @@ fn no_line_break_inside_a_cluster() {
             assert!(
                 !splits_cluster(&text, b as usize),
                 "thai_clusters split at {b} in {text}"
+            );
+        }
+        // Every word boundary is a cluster boundary.
+        let mut words = Vec::new();
+        thai_words(&text, &mut words);
+        for b in &words {
+            assert!(
+                clusters.contains(b),
+                "word boundary {b} is not a cluster boundary in {text}"
             );
         }
     }
