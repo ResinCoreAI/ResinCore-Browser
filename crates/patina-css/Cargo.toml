@@ -14,6 +14,7 @@ patina-common.workspace = true
 patina-dom.workspace = true
 
 [dev-dependencies]
+patina-html.workspace = true
 patina-testutil.workspace = true
 
 [lints]

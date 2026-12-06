@@ -1,0 +1,516 @@
+//! Computed values of the phase-2 property set (phase-2 design §4).
+
+use std::sync::Arc;
+
+use crate::values::{Length, PX, Rgba};
+
+/// Per-side values in CSS order (top, right, bottom, left).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct Sides<T> {
+    /// Top.
+    pub top: T,
+    /// Right.
+    pub right: T,
+    /// Bottom.
+    pub bottom: T,
+    /// Left.
+    pub left: T,
+}
+
+impl<T: Copy> Sides<T> {
+    /// The same value on every side.
+    pub const fn all(v: T) -> Self {
+        Self {
+            top: v,
+            right: v,
+            bottom: v,
+            left: v,
+        }
+    }
+}
+
+/// `display`, reduced to the phase-2 set: other values compute to `Block`, except
+/// `inline-flex`/`inline-grid`/`inline-table` (→ `InlineBlock`) and `ruby`/`ruby-text`/
+/// `ruby-base`/`run-in` (→ `Inline`). Floated, absolutely positioned and root elements are
+/// blockified (CSS Display 3 §2.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Display {
+    /// `block` (and everything that maps to it).
+    Block,
+    /// `inline`.
+    #[default]
+    Inline,
+    /// `inline-block`.
+    InlineBlock,
+    /// `list-item`.
+    ListItem,
+    /// `none`.
+    None,
+}
+
+/// `position`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Position {
+    /// `static`.
+    #[default]
+    Static,
+    /// `relative`.
+    Relative,
+    /// `absolute`.
+    Absolute,
+    /// `fixed`.
+    Fixed,
+    /// `sticky`.
+    Sticky,
+}
+
+/// `float` (`inline-start`/`inline-end` map to left/right in phase 2, which is LTR only).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Float {
+    /// `none`.
+    #[default]
+    None,
+    /// `left`.
+    Left,
+    /// `right`.
+    Right,
+}
+
+/// `clear`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Clear {
+    /// `none`.
+    #[default]
+    None,
+    /// `left`.
+    Left,
+    /// `right`.
+    Right,
+    /// `both`.
+    Both,
+}
+
+/// `box-sizing`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum BoxSizing {
+    /// `content-box`.
+    #[default]
+    ContentBox,
+    /// `border-box`.
+    BorderBox,
+}
+
+/// `border-*-style` (phase 2 paints only `Solid`; `None`/`Hidden` give a zero width).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum BorderStyle {
+    /// `none`.
+    #[default]
+    None,
+    /// `hidden`.
+    Hidden,
+    /// `dotted`.
+    Dotted,
+    /// `dashed`.
+    Dashed,
+    /// `solid`.
+    Solid,
+    /// `double`.
+    Double,
+    /// `groove`.
+    Groove,
+    /// `ridge`.
+    Ridge,
+    /// `inset`.
+    Inset,
+    /// `outset`.
+    Outset,
+}
+
+/// One entry of `font-family`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum FontFamily {
+    /// `serif`.
+    Serif,
+    /// `sans-serif`.
+    SansSerif,
+    /// `monospace`.
+    Monospace,
+    /// `cursive`.
+    Cursive,
+    /// `fantasy`.
+    Fantasy,
+    /// `system-ui` (and the `ui-*` generics).
+    SystemUi,
+    /// Other generics (`math`, `emoji`, `fangsong`): fall back to the default font.
+    OtherGeneric,
+    /// A named family as written (quotes removed, identifiers joined by one space).
+    Named(Box<str>),
+}
+
+/// `font-style`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum FontStyle {
+    /// `normal`.
+    #[default]
+    Normal,
+    /// `italic`.
+    Italic,
+    /// `oblique`.
+    Oblique,
+}
+
+/// Computed `line-height`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum LineHeight {
+    /// `normal`: use the font's metrics.
+    #[default]
+    Normal,
+    /// A multiplier of the element's font size, in 1/1024 (`Number(1536)` = 1.5).
+    Number(i32),
+    /// A length in 1/64 px (percentages and `em` are already resolved).
+    Px(i32),
+}
+
+impl LineHeight {
+    /// Scale of [`LineHeight::Number`].
+    pub const NUMBER_SCALE: i32 = 1024;
+}
+
+/// `text-align` (`start`/`end` are left/right in phase 2, which is LTR only;
+/// `match-parent` computes to the parent's value).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum TextAlign {
+    /// `start`.
+    #[default]
+    Start,
+    /// `end`.
+    End,
+    /// `left`.
+    Left,
+    /// `right`.
+    Right,
+    /// `center`.
+    Center,
+    /// `justify`.
+    Justify,
+}
+
+/// `text-decoration-line` as bit flags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct TextDecorationLine(pub u8);
+
+impl TextDecorationLine {
+    /// No decoration.
+    pub const NONE: Self = Self(0);
+    /// `underline`.
+    pub const UNDERLINE: Self = Self(1);
+    /// `overline`.
+    pub const OVERLINE: Self = Self(2);
+    /// `line-through`.
+    pub const LINE_THROUGH: Self = Self(4);
+    /// `blink` (parsed, never drawn).
+    pub const BLINK: Self = Self(8);
+
+    /// `true` if every flag of `other` is set.
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0 && other.0 != 0
+    }
+
+    /// `true` when no flag is set.
+    pub const fn is_none(self) -> bool {
+        self.0 == 0
+    }
+}
+
+/// `white-space`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum WhiteSpace {
+    /// `normal`.
+    #[default]
+    Normal,
+    /// `pre`.
+    Pre,
+    /// `nowrap`.
+    Nowrap,
+    /// `pre-wrap`.
+    PreWrap,
+    /// `pre-line`.
+    PreLine,
+    /// `break-spaces`.
+    BreakSpaces,
+}
+
+/// `word-break`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum WordBreak {
+    /// `normal`.
+    #[default]
+    Normal,
+    /// `break-all`.
+    BreakAll,
+    /// `keep-all`.
+    KeepAll,
+    /// `break-word` (legacy; behaves as `normal` + `overflow-wrap: anywhere`).
+    BreakWord,
+}
+
+/// `overflow-wrap` (alias `word-wrap`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum OverflowWrap {
+    /// `normal`.
+    #[default]
+    Normal,
+    /// `break-word`.
+    BreakWord,
+    /// `anywhere`.
+    Anywhere,
+}
+
+/// `line-break`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum LineBreak {
+    /// `auto`.
+    #[default]
+    Auto,
+    /// `loose`.
+    Loose,
+    /// `normal`.
+    Normal,
+    /// `strict`.
+    Strict,
+    /// `anywhere`.
+    Anywhere,
+}
+
+/// `list-style-type` (phase 2 draws `Disc`, `Decimal`, `Thai` and `None`; the others are
+/// parsed so that layout can fall back).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum ListStyleType {
+    /// `disc`.
+    #[default]
+    Disc,
+    /// `circle`.
+    Circle,
+    /// `square`.
+    Square,
+    /// `decimal`.
+    Decimal,
+    /// `decimal-leading-zero`.
+    DecimalLeadingZero,
+    /// `thai`.
+    Thai,
+    /// `lower-alpha` / `lower-latin`.
+    LowerAlpha,
+    /// `upper-alpha` / `upper-latin`.
+    UpperAlpha,
+    /// `lower-roman`.
+    LowerRoman,
+    /// `upper-roman`.
+    UpperRoman,
+    /// `none`.
+    None,
+}
+
+/// `visibility`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Visibility {
+    /// `visible`.
+    #[default]
+    Visible,
+    /// `hidden`.
+    Hidden,
+    /// `collapse`.
+    Collapse,
+}
+
+/// `overflow` (one value for both axes; phase 2 clips everything except `Visible`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Overflow {
+    /// `visible`.
+    #[default]
+    Visible,
+    /// `hidden`.
+    Hidden,
+    /// `clip`.
+    Clip,
+    /// `scroll`.
+    Scroll,
+    /// `auto`.
+    Auto,
+}
+
+/// Computed values of every property in the phase-2 set.
+///
+/// All lengths are fixed point (1/64 px) so equal inputs give equal styles on every OS;
+/// equal styles are interned into one shared group ([`crate::Styles::group_count`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ComputedStyle {
+    /// `display` (after blockification).
+    pub display: Display,
+    /// `position`.
+    pub position: Position,
+    /// `top`, `right`, `bottom`, `left`.
+    pub inset: Sides<Length>,
+    /// `float` (`None` when absolutely positioned).
+    pub float: Float,
+    /// `clear`.
+    pub clear: Clear,
+    /// `width` (intrinsic keywords compute to `Auto`).
+    pub width: Length,
+    /// `height`.
+    pub height: Length,
+    /// `min-width` (`Auto` is the initial value and behaves as 0 for blocks).
+    pub min_width: Length,
+    /// `min-height`.
+    pub min_height: Length,
+    /// `max-width` (`Auto` means `none`).
+    pub max_width: Length,
+    /// `max-height` (`Auto` means `none`).
+    pub max_height: Length,
+    /// `margin-*`.
+    pub margin: Sides<Length>,
+    /// `padding-*` (never `Auto`).
+    pub padding: Sides<Length>,
+    /// Used border widths in 1/64 px: 0 when the style is `none`/`hidden`, otherwise snapped
+    /// to whole pixels (at least 1 px for a non-zero width).
+    pub border_width: Sides<i32>,
+    /// `border-*-style`.
+    pub border_style: Sides<BorderStyle>,
+    /// `border-*-color` (`currentcolor` resolved).
+    pub border_color: Sides<Rgba>,
+    /// `box-sizing`.
+    pub box_sizing: BoxSizing,
+    /// `color`.
+    pub color: Rgba,
+    /// `background-color` (`currentcolor` resolved).
+    pub background_color: Rgba,
+    /// `font-family` (shared between styles that inherit it).
+    pub font_family: Arc<[FontFamily]>,
+    /// `font-size` in 1/64 px.
+    pub font_size: i32,
+    /// `font-weight`, 1–1000.
+    pub font_weight: u16,
+    /// `font-style`.
+    pub font_style: FontStyle,
+    /// `line-height`.
+    pub line_height: LineHeight,
+    /// `text-align`.
+    pub text_align: TextAlign,
+    /// `text-indent` (`Px` or `Percent`).
+    pub text_indent: Length,
+    /// `text-decoration-line` set on this element (not propagated; see the crate docs).
+    pub text_decoration_line: TextDecorationLine,
+    /// `white-space`.
+    pub white_space: WhiteSpace,
+    /// `word-break`.
+    pub word_break: WordBreak,
+    /// `overflow-wrap`.
+    pub overflow_wrap: OverflowWrap,
+    /// `line-break`.
+    pub line_break: LineBreak,
+    /// `list-style-type`.
+    pub list_style_type: ListStyleType,
+    /// `visibility`.
+    pub visibility: Visibility,
+    /// `overflow`.
+    pub overflow: Overflow,
+}
+
+/// Initial `font-size` (`medium`) in 1/64 px.
+pub const MEDIUM_FONT_SIZE: i32 = 16 * PX;
+
+/// Initial border width (`medium` = 3 px) in 1/64 px, used when the style is not `none`.
+pub const MEDIUM_BORDER: i32 = 3 * PX;
+
+impl ComputedStyle {
+    /// Initial values of every property (the style of a root element with no rules).
+    ///
+    /// The initial `font-family` is `sans-serif` (the families phase 2 embeds).
+    pub fn initial() -> Self {
+        Self::initial_with_family(Arc::from(vec![FontFamily::SansSerif]))
+    }
+
+    pub(crate) fn initial_with_family(font_family: Arc<[FontFamily]>) -> Self {
+        Self {
+            display: Display::Inline,
+            position: Position::Static,
+            inset: Sides::all(Length::Auto),
+            float: Float::None,
+            clear: Clear::None,
+            width: Length::Auto,
+            height: Length::Auto,
+            min_width: Length::Auto,
+            min_height: Length::Auto,
+            max_width: Length::Auto,
+            max_height: Length::Auto,
+            margin: Sides::all(Length::ZERO),
+            padding: Sides::all(Length::ZERO),
+            border_width: Sides::all(0),
+            border_style: Sides::all(BorderStyle::None),
+            border_color: Sides::all(Rgba::BLACK),
+            box_sizing: BoxSizing::ContentBox,
+            color: Rgba::BLACK,
+            background_color: Rgba::TRANSPARENT,
+            font_family,
+            font_size: MEDIUM_FONT_SIZE,
+            font_weight: 400,
+            font_style: FontStyle::Normal,
+            line_height: LineHeight::Normal,
+            text_align: TextAlign::Start,
+            text_indent: Length::ZERO,
+            text_decoration_line: TextDecorationLine::NONE,
+            white_space: WhiteSpace::Normal,
+            word_break: WordBreak::Normal,
+            overflow_wrap: OverflowWrap::Normal,
+            line_break: LineBreak::Auto,
+            list_style_type: ListStyleType::Disc,
+            visibility: Visibility::Visible,
+            overflow: Overflow::Visible,
+        }
+    }
+
+    /// The style of an anonymous box whose parent has this style (CSS 2.1 §9.2.1.1): the
+    /// inherited properties of `self` and initial values for the rest.
+    pub fn anonymous_child(&self, display: Display) -> Self {
+        let mut s = Self::initial_with_family(self.font_family.clone());
+        s.inherit_from(self);
+        s.display = display;
+        s
+    }
+
+    /// Copy the inherited properties from `parent`.
+    pub(crate) fn inherit_from(&mut self, parent: &ComputedStyle) {
+        self.color = parent.color;
+        self.font_family = parent.font_family.clone();
+        self.font_size = parent.font_size;
+        self.font_weight = parent.font_weight;
+        self.font_style = parent.font_style;
+        self.line_height = parent.line_height;
+        self.text_align = parent.text_align;
+        self.text_indent = parent.text_indent;
+        self.white_space = parent.white_space;
+        self.word_break = parent.word_break;
+        self.overflow_wrap = parent.overflow_wrap;
+        self.line_break = parent.line_break;
+        self.list_style_type = parent.list_style_type;
+        self.visibility = parent.visibility;
+    }
+
+    /// Used line height in 1/64 px for a `normal` value of `normal_px`.
+    pub fn line_height_px(&self, normal_px: i32) -> i32 {
+        match self.line_height {
+            LineHeight::Normal => normal_px,
+            LineHeight::Px(v) => v,
+            LineHeight::Number(n) => {
+                let v = (self.font_size as i64 * n as i64) / LineHeight::NUMBER_SCALE as i64;
+                v.clamp(0, crate::values::MAX_LENGTH as i64) as i32
+            }
+        }
+    }
+}
+
+impl Default for ComputedStyle {
+    fn default() -> Self {
+        Self::initial()
+    }
+}

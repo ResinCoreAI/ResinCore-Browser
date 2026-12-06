@@ -956,6 +956,7 @@ version = "0.1.0"
 dependencies = [
  "patina-common",
  "patina-dom",
+ "patina-html",
  "patina-testutil",
 ]
 
