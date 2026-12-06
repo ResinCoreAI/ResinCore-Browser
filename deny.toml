@@ -44,6 +44,11 @@ deny = [
     { crate = "wry", reason = "no webviews" },
     { crate = "webview2-com", reason = "no webviews" },
     { crate = "webkit2gtk", reason = "no webviews" },
+    # ADR 0016: winit stays without Wayland client-side decorations, which would bring a
+    # third-party glyph rasterizer into the shell (text is our own, phase-2 design §5).
+    { crate = "sctk-adwaita", reason = "winit feature wayland-csd-adwaita stays off (ADR 0016)" },
+    { crate = "ab_glyph", reason = "own glyph rasterizer only" },
+    { crate = "ab_glyph_rasterizer", reason = "own glyph rasterizer only" },
     # TLS policy: rustls only.
     { crate = "openssl", reason = "TLS must be rustls" },
     { crate = "native-tls", reason = "TLS must be rustls" },

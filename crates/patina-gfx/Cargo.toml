@@ -11,6 +11,11 @@ publish.workspace = true
 
 [dependencies]
 patina-paint.workspace = true
+# ADR 0016: software present, only in `src/present.rs`. No KMS backend; X11 and Wayland client
+# libraries are loaded at run time (dlopen), so a Linux build needs no system packages.
+softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+# The window-handle traits `Presenter` is generic over (already a dependency of softbuffer).
+raw-window-handle = { version = "0.6.2", features = ["std"] }
 
 [dev-dependencies]
 patina-testutil.workspace = true
