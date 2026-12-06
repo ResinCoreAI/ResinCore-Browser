@@ -9,6 +9,10 @@ repository.workspace = true
 authors.workspace = true
 publish.workspace = true
 
+[features]
+# `Document::check_invariants()`: full structural self-check for tests and fuzzing.
+invariants = []
+
 [dependencies]
 patina-common.workspace = true
 

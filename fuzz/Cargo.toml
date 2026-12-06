@@ -14,7 +14,7 @@ patina-net = { path = "../crates/patina-net" }
 patina-update = { path = "../crates/patina-update" }
 patina-common = { path = "../crates/patina-common" }
 patina-encoding = { path = "../crates/patina-encoding" }
-patina-dom = { path = "../crates/patina-dom" }
+patina-dom = { path = "../crates/patina-dom", features = ["invariants"] }
 patina-html = { path = "../crates/patina-html" }
 patina-dump = { path = "../crates/patina-dump" }
 patina-inflate = { path = "../crates/patina-inflate" }
