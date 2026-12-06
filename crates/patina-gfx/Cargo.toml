@@ -14,6 +14,8 @@ patina-paint.workspace = true
 
 [dev-dependencies]
 patina-testutil.workspace = true
+# Test-only PNG decoder reads goldens back (phase-2 design §14.3 row G).
+patina-inflate.workspace = true
 
 # ADR 0011 C.2: patina-gfx may hold `unsafe` in clearly named modules (`simd`, `present`), so it
 # does not take the workspace `unsafe_code = "forbid"`; everything else matches the workspace.
