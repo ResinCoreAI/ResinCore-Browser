@@ -177,6 +177,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "patina-css"
+version = "0.1.0"
+dependencies = [
+ "patina-common",
+ "patina-dom",
+ "patina-testutil",
+]
+
+[[package]]
 name = "patina-dom"
 version = "0.1.0"
 dependencies = [
@@ -202,6 +211,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "patina-gfx"
+version = "0.1.0"
+dependencies = [
+ "patina-paint",
+ "patina-testutil",
+]
+
+[[package]]
 name = "patina-html"
 version = "0.1.0"
 dependencies = [
@@ -219,6 +236,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "patina-layout"
+version = "0.1.0"
+dependencies = [
+ "patina-common",
+ "patina-css",
+ "patina-dom",
+ "patina-testutil",
+ "patina-text",
+]
+
+[[package]]
 name = "patina-net"
 version = "0.1.0"
 dependencies = [
@@ -227,6 +255,25 @@ dependencies = [
  "patina-url",
  "rustls",
  "webpki-roots",
+]
+
+[[package]]
+name = "patina-paint"
+version = "0.1.0"
+dependencies = [
+ "patina-common",
+ "patina-css",
+ "patina-layout",
+ "patina-testutil",
+ "patina-text",
+]
+
+[[package]]
+name = "patina-script"
+version = "0.1.0"
+dependencies = [
+ "patina-common",
+ "patina-testutil",
 ]
 
 [[package]]
@@ -246,6 +293,14 @@ dependencies = [
 [[package]]
 name = "patina-testutil"
 version = "0.1.0"
+
+[[package]]
+name = "patina-text"
+version = "0.1.0"
+dependencies = [
+ "patina-common",
+ "patina-testutil",
+]
 
 [[package]]
 name = "patina-update"

@@ -9,6 +9,12 @@ members = [
     "crates/patina-inflate",
     "crates/patina-testutil",
     "crates/patina-bench",
+    "crates/patina-css",
+    "crates/patina-text",
+    "crates/patina-layout",
+    "crates/patina-paint",
+    "crates/patina-gfx",
+    "crates/patina-script",
     "crates/patina-url",
     "crates/patina-net",
     "crates/patina-update",
@@ -38,6 +44,12 @@ patina-testutil = { path = "crates/patina-testutil" }
 patina-url = { path = "crates/patina-url" }
 patina-net = { path = "crates/patina-net" }
 patina-update = { path = "crates/patina-update" }
+patina-css = { path = "crates/patina-css" }
+patina-text = { path = "crates/patina-text" }
+patina-layout = { path = "crates/patina-layout" }
+patina-paint = { path = "crates/patina-paint" }
+patina-gfx = { path = "crates/patina-gfx" }
+patina-script = { path = "crates/patina-script" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -13,7 +13,7 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | รู้ว่าตอนนี้ทำอะไร ต่อไปทำอะไร และ "เสร็จ" วัดอย่างไร | [ROADMAP.md](ROADMAP.md) |
 | รู้ว่า browser จะมีฟีเจอร์อะไร เมื่อไร | [FEATURES.md](FEATURES.md) |
 | รู้ว่าอะไรอาจทำให้โปรเจกต์พลาด และรับมืออย่างไร | [RISKS.md](RISKS.md) |
-| เขียนโค้ดของเฟสปัจจุบัน | [design/phase-1.md](design/phase-1.md) (เฟส 0: [design/phase-0.md](design/phase-0.md), [design/auto-update.md](design/auto-update.md)) |
+| เขียนโค้ดของเฟสปัจจุบัน | [design/phase-2.md](design/phase-2.md) (เฟส 1: [design/phase-1.md](design/phase-1.md), เฟส 0: [design/phase-0.md](design/phase-0.md), [design/auto-update.md](design/auto-update.md)) |
 | รู้ว่าทำไมตัดสินใจแบบนี้ | [decisions/](decisions/) |
 
 ## เป้าหมายที่ห้ามละเมิด
@@ -35,6 +35,7 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | [phase-0.md](design/phase-0.md) | URL parser, HTTP/1.1 client บน rustls, CLI `patina fetch`, CI, fuzzing, startup benchmark | ใช้งาน |
 | [auto-update.md](design/auto-update.md) | `patina-update`: GitHub Releases, manifest ลงนาม ed25519, การติดตั้งและ rollback | ใช้งาน (มีคำถามเปิดใน §10) |
 | [phase-1.md](design/phase-1.md) | Text Browser: atom/arena, Encoding Standard, HTML tokenizer + tree builder, arena DOM, `patina dump`, gzip/deflate, connection pool, UTS #46, work package | ใช้งาน |
+| [phase-2.md](design/phase-2.md) | First Pixels: CSS, font + shaping ไทย, ตัดคำไทย + UAX #14, layout block/inline, display list, rasterizer, หน้าต่าง `winit`, PatinaScript front-end, work package | ใช้งาน |
 
 ## Architecture Decision Records (`decisions/`)
 
@@ -57,6 +58,10 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | [0013](decisions/0013-inflate-in-house.md) | gzip/deflate: เขียน inflate เองในเฟส 1 | Accepted |
 | [0014](decisions/0014-atom-table-per-document.md) | Dynamic atom อยู่ใน `AtomTable` ของเอกสาร | Accepted |
 | [0015](decisions/0015-external-data-and-test-crates.md) | ข้อมูลภายนอก (vendor/lock) และ crate สำหรับ test/วัดผล | Accepted |
+| [0016](decisions/0016-window-and-present.md) | หน้าต่างและการ present: `winit` + `softbuffer` | Proposed |
+| [0017](decisions/0017-fonts.md) | ฟอนต์ที่ฝังใน binary และฟอนต์อ้างอิงของ reftest | Proposed |
+| [0018](decisions/0018-thai-dictionary.md) | ที่มาของ dictionary ตัดคำไทยและชุดทดสอบ | Proposed |
+| [0019](decisions/0019-phase-2-test-data.md) | ข้อมูลทดสอบของเฟส 2 และ reftest | Proposed |
 
 ADR ที่เป็น **Proposed** รอการยืนยันจากเจ้าของโปรเจกต์ เพราะเปลี่ยนจากร่างแรกของแผนหรือเป็นการตีความ non-negotiable
 

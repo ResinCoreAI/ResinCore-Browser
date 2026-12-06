@@ -1,0 +1,26 @@
+[package]
+name = "patina-gfx"
+description = "CPU rasterizer and software present (phase-2 design §8.2)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-paint.workspace = true
+
+[dev-dependencies]
+patina-testutil.workspace = true
+
+# ADR 0011 C.2: patina-gfx may hold `unsafe` in clearly named modules (`simd`, `present`), so it
+# does not take the workspace `unsafe_code = "forbid"`; everything else matches the workspace.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

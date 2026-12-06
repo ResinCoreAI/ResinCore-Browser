@@ -1,4 +1,4 @@
-//! `cargo xtask gen <atoms|entities|encoding|idna|width|all> [--check]` (phase-1 design §11.4).
+//! `cargo xtask gen <atoms|entities|encoding|idna|width|css-ua|linebreak|thaidict|all> [--check]` (phase-1 design §11.4).
 //!
 //! Each generator lives in its own file and returns the files it would write. `--check`
 //! compares them with the files in the repository instead of writing.
@@ -10,9 +10,12 @@ use std::path::{Path, PathBuf};
 use crate::Result;
 
 mod atoms;
+mod css_ua;
 mod encoding;
 mod entities;
 mod idna;
+mod linebreak;
+mod thaidict;
 mod width;
 
 /// One output file of a generator.
@@ -40,6 +43,9 @@ const GENERATORS: &[(&str, GenFn)] = &[
     ("encoding", encoding::generate),
     ("idna", idna::generate),
     ("width", width::generate),
+    ("css-ua", css_ua::generate),
+    ("linebreak", linebreak::generate),
+    ("thaidict", thaidict::generate),
 ];
 
 /// Entry point for `cargo xtask gen`.
@@ -49,7 +55,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         .iter()
         .find(|a| !a.starts_with("--"))
         .map(String::as_str)
-        .ok_or("usage: cargo xtask gen <atoms|entities|encoding|idna|width|all> [--check]")?;
+        .ok_or("usage: cargo xtask gen <atoms|entities|encoding|idna|width|css-ua|linebreak|thaidict|all> [--check]")?;
     let selected: Vec<&(&str, GenFn)> = if which == "all" {
         GENERATORS.iter().collect()
     } else {
