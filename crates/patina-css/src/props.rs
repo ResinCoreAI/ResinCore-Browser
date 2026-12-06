@@ -1,0 +1,794 @@
+//! Declared values: parse one declaration (longhand, shorthand, custom property or a value
+//! with `var()`) into [`Decl`] records.
+
+use crate::color;
+use crate::generated::{
+    KEYWORD_LOOKUP, Kw, PROPERTY_LOOKUP, PropId, PropName, Sh, shorthand_longhands,
+};
+use crate::sheet::{Decl, Family, R32, SheetData, Target, Value, Wide};
+use crate::syntax::{self, BlockKind, Item, Token};
+use crate::values::{Rgba, Unit, lower_into};
+
+/// Largest magnitude kept for a specified number (keeps later arithmetic finite).
+const MAX_NUMBER: f64 = 1e30;
+
+/// Resolve a property name (ASCII case-insensitive).
+pub(crate) fn lookup_property(name: &str) -> Option<PropName> {
+    let mut buf = [0u8; 32];
+    let lower = lower_into(name, &mut buf)?;
+    let i = PROPERTY_LOOKUP
+        .binary_search_by(|(n, _)| n.as_bytes().cmp(lower.as_bytes()))
+        .ok()?;
+    PROPERTY_LOOKUP.get(i).map(|(_, p)| *p)
+}
+
+/// Resolve a keyword (ASCII case-insensitive).
+pub(crate) fn lookup_keyword(name: &str) -> Option<Kw> {
+    let mut buf = [0u8; 32];
+    let lower = lower_into(name, &mut buf)?;
+    let i = KEYWORD_LOOKUP
+        .binary_search_by(|(n, _)| n.as_bytes().cmp(lower.as_bytes()))
+        .ok()?;
+    KEYWORD_LOOKUP.get(i).map(|(_, k)| *k)
+}
+
+/// `true` if any item in `s..e` (at any depth) is a `var(` function.
+pub(crate) fn contains_var(items: &[Item], s: usize, e: usize) -> bool {
+    items.get(s..e.min(items.len())).is_some_and(|sl| {
+        sl.iter().any(|it| {
+            matches!(it, Item::Block { kind: BlockKind::Function(n), .. } if n.eq_ignore_ascii_case("var"))
+        })
+    })
+}
+
+/// Trim whitespace siblings at both ends of `s..e`.
+pub(crate) fn trim(items: &[Item], mut s: usize, mut e: usize) -> (usize, usize) {
+    e = e.min(items.len());
+    while s < e && items[s].is_ws() {
+        s += 1;
+    }
+    // Whitespace at the end is always a top-level token (a block would end the range).
+    while e > s && items[e - 1].is_ws() {
+        // Only trim if items[e-1] is a sibling at this level: walk siblings to check.
+        let last = syntax::siblings(items, s, e).last();
+        if last == Some(e - 1) {
+            e -= 1;
+        } else {
+            break;
+        }
+    }
+    (s, e)
+}
+
+fn wide_keyword(items: &[Item], s: usize, e: usize) -> Option<Wide> {
+    let toks: Vec<usize> = syntax::siblings(items, s, e)
+        .filter(|&k| !items[k].is_ws())
+        .collect();
+    let [k] = toks.as_slice() else {
+        return None;
+    };
+    match items.get(*k)? {
+        Item::Token(Token::Ident(n)) => match lookup_keyword(n)? {
+            Kw::Inherit => Some(Wide::Inherit),
+            Kw::Initial => Some(Wide::Initial),
+            Kw::Unset | Kw::Revert | Kw::RevertLayer => Some(Wide::Unset),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Parse a declaration and append its records to `data.decls`. Returns `false` (and appends
+/// nothing) for an unknown property or an invalid value.
+pub(crate) fn parse_declaration(
+    data: &mut SheetData,
+    name: &str,
+    items: &[Item],
+    s: usize,
+    e: usize,
+    important: bool,
+) -> bool {
+    if name.starts_with("--") {
+        let (s, e) = trim(items, s, e);
+        let name_r = data.push_str(name);
+        let toks = data.push_items(items, s, e);
+        data.decls.push(Decl {
+            target: Target::Custom(name_r),
+            important,
+            value: Value::Tokens(toks),
+        });
+        return true;
+    }
+    let Some(prop) = lookup_property(name) else {
+        return false;
+    };
+    let (s, e) = trim(items, s, e);
+    if s >= e {
+        return false;
+    }
+    let longhands: &[PropId] = match &prop {
+        PropName::Long(p) => core::slice::from_ref(p),
+        PropName::Short(sh) => shorthand_longhands(*sh),
+    };
+    if contains_var(items, s, e) {
+        let toks = data.push_items(items, s, e);
+        let shorthand = match prop {
+            PropName::Long(_) => None,
+            PropName::Short(sh) => Some(sh),
+        };
+        for &p in longhands {
+            data.decls.push(Decl {
+                target: Target::Prop(p),
+                important,
+                value: Value::Pending {
+                    shorthand,
+                    tokens: toks,
+                },
+            });
+        }
+        return true;
+    }
+    if let Some(w) = wide_keyword(items, s, e) {
+        for &p in longhands {
+            data.decls.push(Decl {
+                target: Target::Prop(p),
+                important,
+                value: Value::Wide(w),
+            });
+        }
+        return true;
+    }
+    let mut out: Vec<(PropId, Value)> = Vec::new();
+    let ok = match prop {
+        PropName::Long(p) => match parse_longhand(data, p, items, s, e) {
+            Some(v) => {
+                out.push((p, v));
+                true
+            }
+            None => false,
+        },
+        PropName::Short(sh) => parse_shorthand(data, sh, items, s, e, &mut out),
+    };
+    if !ok {
+        return false;
+    }
+    data.decls.extend(out.into_iter().map(|(p, v)| Decl {
+        target: Target::Prop(p),
+        important,
+        value: v,
+    }));
+    true
+}
+
+/// Non-whitespace sibling indices of `s..e`.
+fn comps(items: &[Item], s: usize, e: usize) -> Vec<usize> {
+    syntax::siblings(items, s, e)
+        .filter(|&k| !items[k].is_ws())
+        .collect()
+}
+
+fn ident_kw(it: &Item) -> Option<Kw> {
+    match it {
+        Item::Token(Token::Ident(n)) => lookup_keyword(n),
+        _ => None,
+    }
+}
+
+fn clampf(v: f64) -> f32 {
+    v.clamp(-MAX_NUMBER, MAX_NUMBER) as f32
+}
+
+/// A `<length>` (or `<length-percentage>` when `pct`), optionally non-negative.
+fn length(it: &Item, pct: bool, nonneg: bool) -> Option<Value> {
+    match it {
+        Item::Token(Token::Dimension(n, u)) => {
+            let unit = Unit::from_name(u)?;
+            (!nonneg || n.value >= 0.0).then(|| Value::Len(clampf(n.value), unit))
+        }
+        Item::Token(Token::Percentage(n)) if pct => {
+            (!nonneg || n.value >= 0.0).then(|| Value::Len(clampf(n.value), Unit::Percent))
+        }
+        Item::Token(Token::Number(n)) if n.value == 0.0 => Some(Value::Len(0.0, Unit::Px)),
+        _ => None,
+    }
+}
+
+fn kw_in(it: &Item, allowed: &[Kw]) -> Option<Value> {
+    let k = ident_kw(it)?;
+    allowed.contains(&k).then_some(Value::Kw(k))
+}
+
+const DISPLAY: &[Kw] = &[
+    Kw::Block,
+    Kw::Inline,
+    Kw::InlineBlock,
+    Kw::None,
+    Kw::ListItem,
+    Kw::Flex,
+    Kw::InlineFlex,
+    Kw::Grid,
+    Kw::InlineGrid,
+    Kw::Table,
+    Kw::InlineTable,
+    Kw::TableRow,
+    Kw::TableCell,
+    Kw::TableRowGroup,
+    Kw::TableHeaderGroup,
+    Kw::TableFooterGroup,
+    Kw::TableColumn,
+    Kw::TableColumnGroup,
+    Kw::TableCaption,
+    Kw::Contents,
+    Kw::FlowRoot,
+    Kw::Ruby,
+    Kw::RubyText,
+    Kw::RubyBase,
+    Kw::RunIn,
+];
+const POSITION: &[Kw] = &[
+    Kw::Static,
+    Kw::Relative,
+    Kw::Absolute,
+    Kw::Fixed,
+    Kw::Sticky,
+];
+const FLOAT: &[Kw] = &[
+    Kw::None,
+    Kw::Left,
+    Kw::Right,
+    Kw::InlineStart,
+    Kw::InlineEnd,
+];
+const CLEAR: &[Kw] = &[
+    Kw::None,
+    Kw::Left,
+    Kw::Right,
+    Kw::Both,
+    Kw::InlineStart,
+    Kw::InlineEnd,
+];
+pub(crate) const BORDER_STYLE: &[Kw] = &[
+    Kw::None,
+    Kw::Hidden,
+    Kw::Dotted,
+    Kw::Dashed,
+    Kw::Solid,
+    Kw::Double,
+    Kw::Groove,
+    Kw::Ridge,
+    Kw::Inset,
+    Kw::Outset,
+];
+const BORDER_WIDTH_KW: &[Kw] = &[Kw::Thin, Kw::Medium, Kw::Thick];
+const BOX_SIZING: &[Kw] = &[Kw::ContentBox, Kw::BorderBox];
+const FONT_STYLE: &[Kw] = &[Kw::Normal, Kw::Italic, Kw::Oblique];
+const FONT_WEIGHT_KW: &[Kw] = &[Kw::Normal, Kw::Bold, Kw::Bolder, Kw::Lighter];
+const FONT_SIZE_KW: &[Kw] = &[
+    Kw::XxSmall,
+    Kw::XSmall,
+    Kw::Small,
+    Kw::Medium,
+    Kw::Large,
+    Kw::XLarge,
+    Kw::XxLarge,
+    Kw::XxxLarge,
+    Kw::Smaller,
+    Kw::Larger,
+];
+const TEXT_ALIGN: &[Kw] = &[
+    Kw::Start,
+    Kw::End,
+    Kw::Left,
+    Kw::Right,
+    Kw::Center,
+    Kw::Justify,
+    Kw::MatchParent,
+];
+const WHITE_SPACE: &[Kw] = &[
+    Kw::Normal,
+    Kw::Pre,
+    Kw::Nowrap,
+    Kw::PreWrap,
+    Kw::PreLine,
+    Kw::BreakSpaces,
+];
+const WORD_BREAK: &[Kw] = &[Kw::Normal, Kw::BreakAll, Kw::KeepAll, Kw::BreakWord];
+const OVERFLOW_WRAP: &[Kw] = &[Kw::Normal, Kw::BreakWord, Kw::Anywhere];
+const LINE_BREAK: &[Kw] = &[Kw::Auto, Kw::Loose, Kw::Normal, Kw::Strict, Kw::Anywhere];
+pub(crate) const LIST_STYLE_TYPE: &[Kw] = &[
+    Kw::Disc,
+    Kw::Circle,
+    Kw::Square,
+    Kw::Decimal,
+    Kw::DecimalLeadingZero,
+    Kw::Thai,
+    Kw::LowerAlpha,
+    Kw::UpperAlpha,
+    Kw::LowerLatin,
+    Kw::UpperLatin,
+    Kw::LowerRoman,
+    Kw::UpperRoman,
+    Kw::None,
+];
+const VISIBILITY: &[Kw] = &[Kw::Visible, Kw::Hidden, Kw::Collapse];
+const OVERFLOW: &[Kw] = &[Kw::Visible, Kw::Hidden, Kw::Clip, Kw::Scroll, Kw::Auto];
+const SIZE_KW: &[Kw] = &[Kw::Auto, Kw::MinContent, Kw::MaxContent, Kw::FitContent];
+const MAX_SIZE_KW: &[Kw] = &[Kw::None, Kw::MinContent, Kw::MaxContent, Kw::FitContent];
+const GENERIC_FAMILY: &[Kw] = &[
+    Kw::Serif,
+    Kw::SansSerif,
+    Kw::Monospace,
+    Kw::Cursive,
+    Kw::Fantasy,
+    Kw::SystemUi,
+    Kw::UiSerif,
+    Kw::UiSansSerif,
+    Kw::UiMonospace,
+    Kw::UiRounded,
+    Kw::Math,
+    Kw::Emoji,
+    Kw::Fangsong,
+];
+
+/// A color value (`currentcolor` is `Kw::Currentcolor`).
+fn color_value(items: &[Item], k: usize) -> Option<Value> {
+    match color::parse_one(items, k)? {
+        color::Color::CurrentColor => Some(Value::Kw(Kw::Currentcolor)),
+        c => c.to_rgba().map(Value::Color),
+    }
+}
+
+/// One component of a single-component longhand.
+fn single(items: &[Item], s: usize, e: usize) -> Option<usize> {
+    let c = comps(items, s, e);
+    match c.as_slice() {
+        [k] => Some(*k),
+        _ => None,
+    }
+}
+
+/// Parse a longhand value from `s..e` (already trimmed, no `var()`, not CSS-wide).
+pub(crate) fn parse_longhand(
+    data: &mut SheetData,
+    p: PropId,
+    items: &[Item],
+    s: usize,
+    e: usize,
+) -> Option<Value> {
+    use PropId as P;
+    match p {
+        P::FontFamily => return families(data, items, s, e),
+        P::TextDecorationLine => return deco_lines(items, s, e),
+        _ => {}
+    }
+    let k = single(items, s, e)?;
+    let it = items.get(k)?;
+    longhand_component(p, items, k, it)
+}
+
+/// Parse one component as a value of longhand `p` (used by shorthands too).
+fn longhand_component(p: PropId, items: &[Item], k: usize, it: &Item) -> Option<Value> {
+    use PropId as P;
+    match p {
+        P::Display => kw_in(it, DISPLAY),
+        P::Position => kw_in(it, POSITION),
+        P::Float => kw_in(it, FLOAT),
+        P::Clear => kw_in(it, CLEAR),
+        P::Top
+        | P::Right
+        | P::Bottom
+        | P::Left
+        | P::MarginTop
+        | P::MarginRight
+        | P::MarginBottom
+        | P::MarginLeft => kw_in(it, &[Kw::Auto]).or_else(|| length(it, true, false)),
+        P::Width | P::Height | P::MinWidth | P::MinHeight => {
+            kw_in(it, SIZE_KW).or_else(|| length(it, true, true))
+        }
+        P::MaxWidth | P::MaxHeight => kw_in(it, MAX_SIZE_KW).or_else(|| length(it, true, true)),
+        P::PaddingTop | P::PaddingRight | P::PaddingBottom | P::PaddingLeft => {
+            length(it, true, true)
+        }
+        P::BorderTopWidth | P::BorderRightWidth | P::BorderBottomWidth | P::BorderLeftWidth => {
+            kw_in(it, BORDER_WIDTH_KW).or_else(|| length(it, false, true))
+        }
+        P::BorderTopStyle | P::BorderRightStyle | P::BorderBottomStyle | P::BorderLeftStyle => {
+            kw_in(it, BORDER_STYLE)
+        }
+        P::BorderTopColor
+        | P::BorderRightColor
+        | P::BorderBottomColor
+        | P::BorderLeftColor
+        | P::Color
+        | P::BackgroundColor => color_value(items, k),
+        P::BoxSizing => kw_in(it, BOX_SIZING),
+        P::FontSize => kw_in(it, FONT_SIZE_KW).or_else(|| length(it, true, true)),
+        P::FontWeight => kw_in(it, FONT_WEIGHT_KW).or_else(|| match it {
+            Item::Token(Token::Number(n)) if (1.0..=1000.0).contains(&n.value) => {
+                Some(Value::Num(n.value as f32))
+            }
+            _ => None,
+        }),
+        P::FontStyle => kw_in(it, FONT_STYLE),
+        P::LineHeight => kw_in(it, &[Kw::Normal])
+            .or_else(|| match it {
+                Item::Token(Token::Number(n)) if n.value >= 0.0 => {
+                    Some(Value::Num(clampf(n.value)))
+                }
+                _ => None,
+            })
+            .or_else(|| length(it, true, true)),
+        P::TextAlign => kw_in(it, TEXT_ALIGN),
+        P::TextIndent => length(it, true, false),
+        P::WhiteSpace => kw_in(it, WHITE_SPACE),
+        P::WordBreak => kw_in(it, WORD_BREAK),
+        P::OverflowWrap => kw_in(it, OVERFLOW_WRAP),
+        P::LineBreak => kw_in(it, LINE_BREAK),
+        P::ListStyleType => kw_in(it, LIST_STYLE_TYPE),
+        P::Visibility => kw_in(it, VISIBILITY),
+        P::Overflow => kw_in(it, OVERFLOW),
+        P::FontFamily | P::TextDecorationLine => None,
+    }
+}
+
+fn deco_flag(k: Kw) -> Option<u8> {
+    Some(match k {
+        Kw::Underline => 1,
+        Kw::Overline => 2,
+        Kw::LineThrough => 4,
+        Kw::Blink => 8,
+        _ => return None,
+    })
+}
+
+fn deco_lines(items: &[Item], s: usize, e: usize) -> Option<Value> {
+    let c = comps(items, s, e);
+    if let [k] = c.as_slice() {
+        if ident_kw(&items[*k]) == Some(Kw::None) {
+            return Some(Value::Deco(0));
+        }
+    }
+    let mut flags = 0u8;
+    for k in c {
+        let f = deco_flag(ident_kw(&items[k])?)?;
+        if flags & f != 0 {
+            return None;
+        }
+        flags |= f;
+    }
+    (flags != 0).then_some(Value::Deco(flags))
+}
+
+/// `font-family`: comma-separated strings or identifier sequences.
+fn families(data: &mut SheetData, items: &[Item], s: usize, e: usize) -> Option<Value> {
+    let mut fams: Vec<Family> = Vec::new();
+    let mut cur: Vec<usize> = Vec::new();
+    let sibs: Vec<usize> = syntax::siblings(items, s, e).collect();
+    let mut push = |cur: &mut Vec<usize>, data: &mut SheetData| -> Option<()> {
+        let toks: Vec<usize> = cur.iter().copied().filter(|&k| !items[k].is_ws()).collect();
+        cur.clear();
+        match toks.as_slice() {
+            [] => None,
+            [k] => match &items[*k] {
+                Item::Token(Token::String(st)) => {
+                    let r = data.push_str(st);
+                    fams.push(Family::Named(r));
+                    Some(())
+                }
+                Item::Token(Token::Ident(n)) => {
+                    match lookup_keyword(n) {
+                        Some(g) if GENERIC_FAMILY.contains(&g) => fams.push(Family::Generic(g)),
+                        Some(Kw::Inherit | Kw::Initial | Kw::Unset | Kw::Revert)
+                        | Some(Kw::RevertLayer) => return None,
+                        _ if n.eq_ignore_ascii_case("default") => return None,
+                        _ => {
+                            let r = data.push_str(n);
+                            fams.push(Family::Named(r));
+                        }
+                    }
+                    Some(())
+                }
+                _ => None,
+            },
+            many => {
+                let mut name = String::new();
+                for &k in many {
+                    let Item::Token(Token::Ident(n)) = &items[k] else {
+                        return None;
+                    };
+                    if !name.is_empty() {
+                        name.push(' ');
+                    }
+                    name.push_str(n);
+                }
+                let r = data.push_str(&name);
+                fams.push(Family::Named(r));
+                Some(())
+            }
+        }
+    };
+    for k in sibs {
+        if matches!(items[k], Item::Token(Token::Comma)) {
+            push(&mut cur, data)?;
+        } else {
+            cur.push(k);
+        }
+    }
+    push(&mut cur, data)?;
+    let start = data.families.len() as u32;
+    data.families.extend(fams);
+    Some(Value::Families(R32::new(start, data.families.len() as u32)))
+}
+
+/// Expand `top [right [bottom [left]]]` onto four longhands.
+fn box_values(
+    items: &[Item],
+    s: usize,
+    e: usize,
+    longs: &[PropId],
+    out: &mut Vec<(PropId, Value)>,
+) -> bool {
+    let c = comps(items, s, e);
+    if c.is_empty() || c.len() > 4 || longs.len() != 4 {
+        return false;
+    }
+    let mut vals = Vec::new();
+    for (n, &k) in c.iter().enumerate() {
+        match longhand_component(longs[n], items, k, &items[k]) {
+            Some(v) => vals.push(v),
+            None => return false,
+        }
+    }
+    let pick: [usize; 4] = match vals.len() {
+        1 => [0, 0, 0, 0],
+        2 => [0, 1, 0, 1],
+        3 => [0, 1, 2, 1],
+        _ => [0, 1, 2, 3],
+    };
+    for (n, &p) in longs.iter().enumerate() {
+        out.push((p, vals[pick[n]]));
+    }
+    true
+}
+
+/// `<line-width> || <line-style> || <color>`.
+fn border_parts(items: &[Item], s: usize, e: usize) -> Option<[Option<Value>; 3]> {
+    let c = comps(items, s, e);
+    if c.is_empty() || c.len() > 3 {
+        return None;
+    }
+    let mut parts: [Option<Value>; 3] = [None, None, None];
+    for k in c {
+        let it = &items[k];
+        if parts[1].is_none() {
+            if let Some(v) = kw_in(it, BORDER_STYLE) {
+                parts[1] = Some(v);
+                continue;
+            }
+        }
+        if parts[0].is_none() {
+            if let Some(v) = kw_in(it, BORDER_WIDTH_KW).or_else(|| length(it, false, true)) {
+                parts[0] = Some(v);
+                continue;
+            }
+        }
+        if parts[2].is_none() {
+            if let Some(v) = color_value(items, k) {
+                parts[2] = Some(v);
+                continue;
+            }
+        }
+        return None;
+    }
+    Some(parts)
+}
+
+/// Parse a shorthand (no `var()`, not CSS-wide). Omitted components are set to `initial`.
+pub(crate) fn parse_shorthand(
+    data: &mut SheetData,
+    sh: Sh,
+    items: &[Item],
+    s: usize,
+    e: usize,
+    out: &mut Vec<(PropId, Value)>,
+) -> bool {
+    use PropId as P;
+    let longs = shorthand_longhands(sh);
+    let init = Value::Wide(Wide::Initial);
+    match sh {
+        Sh::Margin
+        | Sh::Padding
+        | Sh::Inset
+        | Sh::BorderWidth
+        | Sh::BorderStyle
+        | Sh::BorderColor => box_values(items, s, e, longs, out),
+        Sh::BorderTop | Sh::BorderRight | Sh::BorderBottom | Sh::BorderLeft | Sh::Border => {
+            let Some(parts) = border_parts(items, s, e) else {
+                return false;
+            };
+            let n = longs.len() / 3;
+            for (i, &p) in longs.iter().enumerate() {
+                out.push((p, parts[i / n.max(1)].unwrap_or(init)));
+            }
+            true
+        }
+        Sh::Font => {
+            let c = comps(items, s, e);
+            let mut style = None;
+            let mut weight = None;
+            let mut i = 0;
+            // [ style || variant || weight ]? (each `normal` fills one slot)
+            let mut prefix = 0;
+            while i < c.len() && prefix < 3 {
+                let it = &items[c[i]];
+                match ident_kw(it) {
+                    Some(Kw::Normal) => {}
+                    Some(Kw::Italic | Kw::Oblique) if style.is_none() => {
+                        style = Some(Value::Kw(ident_kw(it).unwrap_or(Kw::Normal)))
+                    }
+                    Some(Kw::SmallCaps) => {}
+                    Some(k @ (Kw::Bold | Kw::Bolder | Kw::Lighter)) if weight.is_none() => {
+                        weight = Some(Value::Kw(k))
+                    }
+                    _ => match it {
+                        Item::Token(Token::Number(n))
+                            if weight.is_none() && (1.0..=1000.0).contains(&n.value) =>
+                        {
+                            weight = Some(Value::Num(n.value as f32))
+                        }
+                        _ => break,
+                    },
+                }
+                prefix += 1;
+                i += 1;
+            }
+            let Some(&size_k) = c.get(i) else {
+                return false;
+            };
+            let Some(size) = longhand_component(P::FontSize, items, size_k, &items[size_k]) else {
+                return false;
+            };
+            i += 1;
+            let mut line_height = None;
+            if matches!(
+                c.get(i).map(|&k| &items[k]),
+                Some(Item::Token(Token::Delim('/')))
+            ) {
+                let Some(&lk) = c.get(i + 1) else {
+                    return false;
+                };
+                let Some(lh) = longhand_component(P::LineHeight, items, lk, &items[lk]) else {
+                    return false;
+                };
+                line_height = Some(lh);
+                i += 2;
+            }
+            let Some(&fam_start) = c.get(i) else {
+                return false;
+            };
+            let Some(fams) = families(data, items, fam_start, e) else {
+                return false;
+            };
+            out.push((P::FontStyle, style.unwrap_or(init)));
+            out.push((P::FontWeight, weight.unwrap_or(init)));
+            out.push((P::FontSize, size));
+            out.push((P::LineHeight, line_height.unwrap_or(init)));
+            out.push((P::FontFamily, fams));
+            true
+        }
+        Sh::Background => {
+            // Only the color of the final layer matters in phase 2.
+            let c = comps(items, s, e);
+            let last_layer = c
+                .iter()
+                .rposition(|&k| matches!(items[k], Item::Token(Token::Comma)))
+                .map_or(0, |p| p + 1);
+            let mut color = None;
+            for &k in &c[last_layer..] {
+                if let Some(v) = color_value(items, k) {
+                    if color.is_some() {
+                        return false;
+                    }
+                    color = Some(v);
+                }
+            }
+            out.push((
+                P::BackgroundColor,
+                color.unwrap_or(Value::Color(Rgba::TRANSPARENT)),
+            ));
+            true
+        }
+        Sh::TextDecoration => {
+            let c = comps(items, s, e);
+            let mut flags = 0u8;
+            let mut none = false;
+            for k in c {
+                let it = &items[k];
+                match ident_kw(it) {
+                    Some(Kw::None) if flags == 0 && !none => none = true,
+                    Some(kw) if deco_flag(kw).is_some() && !none => {
+                        flags |= deco_flag(kw).unwrap_or(0)
+                    }
+                    Some(Kw::Solid | Kw::Double | Kw::Dotted | Kw::Dashed | Kw::Wavy) => {}
+                    _ => {
+                        if color_value(items, k).is_none() && length(it, true, false).is_none() {
+                            return false;
+                        }
+                    }
+                }
+            }
+            out.push((P::TextDecorationLine, Value::Deco(flags)));
+            true
+        }
+        Sh::ListStyle => {
+            let c = comps(items, s, e);
+            let mut ty = None;
+            for k in c {
+                let it = &items[k];
+                match ident_kw(it) {
+                    Some(Kw::Inside | Kw::Outside) => {}
+                    Some(kw) if LIST_STYLE_TYPE.contains(&kw) && ty.is_none() => {
+                        ty = Some(Value::Kw(kw))
+                    }
+                    Some(Kw::None) => {}
+                    _ => match it {
+                        Item::Token(Token::Url(_)) => {}
+                        Item::Block {
+                            kind: BlockKind::Function(_),
+                            ..
+                        } => {}
+                        _ => return false,
+                    },
+                }
+            }
+            out.push((P::ListStyleType, ty.unwrap_or(init)));
+            true
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(name: &str, value: &str) -> Option<Vec<(PropId, Value)>> {
+        let mut data = SheetData::default();
+        let (items, _) = syntax::tokenize_items(value, 10_000, 10);
+        if !parse_declaration(&mut data, name, &items, 0, items.len(), false) {
+            return None;
+        }
+        Some(
+            data.decls
+                .iter()
+                .filter_map(|d| match d.target {
+                    Target::Prop(p) => Some((p, d.value)),
+                    Target::Custom(_) => None,
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn longhands_and_shorthands() {
+        assert_eq!(
+            parse("margin", "1px 2em"),
+            Some(vec![
+                (PropId::MarginTop, Value::Len(1.0, Unit::Px)),
+                (PropId::MarginRight, Value::Len(2.0, Unit::Em)),
+                (PropId::MarginBottom, Value::Len(1.0, Unit::Px)),
+                (PropId::MarginLeft, Value::Len(2.0, Unit::Em)),
+            ])
+        );
+        assert_eq!(parse("padding", "-1px"), None);
+        assert_eq!(
+            parse("DISPLAY", "Block"),
+            Some(vec![(PropId::Display, Value::Kw(Kw::Block))])
+        );
+        assert_eq!(parse("display", "block inline"), None);
+        assert_eq!(parse("unknown-prop", "1px"), None);
+        assert!(parse("font", "italic bold 12px/1.5 Georgia, serif").is_some());
+        assert!(parse("font", "12px").is_none());
+        assert!(parse("border", "1px solid red").is_some());
+        assert!(parse("width", "var(--w, 10px)").is_some());
+    }
+}
