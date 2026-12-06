@@ -18,3 +18,14 @@ unicode-18.0.0/ucd/extracted/DerivedBidiClass.txt 18.0.0 d9e23222522551348ea1ccf
 unicode-18.0.0/ucd/extracted/DerivedJoiningType.txt 18.0.0 e2408ff2c92b175b0f7bf62c989bbb54c7b077528fe31f8d69b96fa09e7d61ed Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedJoiningType.txt
 unicode-18.0.0/ucd/NormalizationTest.txt 18.0.0 25a50d816764b04abfb4a646d3eb2b2a803284c3873d9a06757b94fe4513dde3 Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/NormalizationTest.txt
 unicode-18.0.0/ucd/EastAsianWidth.txt 18.0.0 a0cf29eacd00cfcaec4381c6b7c281685f18dbb4e7ff82b4076ccb342ca839aa Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/EastAsianWidth.txt
+#
+# Phase 2, WP-S: UAX #14 / UAX #29 tables and conformance tests, Thai dictionary.
+# Hashes recorded trust-on-first-use over HTTPS on 2026-12-07.
+unicode-18.0.0/ucd/LineBreak.txt 18.0.0 ae8cf1970c73f3f1a12d77852df96c4b2b1723ca8b388e36bb5739250c6849de Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/LineBreak.txt
+unicode-18.0.0/ucd/auxiliary/GraphemeBreakProperty.txt 18.0.0 0839dcb79e4ac639ecd538b1abf7c9d22e3f9dd265b7e182d33627aa4d75b45a Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/auxiliary/GraphemeBreakProperty.txt
+unicode-18.0.0/ucd/emoji/emoji-data.txt 18.0.0 80d00f8e616a0ef27fd6b8de3b758c06383b5d917e2977709578e68baf733bf1 Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/emoji/emoji-data.txt
+unicode-18.0.0/ucd/DerivedCoreProperties.txt 18.0.0 09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9 Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt
+unicode-18.0.0/ucd/auxiliary/LineBreakTest.txt 18.0.0 fd9ff9eca411080085b41471bba79ae19d9db2e16924f9770b8509f1affd3f95 Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/auxiliary/LineBreakTest.txt
+unicode-18.0.0/ucd/auxiliary/GraphemeBreakTest.txt 18.0.0 b0cf047ee94485bbdc846de2b902f5f8a815f6b674f9d04223cddadd91c9df31 Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/auxiliary/GraphemeBreakTest.txt
+# ICU 79.1 Thai word list; license header verified 2026-12-07 (ADR 0018, "Verified").
+icu-79.1/thaidict.txt 79.1 3166abde40c0f44ab91c28f5ce96d7d1472cb7882e1c0bda0a72f8f69dba4274 Unicode-3.0 https://raw.githubusercontent.com/unicode-org/icu/release-79.1/icu4c/source/data/brkitr/dictionaries/thaidict.txt
