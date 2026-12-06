@@ -398,3 +398,13 @@ crate เปล่าที่ compile ได้ทุกตัวใน §2 + �
 | I | merge แล้ว | `53bd97c` | `patina-render` pipeline เดียว; reftest 17 คู่ผ่าน; pixels-10 ตรึง hash 163 แถบ (ภาพ PNG ไม่ commit — ขนาด 19.7 MB, สร้างใหม่ได้); binary 4,854,784 byte; first-frame ยังไม่ได้วัด; ภาพทุกภาพรอคนตรวจ; ผลรายละเอียดใน [benchmarks/phase-2.md](../benchmarks/phase-2.md) |
 
 Fuzz target ของเฟส 2 ทุกตัว compile ผ่านแต่ยังไม่เคยรันจริงใต้ libFuzzer (ไม่มี `cargo fuzz` บนเครื่องที่ทำงาน)
+
+### 18.1 สิ่งที่ยังขวางการปิดเฟส 2
+
+- **ภาพที่คนตรวจ:** ยังไม่มีภาพใดถูกตรวจ — `tests/reftest/pending/` (thai-stacked-marks ต้องคนอ่านไทย, borders-and-lists) และภาพ pixels-10 ทั้ง 10 หน้า (หน้าไทย 6 หน้าต้องคนอ่านไทย) · ภาพ pixels-10 ไม่ commit เพราะรวม 19.7 MB; สร้างใหม่ได้ตรงทุก byte ด้วย `PATINA_BLESS=1 cargo test --release -p patina-render --test pixels10` (hash ใน `SHA256SUMS`)
+- **องค์ประกอบ pixels-10 ไม่ตรง §1:** §1 กำหนดหน้าไทย static-10 6 หน้า + หน้าไทยใหม่ 4 หน้า แต่ที่ทำคือ static-10 ทั้ง 10 หน้า (ไทย 6 อังกฤษ 4) · ต้องเขียนหน้าไทยเพิ่ม 4 หน้า
+- **Reftest:** มีคู่ `-ref.html` 17 คู่ + กรณี geometry ที่คำนวณด้วยมือ 370 กรณี (ฟอนต์ fixture) เทียบกับ "reftest ≥ 300" ของ §7 — นับ geometry เป็น reftest หรือไม่ ต้องให้เจ้าของโปรเจกต์ตัดสิน
+- **Gate ที่ยังไม่ได้วัด:** `startup.first_frame_cold_ms`/`_warm_ms` (ต้องเปิดหน้าต่าง) · ค่า wall-clock ทุกตัวรอ R1 · `mem.*` วัดจาก `render` ไม่ใช่ `open`
+- **ยังไม่เคยเห็นผลจริง:** build ของ winit/softbuffer บน Linux/macOS, hash ของ pixels-10 บน OS อื่น (CI จะเป็นครั้งแรก — ถ้าต่างต้องหาจุด float ไม่ใช่เพิ่ม tolerance), fuzz target ของเฟส 2 ทุกตัว
+- **`style.groups_per_element`** วัดเฉพาะ `<style>` ในหน้า (stylesheet ที่ link ไม่อยู่ใน repo)
+- **ช่องว่างของ engine ที่พบ (ไม่ใช่ gate ของเฟส 2):** เส้น decoration ใช้สีของข้อความแทนสีของกล่องที่ประกาศ, ตัวหนา/เอียงใช้ face ปกติ, `font-family` ยังไม่เลือก face, ตารางวางเป็น block, presentational attribute (`bgcolor`, `<center>`, ความกว้างตาราง) ถูกเมิน
