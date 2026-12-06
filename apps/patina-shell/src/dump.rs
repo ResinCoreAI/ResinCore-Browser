@@ -46,7 +46,7 @@ pub struct Failure {
 }
 
 impl Failure {
-    fn new(code: u8, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: u8, message: impl Into<String>) -> Self {
         Failure {
             code,
             message: message.into(),
@@ -137,26 +137,26 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
 
 /// What the input is, as far as the parser is concerned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Html,
     Plain,
 }
 
 /// The document bytes and what is known about them.
-struct Loaded {
-    bytes: Vec<u8>,
-    kind: Kind,
+pub(crate) struct Loaded {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) kind: Kind,
     /// `charset` of `Content-Type`.
-    transport_label: Option<String>,
+    pub(crate) transport_label: Option<String>,
     /// Final URL (after redirects) for network input.
-    url: Option<patina_url::Url>,
+    pub(crate) url: Option<patina_url::Url>,
 }
 
 /// Run `resincore dump` with the arguments after `dump`.
 pub fn run(args: &[String]) -> Result<(), Failure> {
     let args = parse_args(args)?;
     let started = Instant::now();
-    let loaded = load(&args)?;
+    let loaded = load(&args.target, args.force_html)?;
     let fetch_us = started.elapsed().as_micros();
 
     let locale = locale(args.locale.as_deref());
@@ -290,16 +290,15 @@ pub fn run(args: &[String]) -> Result<(), Failure> {
 }
 
 /// Print a one-line warning on stderr.
-fn warn(message: &str) {
+pub(crate) fn warn(message: &str) {
     eprintln!("resincore: warning: {message}");
 }
 
-/// Read the local file or fetch the URL named by `args.target`.
-fn load(args: &Args) -> Result<Loaded, Failure> {
-    let target = args.target.as_str();
+/// Read the local file or fetch the URL `target`.
+pub(crate) fn load(target: &str, force_html: bool) -> Result<Loaded, Failure> {
     match scheme(target) {
         Some(s) if s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https") => {
-            fetch(target, args.force_html)
+            fetch(target, force_html)
         }
         Some(s) if s.eq_ignore_ascii_case("file") => Err(Failure::new(
             EXIT_URL,
@@ -315,7 +314,7 @@ fn load(args: &Args) -> Result<Loaded, Failure> {
 
 /// The URL scheme of `s` if it has one of at least two characters (so `C:\page.html` stays
 /// a path).
-fn scheme(s: &str) -> Option<&str> {
+pub(crate) fn scheme(s: &str) -> Option<&str> {
     let colon = s.find(':')?;
     let scheme = s.get(..colon)?;
     let mut chars = scheme.chars();
@@ -398,7 +397,7 @@ fn fetch(url: &str, force_html: bool) -> Result<Loaded, Failure> {
 }
 
 /// Exit code for a network error (phase-0 table).
-fn net_exit_code(e: &patina_net::Error) -> u8 {
+pub(crate) fn net_exit_code(e: &patina_net::Error) -> u8 {
     use patina_net::Error as E;
     match e {
         E::InvalidUrl(_) | E::UnsupportedScheme(_) | E::InsecureScheme => EXIT_URL,
@@ -419,7 +418,7 @@ fn net_exit_code(e: &patina_net::Error) -> u8 {
 /// The locale for the encoding default: `--locale`, then `PATINA_LOCALE`, then the first
 /// non-empty of `LC_ALL`, `LC_CTYPE`, `LANG` (design §5.3). The OS locale of Windows is not
 /// read in phase 1.
-fn locale(flag: Option<&str>) -> Option<String> {
+pub(crate) fn locale(flag: Option<&str>) -> Option<String> {
     if let Some(l) = flag {
         return Some(l.to_owned());
     }

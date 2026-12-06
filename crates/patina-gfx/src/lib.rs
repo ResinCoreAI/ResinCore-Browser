@@ -22,6 +22,7 @@ mod coverage;
 mod glyph;
 mod path;
 mod png;
+pub mod present;
 mod raster;
 
 pub use canvas::{Canvas, CanvasError, MAX_CANVAS_SIDE, pack, premultiply, unpack};
