@@ -1,0 +1,4511 @@
+#document
+| <!DOCTYPE html>
+| <html>
+|   lang="en"
+|   <head>
+|     "
+"
+|     <meta>
+|       charset="utf-8"
+|     "
+"
+|     <title>
+|       "Reference Tables: HTTP Status Codes, ASCII Controls, Units, Thai Characters & Rainfall | Example Handbook"
+|     "
+"
+|     <meta>
+|       content="width=device-width, initial-scale=1"
+|       name="viewport"
+|     "
+"
+|     <link>
+|       href="/handbook/handbook.css"
+|       rel="stylesheet"
+|     "
+"
+|   "
+"
+|   <body>
+|     "
+"
+|     <header>
+|       "
+"
+|       <p>
+|         class="site"
+|         <a>
+|           href="/handbook/"
+|           "Example Handbook"
+|         " › "
+|         <a>
+|           href="/handbook/reference/"
+|           "Reference"
+|       "
+"
+|     "
+"
+|     <main>
+|       "
+"
+|       <h1>
+|         "Reference Tables"
+|       "
+"
+|       <p>
+|         "This page collects several reference tables in one place. Tables 1, 2, 4 and 5 describe published standards and definitions; Table 3 contains "
+|         <strong>
+|           "fictional"
+|         " measurements made up for this test page. Numbers are right-aligned, and every table has a caption."
+|       "
+"
+|       <nav>
+|         aria-label="Tables on this page"
+|         "
+"
+|         <ol>
+|           "
+"
+|           <li>
+|             <a>
+|               href="#t-http"
+|               "HTTP status codes"
+|           "
+"
+|           <li>
+|             <a>
+|               href="#t-ascii"
+|               "ASCII control characters"
+|           "
+"
+|           <li>
+|             <a>
+|               href="#t-rain"
+|               "Monthly rainfall by station (fictional)"
+|           "
+"
+|           <li>
+|             <a>
+|               href="#t-thai"
+|               "The Unicode Thai block"
+|           "
+"
+|           <li>
+|             <a>
+|               href="#t-units"
+|               "Unit conversions"
+|           "
+"
+|           <li>
+|             <a>
+|               href="#t-compare"
+|               "Comparison with a nested table"
+|           "
+"
+|         "
+"
+|       "
+
+"
+|       <h2>
+|         id="t-http"
+|         "1. HTTP status codes"
+|       "
+"
+|       <p>
+|         "The codes most often seen in practice, grouped by class. The first digit of a status code defines its class; the reason phrase is informative only and clients must not depend on it."
+|       "
+"
+|       <table>
+|         class="ref"
+|         "
+"
+|         <caption>
+|           "Table 1. Common HTTP status codes"
+|         "
+"
+|         <colgroup>
+|           <col>
+|             style="width:6em"
+|           <col>
+|             style="width:16em"
+|           <col>
+|         "
+"
+|         <thead>
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="col"
+|               "Code"
+|             <th>
+|               scope="col"
+|               "Reason phrase"
+|             <th>
+|               scope="col"
+|               "Meaning"
+|           "
+"
+|         "
+"
+|         <tbody>
+|           "
+"
+|           <tr>
+|             class="group"
+|             <th>
+|               colspan="3"
+|               scope="rowgroup"
+|               "1xx Informational"
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "100"
+|             <th>
+|               scope="row"
+|               "Continue"
+|             <td>
+|               "The client should continue with its request."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "101"
+|             <th>
+|               scope="row"
+|               "Switching Protocols"
+|             <td>
+|               "The server agrees to switch protocols as requested in the Upgrade header."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "103"
+|             <th>
+|               scope="row"
+|               "Early Hints"
+|             <td>
+|               "Preliminary headers sent before the final response."
+|           "
+"
+|         "
+"
+|         <tbody>
+|           "
+"
+|           <tr>
+|             class="group"
+|             <th>
+|               colspan="3"
+|               scope="rowgroup"
+|               "2xx Success"
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "200"
+|             <th>
+|               scope="row"
+|               "OK"
+|             <td>
+|               "The request succeeded."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "201"
+|             <th>
+|               scope="row"
+|               "Created"
+|             <td>
+|               "A new resource was created."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "202"
+|             <th>
+|               scope="row"
+|               "Accepted"
+|             <td>
+|               "The request was accepted for processing, which has not finished."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "204"
+|             <th>
+|               scope="row"
+|               "No Content"
+|             <td>
+|               "Success, with no body in the response."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "206"
+|             <th>
+|               scope="row"
+|               "Partial Content"
+|             <td>
+|               "The response carries only the requested byte range."
+|           "
+"
+|         "
+"
+|         <tbody>
+|           "
+"
+|           <tr>
+|             class="group"
+|             <th>
+|               colspan="3"
+|               scope="rowgroup"
+|               "3xx Redirection"
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "301"
+|             <th>
+|               scope="row"
+|               "Moved Permanently"
+|             <td>
+|               "The resource has a new permanent URL."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "302"
+|             <th>
+|               scope="row"
+|               "Found"
+|             <td>
+|               "The resource is temporarily at another URL."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "303"
+|             <th>
+|               scope="row"
+|               "See Other"
+|             <td>
+|               "Retrieve the result from another URL with GET."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "304"
+|             <th>
+|               scope="row"
+|               "Not Modified"
+|             <td>
+|               "The cached copy is still valid."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "307"
+|             <th>
+|               scope="row"
+|               "Temporary Redirect"
+|             <td>
+|               "Like 302, but the method and body must not change."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "308"
+|             <th>
+|               scope="row"
+|               "Permanent Redirect"
+|             <td>
+|               "Like 301, but the method and body must not change."
+|           "
+"
+|         "
+"
+|         <tbody>
+|           "
+"
+|           <tr>
+|             class="group"
+|             <th>
+|               colspan="3"
+|               scope="rowgroup"
+|               "4xx Client error"
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "400"
+|             <th>
+|               scope="row"
+|               "Bad Request"
+|             <td>
+|               "The request is malformed."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "401"
+|             <th>
+|               scope="row"
+|               "Unauthorized"
+|             <td>
+|               "Authentication is required or has failed."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "403"
+|             <th>
+|               scope="row"
+|               "Forbidden"
+|             <td>
+|               "The server refuses to fulfil the request."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "404"
+|             <th>
+|               scope="row"
+|               "Not Found"
+|             <td>
+|               "No resource exists at this URL."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "405"
+|             <th>
+|               scope="row"
+|               "Method Not Allowed"
+|             <td>
+|               "The method is not supported for this resource."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "408"
+|             <th>
+|               scope="row"
+|               "Request Timeout"
+|             <td>
+|               "The server gave up waiting for the request."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "409"
+|             <th>
+|               scope="row"
+|               "Conflict"
+|             <td>
+|               "The request conflicts with the current state of the resource."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "410"
+|             <th>
+|               scope="row"
+|               "Gone"
+|             <td>
+|               "The resource existed but has been removed permanently."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "413"
+|             <th>
+|               scope="row"
+|               "Content Too Large"
+|             <td>
+|               "The request body exceeds what the server accepts."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "415"
+|             <th>
+|               scope="row"
+|               "Unsupported Media Type"
+|             <td>
+|               "The body is in a format the server does not support."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "429"
+|             <th>
+|               scope="row"
+|               "Too Many Requests"
+|             <td>
+|               "The client has sent too many requests in a given time."
+|           "
+"
+|         "
+"
+|         <tbody>
+|           "
+"
+|           <tr>
+|             class="group"
+|             <th>
+|               colspan="3"
+|               scope="rowgroup"
+|               "5xx Server error"
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "500"
+|             <th>
+|               scope="row"
+|               "Internal Server Error"
+|             <td>
+|               "An unexpected condition prevented the server from responding."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "501"
+|             <th>
+|               scope="row"
+|               "Not Implemented"
+|             <td>
+|               "The server does not support the functionality required."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "502"
+|             <th>
+|               scope="row"
+|               "Bad Gateway"
+|             <td>
+|               "An upstream server sent an invalid response."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "503"
+|             <th>
+|               scope="row"
+|               "Service Unavailable"
+|             <td>
+|               "The server is temporarily unable to handle the request."
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "504"
+|             <th>
+|               scope="row"
+|               "Gateway Timeout"
+|             <td>
+|               "An upstream server did not respond in time."
+|           "
+"
+|         "
+"
+|         <tfoot>
+|           "
+"
+|           <tr>
+|             <td>
+|               colspan="3"
+|               "30 codes listed. Codes not listed here are either rarely used or reserved."
+|           "
+"
+|         "
+"
+|       "
+
+"
+|       <h2>
+|         id="t-ascii"
+|         "2. ASCII control characters"
+|       "
+"
+|       <p>
+|         "The 33 control characters of ASCII: code points 0 to 31 and 127. The caret notation is the traditional way of typing them on a terminal keyboard with the Control key. The escape column shows the C language escape sequence where one exists."
+|       "
+"
+|       <table>
+|         class="ref"
+|         "
+"
+|         <caption>
+|           "Table 2. ASCII control characters"
+|         "
+"
+|         <thead>
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="col"
+|               "Dec"
+|             <th>
+|               scope="col"
+|               "Hex"
+|             <th>
+|               scope="col"
+|               "Abbr."
+|             <th>
+|               scope="col"
+|               "Name"
+|             <th>
+|               scope="col"
+|               "Caret"
+|             <th>
+|               scope="col"
+|               "C escape"
+|           "
+"
+|         "
+"
+|         <tbody>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "0"
+|             <td>
+|               class="num"
+|               <code>
+|                 "00"
+|             <td>
+|               <abbr>
+|                 title="Null"
+|                 "NUL"
+|             <td>
+|               "Null"
+|             <td>
+|               <kbd>
+|                 "^@"
+|             <td>
+|               <code>
+|                 "\0"
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "1"
+|             <td>
+|               class="num"
+|               <code>
+|                 "01"
+|             <td>
+|               <abbr>
+|                 title="Start of Heading"
+|                 "SOH"
+|             <td>
+|               "Start of Heading"
+|             <td>
+|               <kbd>
+|                 "^A"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "2"
+|             <td>
+|               class="num"
+|               <code>
+|                 "02"
+|             <td>
+|               <abbr>
+|                 title="Start of Text"
+|                 "STX"
+|             <td>
+|               "Start of Text"
+|             <td>
+|               <kbd>
+|                 "^B"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "3"
+|             <td>
+|               class="num"
+|               <code>
+|                 "03"
+|             <td>
+|               <abbr>
+|                 title="End of Text"
+|                 "ETX"
+|             <td>
+|               "End of Text"
+|             <td>
+|               <kbd>
+|                 "^C"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "4"
+|             <td>
+|               class="num"
+|               <code>
+|                 "04"
+|             <td>
+|               <abbr>
+|                 title="End of Transmission"
+|                 "EOT"
+|             <td>
+|               "End of Transmission"
+|             <td>
+|               <kbd>
+|                 "^D"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "5"
+|             <td>
+|               class="num"
+|               <code>
+|                 "05"
+|             <td>
+|               <abbr>
+|                 title="Enquiry"
+|                 "ENQ"
+|             <td>
+|               "Enquiry"
+|             <td>
+|               <kbd>
+|                 "^E"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "6"
+|             <td>
+|               class="num"
+|               <code>
+|                 "06"
+|             <td>
+|               <abbr>
+|                 title="Acknowledge"
+|                 "ACK"
+|             <td>
+|               "Acknowledge"
+|             <td>
+|               <kbd>
+|                 "^F"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "7"
+|             <td>
+|               class="num"
+|               <code>
+|                 "07"
+|             <td>
+|               <abbr>
+|                 title="Bell"
+|                 "BEL"
+|             <td>
+|               "Bell"
+|             <td>
+|               <kbd>
+|                 "^G"
+|             <td>
+|               <code>
+|                 "\a"
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "8"
+|             <td>
+|               class="num"
+|               <code>
+|                 "08"
+|             <td>
+|               <abbr>
+|                 title="Backspace"
+|                 "BS"
+|             <td>
+|               "Backspace"
+|             <td>
+|               <kbd>
+|                 "^H"
+|             <td>
+|               <code>
+|                 "\b"
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "9"
+|             <td>
+|               class="num"
+|               <code>
+|                 "09"
+|             <td>
+|               <abbr>
+|                 title="Horizontal Tab"
+|                 "HT"
+|             <td>
+|               "Horizontal Tab"
+|             <td>
+|               <kbd>
+|                 "^I"
+|             <td>
+|               <code>
+|                 "\t"
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "10"
+|             <td>
+|               class="num"
+|               <code>
+|                 "0A"
+|             <td>
+|               <abbr>
+|                 title="Line Feed"
+|                 "LF"
+|             <td>
+|               "Line Feed"
+|             <td>
+|               <kbd>
+|                 "^J"
+|             <td>
+|               <code>
+|                 "\n"
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "11"
+|             <td>
+|               class="num"
+|               <code>
+|                 "0B"
+|             <td>
+|               <abbr>
+|                 title="Vertical Tab"
+|                 "VT"
+|             <td>
+|               "Vertical Tab"
+|             <td>
+|               <kbd>
+|                 "^K"
+|             <td>
+|               <code>
+|                 "\v"
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "12"
+|             <td>
+|               class="num"
+|               <code>
+|                 "0C"
+|             <td>
+|               <abbr>
+|                 title="Form Feed"
+|                 "FF"
+|             <td>
+|               "Form Feed"
+|             <td>
+|               <kbd>
+|                 "^L"
+|             <td>
+|               <code>
+|                 "\f"
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "13"
+|             <td>
+|               class="num"
+|               <code>
+|                 "0D"
+|             <td>
+|               <abbr>
+|                 title="Carriage Return"
+|                 "CR"
+|             <td>
+|               "Carriage Return"
+|             <td>
+|               <kbd>
+|                 "^M"
+|             <td>
+|               <code>
+|                 "\r"
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "14"
+|             <td>
+|               class="num"
+|               <code>
+|                 "0E"
+|             <td>
+|               <abbr>
+|                 title="Shift Out"
+|                 "SO"
+|             <td>
+|               "Shift Out"
+|             <td>
+|               <kbd>
+|                 "^N"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "15"
+|             <td>
+|               class="num"
+|               <code>
+|                 "0F"
+|             <td>
+|               <abbr>
+|                 title="Shift In"
+|                 "SI"
+|             <td>
+|               "Shift In"
+|             <td>
+|               <kbd>
+|                 "^O"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "16"
+|             <td>
+|               class="num"
+|               <code>
+|                 "10"
+|             <td>
+|               <abbr>
+|                 title="Data Link Escape"
+|                 "DLE"
+|             <td>
+|               "Data Link Escape"
+|             <td>
+|               <kbd>
+|                 "^P"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "17"
+|             <td>
+|               class="num"
+|               <code>
+|                 "11"
+|             <td>
+|               <abbr>
+|                 title="Device Control 1"
+|                 "DC1"
+|             <td>
+|               "Device Control 1"
+|             <td>
+|               <kbd>
+|                 "^Q"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "18"
+|             <td>
+|               class="num"
+|               <code>
+|                 "12"
+|             <td>
+|               <abbr>
+|                 title="Device Control 2"
+|                 "DC2"
+|             <td>
+|               "Device Control 2"
+|             <td>
+|               <kbd>
+|                 "^R"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "19"
+|             <td>
+|               class="num"
+|               <code>
+|                 "13"
+|             <td>
+|               <abbr>
+|                 title="Device Control 3"
+|                 "DC3"
+|             <td>
+|               "Device Control 3"
+|             <td>
+|               <kbd>
+|                 "^S"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "20"
+|             <td>
+|               class="num"
+|               <code>
+|                 "14"
+|             <td>
+|               <abbr>
+|                 title="Device Control 4"
+|                 "DC4"
+|             <td>
+|               "Device Control 4"
+|             <td>
+|               <kbd>
+|                 "^T"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "21"
+|             <td>
+|               class="num"
+|               <code>
+|                 "15"
+|             <td>
+|               <abbr>
+|                 title="Negative Acknowledge"
+|                 "NAK"
+|             <td>
+|               "Negative Acknowledge"
+|             <td>
+|               <kbd>
+|                 "^U"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "22"
+|             <td>
+|               class="num"
+|               <code>
+|                 "16"
+|             <td>
+|               <abbr>
+|                 title="Synchronous Idle"
+|                 "SYN"
+|             <td>
+|               "Synchronous Idle"
+|             <td>
+|               <kbd>
+|                 "^V"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "23"
+|             <td>
+|               class="num"
+|               <code>
+|                 "17"
+|             <td>
+|               <abbr>
+|                 title="End of Transmission Block"
+|                 "ETB"
+|             <td>
+|               "End of Transmission Block"
+|             <td>
+|               <kbd>
+|                 "^W"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "24"
+|             <td>
+|               class="num"
+|               <code>
+|                 "18"
+|             <td>
+|               <abbr>
+|                 title="Cancel"
+|                 "CAN"
+|             <td>
+|               "Cancel"
+|             <td>
+|               <kbd>
+|                 "^X"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "25"
+|             <td>
+|               class="num"
+|               <code>
+|                 "19"
+|             <td>
+|               <abbr>
+|                 title="End of Medium"
+|                 "EM"
+|             <td>
+|               "End of Medium"
+|             <td>
+|               <kbd>
+|                 "^Y"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "26"
+|             <td>
+|               class="num"
+|               <code>
+|                 "1A"
+|             <td>
+|               <abbr>
+|                 title="Substitute"
+|                 "SUB"
+|             <td>
+|               "Substitute"
+|             <td>
+|               <kbd>
+|                 "^Z"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "27"
+|             <td>
+|               class="num"
+|               <code>
+|                 "1B"
+|             <td>
+|               <abbr>
+|                 title="Escape"
+|                 "ESC"
+|             <td>
+|               "Escape"
+|             <td>
+|               <kbd>
+|                 "^["
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "28"
+|             <td>
+|               class="num"
+|               <code>
+|                 "1C"
+|             <td>
+|               <abbr>
+|                 title="File Separator"
+|                 "FS"
+|             <td>
+|               "File Separator"
+|             <td>
+|               <kbd>
+|                 "^\"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "29"
+|             <td>
+|               class="num"
+|               <code>
+|                 "1D"
+|             <td>
+|               <abbr>
+|                 title="Group Separator"
+|                 "GS"
+|             <td>
+|               "Group Separator"
+|             <td>
+|               <kbd>
+|                 "^]"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "30"
+|             <td>
+|               class="num"
+|               <code>
+|                 "1E"
+|             <td>
+|               <abbr>
+|                 title="Record Separator"
+|                 "RS"
+|             <td>
+|               "Record Separator"
+|             <td>
+|               <kbd>
+|                 "^^"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "31"
+|             <td>
+|               class="num"
+|               <code>
+|                 "1F"
+|             <td>
+|               <abbr>
+|                 title="Unit Separator"
+|                 "US"
+|             <td>
+|               "Unit Separator"
+|             <td>
+|               <kbd>
+|                 "^_"
+|             <td>
+|           "
+"
+|           <tr>
+|             <td>
+|               class="num"
+|               "127"
+|             <td>
+|               class="num"
+|               <code>
+|                 "7F"
+|             <td>
+|               <abbr>
+|                 title="Delete"
+|                 "DEL"
+|             <td>
+|               "Delete"
+|             <td>
+|               <kbd>
+|                 "^?"
+|             <td>
+|           "
+"
+|         "
+"
+|       "
+
+"
+|       <h2>
+|         id="t-rain"
+|         "3. Monthly rainfall by station"
+|       "
+"
+|       <p>
+|         "This table is deliberately wide: fourteen numeric columns plus two label columns, far more than fits in an 80-column terminal. A text renderer must decide whether to wrap cells, shrink columns, or let the table overflow. "
+|         <strong>
+|           "All values are invented."
+|       "
+"
+|       <table>
+|         class="ref wide"
+|         "
+"
+|         <caption>
+|           "Table 3. Monthly rainfall in millimetres, by station (fictional data, year 2025)"
+|         "
+"
+|         <colgroup>
+|           <col>
+|             span="2"
+|           <col>
+|             class="month"
+|             span="12"
+|           <col>
+|             class="total"
+|           <col>
+|             class="mean"
+|         "
+"
+|         <thead>
+|           "
+"
+|           <tr>
+|             <th>
+|               rowspan="2"
+|               scope="col"
+|               "Region"
+|             <th>
+|               rowspan="2"
+|               scope="col"
+|               "Station"
+|             <th>
+|               colspan="3"
+|               scope="colgroup"
+|               "Q1"
+|             <th>
+|               colspan="3"
+|               scope="colgroup"
+|               "Q2"
+|             <th>
+|               colspan="3"
+|               scope="colgroup"
+|               "Q3"
+|             <th>
+|               colspan="3"
+|               scope="colgroup"
+|               "Q4"
+|             <th>
+|               rowspan="2"
+|               scope="col"
+|               "Total"
+|             <th>
+|               rowspan="2"
+|               scope="col"
+|               "Mean"
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="col"
+|               "Jan"
+|             <th>
+|               scope="col"
+|               "Feb"
+|             <th>
+|               scope="col"
+|               "Mar"
+|             <th>
+|               scope="col"
+|               "Apr"
+|             <th>
+|               scope="col"
+|               "May"
+|             <th>
+|               scope="col"
+|               "Jun"
+|             <th>
+|               scope="col"
+|               "Jul"
+|             <th>
+|               scope="col"
+|               "Aug"
+|             <th>
+|               scope="col"
+|               "Sep"
+|             <th>
+|               scope="col"
+|               "Oct"
+|             <th>
+|               scope="col"
+|               "Nov"
+|             <th>
+|               scope="col"
+|               "Dec"
+|           "
+"
+|         "
+"
+|         <tbody>
+|           "
+"
+|           <tr>
+|             <th>
+|               rowspan="4"
+|               scope="rowgroup"
+|               "North"
+|             <th>
+|               scope="row"
+|               "Hillcrest"
+|             <td>
+|               class="num"
+|               "101"
+|             <td>
+|               class="num"
+|               "49"
+|             <td>
+|               class="num"
+|               "41"
+|             <td>
+|               class="num"
+|               "57"
+|             <td>
+|               class="num"
+|               "159"
+|             <td>
+|               class="num"
+|               "226"
+|             <td>
+|               class="num"
+|               "167"
+|             <td>
+|               class="num"
+|               "243"
+|             <td>
+|               class="num"
+|               "200"
+|             <td>
+|               class="num"
+|               "147"
+|             <td>
+|               class="num"
+|               "64"
+|             <td>
+|               class="num"
+|               "75"
+|             <td>
+|               class="num"
+|               <b>
+|                 "1,529"
+|             <td>
+|               class="num"
+|               "127.4"
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="row"
+|               "Pine Ridge"
+|             <td>
+|               class="num"
+|               "0"
+|             <td>
+|               class="num"
+|               "106"
+|             <td>
+|               class="num"
+|               "7"
+|             <td>
+|               class="num"
+|               "45"
+|             <td>
+|               class="num"
+|               "216"
+|             <td>
+|               class="num"
+|               "197"
+|             <td>
+|               class="num"
+|               "228"
+|             <td>
+|               class="num"
+|               "232"
+|             <td>
+|               class="num"
+|               "253"
+|             <td>
+|               class="num"
+|               "220"
+|             <td>
+|               class="num"
+|               "80"
+|             <td>
+|               class="num"
+|               "38"
+|             <td>
+|               class="num"
+|               <b>
+|                 "1,622"
+|             <td>
+|               class="num"
+|               "135.2"
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="row"
+|               "Upper Ford"
+|             <td>
+|               class="num"
+|               "42"
+|             <td>
+|               class="num"
+|               "94"
+|             <td>
+|               class="num"
+|               "37"
+|             <td>
+|               class="num"
+|               "94"
+|             <td>
+|               class="num"
+|               "155"
+|             <td>
+|               class="num"
+|               "173"
+|             <td>
+|               class="num"
+|               "226"
+|             <td>
+|               class="num"
+|               "259"
+|             <td>
+|               class="num"
+|               "132"
+|             <td>
+|               class="num"
+|               "254"
+|             <td>
+|               class="num"
+|               "47"
+|             <td>
+|               class="num"
+|               "0"
+|             <td>
+|               class="num"
+|               <b>
+|                 "1,513"
+|             <td>
+|               class="num"
+|               "126.1"
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="row"
+|               "Cold Spring"
+|             <td>
+|               class="num"
+|               "109"
+|             <td>
+|               class="num"
+|               "41"
+|             <td>
+|               class="num"
+|               "97"
+|             <td>
+|               class="num"
+|               "114"
+|             <td>
+|               class="num"
+|               "192"
+|             <td>
+|               class="num"
+|               "199"
+|             <td>
+|               class="num"
+|               "155"
+|             <td>
+|               class="num"
+|               "150"
+|             <td>
+|               class="num"
+|               "207"
+|             <td>
+|               class="num"
+|               "212"
+|             <td>
+|               class="num"
+|               "54"
+|             <td>
+|               class="num"
+|               "78"
+|             <td>
+|               class="num"
+|               <b>
+|                 "1,608"
+|             <td>
+|               class="num"
+|               "134.0"
+|           "
+"
+|           <tr>
+|             <th>
+|               rowspan="5"
+|               scope="rowgroup"
+|               "Central"
+|             <th>
+|               scope="row"
+|               "Riverside"
+|             <td>
+|               class="num"
+|               "17"
+|             <td>
+|               class="num"
+|               "63"
+|             <td>
+|               class="num"
+|               "129"
+|             <td>
+|               class="num"
+|               "35"
+|             <td>
+|               class="num"
+|               "180"
+|             <td>
+|               class="num"
+|               "224"
+|             <td>
+|               class="num"
+|               "193"
+|             <td>
+|               class="num"
+|               "211"
+|             <td>
+|               class="num"
+|               "143"
+|             <td>
+|               class="num"
+|               "247"
+|             <td>
+|               class="num"
+|               "53"
+|             <td>
+|               class="num"
+|               "55"
+|             <td>
+|               class="num"
+|               <b>
+|                 "1,550"
+|             <td>
+|               class="num"
+|               "129.2"
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="row"
+|               "Old Mill"
+|             <td>
+|               class="num"
+|               "113"
+|             <td>
+|               class="num"
+|               "8"
+|             <td>
+|               class="num"
+|               "130"
+|             <td>
+|               class="num"
+|               "34"
+|             <td>
+|               class="num"
+|               "260"
+|             <td>
+|               class="num"
+|               "170"
+|             <td>
+|               class="num"
+|               "195"
+|             <td>
+|               class="num"
+|               "174"
+|             <td>
+|               class="num"
+|               "293"
+|             <td>
+|               class="num"
+|               "126"
+|             <td>
+|               class="num"
+|               "70"
+|             <td>
+|               class="num"
+|               "58"
+|             <td>
+|               class="num"
+|               <b>
+|                 "1,631"
+|             <td>
+|               class="num"
+|               "135.9"
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="row"
+|               "Market Cross"
+|             <td>
+|               class="num"
+|               "59"
+|             <td>
+|               class="num"
+|               "59"
+|             <td>
+|               class="num"
+|               "0"
+|             <td>
+|               class="num"
+|               "51"
+|             <td>
+|               class="num"
+|               "172"
+|             <td>
+|               class="num"
+|               "185"
+|             <td>
+|               class="num"
+|               "203"
+|             <td>
+|               class="num"
+|               "226"
+|             <td>
+|               class="num"
+|               "232"
+|             <td>
+|               class="num"
+|               "145"
+|             <td>
+|               class="num"
+|               "31"
+|             <td>
+|               class="num"
+|               "40"
+|             <td>
+|               class="num"
+|               <b>
+|                 "1,403"
+|             <td>
+|               class="num"
+|               "116.9"
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="row"
+|               "Kingsbridge"
+|             <td>
+|               class="num"
+|               "128"
+|             <td>
+|               class="num"
+|               "114"
+|             <td>
+|               class="num"
+|               "36"
+|             <td>
+|               class="num"
+|               "79"
+|             <td>
+|               class="num"
+|               "162"
+|             <td>
+|               class="num"
+|               "179"
+|             <td>
+|               class="num"
+|               "152"
+|             <td>
+|               class="num"
+|               "205"
+|             <td>
+|               class="num"
+|               "145"
+|             <td>
+|               class="num"
+|               "221"
+|             <td>
+|               class="num"
+|               "42"
+|             <td>
+|               class="num"
+|               "22"
+|             <td>
+|               class="num"
+|               <b>
+|                 "1,485"
+|             <td>
+|               class="num"
+|               "123.8"
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="row"
+|               "Elm Park"
+|             <td>
+|               class="num"
+|               "21"
+|             <td>
+|               class="num"
+|               "59"
+|             <td>
+|               class="num"
+|               "39"
+|             <td>
+|               class="num"
+|               "0"
+|             <td>
+|               class="num"
+|               "188"
+|             <td>
+|               class="num"
+|               "246"
+|             <td>
+|               class="num"
+|               "228"
+|             <td>
+|               class="num"
+|               "232"
+|             <td>
+|               class="num"
+|               "227"
+|             <td>
+|               class="num"
+|               "219"
+|             <td>
+|               class="num"
+|               "86"
+|             <td>
+|               class="num"
+|               "77"
+|             <td>
+|               class="num"
+|               <b>
+|                 "1,622"
+|             <td>
+|               class="num"
+|               "135.2"
+|           "
+"
+|           <tr>
+|             <th>
+|               rowspan="4"
+|               scope="rowgroup"
+|               "Coast"
+|             <th>
+|               scope="row"
+|               "Harbour Point"
+|             <td>
+|               class="num"
+|               "66"
+|             <td>
+|               class="num"
+|               "71"
+|             <td>
+|               class="num"
+|               "14"
+|             <td>
+|               class="num"
+|               "43"
+|             <td>
+|               class="num"
+|               "246"
+|             <td>
+|               class="num"
+|               "253"
+|             <td>
+|               class="num"
+|               "174"
+|             <td>
+|               class="num"
+|               "241"
+|             <td>
+|               class="num"
+|               "214"
+|             <td>
+|               class="num"
+|               "219"
+|             <td>
+|               class="num"
+|               "50"
+|             <td>
+|               class="num"
+|               "64"
+|             <td>
+|               class="num"
+|               <b>
+|                 "1,655"
+|             <td>
+|               class="num"
+|               "137.9"
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="row"
+|               "Saltmarsh"
+|             <td>
+|               class="num"
+|               "82"
+|             <td>
+|               class="num"
+|               "33"
+|             <td>
+|               class="num"
+|               "102"
+|             <td>
+|               class="num"
+|               "74"
+|             <td>
+|               class="num"
+|               "198"
+|             <td>
+|               class="num"
+|               "237"
+|             <td>
+|               class="num"
+|               "200"
+|             <td>
+|               class="num"
+|               "195"
+|             <td>
+|               class="num"
+|               "179"
+|             <td>
+|               class="num"
+|               "101"
+|             <td>
+|               class="num"
+|               "55"
+|             <td>
+|               class="num"
+|               "42"
+|             <td>
+|               class="num"
+|               <b>
+|                 "1,498"
+|             <td>
+|               class="num"
+|               "124.8"
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="row"
+|               "Lighthouse Hill"
+|             <td>
+|               class="num"
+|               "64"
+|             <td>
+|               class="num"
+|               "91"
+|             <td>
+|               class="num"
+|               "87"
+|             <td>
+|               class="num"
+|               "88"
+|             <td>
+|               class="num"
+|               "206"
+|             <td>
+|               class="num"
+|               "173"
+|             <td>
+|               class="num"
+|               "159"
+|             <td>
+|               class="num"
+|               "226"
+|             <td>
+|               class="num"
+|               "212"
+|             <td>
+|               class="num"
+|               "156"
+|             <td>
+|               class="num"
+|               "0"
+|             <td>
+|               class="num"
+|               "49"
+|             <td>
+|               class="num"
+|               <b>
+|                 "1,511"
+|             <td>
+|               class="num"
+|               "125.9"
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="row"
+|               "Westbay"
+|             <td>
+|               class="num"
+|               "66"
+|             <td>
+|               class="num"
+|               "98"
+|             <td>
+|               class="num"
+|               "30"
+|             <td>
+|               class="num"
+|               "78"
+|             <td>
+|               class="num"
+|               "163"
+|             <td>
+|               class="num"
+|               "225"
+|             <td>
+|               class="num"
+|               "224"
+|             <td>
+|               class="num"
+|               "156"
+|             <td>
+|               class="num"
+|               "169"
+|             <td>
+|               class="num"
+|               "250"
+|             <td>
+|               class="num"
+|               "67"
+|             <td>
+|               class="num"
+|               "101"
+|             <td>
+|               class="num"
+|               <b>
+|                 "1,627"
+|             <td>
+|               class="num"
+|               "135.6"
+|           "
+"
+|         "
+"
+|         <tfoot>
+|           "
+"
+|           <tr>
+|             <th>
+|               colspan="2"
+|               scope="row"
+|               "Average"
+|             <td>
+|               class="num"
+|               "66.8"
+|             <td>
+|               class="num"
+|               "68.2"
+|             <td>
+|               class="num"
+|               "57.6"
+|             <td>
+|               class="num"
+|               "60.9"
+|             <td>
+|               class="num"
+|               "192.1"
+|             <td>
+|               class="num"
+|               "206.7"
+|             <td>
+|               class="num"
+|               "192.6"
+|             <td>
+|               class="num"
+|               "211.5"
+|             <td>
+|               class="num"
+|               "200.5"
+|             <td>
+|               class="num"
+|               "193.6"
+|             <td>
+|               class="num"
+|               "53.8"
+|             <td>
+|               class="num"
+|               "53.8"
+|             <td>
+|               class="num"
+|               "1,558.0"
+|             <td>
+|               class="num"
+|               "129.8"
+|           "
+"
+|         "
+"
+|       "
+
+"
+|       <h2>
+|         id="t-thai"
+|         "4. The Unicode Thai block"
+|       "
+"
+|       <p>
+|         "All assigned characters of the Thai block, U+0E00 to U+0E7F. Combining marks are shown on a dotted circle (U+25CC), as in the Unicode code charts. The general category column uses the Unicode abbreviations: "
+|         <code>
+|           "Lo"
+|         " other letter, "
+|         <code>
+|           "Lm"
+|         " modifier letter, "
+|         <code>
+|           "Mn"
+|         " non-spacing mark, "
+|         <code>
+|           "Nd"
+|         " decimal digit, "
+|         <code>
+|           "Po"
+|         " other punctuation, "
+|         <code>
+|           "Sc"
+|         " currency symbol. Character names are given without the common prefix "
+|         <q>
+|           "THAI CHARACTER"
+|         ", except where the name differs."
+|       "
+"
+|       <table>
+|         class="ref thai"
+|         "
+"
+|         <caption>
+|           "Table 4. Characters of the Thai block"
+|         "
+"
+|         <thead>
+|           <tr>
+|             <th>
+|               scope="col"
+|               "Code point"
+|             <th>
+|               scope="col"
+|               "Glyph"
+|             <th>
+|               scope="col"
+|               "Name"
+|             <th>
+|               scope="col"
+|               "GC"
+|             <th>
+|               scope="col"
+|               "UTF-8"
+|             <th>
+|               scope="col"
+|               "TIS-620"
+|         "
+"
+|         <tbody>
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E01"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ก"
+|             <td>
+|               "KO KAI"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 81"
+|             <td>
+|               <code>
+|                 "A1"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E02"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ข"
+|             <td>
+|               "KHO KHAI"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 82"
+|             <td>
+|               <code>
+|                 "A2"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E03"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฃ"
+|             <td>
+|               "KHO KHUAT"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 83"
+|             <td>
+|               <code>
+|                 "A3"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E04"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ค"
+|             <td>
+|               "KHO KHWAI"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 84"
+|             <td>
+|               <code>
+|                 "A4"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E05"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฅ"
+|             <td>
+|               "KHO KHON"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 85"
+|             <td>
+|               <code>
+|                 "A5"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E06"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฆ"
+|             <td>
+|               "KHO RAKHANG"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 86"
+|             <td>
+|               <code>
+|                 "A6"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E07"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ง"
+|             <td>
+|               "NGO NGU"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 87"
+|             <td>
+|               <code>
+|                 "A7"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E08"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "จ"
+|             <td>
+|               "CHO CHAN"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 88"
+|             <td>
+|               <code>
+|                 "A8"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E09"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฉ"
+|             <td>
+|               "CHO CHING"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 89"
+|             <td>
+|               <code>
+|                 "A9"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E0A"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ช"
+|             <td>
+|               "CHO CHANG"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 8A"
+|             <td>
+|               <code>
+|                 "AA"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E0B"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ซ"
+|             <td>
+|               "SO SO"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 8B"
+|             <td>
+|               <code>
+|                 "AB"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E0C"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฌ"
+|             <td>
+|               "CHO CHOE"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 8C"
+|             <td>
+|               <code>
+|                 "AC"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E0D"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ญ"
+|             <td>
+|               "YO YING"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 8D"
+|             <td>
+|               <code>
+|                 "AD"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E0E"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฎ"
+|             <td>
+|               "DO CHADA"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 8E"
+|             <td>
+|               <code>
+|                 "AE"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E0F"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฏ"
+|             <td>
+|               "TO PATAK"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 8F"
+|             <td>
+|               <code>
+|                 "AF"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E10"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฐ"
+|             <td>
+|               "THO THAN"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 90"
+|             <td>
+|               <code>
+|                 "B0"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E11"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฑ"
+|             <td>
+|               "THO NANGMONTHO"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 91"
+|             <td>
+|               <code>
+|                 "B1"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E12"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฒ"
+|             <td>
+|               "THO PHUTHAO"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 92"
+|             <td>
+|               <code>
+|                 "B2"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E13"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ณ"
+|             <td>
+|               "NO NEN"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 93"
+|             <td>
+|               <code>
+|                 "B3"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E14"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ด"
+|             <td>
+|               "DO DEK"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 94"
+|             <td>
+|               <code>
+|                 "B4"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E15"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ต"
+|             <td>
+|               "TO TAO"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 95"
+|             <td>
+|               <code>
+|                 "B5"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E16"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ถ"
+|             <td>
+|               "THO THUNG"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 96"
+|             <td>
+|               <code>
+|                 "B6"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E17"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ท"
+|             <td>
+|               "THO THAHAN"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 97"
+|             <td>
+|               <code>
+|                 "B7"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E18"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ธ"
+|             <td>
+|               "THO THONG"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 98"
+|             <td>
+|               <code>
+|                 "B8"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E19"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "น"
+|             <td>
+|               "NO NU"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 99"
+|             <td>
+|               <code>
+|                 "B9"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E1A"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "บ"
+|             <td>
+|               "BO BAIMAI"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 9A"
+|             <td>
+|               <code>
+|                 "BA"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E1B"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ป"
+|             <td>
+|               "PO PLA"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 9B"
+|             <td>
+|               <code>
+|                 "BB"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E1C"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ผ"
+|             <td>
+|               "PHO PHUNG"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 9C"
+|             <td>
+|               <code>
+|                 "BC"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E1D"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฝ"
+|             <td>
+|               "FO FA"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 9D"
+|             <td>
+|               <code>
+|                 "BD"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E1E"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "พ"
+|             <td>
+|               "PHO PHAN"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 9E"
+|             <td>
+|               <code>
+|                 "BE"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E1F"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฟ"
+|             <td>
+|               "FO FAN"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 9F"
+|             <td>
+|               <code>
+|                 "BF"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E20"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ภ"
+|             <td>
+|               "PHO SAMPHAO"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 A0"
+|             <td>
+|               <code>
+|                 "C0"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E21"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ม"
+|             <td>
+|               "MO MA"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 A1"
+|             <td>
+|               <code>
+|                 "C1"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E22"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ย"
+|             <td>
+|               "YO YAK"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 A2"
+|             <td>
+|               <code>
+|                 "C2"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E23"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ร"
+|             <td>
+|               "RO RUA"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 A3"
+|             <td>
+|               <code>
+|                 "C3"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E24"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฤ"
+|             <td>
+|               "RU"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 A4"
+|             <td>
+|               <code>
+|                 "C4"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E25"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ล"
+|             <td>
+|               "LO LING"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 A5"
+|             <td>
+|               <code>
+|                 "C5"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E26"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฦ"
+|             <td>
+|               "LU"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 A6"
+|             <td>
+|               <code>
+|                 "C6"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E27"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ว"
+|             <td>
+|               "WO WAEN"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 A7"
+|             <td>
+|               <code>
+|                 "C7"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E28"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ศ"
+|             <td>
+|               "SO SALA"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 A8"
+|             <td>
+|               <code>
+|                 "C8"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E29"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ษ"
+|             <td>
+|               "SO RUSI"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 A9"
+|             <td>
+|               <code>
+|                 "C9"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E2A"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ส"
+|             <td>
+|               "SO SUA"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 AA"
+|             <td>
+|               <code>
+|                 "CA"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E2B"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ห"
+|             <td>
+|               "HO HIP"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 AB"
+|             <td>
+|               <code>
+|                 "CB"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E2C"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฬ"
+|             <td>
+|               "LO CHULA"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 AC"
+|             <td>
+|               <code>
+|                 "CC"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E2D"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "อ"
+|             <td>
+|               "O ANG"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 AD"
+|             <td>
+|               <code>
+|                 "CD"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E2E"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฮ"
+|             <td>
+|               "HO NOKHUK"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 AE"
+|             <td>
+|               <code>
+|                 "CE"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E2F"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ฯ"
+|             <td>
+|               "PAIYANNOI"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 AF"
+|             <td>
+|               <code>
+|                 "CF"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E30"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ะ"
+|             <td>
+|               "SARA A"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 B0"
+|             <td>
+|               <code>
+|                 "D0"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E31"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "◌ั"
+|             <td>
+|               "MAI HAN-AKAT"
+|             <td>
+|               <code>
+|                 "Mn"
+|             <td>
+|               <code>
+|                 "E0 B8 B1"
+|             <td>
+|               <code>
+|                 "D1"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E32"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "า"
+|             <td>
+|               "SARA AA"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 B2"
+|             <td>
+|               <code>
+|                 "D2"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E33"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ำ"
+|             <td>
+|               "SARA AM"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B8 B3"
+|             <td>
+|               <code>
+|                 "D3"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E34"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "◌ิ"
+|             <td>
+|               "SARA I"
+|             <td>
+|               <code>
+|                 "Mn"
+|             <td>
+|               <code>
+|                 "E0 B8 B4"
+|             <td>
+|               <code>
+|                 "D4"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E35"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "◌ี"
+|             <td>
+|               "SARA II"
+|             <td>
+|               <code>
+|                 "Mn"
+|             <td>
+|               <code>
+|                 "E0 B8 B5"
+|             <td>
+|               <code>
+|                 "D5"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E36"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "◌ึ"
+|             <td>
+|               "SARA UE"
+|             <td>
+|               <code>
+|                 "Mn"
+|             <td>
+|               <code>
+|                 "E0 B8 B6"
+|             <td>
+|               <code>
+|                 "D6"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E37"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "◌ื"
+|             <td>
+|               "SARA UEE"
+|             <td>
+|               <code>
+|                 "Mn"
+|             <td>
+|               <code>
+|                 "E0 B8 B7"
+|             <td>
+|               <code>
+|                 "D7"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E38"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "◌ุ"
+|             <td>
+|               "SARA U"
+|             <td>
+|               <code>
+|                 "Mn"
+|             <td>
+|               <code>
+|                 "E0 B8 B8"
+|             <td>
+|               <code>
+|                 "D8"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E39"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "◌ู"
+|             <td>
+|               "SARA UU"
+|             <td>
+|               <code>
+|                 "Mn"
+|             <td>
+|               <code>
+|                 "E0 B8 B9"
+|             <td>
+|               <code>
+|                 "D9"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E3A"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "◌ฺ"
+|             <td>
+|               "PHINTHU"
+|             <td>
+|               <code>
+|                 "Mn"
+|             <td>
+|               <code>
+|                 "E0 B8 BA"
+|             <td>
+|               <code>
+|                 "DA"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E3F"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "฿"
+|             <td>
+|               "THAI CURRENCY SYMBOL BAHT"
+|             <td>
+|               <code>
+|                 "Sc"
+|             <td>
+|               <code>
+|                 "E0 B8 BF"
+|             <td>
+|               <code>
+|                 "DF"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E40"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "เ"
+|             <td>
+|               "SARA E"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B9 80"
+|             <td>
+|               <code>
+|                 "E0"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E41"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "แ"
+|             <td>
+|               "SARA AE"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B9 81"
+|             <td>
+|               <code>
+|                 "E1"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E42"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "โ"
+|             <td>
+|               "SARA O"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B9 82"
+|             <td>
+|               <code>
+|                 "E2"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E43"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ใ"
+|             <td>
+|               "SARA AI MAIMUAN"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B9 83"
+|             <td>
+|               <code>
+|                 "E3"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E44"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ไ"
+|             <td>
+|               "SARA AI MAIMALAI"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B9 84"
+|             <td>
+|               <code>
+|                 "E4"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E45"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ๅ"
+|             <td>
+|               "LAKKHANGYAO"
+|             <td>
+|               <code>
+|                 "Lo"
+|             <td>
+|               <code>
+|                 "E0 B9 85"
+|             <td>
+|               <code>
+|                 "E5"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E46"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "ๆ"
+|             <td>
+|               "MAIYAMOK"
+|             <td>
+|               <code>
+|                 "Lm"
+|             <td>
+|               <code>
+|                 "E0 B9 86"
+|             <td>
+|               <code>
+|                 "E6"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E47"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "◌็"
+|             <td>
+|               "MAITAIKHU"
+|             <td>
+|               <code>
+|                 "Mn"
+|             <td>
+|               <code>
+|                 "E0 B9 87"
+|             <td>
+|               <code>
+|                 "E7"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E48"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "◌่"
+|             <td>
+|               "MAI EK"
+|             <td>
+|               <code>
+|                 "Mn"
+|             <td>
+|               <code>
+|                 "E0 B9 88"
+|             <td>
+|               <code>
+|                 "E8"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E49"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "◌้"
+|             <td>
+|               "MAI THO"
+|             <td>
+|               <code>
+|                 "Mn"
+|             <td>
+|               <code>
+|                 "E0 B9 89"
+|             <td>
+|               <code>
+|                 "E9"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E4A"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "◌๊"
+|             <td>
+|               "MAI TRI"
+|             <td>
+|               <code>
+|                 "Mn"
+|             <td>
+|               <code>
+|                 "E0 B9 8A"
+|             <td>
+|               <code>
+|                 "EA"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E4B"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "◌๋"
+|             <td>
+|               "MAI CHATTAWA"
+|             <td>
+|               <code>
+|                 "Mn"
+|             <td>
+|               <code>
+|                 "E0 B9 8B"
+|             <td>
+|               <code>
+|                 "EB"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E4C"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "◌์"
+|             <td>
+|               "THANTHAKHAT"
+|             <td>
+|               <code>
+|                 "Mn"
+|             <td>
+|               <code>
+|                 "E0 B9 8C"
+|             <td>
+|               <code>
+|                 "EC"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E4D"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "◌ํ"
+|             <td>
+|               "NIKHAHIT"
+|             <td>
+|               <code>
+|                 "Mn"
+|             <td>
+|               <code>
+|                 "E0 B9 8D"
+|             <td>
+|               <code>
+|                 "ED"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E4E"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "◌๎"
+|             <td>
+|               "YAMAKKAN"
+|             <td>
+|               <code>
+|                 "Mn"
+|             <td>
+|               <code>
+|                 "E0 B9 8E"
+|             <td>
+|               <code>
+|                 "EE"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E4F"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "๏"
+|             <td>
+|               "FONGMAN"
+|             <td>
+|               <code>
+|                 "Po"
+|             <td>
+|               <code>
+|                 "E0 B9 8F"
+|             <td>
+|               <code>
+|                 "EF"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E50"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "๐"
+|             <td>
+|               "THAI DIGIT ZERO"
+|             <td>
+|               <code>
+|                 "Nd"
+|             <td>
+|               <code>
+|                 "E0 B9 90"
+|             <td>
+|               <code>
+|                 "F0"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E51"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "๑"
+|             <td>
+|               "THAI DIGIT ONE"
+|             <td>
+|               <code>
+|                 "Nd"
+|             <td>
+|               <code>
+|                 "E0 B9 91"
+|             <td>
+|               <code>
+|                 "F1"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E52"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "๒"
+|             <td>
+|               "THAI DIGIT TWO"
+|             <td>
+|               <code>
+|                 "Nd"
+|             <td>
+|               <code>
+|                 "E0 B9 92"
+|             <td>
+|               <code>
+|                 "F2"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E53"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "๓"
+|             <td>
+|               "THAI DIGIT THREE"
+|             <td>
+|               <code>
+|                 "Nd"
+|             <td>
+|               <code>
+|                 "E0 B9 93"
+|             <td>
+|               <code>
+|                 "F3"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E54"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "๔"
+|             <td>
+|               "THAI DIGIT FOUR"
+|             <td>
+|               <code>
+|                 "Nd"
+|             <td>
+|               <code>
+|                 "E0 B9 94"
+|             <td>
+|               <code>
+|                 "F4"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E55"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "๕"
+|             <td>
+|               "THAI DIGIT FIVE"
+|             <td>
+|               <code>
+|                 "Nd"
+|             <td>
+|               <code>
+|                 "E0 B9 95"
+|             <td>
+|               <code>
+|                 "F5"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E56"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "๖"
+|             <td>
+|               "THAI DIGIT SIX"
+|             <td>
+|               <code>
+|                 "Nd"
+|             <td>
+|               <code>
+|                 "E0 B9 96"
+|             <td>
+|               <code>
+|                 "F6"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E57"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "๗"
+|             <td>
+|               "THAI DIGIT SEVEN"
+|             <td>
+|               <code>
+|                 "Nd"
+|             <td>
+|               <code>
+|                 "E0 B9 97"
+|             <td>
+|               <code>
+|                 "F7"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E58"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "๘"
+|             <td>
+|               "THAI DIGIT EIGHT"
+|             <td>
+|               <code>
+|                 "Nd"
+|             <td>
+|               <code>
+|                 "E0 B9 98"
+|             <td>
+|               <code>
+|                 "F8"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E59"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "๙"
+|             <td>
+|               "THAI DIGIT NINE"
+|             <td>
+|               <code>
+|                 "Nd"
+|             <td>
+|               <code>
+|                 "E0 B9 99"
+|             <td>
+|               <code>
+|                 "F9"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E5A"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "๚"
+|             <td>
+|               "THAI CHARACTER ANGKHANKHU"
+|             <td>
+|               <code>
+|                 "Po"
+|             <td>
+|               <code>
+|                 "E0 B9 9A"
+|             <td>
+|               <code>
+|                 "FA"
+|           "
+"
+|           <tr>
+|             <td>
+|               <code>
+|                 "U+0E5B"
+|             <td>
+|               class="glyph"
+|               lang="th"
+|               "๛"
+|             <td>
+|               "THAI CHARACTER KHOMUT"
+|             <td>
+|               <code>
+|                 "Po"
+|             <td>
+|               <code>
+|                 "E0 B9 9B"
+|             <td>
+|               <code>
+|                 "FB"
+|           "
+"
+|         "
+"
+|         <tfoot>
+|           <tr>
+|             <td>
+|               colspan="6"
+|               "87 assigned code points. U+0E00, U+0E3B–U+0E3E and U+0E5C–U+0E7F are unassigned."
+|         "
+"
+|       "
+
+"
+|       <h2>
+|         id="t-units"
+|         "5. Unit conversions"
+|       "
+"
+|       <p>
+|         "Conversion factors to SI units. Every factor in this table is exact by definition. The Thai land units "
+|         <i>
+|           "rai"
+|         ", "
+|         <i>
+|           "ngan"
+|         " and "
+|         <i>
+|           "square wa"
+|         " are still used in property records."
+|       "
+"
+|       <table>
+|         class="ref"
+|         "
+"
+|         <caption>
+|           "Table 5. Exact conversion factors"
+|         "
+"
+|         <thead>
+|           <tr>
+|             <th>
+|               scope="col"
+|               "Quantity"
+|             <th>
+|               scope="col"
+|               "Unit"
+|             <th>
+|               scope="col"
+|               "Symbol"
+|             <th>
+|               scope="col"
+|               "Equals"
+|             <th>
+|               scope="col"
+|               "Status"
+|         "
+"
+|         <tbody>
+|           "
+"
+|           <tr>
+|             <th>
+|               rowspan="6"
+|               scope="rowgroup"
+|               "Length"
+|             <td>
+|               "inch"
+|             <td>
+|               "in"
+|             <td>
+|               class="num"
+|               "25.4 mm"
+|             <td>
+|               "exact"
+|           "
+"
+|           <tr>
+|             <td>
+|               "foot"
+|             <td>
+|               "ft"
+|             <td>
+|               class="num"
+|               "0.3048 m"
+|             <td>
+|               "exact"
+|           "
+"
+|           <tr>
+|             <td>
+|               "yard"
+|             <td>
+|               "yd"
+|             <td>
+|               class="num"
+|               "0.9144 m"
+|             <td>
+|               "exact"
+|           "
+"
+|           <tr>
+|             <td>
+|               "mile"
+|             <td>
+|               "mi"
+|             <td>
+|               class="num"
+|               "1.609344 km"
+|             <td>
+|               "exact"
+|           "
+"
+|           <tr>
+|             <td>
+|               "nautical mile"
+|             <td>
+|               "nmi"
+|             <td>
+|               class="num"
+|               "1852 m"
+|             <td>
+|               "exact"
+|           "
+"
+|           <tr>
+|             <td>
+|               "wa (Thai)"
+|             <td>
+|               "–"
+|             <td>
+|               class="num"
+|               "2 m"
+|             <td>
+|               "exact"
+|           "
+"
+|         "
+"
+|         <tbody>
+|           "
+"
+|           <tr>
+|             <th>
+|               rowspan="5"
+|               scope="rowgroup"
+|               "Area"
+|             <td>
+|               "acre"
+|             <td>
+|               "ac"
+|             <td>
+|               class="num"
+|               "4046.8564224 m²"
+|             <td>
+|               "exact"
+|           "
+"
+|           <tr>
+|             <td>
+|               "hectare"
+|             <td>
+|               "ha"
+|             <td>
+|               class="num"
+|               "10 000 m²"
+|             <td>
+|               "exact"
+|           "
+"
+|           <tr>
+|             <td>
+|               "rai (Thai)"
+|             <td>
+|               "–"
+|             <td>
+|               class="num"
+|               "1600 m²"
+|             <td>
+|               "exact"
+|           "
+"
+|           <tr>
+|             <td>
+|               "ngan (Thai)"
+|             <td>
+|               "–"
+|             <td>
+|               class="num"
+|               "400 m²"
+|             <td>
+|               "exact"
+|           "
+"
+|           <tr>
+|             <td>
+|               "square wa (Thai)"
+|             <td>
+|               "–"
+|             <td>
+|               class="num"
+|               "4 m²"
+|             <td>
+|               "exact"
+|           "
+"
+|         "
+"
+|         <tbody>
+|           "
+"
+|           <tr>
+|             <th>
+|               rowspan="4"
+|               scope="rowgroup"
+|               "Mass"
+|             <td>
+|               "pound"
+|             <td>
+|               "lb"
+|             <td>
+|               class="num"
+|               "0.45359237 kg"
+|             <td>
+|               "exact"
+|           "
+"
+|           <tr>
+|             <td>
+|               "ounce"
+|             <td>
+|               "oz"
+|             <td>
+|               class="num"
+|               "28.349523125 g"
+|             <td>
+|               "exact"
+|           "
+"
+|           <tr>
+|             <td>
+|               "stone"
+|             <td>
+|               "st"
+|             <td>
+|               class="num"
+|               "6.35029318 kg"
+|             <td>
+|               "exact"
+|           "
+"
+|           <tr>
+|             <td>
+|               "tonne"
+|             <td>
+|               "t"
+|             <td>
+|               class="num"
+|               "1000 kg"
+|             <td>
+|               "exact"
+|           "
+"
+|         "
+"
+|         <tbody>
+|           "
+"
+|           <tr>
+|             <th>
+|               rowspan="4"
+|               scope="rowgroup"
+|               "Volume"
+|             <td>
+|               "US gallon"
+|             <td>
+|               "gal"
+|             <td>
+|               class="num"
+|               "3.785411784 L"
+|             <td>
+|               "exact"
+|           "
+"
+|           <tr>
+|             <td>
+|               "imperial gallon"
+|             <td>
+|               "gal"
+|             <td>
+|               class="num"
+|               "4.54609 L"
+|             <td>
+|               "exact"
+|           "
+"
+|           <tr>
+|             <td>
+|               "US fluid ounce"
+|             <td>
+|               "fl oz"
+|             <td>
+|               class="num"
+|               "29.5735295625 mL"
+|             <td>
+|               "exact"
+|           "
+"
+|           <tr>
+|             <td>
+|               "litre"
+|             <td>
+|               "L"
+|             <td>
+|               class="num"
+|               "1 dm³"
+|             <td>
+|               "exact"
+|           "
+"
+|         "
+"
+|       "
+
+"
+|       <h2>
+|         id="t-compare"
+|         "6. Comparison with a nested table"
+|       "
+"
+|       <p>
+|         "Some reference pages place a small table inside a cell of a larger one. Text renderers often handle this poorly; the nested table below lists encodings that each plan supports."
+|       "
+"
+|       <table>
+|         class="ref compare"
+|         "
+"
+|         <caption>
+|           "Table 6. Feature comparison of three imaginary document formats"
+|         "
+"
+|         <thead>
+|           <tr>
+|             <th>
+|               scope="col"
+|               "Feature"
+|             <th>
+|               scope="col"
+|               "Format A"
+|             <th>
+|               scope="col"
+|               "Format B"
+|             <th>
+|               scope="col"
+|               "Format C"
+|         "
+"
+|         <tbody>
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="row"
+|               "Maximum file size"
+|             <td>
+|               class="num"
+|               "2 GiB"
+|             <td>
+|               class="num"
+|               "4 GiB"
+|             <td>
+|               "unlimited"
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="row"
+|               "Compression"
+|             <td>
+|               "deflate"
+|             <td>
+|               "none"
+|             <td>
+|               "deflate, zstd"
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="row"
+|               "Text encodings"
+|             <td>
+|               colspan="2"
+|               "
+"
+|               <table>
+|                 class="inner"
+|                 "
+"
+|                 <thead>
+|                   <tr>
+|                     <th>
+|                       "Encoding"
+|                     <th>
+|                       "A"
+|                     <th>
+|                       "B"
+|                 "
+"
+|                 <tbody>
+|                   "
+"
+|                   <tr>
+|                     <td>
+|                       "UTF-8"
+|                     <td>
+|                       "yes"
+|                     <td>
+|                       "yes"
+|                   "
+"
+|                   <tr>
+|                     <td>
+|                       "UTF-16"
+|                     <td>
+|                       "yes"
+|                     <td>
+|                       "no"
+|                   "
+"
+|                   <tr>
+|                     <td>
+|                       "windows-874"
+|                     <td>
+|                       "no"
+|                     <td>
+|                       "read only"
+|                   "
+"
+|                   <tr>
+|                     <td>
+|                       "windows-1252"
+|                     <td>
+|                       "read only"
+|                     <td>
+|                       "read only"
+|                   "
+"
+|                 "
+"
+|               "
+"
+|             <td>
+|               "UTF-8 only"
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="row"
+|               "Embedded fonts"
+|             <td>
+|               "yes"
+|             <td>
+|             <td>
+|               "subset only"
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="row"
+|               "Digital signatures"
+|             <td>
+|               class="center"
+|               colspan="3"
+|               "planned for all three formats"
+|           "
+"
+|           <tr>
+|             <th>
+|               scope="row"
+|               "Licence"
+|             <td>
+|               "open"
+|             <td>
+|               "proprietary"
+|             <td>
+|               "open"
+|           "
+"
+|         "
+"
+|       "
+"
+|       <p>
+|         class="note"
+|         "An empty cell (Format B, embedded fonts) means the feature is not documented."
+|       "
+"
+|     "
+"
+|     <footer>
+|       "
+"
+|       <p>
+|         "Example Handbook reference section · Last reviewed "
+|         <time>
+|           datetime="2026-11-15"
+|           "15 November 2026"
+|         " · Table 3 and Table 6 contain fictional data for testing."
+|       "
+"
+|     "
+
+
+"

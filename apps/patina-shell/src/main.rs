@@ -1,8 +1,11 @@
 //! `resincore` — ResinCore Browser.
 //!
-//! Phase 0 ships a command-line front end:
+//! A command-line front end (phases 0 and 1):
 //!
 //! ```text
+//! resincore dump <url|path> [--tree] [--width <n>] [--no-links] [--charset <label>]
+//!                [--locale <tag>] [-o <file>] [--stats] [--force-html]
+//!                                          print a page as text or as a DOM tree
 //! resincore fetch <url> [-i] [-o <file>] [--raw]
 //!                                          download a URL (HTTP/1.1, HTTPS via rustls);
 //!                                          --raw: do not request or decode content
@@ -17,10 +20,15 @@ use std::process::ExitCode;
 
 use patina_update::{Channel, Updater};
 
+mod dump;
+
 const USAGE: &str = "\
 ResinCore Browser
 
 usage:
+  resincore dump <url|path> [--tree] [--width <n>] [--no-links] [--charset <label>]
+                 [--locale <tag>] [-o|--output <file>] [--stats] [--force-html]
+      print a page as text (or as a DOM tree with --tree); a path is read from disk
   resincore fetch <url> [-i|--include] [-o|--output <file>] [--raw]
       --raw   do not request or decode content codings; write the body as sent
   resincore update check [--channel stable|beta]
@@ -34,6 +42,16 @@ fn main() -> ExitCode {
         patina_update::install::cleanup_previous(&exe);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("dump") {
+        // `dump` has its own exit codes (design §9.4).
+        return match dump::run(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("resincore: {}", e.message);
+                ExitCode::from(e.code)
+            }
+        };
+    }
     let result = match args.first().map(String::as_str) {
         Some("fetch") => fetch(&args[1..]),
         Some("update") => update(&args[1..]),

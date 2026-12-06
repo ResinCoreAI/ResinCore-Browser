@@ -15,10 +15,12 @@
 # first 1024 bytes"; design §5.3 step 4), so sniff() returns the tentative fallback; html5lib
 # expects the result of the tree builder's "change the encoding" (§13.2.3.4) on that late
 # <meta>, which patina_html::parse_bytes implements as a one-time restart (design §5.3).
-tests1.dat#47	late <meta> after 1024 bytes: prescan limit (HTML §13.2.3.1); tree builder "change the encoding" (§13.2.3.4) is parse_bytes' restart (design §5.3)
-tests1.dat#48	late <meta> after 1024 bytes: prescan limit (HTML §13.2.3.1); tree builder "change the encoding" (§13.2.3.4) is parse_bytes' restart (design §5.3)
-tests1.dat#49	late <meta> after 1024 bytes: prescan limit (HTML §13.2.3.1); tree builder "change the encoding" (§13.2.3.4) is parse_bytes' restart (design §5.3)
-tests1.dat#50	late <meta> after 1024 bytes: prescan limit (HTML §13.2.3.1); tree builder "change the encoding" (§13.2.3.4) is parse_bytes' restart (design §5.3)
-tests1.dat#51	late <meta> after 1024 bytes: prescan limit (HTML §13.2.3.1); tree builder "change the encoding" (§13.2.3.4) is parse_bytes' restart (design §5.3)
-tests1.dat#52	late <meta> after 1024 bytes: prescan limit (HTML §13.2.3.1); tree builder "change the encoding" (§13.2.3.4) is parse_bytes' restart (design §5.3)
-tests1.dat#53	late <meta> after 1024 bytes: prescan limit (HTML §13.2.3.1); tree builder "change the encoding" (§13.2.3.4) is parse_bytes' restart (design §5.3)
+# These seven cases stay skipped here and are checked, restart included, by
+# html5lib_encoding_through_parse_bytes in crates/patina-html/tests/tree_construction.rs.
+tests1.dat#47	late <meta> after 1024 bytes: prescan limit (HTML §13.2.3.1); passes through parse_bytes' restart in crates/patina-html/tests/tree_construction.rs html5lib_encoding_through_parse_bytes
+tests1.dat#48	late <meta> after 1024 bytes: prescan limit (HTML §13.2.3.1); passes through parse_bytes' restart in crates/patina-html/tests/tree_construction.rs html5lib_encoding_through_parse_bytes
+tests1.dat#49	late <meta> after 1024 bytes: prescan limit (HTML §13.2.3.1); passes through parse_bytes' restart in crates/patina-html/tests/tree_construction.rs html5lib_encoding_through_parse_bytes
+tests1.dat#50	late <meta> after 1024 bytes: prescan limit (HTML §13.2.3.1); passes through parse_bytes' restart in crates/patina-html/tests/tree_construction.rs html5lib_encoding_through_parse_bytes
+tests1.dat#51	late <meta> after 1024 bytes: prescan limit (HTML §13.2.3.1); passes through parse_bytes' restart in crates/patina-html/tests/tree_construction.rs html5lib_encoding_through_parse_bytes
+tests1.dat#52	late <meta> after 1024 bytes: prescan limit (HTML §13.2.3.1); passes through parse_bytes' restart in crates/patina-html/tests/tree_construction.rs html5lib_encoding_through_parse_bytes
+tests1.dat#53	late <meta> after 1024 bytes: prescan limit (HTML §13.2.3.1); passes through parse_bytes' restart in crates/patina-html/tests/tree_construction.rs html5lib_encoding_through_parse_bytes

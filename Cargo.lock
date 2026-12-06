@@ -233,7 +233,12 @@ dependencies = [
 name = "patina-shell"
 version = "0.1.0"
 dependencies = [
+ "patina-dump",
+ "patina-encoding",
+ "patina-html",
+ "patina-inflate",
  "patina-net",
+ "patina-testutil",
  "patina-update",
  "patina-url",
 ]
@@ -542,6 +547,7 @@ dependencies = [
  "aws-lc-rs",
  "patina-common",
  "patina-net",
+ "patina-testutil",
  "patina-update",
  "serde_json",
 ]

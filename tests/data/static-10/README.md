@@ -51,13 +51,28 @@ Changing any page also requires re-reviewing its goldens (below).
 
 ## Goldens: human review procedure
 
-The goldens `expected/<name>.tree` (DOM in html5lib test format, `patina_dom::debug::write_html5lib_tree`)
-and `expected/<name>.txt` (`patina dump` output at width 80) do not exist yet. They are created once
-the tree builder and the text renderer pass their main test suites:
+The goldens are `expected/<name>.tree` (`resincore dump <page> --tree`: `#document` and the DOM
+in html5lib test format, `patina_dom::debug::write_html5lib_tree`) and `expected/<name>.txt`
+(`resincore dump <page>`: text at width 80). `apps/patina-shell/tests/static10.rs` runs the
+`resincore` binary on each page and compares byte for byte. To regenerate them after an
+intended change:
 
 ```
 PATINA_BLESS=1 cargo test -p patina-shell --test static10
 ```
+
+The pages are dumped from disk, so there is no `Content-Type` header or host. Every page sniffs
+correctly on its own except `th-blog-874-nometa.html` (no BOM, no meta, not UTF-8): on its own it
+falls back to windows-1252, so its goldens are made with `--locale th` (the locale default,
+design §5.3 step 7). The test also checks that every manifest sniff path (header, `.th` host,
+locale, `--charset`) gives the same text for the two windows-874 pages.
+
+**Review status.** The goldens committed with phase 1 (WP-L) are machine-generated. The
+implementer read every `.txt` in full (Thai intact, no mojibake, no leaked markup, links numbered,
+tables checked) and skimmed the `.tree` files; the findings are in the WP-L report and in
+`docs/design/phase-1.md` §17. They still need the two human reviews below: a Thai reader for the
+six Thai `.txt` files, and the reference-browser diff for every `.tree`. Until then, treat them
+as regression pins, not as verified output.
 
 A blessed golden is not trusted until a person has reviewed it as follows, and the review is noted
 in the PR that adds it. Later re-blesses must show a reviewable diff in their PR and get the same
