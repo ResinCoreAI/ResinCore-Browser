@@ -273,6 +273,10 @@ pub fn shape_with_stats(
     let mut stats = ShapeStats::default();
     let mut buf = buffer::from_text(req.text, font);
     thai::preprocess(&mut buf);
+    // SARA AM decomposition adds a glyph per SARA AM.
+    if buf.len() > limits.max_glyphs_per_run {
+        return Err(ShapeError::TooManyGlyphs);
+    }
     buffer::map_glyphs(&mut buf, font);
 
     let mut budget = otl::Budget::new(&limits);
@@ -291,6 +295,13 @@ pub fn shape_with_stats(
     }
     buffer::resolve_attachments(&mut buf);
     buffer::hide_default_ignorables(&mut buf, font);
+    // A damaged GSUB may name glyphs the font does not have: draw those as .notdef.
+    let num_glyphs = font.num_glyphs();
+    for g in &mut buf {
+        if g.glyph >= num_glyphs {
+            g.glyph = 0;
+        }
+    }
     buffer::write_run(&buf, font.units_per_em(), size64, out);
     stats.lookup_applications = budget.used;
     stats.truncated = budget.truncated;
