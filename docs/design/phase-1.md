@@ -1062,4 +1062,22 @@ M1.1 = A + B → M1.2 = C → M1.3 = D + E (+ F สำหรับ byte/node) �
 
 ## 17. สถานะ implementation จริง
 
-(ว่าง — เติมเมื่อปิดแต่ละ milestone: หัวข้อ / ข้อกำหนด / ที่ทำจริง รูปแบบเดียวกับ [phase-0 §11](phase-0.md#11-สถานะ-implementation-จริง-2026-12-06))
+สถานะเมื่อรวม WP-L (2026-12-07) · ผลวัดอยู่ใน [`docs/benchmarks/phase-1.md`](../benchmarks/phase-1.md) · ตารางนี้บันทึกเฉพาะจุดที่โค้ดต่างจากข้อกำหนด หรือยังไม่ปิด (รูปแบบเดียวกับ [phase-0 §11](phase-0.md#11-สถานะ-implementation-จริง-2026-12-06))
+
+| หัวข้อ | ข้อกำหนด | ที่ทำจริง |
+|---|---|---|
+| ชื่อคำสั่ง | `patina dump …` (§9.4) | `resincore dump …` เพราะ binary ของ shell ชื่อ `resincore` · flag, exit code และ `--stats` ตรงตาม §9.4 |
+| คำเตือนใน stderr | ขึ้นต้น `patina: warning:` | ขึ้นต้น `resincore: warning:` · เพิ่มคำเตือนกรณี HTTP status ≥ 400 และกรณี renderer ชนเพดาน (`truncated`) |
+| Exit code | ตารางเฟส 0 + 8 | ตรงตามข้อกำหนด และมี test ครบทุกรหัส (`apps/patina-shell/tests/dump_http.rs`) · URL ที่ scheme ไม่ใช่ http/https และมี `//` หรือเป็น `data:`/`about:`/`javascript:`/`mailto:`/`blob:` → 3 (นอกนั้นถือเป็น path) · `-` (stdin) → 2 · ไฟล์เกิน 64 MiB → 7 · คำสั่ง `fetch` ของเฟส 0 ยังคืน 1 ทุก error (ไม่ได้แตะใน WP-L) |
+| Golden ของ `th-blog-874-nometa` | `patina dump <page>` เทียบ golden ทั้ง 10 หน้า (§9.5) | หน้านี้ไม่มี BOM, meta, header หรือ host เมื่ออ่านจากไฟล์ จึงตกไปที่ windows-1252 ตามลำดับ sniff (§5.3) · golden ทำด้วย `--locale th` · test ยืนยันว่าทุกเส้นทาง (header, `.th`, locale, `PATINA_LOCALE`, `--charset`) ได้ข้อความเดียวกัน |
+| Golden ตรวจด้วยคน | ผู้ตรวจอ่าน `.txt` และ diff `.tree` กับ browser อ้างอิง (§11.5) | golden ทั้ง 20 ไฟล์สร้างด้วยเครื่อง ผู้ implement อ่าน `.txt` ครบทุกหน้า (ภาษาไทยครบ ไม่มี mojibake ไม่มี tag หลุด ลิงก์มีหมายเลข) · **ยังรอ** คนอ่านภาษาไทยตรวจ 6 หน้าไทย และ diff `.tree` กับ browser อ้างอิง |
+| ตารางที่มี `colspan`/`rowspan` | §9.2: นับทุก cell เป็นหนึ่ง cell | ตามข้อกำหนด แต่ผลจึงเหลื่อมคอลัมน์ในตารางพยัญชนะของ `th-wiki` และตารางแปลงหน่วย (ตารางที่ 5) ของ `en-reference` · ยังไม่ได้แก้ใน `patina-dump` |
+| ความกว้างบรรทัด | ≤ 80 คอลัมน์ ยกเว้นคำยาวที่ตัดไม่ได้ (§9.3) | บรรทัด title ไม่ถูกตัด จึงยาวเกิน 80 ได้ (`th-news`) · ข้อความไทยยาวที่ไม่มีช่องว่างล้นตามที่ §9.3 อนุญาต (การตัดคำไทยมาใน M2.3) |
+| `<selectedcontent>` | แสดงค่าที่เลือกครั้งเดียว | `Role::Select` พิมพ์ `[label ▾]` และไม่ลงไปใน subtree จึงไม่ซ้ำ · มี test |
+| `dom.bytes_per_node.*` | `parse_bytes` บน static-10 หลัง `compact()` | ส่ง encoding จาก `MANIFEST.toml` เป็น override (การ sniff มี test แยก) · `tree.*` / `dump.*` ใช้ corpus 1 MiB แบบไม่มี hint |
+| `dump.rss_peak_bytes` | Linux: gate < 20 MB · Windows: รายงาน | Linux: shell อ่าน `VmHWM` เมื่อมี `PATINA_BENCH_REPORT` (ยังไม่ได้รันบน Linux) · Windows: `xtask` อ่าน `PeakWorkingSet64` ผ่าน PowerShell ขณะ process รอที่ stdin (`PATINA_BENCH_HOLD`) ได้ 10.9 MB · `--no-shell`/`--from` → unavailable |
+| ผลวัดปิด milestone | ค่าบน R1 (§12.3) | ยังไม่มี · ตัวเลขใน `docs/benchmarks/phase-1.md` มาจากเครื่องนักพัฒนา Windows ที่มีงาน build อื่นรันพร้อมกัน ใช้เป็นตัวบอกแนวโน้มเท่านั้น (deterministic ใช้ได้, wall-clock และ RSS มี noise) |
+| Fuzz 10 นาที | ทุก target รัน 10 นาทีไม่ crash | target `dump_render` ใช้ `parse_str` แล้ว · ทุก target compile ผ่าน แต่ยังไม่มีบันทึกการรัน 10 นาทีของเฟส 1 |
+| Encoding html5lib (prescan) | §5.4 ข้อ 4 | 75/82 · 7 กรณี late meta (`tests1.dat#47–53`) ยังข้ามใน runner ของ `patina-encoding` และผ่านทาง `parse_bytes` (82/82) |
+
+**เหลือก่อนปิดเฟส 1:** ผล R1 ของ `cargo xtask bench-phase1 --json` (M1.2 tokenizer, M1.3 parse 1 MB, M1.5 dump 1 MB + RSS บน Linux) · คนอ่านภาษาไทยตรวจ golden `.txt` และ diff `.tree` กับ browser อ้างอิง · บันทึก fuzz 10 นาทีของ target เฟส 1
