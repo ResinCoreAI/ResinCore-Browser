@@ -175,6 +175,27 @@ pub struct Fragment { pub kind: FragmentKind, pub children: Range<u32>, pub clip
 - Fragment tree เป็น `Vec` แบน + ช่วง index ของลูก (ไม่มี pointer, เดินได้แบบ iterative)
 - ระหว่างที่ `patina-css`/`patina-text` ยังไม่ merge ผู้ทำใช้ fixture builder ของตัวเองที่สร้าง `Styles`/`GlyphRun` ตาม interface ข้างบน
 
+**Interface ที่สร้างจริง (WP-L, เพิ่มจากข้างบนแบบไม่ลบ):**
+
+```rust
+pub struct LayoutInput<'a> {
+    pub doc: &'a Document,
+    pub styles: &'a dyn StyleSource,   // แทน &Styles — adapter ของ patina-css อยู่ใน patina_layout::adapters (WP-I)
+    pub fonts: &'a dyn Shaper,         // แทน &FontSet — adapter ของ patina-text
+    pub breaks: &'a dyn LineBreaker,   // เพิ่ม: patina_text::line_breaks
+    pub viewport_width: i32, pub viewport_height: i32,
+}
+pub struct LayoutState;  // LayoutState::new(&input, &limits) — เป็นเจ้าของทุกอย่าง ไม่ยืม adapter
+pub struct FragmentTree { pub fragments: Vec<Fragment>, pub root: u32, pub content_height: i32,
+                          pub truncated: bool, pub styles: Vec<(StyleId, LayoutStyle)> }
+pub struct Fragment { pub kind: FragmentKind, pub children: Range<u32>, pub clip: Option<Rect>, pub node: Option<NodeId> }
+```
+
+- `FragmentKind::Box` มี `border: Edges` (ความกว้างที่ใช้จริง) · `Text`/`Marker` มี `size_px`
+- ค่าที่ adapter คืนถูก sanitize เสมอ (`sanitize_run`, `sanitize_spans`, `sanitize_breaks`) — adapter ผิดจึงได้ภาพผิด ไม่ใช่ panic; WP-I ต้องทดสอบผ่าน pipeline จริง
+- Type ที่ซ้ำกับ `patina-text`/`patina-paint` (`FontId`, `GlyphRun`, `FontMetrics`, `BreakKind`, `LineBreakOptions`, `Rgba`, `Rect`, `StyleId`) แปลงใน adapter
+- ข้อที่ยังไม่ทำ: tab stop (tab กว้างคงที่ 8 ช่อง), containing block ของ abspos ที่บรรพบุรุษเป็น inline ใช้ block container ที่ใกล้ที่สุดแทน, เปอร์เซ็นต์นับเป็น 0 ใน intrinsic width
+
 **ทดสอบ:** reftest ≥ 300 กรณี (รวม subset ของ CSS 2.1 ที่เขียนใหม่โดยทีม — ไม่ copy WPT ที่ยังไม่ตรวจ license) ผ่าน ≥ 95%; layout static-10 < 30 ms/หน้า และ relayout หลังเปลี่ยนความกว้าง < 15 ms บน R1
 
 ## 8. `patina-paint` และ `patina-gfx`
@@ -194,6 +215,10 @@ pub struct GlyphInstance { pub glyph: u16, pub x: i32, pub y: i32 }      // 1/64
 ```
 
 แบน, ไม่มี pointer, serialize/validate ได้ ([ARCHITECTURE §7](../ARCHITECTURE.md#7-rendering-pipeline)) · `validate()` ตรวจ range/clip ที่จับคู่ไม่ครบ → fuzz ได้
+
+**ที่สร้างจริง (WP-P):** `build_display_list<T: FragmentSource, S: StyleSource>(tree, styles, scroll_y)` — paint นิยาม trait ของตัวเองและไม่ขึ้นกับ type ของ layout · implementation ของ trait สำหรับ `patina_layout::FragmentTree` อยู่ใน `patina-paint` (WP-I) และ style มาจาก `FragmentTree.styles` จึงไม่ต้องส่ง `&Styles`
+
+**Pipeline เดียว (WP-I):** crate `patina-render` (html → canvas) ที่ `render`, `open`, reftest และ `patina-bench` เรียกร่วมกัน · `GlyphSource` บนฟอนต์ของ `patina-text` อยู่ใน crate นี้
 
 ### 8.2 Raster (`patina-gfx`)
 
@@ -352,18 +377,24 @@ crate เปล่าที่ compile ได้ทุกตัวใน §2 + �
 3. **`softbuffer` เป็น dependency ใหม่** ([ADR 0016](../decisions/0016-window-and-present.md)) — ADR 0011 อนุญาต `winit` แต่ไม่ได้ระบุตัว present
 4. **ขนาดข้อมูล test262 ใน repo** ([ADR 0019](../decisions/0019-phase-2-test-data.md)) — ค่าเริ่มต้น: vendor เฉพาะ subset ที่ parse-only ใช้, บันทึกขนาดจริงใน SOURCE.md
 5. **"ฟอนต์ไทยของ Windows" ใน ROADMAP M2.2** — แจกต่อไม่ได้ จึงเป็น test มือบน Windows ไม่ gate CI
+6. **ขนาด test262 ที่ vendor จริง** — 5,487 ไฟล์, ทั้งโฟลเดอร์ 7.55 MiB (ต่ำกว่าเพดาน ~8 MiB ของ §11.1) จากชุดเต็มที่ใช้ได้ 18,206 ไฟล์ ~29 MiB · กติกาเลือกอยู่ใน `SOURCE.md`
+7. **test262 39 ไฟล์ที่ path ยาวเกินสำหรับ Windows** (รวม negative 15 ไฟล์) ถูกตัดออกจาก subset — ขัดกับ "เก็บ negative ทั้งหมด" แต่ยังถูกทดสอบในการรันกับ checkout เต็ม (`full_checkout`, `#[ignore]`) · ค่าเริ่มต้น: ตัดออกตามนี้
+8. **ความลึก nesting ที่รับได้จริงของ parser** — เพดาน 256 นับมากกว่า 1 ต่อชั้นในบางโครงสร้าง: class ที่มี method ซ้อนได้ ~50 ชั้น, function/arrow/object ~128, วงเล็บ/array/block ~256 · input ลึก 100,000 ชั้นคืน `NestingTooDeep` ไม่ stack overflow · ค่าเริ่มต้น: ใช้ตามนี้
+9. **`style.groups_per_element`** — อ่านเป็นค่ารวมทั้งชุด static-10 ตาม ROADMAP M2.1 ("ชุด static-10 … ≤ 10% ของจำนวน element") ได้ 0.033 · ถ้าต้องการต่อหน้า en-article เกิน (0.118)
 
 ## 18. สถานะ implementation จริง
 
-| WP | สถานะ | commit | ผล |
+| WP | สถานะ | commit (merge) | ผล |
 |---|---|---|---|
-| P0 | | | |
-| C | | | |
-| T | | | |
-| S | | | |
-| G | | | |
-| W | | | |
-| L | | | |
-| P | | | |
-| J | | | |
-| I | | | |
+| P0 | เสร็จ | `fd03bc2` | crate เปล่า 6 ตัว, fuzz stub 12 ตัว, gen stub 3 ตัว |
+| C | merge แล้ว | `6c07622` | css-parsing-tests 2,099/2,099 ในไฟล์ที่ใช้กับ API ได้; skip list ว่าง; `style.groups_per_element` static-10 รวมทั้งชุด 0.033 (en-article หน้าเดียว 0.118) |
+| T | merge แล้ว | `d7af285` | กรณี shaping ไทย 90 กรณี × ฟอนต์อ้างอิง 2 ตัว ผ่าน 100%; font index โหลด 0.41 ms (release); ฟอนต์ที่ฝัง 452,324 byte |
+| S | merge แล้ว | `38a1c30` | LineBreakTest 19,346/19,346; GraphemeBreakTest 853/853; F1 0.948 (ICU อย่างเดียว 0.9445); ตัดกลาง cluster 0; trie 290,684 byte, heap 0 |
+| G | merge แล้ว | `ec0ee80` | ภาพ golden 6 ภาพรอคนตรวจ |
+| P | merge แล้ว | `ec0ee80` | display list + `validate` + fuzz target (compile เท่านั้น) |
+| W | merge แล้ว | `6fa4ff0` | `open`, `render --png`, `--exit-after-first-frame`, exit code ของ `fetch`; link บน Linux/macOS ยังไม่ได้ตรวจใน CI |
+| L | merge แล้ว | `1453679` | geometry 368/370 (99.5%); timing ด้วย shaper fixture 4.7–5.3 ms / relayout 3.0–3.3 ms (ยังไม่ใช่ shaper จริง) |
+| J | merge แล้ว | `130b651` | test262 subset 5,404/5,487 (98.49%); checkout เต็ม 18,118/18,206 (99.52%) |
+| I | กำลังทำ | — | — |
+
+Fuzz target ของเฟส 2 ทุกตัว compile ผ่านแต่ยังไม่เคยรันจริงใต้ libFuzzer (ไม่มี `cargo fuzz` บนเครื่องที่ทำงาน)
