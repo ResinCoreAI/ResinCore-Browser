@@ -934,12 +934,17 @@ name = "patina-bench"
 version = "0.1.0"
 dependencies = [
  "patina-common",
+ "patina-css",
  "patina-dom",
  "patina-dump",
  "patina-encoding",
+ "patina-gfx",
  "patina-html",
  "patina-inflate",
+ "patina-layout",
+ "patina-render",
  "patina-testutil",
+ "patina-text",
  "patina-url",
 ]
 

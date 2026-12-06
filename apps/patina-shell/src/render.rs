@@ -257,7 +257,10 @@ pub fn run(args: &[String]) -> Result<(), Failure> {
     patina_gfx::encode_png(&canvas, &mut png);
     std::fs::File::create(&args.png)
         .and_then(|mut f| f.write_all(&png))
-        .map_err(|e| Failure::new(EXIT_GENERAL, format!("{}: {e}", args.png)))
+        .map_err(|e| Failure::new(EXIT_GENERAL, format!("{}: {e}", args.png)))?;
+    // Peak memory for `cargo xtask bench` (mem.*), only when it asks.
+    dump::bench_report();
+    Ok(())
 }
 
 #[cfg(test)]
