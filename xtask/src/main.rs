@@ -21,6 +21,8 @@
 //! - `fetch-data [--only <name>]`: download the files of `xtask/data-sources.lock` into
 //!   `target/data-cache/` and check their SHA-256 (the only command that uses the network).
 //! - `verify-unicode`: run the whole cached `NormalizationTest.txt` against `patina-url`.
+//! - `bench-phase1 [--check] [--update-baseline] [--json] ...`: phase 1 benchmarks and
+//!   budget gates (`benches/budgets.toml`, `benches/baselines/phase-1.json`); see `bench.rs`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -34,6 +36,7 @@ use patina_update::encoding::{base64_decode, base64_encode};
 use patina_update::manifest::{self, AssetEntry, Manifest, SCHEMA};
 use patina_update::{Version, keys::TRUSTED_KEYS};
 
+mod bench;
 #[path = "gen/mod.rs"]
 mod codegen;
 mod data;
@@ -62,7 +65,8 @@ fn main() -> ExitCode {
         Some("vendor-check") => vendor::run(&workspace_root(), &args[1..]),
         Some("fetch-data") => data::fetch(&workspace_root(), &args[1..]),
         Some("verify-unicode") => data::verify_unicode(&workspace_root(), &args[1..]),
-        _ => Err("usage: cargo xtask <ci|gen|vendor-check|fetch-data|verify-unicode|keygen|pubkey|make-manifest|sign-manifest|verify-manifest|bench-startup> [options]".into()),
+        Some("bench-phase1") => bench::run(&workspace_root(), &args[1..]),
+        _ => Err("usage: cargo xtask <ci|gen|vendor-check|fetch-data|verify-unicode|bench-phase1|keygen|pubkey|make-manifest|sign-manifest|verify-manifest|bench-startup> [options]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -161,6 +165,19 @@ fn ci() -> Result<()> {
     run(
         "release build",
         &["build", "--release", "-p", "patina-shell"],
+    )?;
+
+    println!(
+        "
+=== phase-1 benchmark gates (deterministic gates fail; wall-clock gates only warn)"
+    );
+    bench::run(
+        &root,
+        &[
+            "--check".into(),
+            "--wall-advisory".into(),
+            "--no-shell".into(),
+        ],
     )?;
 
     let mut bin = root.join("target/release/resincore");
