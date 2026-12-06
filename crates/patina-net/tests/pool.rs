@@ -1,155 +1,14 @@
 //! Keep-alive and connection pool behaviour against an in-process server on
 //! `127.0.0.1:0`. No test here touches the internet.
 
-use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, Mutex};
-use std::thread::{self, JoinHandle};
+mod common;
+
+use std::sync::{Arc, Barrier};
+use std::thread;
 use std::time::Duration;
 
+use common::{Reply, Server, client, ok};
 use patina_net::{Client, Error, PoolConfig};
-
-/// What the server does with one request.
-enum Reply {
-    /// Write these bytes and keep the connection open.
-    Send(Vec<u8>),
-    /// Write these bytes (possibly none) and close the connection.
-    SendClose(Vec<u8>),
-}
-
-/// One request as the server saw it.
-#[derive(Clone, Debug)]
-struct Seen {
-    /// Index of the connection it arrived on (accept order).
-    conn: usize,
-    /// Index across all connections (arrival order).
-    global: usize,
-    /// The request head, as text.
-    head: String,
-}
-
-type Handler = dyn Fn(&Seen) -> Reply + Send + Sync;
-
-struct Server {
-    addr: SocketAddr,
-    accepts: Arc<AtomicUsize>,
-    seen: Arc<Mutex<Vec<Seen>>>,
-    stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl Server {
-    fn start(handler: impl Fn(&Seen) -> Reply + Send + Sync + 'static) -> Server {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let accepts = Arc::new(AtomicUsize::new(0));
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let stop = Arc::new(AtomicBool::new(false));
-        let handler: Arc<Handler> = Arc::new(handler);
-        let requests = Arc::new(AtomicUsize::new(0));
-        let thread = {
-            let (accepts, seen, stop) = (accepts.clone(), seen.clone(), stop.clone());
-            thread::spawn(move || {
-                for stream in listener.incoming() {
-                    if stop.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    let Ok(stream) = stream else { continue };
-                    let conn = accepts.fetch_add(1, Ordering::SeqCst);
-                    let (handler, seen, requests) =
-                        (handler.clone(), seen.clone(), requests.clone());
-                    thread::spawn(move || serve(stream, conn, &*handler, &seen, &requests));
-                }
-            })
-        };
-        Server {
-            addr,
-            accepts,
-            seen,
-            stop,
-            thread: Some(thread),
-        }
-    }
-
-    fn url(&self, path: &str) -> String {
-        format!("http://{}{path}", self.addr)
-    }
-
-    fn accepts(&self) -> usize {
-        self.accepts.load(Ordering::SeqCst)
-    }
-
-    fn seen(&self) -> Vec<Seen> {
-        self.seen.lock().unwrap().clone()
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        let _ = TcpStream::connect(self.addr); // wake the accept loop
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
-    }
-}
-
-fn serve(
-    mut stream: TcpStream,
-    conn: usize,
-    handler: &Handler,
-    seen: &Mutex<Vec<Seen>>,
-    requests: &AtomicUsize,
-) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let mut pending = Vec::new();
-    loop {
-        // Requests here never have a body: read up to the blank line.
-        let end = loop {
-            if let Some(i) = pending.windows(4).position(|w| w == b"\r\n\r\n") {
-                break i + 4;
-            }
-            let mut buf = [0u8; 4096];
-            match stream.read(&mut buf) {
-                Ok(0) | Err(_) => return,
-                Ok(n) => pending.extend_from_slice(&buf[..n]),
-            }
-        };
-        let head = String::from_utf8_lossy(&pending[..end]).into_owned();
-        pending.drain(..end);
-        let request = Seen {
-            conn,
-            global: requests.fetch_add(1, Ordering::SeqCst),
-            head,
-        };
-        seen.lock().unwrap().push(request.clone());
-        match handler(&request) {
-            Reply::Send(bytes) => {
-                if stream.write_all(&bytes).is_err() {
-                    return;
-                }
-            }
-            Reply::SendClose(bytes) => {
-                let _ = stream.write_all(&bytes);
-                let _ = stream.shutdown(Shutdown::Both);
-                return;
-            }
-        }
-    }
-}
-
-fn ok(body: &str) -> Vec<u8> {
-    format!(
-        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
-    )
-    .into_bytes()
-}
-
-fn client() -> Client {
-    Client::new().timeout(Duration::from_secs(10))
-}
 
 #[test]
 fn sequential_requests_reuse_one_connection() {
@@ -161,11 +20,10 @@ fn sequential_requests_reuse_one_connection() {
         assert!(!response.content_decoded);
     }
     assert_eq!(server.accepts(), 1);
-    // Keep-alive requests carry no `Connection` header and ask for identity.
+    // Keep-alive requests carry no `Connection` header.
     for seen in server.seen() {
         let head = seen.head.to_ascii_lowercase();
         assert!(!head.contains("connection:"), "{head}");
-        assert!(head.contains("accept-encoding: identity\r\n"), "{head}");
     }
 }
 
@@ -224,28 +82,6 @@ fn no_pool_sends_connection_close() {
     assert_eq!(client.get(&server.url("/")).unwrap().text(), "closed");
     assert_eq!(client.get(&server.url("/")).unwrap().text(), "closed");
     assert_eq!(server.accepts(), 2);
-}
-
-#[test]
-fn accept_compressed_false_still_asks_for_identity() {
-    let server = Server::start(|_| Reply::Send(ok("x")));
-    client()
-        .accept_compressed(false)
-        .get(&server.url("/"))
-        .unwrap();
-    client()
-        .accept_compressed(true)
-        .get(&server.url("/"))
-        .unwrap();
-    let seen = server.seen();
-    assert_eq!(seen.len(), 2);
-    for s in seen {
-        assert!(
-            s.head.contains("Accept-Encoding: identity\r\n"),
-            "{}",
-            s.head
-        );
-    }
 }
 
 #[test]

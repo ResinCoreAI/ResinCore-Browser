@@ -22,8 +22,8 @@ pub struct Limits {
     /// Maximum number of header fields.
     pub max_headers: usize,
     /// Maximum body size in bytes. Applies to the body after the transfer
-    /// coding is removed and, once content codings are decoded, to the
-    /// body both before and after content decoding.
+    /// coding is removed and, for a content-coded body, both before and
+    /// after content decoding.
     pub max_body_bytes: usize,
     /// Content decoding fails with [`Error::DecompressionLimit`] when it
     /// produces more than this many bytes per input byte (checked while

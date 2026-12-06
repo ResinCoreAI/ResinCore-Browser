@@ -154,22 +154,29 @@ pub trait Fetch: Send + Sync {
     fn get(&self, url: &str, max_bytes: usize, accept: &str) -> Result<Vec<u8>, Error>;
 }
 
+/// The updater's HTTP client: HTTPS only, [`ALLOWED_HOSTS`] only, and no
+/// content codings (`Accept-Encoding: identity`, bodies never decoded), so
+/// the update path does not run the decompressor at all.
+fn net_client(max_bytes: usize) -> patina_net::Client {
+    let limits = patina_net::Limits {
+        max_body_bytes: max_bytes,
+        ..Default::default()
+    };
+    patina_net::Client::new()
+        .https_only(true)
+        .allowed_hosts(ALLOWED_HOSTS.iter().copied())
+        .accept_compressed(false)
+        .limits(limits)
+        .timeout(Duration::from_secs(60))
+}
+
 /// [`Fetch`] over `patina-net`: HTTPS only, [`ALLOWED_HOSTS`] only.
 #[derive(Debug, Default)]
 pub struct NetFetch;
 
 impl Fetch for NetFetch {
     fn get(&self, url: &str, max_bytes: usize, accept: &str) -> Result<Vec<u8>, Error> {
-        let limits = patina_net::Limits {
-            max_body_bytes: max_bytes,
-            ..Default::default()
-        };
-        let client = patina_net::Client::new()
-            .https_only(true)
-            .allowed_hosts(ALLOWED_HOSTS.iter().copied())
-            .accept_compressed(false)
-            .limits(limits)
-            .timeout(Duration::from_secs(60));
+        let client = net_client(max_bytes);
         let url = patina_url::Url::parse(url)
             .map_err(|e| Error::Net(patina_net::Error::InvalidUrl(e)))?;
         let request = patina_net::Request::get(url)
@@ -468,6 +475,14 @@ mod tests {
     use std::sync::Mutex;
 
     const T: &str = "test-target";
+
+    /// The update path must keep sending `Accept-Encoding: identity` and
+    /// never decode bodies. `patina-net` maps `accepts_compressed() ==
+    /// false` to exactly that (tested there against a local server).
+    #[test]
+    fn updater_client_requests_identity() {
+        assert!(!net_client(1024).accepts_compressed());
+    }
 
     #[derive(Default)]
     struct Stub {

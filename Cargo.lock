@@ -222,6 +222,8 @@ dependencies = [
 name = "patina-net"
 version = "0.1.0"
 dependencies = [
+ "patina-inflate",
+ "patina-testutil",
  "patina-url",
  "rustls",
  "webpki-roots",
