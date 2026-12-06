@@ -8,7 +8,7 @@
 //!   base64) and print its public key for `crates/patina-update/src/keys.rs`.
 //! - `pubkey [--key-env <VAR>]`: print the public key of the signing key in `$VAR`.
 //! - `make-manifest --version <v> --channel <stable|beta> --dist <dir> --out <file>`:
-//!   write `patina-update.json` listing every `patina-<target>[.exe]` in `dir`.
+//!   write `resincore-update.json` listing every `resincore-<target>[.exe]` in `dir`.
 //! - `sign-manifest --manifest <file> [--key-env <VAR>]`: sign with the
 //!   base64 PKCS#8 key in `$VAR` (default `PATINA_UPDATE_SIGNING_KEY`) and
 //!   write `<file>.sig`. Refuses keys that this build would not trust.
@@ -157,7 +157,7 @@ fn ci() -> Result<()> {
         &["build", "--release", "-p", "patina-shell"],
     )?;
 
-    let mut bin = root.join("target/release/patina");
+    let mut bin = root.join("target/release/resincore");
     if !bin.is_file() {
         bin.set_extension("exe");
     }
@@ -271,7 +271,7 @@ fn make_manifest(args: &[String]) -> Result<()> {
         let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
             continue;
         };
-        let Some(target) = name.strip_prefix("patina-") else {
+        let Some(target) = name.strip_prefix(manifest::BINARY_PREFIX) else {
             continue;
         };
         let target = target.strip_suffix(".exe").unwrap_or(target);
@@ -290,7 +290,10 @@ fn make_manifest(args: &[String]) -> Result<()> {
         println!("  {target}: {name} ({} bytes)", bytes.len());
     }
     if assets.is_empty() {
-        return Err(format!("no patina-<target> binaries in {}", dist.display()));
+        return Err(format!(
+            "no resincore-<target> binaries in {}",
+            dist.display()
+        ));
     }
     let m = Manifest {
         schema: SCHEMA,

@@ -25,7 +25,7 @@ use patina_url::{Host, Url};
 pub use http1::Limits;
 
 /// The default `User-Agent`.
-pub const DEFAULT_USER_AGENT: &str = concat!("Patina/", env!("CARGO_PKG_VERSION"));
+pub const DEFAULT_USER_AGENT: &str = concat!("ResinCore/", env!("CARGO_PKG_VERSION"));
 
 /// Request methods supported so far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

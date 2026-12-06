@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (ทบทวนเมื่อเริ่ม HTTP/2 ในเฟส 5)
 - **Date:** 2026-12-06
-- **Deciders:** Patina core team
+- **Deciders:** ResinCore core team
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-06
-- **Deciders:** Patina core team
+- **Deciders:** ResinCore core team
 - **เปลี่ยน:** [ARCHITECTURE §6.2](../ARCHITECTURE.md#62-string-interning-patina-common) (ร่างเดิม: dynamic atom ต่อ process + refcount)
 
 ## Context

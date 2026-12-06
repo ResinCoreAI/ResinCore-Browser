@@ -2,7 +2,7 @@
 
 - **Status:** Proposed (เฉพาะ brotli/zstd — ตัดสินก่อนเริ่ม M5.2) · ส่วน gzip/deflate ถูกตัดสินแล้วใน [ADR 0013](0013-inflate-in-house.md): เขียนเองในเฟส 1
 - **Date:** 2026-12-06
-- **Deciders:** Patina core team, Mrgunshi
+- **Deciders:** ResinCore core team, Mrgunshi
 
 ## Context
 

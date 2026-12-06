@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-06
-- **Deciders:** Patina core team
+- **Deciders:** ResinCore core team
 
 ## Context
 

@@ -1,7 +1,9 @@
-# เอกสารของ Patina
+# เอกสารของ ResinCore Browser
 
-Patina คือ web browser ที่เขียนใหม่ทั้งหมดด้วย Rust: engine ของเราเอง, เปิดเร็ว, กินแรมน้อย, ปลอดภัย, และรองรับภาษาไทยดีเยี่ยม
-เจ้าของโปรเจกต์: Mrgunshi (ResinCore / Mrgunshi Studio) · ผู้ดูแลเอกสาร: Patina core team
+ResinCore Browser คือ web browser ที่เขียนใหม่ทั้งหมดด้วย Rust: engine ของเราเอง, เปิดเร็ว, กินแรมน้อย, ปลอดภัย, และรองรับภาษาไทยดีเยี่ยม
+เจ้าของโปรเจกต์: Mrgunshi (ResinCore / Mrgunshi Studio) · ผู้ดูแลเอกสาร: ResinCore core team
+
+> **ชื่อ:** ผลิตภัณฑ์ชื่อ **ResinCore Browser** (binary `resincore`, repo `ResinCoreAI/ResinCore-Browser`) · **Patina** คือชื่อรหัสของ engine และ codebase — crate ทั้งหมดยังขึ้นต้นด้วย `patina-` และ JavaScript engine ชื่อ PatinaScript · เอกสารที่เขียนก่อน 2026-12-06 อาจเรียกผลิตภัณฑ์ว่า Patina
 
 ## เริ่มอ่านที่ไหน
 

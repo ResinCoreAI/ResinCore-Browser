@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (ข้อ 1–2 มีผลต่อขนาด repo สาธารณะ — แจ้งเจ้าของโปรเจกต์ใน [design/phase-1.md §16](../design/phase-1.md#16-สิ่งที่ต้องให้เจ้าของโปรเจกต์ตัดสิน))
 - **Date:** 2026-12-06
-- **Deciders:** Patina core team
+- **Deciders:** ResinCore core team
 - **แก้:** [ADR 0011](0011-dependency-and-unsafe-policy.md) ข้อ C.2 (เพิ่ม `patina-testutil`)
 
 ## Context

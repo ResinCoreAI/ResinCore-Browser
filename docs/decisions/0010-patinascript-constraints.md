@@ -2,7 +2,7 @@
 
 - **Status:** Proposed — ยืนยันในการ review design doc ของเฟส 4; ข้อ 4 (DOM JS-ready) มีผลตั้งแต่เฟส 1
 - **Date:** 2026-12-06
-- **Deciders:** Patina core team, Mrgunshi
+- **Deciders:** ResinCore core team, Mrgunshi
 
 ## Context
 

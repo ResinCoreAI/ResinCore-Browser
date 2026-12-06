@@ -1,12 +1,12 @@
-//! `patina` — the Patina web browser.
+//! `resincore` — ResinCore Browser.
 //!
 //! Phase 0 ships a command-line front end:
 //!
 //! ```text
-//! patina fetch <url> [-i] [-o <file>]   download a URL (HTTP/1.1, HTTPS via rustls)
-//! patina update check [--channel beta]  look for a newer signed release on GitHub
-//! patina update apply [--channel beta] [--yes]
-//! patina --version
+//! resincore fetch <url> [-i] [-o <file>]   download a URL (HTTP/1.1, HTTPS via rustls)
+//! resincore update check [--channel beta]  look for a newer signed release on GitHub
+//! resincore update apply [--channel beta] [--yes]
+//! resincore --version
 //! ```
 
 use std::io::{self, BufRead, Write};
@@ -15,13 +15,13 @@ use std::process::ExitCode;
 use patina_update::{Channel, Updater};
 
 const USAGE: &str = "\
-Patina browser
+ResinCore Browser
 
 usage:
-  patina fetch <url> [-i|--include] [-o|--output <file>]
-  patina update check [--channel stable|beta]
-  patina update apply [--channel stable|beta] [--yes]
-  patina --version
+  resincore fetch <url> [-i|--include] [-o|--output <file>]
+  resincore update check [--channel stable|beta]
+  resincore update apply [--channel stable|beta] [--yes]
+  resincore --version
 ";
 
 fn main() -> ExitCode {
@@ -35,7 +35,7 @@ fn main() -> ExitCode {
         Some("update") => update(&args[1..]),
         Some("-V" | "--version" | "version") => {
             println!(
-                "patina {} ({})",
+                "resincore {} ({})",
                 patina_update::CURRENT_VERSION,
                 patina_update::TARGET
             );
@@ -50,7 +50,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("patina: {e}");
+            eprintln!("resincore: {e}");
             ExitCode::FAILURE
         }
     }
@@ -120,17 +120,20 @@ fn update(args: &[String]) -> Result<(), String> {
                 channel.as_str()
             );
             match updater.check().map_err(|e| e.to_string())? {
-                None => println!("Patina is up to date."),
+                None => println!("ResinCore Browser is up to date."),
                 Some(u) => {
                     println!("update available: {} — {}", u.version, u.release.html_url);
-                    println!("run `patina update apply` to install it");
+                    println!("run `resincore update apply` to install it");
                 }
             }
             Ok(())
         }
         Some("apply") => {
             let Some(update) = updater.check().map_err(|e| e.to_string())? else {
-                println!("Patina is up to date ({}).", updater.current_version());
+                println!(
+                    "ResinCore Browser is up to date ({}).",
+                    updater.current_version()
+                );
                 return Ok(());
             };
             println!(
@@ -146,7 +149,7 @@ fn update(args: &[String]) -> Result<(), String> {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             updater.install(&update, &exe).map_err(|e| e.to_string())?;
             println!(
-                "installed {}; it takes effect the next time Patina starts.",
+                "installed {}; it takes effect the next time ResinCore Browser starts.",
                 update.version
             );
             Ok(())

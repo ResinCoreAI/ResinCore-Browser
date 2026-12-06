@@ -1,4 +1,4 @@
-# Patina — Features
+# ResinCore Browser — Features
 
 > รายการฟีเจอร์เรียงตามความสำคัญ ภายใต้ non-negotiables (engine เอง, เปิดเร็ว, แรมน้อย, ปลอดภัย, ไทยดีเยี่ยม)
 > **P0** = ขาดไม่ได้ ถ้าไม่มีเฟสไม่ปิด · **P1** = ควรมีในเฟสนั้น เลื่อนได้ 1 เฟส · **P2** = ทำเมื่อมีกำลัง
@@ -130,7 +130,7 @@
 | Inspector: DOM + computed style + box model | 5 | P0 | |
 | Console + REPL | 5 | P0 | |
 | Network panel | 5 | P0 | |
-| Memory panel (ต่อ subsystem) | 5 | P1 | จุดเด่นของ Patina |
+| Memory panel (ต่อ subsystem) | 5 | P1 | จุดเด่นของ ResinCore Browser |
 | เครื่องมือ debug ภาษาไทย: แสดงขอบคำ/ขอบ cluster ซ้อนบนหน้า | 5 | P1 | ไม่มีใน browser อื่น |
 | JS debugger (breakpoint, step) | 6 | P1 | |
 | Remote protocol (เพื่อ automation/WebDriver) | 6 | P1 | จำเป็นต่อการรัน WPT เต็มรูปแบบ |

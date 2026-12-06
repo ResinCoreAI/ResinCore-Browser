@@ -59,10 +59,10 @@ pub fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
-/// The per-user state directory for Patina.
+/// The per-user state directory for ResinCore Browser.
 ///
-/// Windows: `%LOCALAPPDATA%\Patina`; macOS: `~/Library/Application Support/Patina`;
-/// other Unix: `$XDG_STATE_HOME/patina` or `~/.local/state/patina`.
+/// Windows: `%LOCALAPPDATA%\ResinCore`; macOS: `~/Library/Application Support/ResinCore`;
+/// other Unix: `$XDG_STATE_HOME/resincore` or `~/.local/state/resincore`.
 pub fn default_state_dir() -> Option<PathBuf> {
     let env = |k: &str| {
         std::env::var_os(k)
@@ -70,13 +70,13 @@ pub fn default_state_dir() -> Option<PathBuf> {
             .map(PathBuf::from)
     };
     if cfg!(windows) {
-        env("LOCALAPPDATA").map(|p| p.join("Patina"))
+        env("LOCALAPPDATA").map(|p| p.join("ResinCore"))
     } else if cfg!(target_os = "macos") {
-        env("HOME").map(|p| p.join("Library/Application Support/Patina"))
+        env("HOME").map(|p| p.join("Library/Application Support/ResinCore"))
     } else {
         env("XDG_STATE_HOME")
-            .map(|p| p.join("patina"))
-            .or_else(|| env("HOME").map(|p| p.join(".local/state/patina")))
+            .map(|p| p.join("resincore"))
+            .or_else(|| env("HOME").map(|p| p.join(".local/state/resincore")))
     }
 }
 

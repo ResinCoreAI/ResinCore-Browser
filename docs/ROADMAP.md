@@ -1,4 +1,4 @@
-# Patina — Roadmap
+# ResinCore Browser — Roadmap
 
 > ขยายจากตาราง roadmap ในแผนแม่บท · ทุกเฟสจบด้วยของที่ **รันได้จริง** และผ่าน benchmark ความเร็ว/แรม
 > ก่อนเริ่มโค้ดของเฟสใด ต้องมี design doc ของเฟสนั้นใน [`design/`](design/) ก่อน
@@ -178,7 +178,7 @@ Design doc: [design/phase-1.md](design/phase-1.md) · work package และ acc
 - [ ] 20 แท็บ (ชุด static-10 ×2) โดย 1 แท็บ active: รวม < 250 MB หลัง lifecycle ทำงาน
 - [ ] Binary < 12 MB; ไม่มีการถดถอยของ gate แบบ deterministic
 
-**ปิดเฟส 3 เมื่อ:** ทีมใช้ Patina อ่านเว็บ static (ข่าว, เอกสาร, wiki แบบไม่มี JS) เป็น browser หลักได้ 1 สัปดาห์โดยไม่มี crash ของ browser process
+**ปิดเฟส 3 เมื่อ:** ทีมใช้ ResinCore Browser อ่านเว็บ static (ข่าว, เอกสาร, wiki แบบไม่มี JS) เป็น browser หลักได้ 1 สัปดาห์โดยไม่มี crash ของ browser process
 
 ---
 

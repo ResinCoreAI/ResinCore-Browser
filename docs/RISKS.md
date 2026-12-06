@@ -1,4 +1,4 @@
-# Patina — ความเสี่ยง 10 อันดับแรก
+# ResinCore Browser — ความเสี่ยง 10 อันดับแรก
 
 > โอกาสเกิด (L) และผลกระทบ (I): สูง / กลาง / ต่ำ · เรียงตาม L × I
 > ทบทวนทุกครั้งที่ปิดเฟส · ความเสี่ยงที่กลายเป็นจริงให้ย้ายไปเป็น issue พร้อมแผนแก้
@@ -109,7 +109,7 @@ Signing key อยู่ใน GitHub Actions secret: ใครที่แก�
 
 ## 9. Supply chain และการพึ่งภายนอก (L กลาง / I กลาง)
 
-Crate ที่ถูกยึด, crate ที่เลิกดูแล (`winit`, `wgpu` เปลี่ยน API บ่อย), GitHub เปลี่ยน API/rate limit หรือบัญชีถูกระงับ, ชื่อ `Patina` ซ้ำกับเครื่องหมายการค้าอื่น
+Crate ที่ถูกยึด, crate ที่เลิกดูแล (`winit`, `wgpu` เปลี่ยน API บ่อย), GitHub เปลี่ยน API/rate limit หรือบัญชีถูกระงับ, ชื่อ `ResinCore Browser` ซ้ำกับเครื่องหมายการค้าอื่น
 
 **รับมือ:**
 - Dependency น้อยโดยนโยบาย; `cargo-deny`, `cargo-audit`, lockfile commit, ทบทวน diff ของ dependency ทุกครั้งที่อัปเดต

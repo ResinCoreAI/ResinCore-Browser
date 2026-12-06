@@ -1,6 +1,6 @@
 # Design — เฟส 1: Text Browser
 
-> สถานะ: ใช้งาน (เริ่มโค้ดได้ทันทีหลัง merge เอกสารนี้) · ผู้ดูแล: Patina core team
+> สถานะ: ใช้งาน (เริ่มโค้ดได้ทันทีหลัง merge เอกสารนี้) · ผู้ดูแล: ResinCore core team
 > ขอบเขต: `patina-common`, `patina-encoding`, `patina-html`, `patina-dom`, `patina-dump`, `patina-inflate`, เครือข่ายรอบสองใน `patina-net`, UTS #46 ใน `patina-url`, CLI `patina dump`, ข้อมูลทดสอบ, การวัด, fuzz
 > Acceptance criteria: [ROADMAP เฟส 1](../ROADMAP.md#เฟส-1--text-browser) (M1.1–M1.5)
 > ADR ที่เกิดจากเอกสารนี้: [0013](../decisions/0013-inflate-in-house.md), [0014](../decisions/0014-atom-table-per-document.md), [0015](../decisions/0015-external-data-and-test-crates.md)

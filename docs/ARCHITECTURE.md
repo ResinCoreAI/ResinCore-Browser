@@ -1,7 +1,7 @@
-# Patina — Architecture
+# ResinCore Browser — Architecture
 
 > สถานะ: ฉบับที่ 1 (ครอบคลุมเฟส 0 แบบละเอียด, เฟส 1+ เป็นทิศทางที่จะถูกทำให้ละเอียดใน `docs/design/` ก่อนเริ่มเฟสนั้น)
-> ผู้ดูแล: Patina core team · เจ้าของโปรเจกต์: Mrgunshi (ResinCore / Mrgunshi Studio)
+> ผู้ดูแล: ResinCore core team · เจ้าของโปรเจกต์: Mrgunshi (ResinCore / Mrgunshi Studio)
 > เอกสารนี้ขยายและแก้ไข "ร่างแรก" ในแผนแม่บท จุดที่เปลี่ยนจากร่างแรกทุกจุดมี ADR รองรับใน [`decisions/`](decisions/)
 
 ## สารบัญ
@@ -34,13 +34,13 @@ Non-negotiables ทั้ง 5 ข้อมาจากแผนแม่บท�
 |---|---|---|
 | 1 | Engine ของเราเอง | HTML, CSS, DOM, layout, paint, text shaping, JS เขียนเองทั้งหมด · ขอบเขต crate ภายนอกที่อนุญาตอยู่ใน [ADR 0011](decisions/0011-dependency-and-unsafe-policy.md) |
 | 2 | เปิดเร็ว | เวลาจาก **process creation → เฟรมแรกของ UI shell ถูก present** (เห็น tab strip + address bar และพิมพ์ได้) · cold < 300 ms, warm < 100 ms บนเครื่องอ้างอิง R1 |
-| 3 | แรมน้อย | ผลรวม **private memory ของทุก process ของ Patina** (shared memory นับครั้งเดียว) หลัง idle 10 วินาที · แท็บเปล่า < 50 MB, หน้า static < 30 MB ต่อแท็บ (ส่วนเพิ่มของ renderer) ที่หน้าต่างอ้างอิง 1280×800 @1x |
+| 3 | แรมน้อย | ผลรวม **private memory ของทุก process ของ ResinCore Browser** (shared memory นับครั้งเดียว) หลัง idle 10 วินาที · แท็บเปล่า < 50 MB, หน้า static < 30 MB ต่อแท็บ (ส่วนเพิ่มของ renderer) ที่หน้าต่างอ้างอิง 1280×800 @1x |
 | 4 | ปลอดภัย | Rust ทั้งหมด, `unsafe` จำกัดเฉพาะ crate ที่ระบุ, renderer อยู่ใน sandbox ตั้งแต่เฟส 3, parser ทุกตัวมี fuzz target |
 | 5 | ภาษาไทย | ตัดคำ, จัดวางสระ/วรรณยุกต์, line breaking ผ่านชุดทดสอบไทยของเราเอง (reftest + corpus) ทุก commit |
 
 **เครื่องอ้างอิง R1:** x86-64 4 core ระดับ laptop ปี 2019 (เทียบเท่า Core i5-8250U), RAM 8 GB, SSD, Windows 11 · R2 = GitHub Actions runner (ใช้ gate ใน CI) · ตัวเลขทางการของโปรเจกต์คือ R1, ตัวเลข R2 ใช้จับ regression
 
-**Cold start** = เปิดครั้งแรกหลัง reboot (ไฟล์ binary ไม่อยู่ใน page cache) ไม่นับครั้งแรกหลังติดตั้ง/อัปเดตที่ antivirus สแกนไฟล์ใหม่ · **Warm start** = binary อยู่ใน page cache แต่ไม่มี process ของ Patina ค้างอยู่
+**Cold start** = เปิดครั้งแรกหลัง reboot (ไฟล์ binary ไม่อยู่ใน page cache) ไม่นับครั้งแรกหลังติดตั้ง/อัปเดตที่ antivirus สแกนไฟล์ใหม่ · **Warm start** = binary อยู่ใน page cache แต่ไม่มี process ของ ResinCore Browser ค้างอยู่
 
 ---
 
@@ -355,7 +355,7 @@ Crate: `patina-text` (เริ่มเฟส 2) · นี่คือจุด
 Dictionary:
 
 - compile ตอน build (xtask) เป็น **double-array trie แบบ static** ฝังใน `.rodata` → ไม่มี heap, ไม่มีเวลาโหลด, แชร์ทุก process · เป้าขนาด ≤ 600 KiB สำหรับ ~40–60k คำ
-- **ที่มาของรายการคำต้องมี license ที่เข้ากับ AGPL-3.0** (license ของ Patina; ตัวเลือก: รายการคำ CC0 ของชุมชน NLP ไทย, รายการของ Unicode/ICU ภายใต้ Unicode License) — ห้ามใช้รายการที่ห้ามใช้เชิงพาณิชย์หรือมีเงื่อนไขที่ขัดกับ AGPL · ต้องตรวจ license ก่อนเริ่มเฟส 2 (คำถามเปิดข้อ 4)
+- **ที่มาของรายการคำต้องมี license ที่เข้ากับ AGPL-3.0** (license ของ ResinCore Browser; ตัวเลือก: รายการคำ CC0 ของชุมชน NLP ไทย, รายการของ Unicode/ICU ภายใต้ Unicode License) — ห้ามใช้รายการที่ห้ามใช้เชิงพาณิชย์หรือมีเงื่อนไขที่ขัดกับ AGPL · ต้องตรวจ license ก่อนเริ่มเฟส 2 (คำถามเปิดข้อ 4)
 - ผู้ใช้เพิ่มคำเองได้ (user dictionary ขนาดเล็กใน profile, trie แบบ dynamic แยกต่างหาก)
 - ผล segmentation cache ต่อ text node, invalidate เมื่อข้อความเปลี่ยน
 
@@ -376,7 +376,7 @@ Dictionary:
 - **Grapheme cluster (UAX #29)** สำหรับ caret, selection, การลบ: ลูกศรขยับทีละ cluster, Backspace ลบทีละ code point (พฤติกรรมที่ผู้ใช้ไทยคุ้น), Delete ลบทั้ง cluster
 - **Line height:** กอง mark ไทยสูง/ต่ำกว่า ascent/descent ของฟอนต์ละติน → ใช้ metric ของฟอนต์ไทยที่ถูกเลือกจริงใน line box และไม่ clip mark ที่ล้น
 - **Justify:** `text-align: justify` กับข้อความไทยกระจายช่องว่างที่ขอบคำจาก segmenter (ไม่ใช่เฉพาะที่ space) และรองรับ `text-justify: inter-character` ที่ขอบ cluster
-- **Font fallback:** ลำดับฟอนต์ไทยต่อ OS (Windows: Leelawadee UI, Tahoma · macOS: Thonburi, Sukhumvit Set · Linux: Noto Sans Thai, Loma, Garuda) + ฟอนต์ไทยที่ฝังมากับ Patina เป็นทางสุดท้าย → ไม่มีกรณี "สี่เหลี่ยม" บนเครื่องที่ไม่มีฟอนต์ไทย
+- **Font fallback:** ลำดับฟอนต์ไทยต่อ OS (Windows: Leelawadee UI, Tahoma · macOS: Thonburi, Sukhumvit Set · Linux: Noto Sans Thai, Loma, Garuda) + ฟอนต์ไทยที่ฝังมากับ ResinCore Browser เป็นทางสุดท้าย → ไม่มีกรณี "สี่เหลี่ยม" บนเครื่องที่ไม่มีฟอนต์ไทย
 - **Glyph raster:** rasterizer ของเราเอง, grayscale anti-aliasing, subpixel positioning แนวนอน, ไม่ทำ hinting (ยอมรับความคมที่ลดลงเล็กน้อยที่ขนาด < 12 px บนจอ 1x)
 
 ### 10.3 ส่วนอื่นที่เกี่ยวกับไทย
@@ -479,7 +479,7 @@ Parser ทุกตัวมี fuzz target ก่อน merge: URL, HTTP respon
 
 - Crate `patina-update` ใช้โดย CLI ตอนนี้ (`patina update check|apply`, `--channel stable|beta`) และ shell UI ภายหลัง
 - แหล่งข้อมูล: GitHub Releases ของ `ResinCoreAI/ResinCore-Browser` ผ่าน `patina-net` (HTTPS เท่านั้น, host allowlist, เพดานขนาด)
-- Release มี binary ต่อ target, `patina-update.json` (manifest: version, channel, ขนาด + SHA-256 ต่อ target) และ `patina-update.json.sig` (ed25519 บน byte ของ manifest, base64)
+- Release มี binary ต่อ target, `resincore-update.json` (manifest: version, channel, ขนาด + SHA-256 ต่อ target) และ `resincore-update.json.sig` (ed25519 บน byte ของ manifest, base64)
 - Client ตรวจ: ลายเซ็น (public key ฝังใน binary เป็น list เพื่อ rotate), version มากกว่าที่รันอยู่ (กัน downgrade/replay), version = tag, มี asset ของ target, ขนาดและ SHA-256 ตรง
 - ติดตั้ง: ดาวน์โหลดเป็น temp ข้าง exe → Windows: rename exe ที่รันอยู่เป็น `.old` แล้วย้ายตัวใหม่เข้าที่ · Unix: atomic rename · ล้มเหลว = rollback
 - ตรวจเบื้องหลังไม่เกิน 1 ครั้ง/24 ชม. บน background thread, ไม่อยู่ในเส้นทางเฟรมแรก, ผู้ใช้เป็นคนเลือกเวลาติดตั้ง, ปิดได้

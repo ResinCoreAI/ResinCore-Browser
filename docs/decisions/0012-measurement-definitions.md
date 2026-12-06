@@ -2,7 +2,7 @@
 
 - **Status:** Proposed — ต้องการการยืนยันจาก Mrgunshi (เป็นการตีความ non-negotiable ข้อ 2 และ 3)
 - **Date:** 2026-12-06
-- **Deciders:** Patina core team, Mrgunshi
+- **Deciders:** ResinCore core team, Mrgunshi
 
 ## Context
 
@@ -21,14 +21,14 @@
 - **เริ่มนับ:** เวลาที่ OS สร้าง process (process creation time ที่ OS บันทึก ไม่ใช่เวลาเข้า `main`)
 - **หยุดนับ:** เฟรมแรกของ UI shell ถูก present สำเร็จ โดยเฟรมนั้นต้องมี tab strip + address bar ครบและรับ keyboard input ได้ (ไม่ใช่หน้าต่างเปล่า)
 - **Cold:** รันครั้งแรกหลัง reboot + รอระบบนิ่ง 60 วินาที; binary ไม่อยู่ใน page cache · **ไม่นับ** การรันครั้งแรกหลังติดตั้ง/อัปเดต (antivirus สแกนไฟล์ใหม่)
-- **Warm:** รันครั้งที่ 2 เป็นต้นไป โดยไม่มี process ของ Patina ค้าง
+- **Warm:** รันครั้งที่ 2 เป็นต้นไป โดยไม่มี process ของ ResinCore Browser ค้าง
 - **สถิติ:** median ของ 10 รอบ (cold: 5 รอบ) และรายงาน p90
 - **Profile:** profile ที่มี history 10,000 รายการ, bookmark 500, session 20 แท็บ (เพื่อพิสูจน์ว่า startup ไม่ขึ้นกับขนาด profile) — และ profile เปล่า
 - เฟส 0–1 (ยังไม่มีหน้าต่าง): ใช้ตัวแทน `patina --version` (process creation → exit)
 
 ### RAM
 
-- **ตัวชี้วัด:** ผลรวมหน่วยความจำ private ของ **ทุก process** ของ Patina โดย shared memory ที่เราสร้างเอง (tile, buffer) นับครั้งเดียว และไม่นับ page แบบ file-backed ที่แชร์ได้ (โค้ดของ binary, ฟอนต์ที่ map)
+- **ตัวชี้วัด:** ผลรวมหน่วยความจำ private ของ **ทุก process** ของ ResinCore Browser โดย shared memory ที่เราสร้างเอง (tile, buffer) นับครั้งเดียว และไม่นับ page แบบ file-backed ที่แชร์ได้ (โค้ดของ binary, ฟอนต์ที่ map)
   - Windows: Private Working Set ของแต่ละ process + ขนาด section ที่ map (นับครั้งเดียว)
   - Linux: ผลรวม PSS
   - macOS: ผลรวม `phys_footprint`

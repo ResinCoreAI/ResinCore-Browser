@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-06
-- **Deciders:** Patina core team
+- **Deciders:** ResinCore core team
 
 ## Context
 
@@ -11,9 +11,9 @@ Non-negotiable ข้อ 1 กำหนดให้ engine เป็นของ
 ## Decision
 
 1. อนุญาต `serde_json` (และ `serde`) **เฉพาะ** กับ JSON ที่อยู่นอก engine และมีรูปแบบที่เรากำหนดหรือรู้จัก:
-   - manifest ของอัปเดต (`patina-update.json`) — parse **หลัง** ตรวจลายเซ็นผ่านแล้วเท่านั้น
+   - manifest ของอัปเดต (`resincore-update.json`) — parse **หลัง** ตรวจลายเซ็นผ่านแล้วเท่านั้น
    - response ของ GitHub Releases API
-   - state file และ config ของ Patina เอง
+   - state file และ config ของ ResinCore Browser เอง
    - ผลลัพธ์/อินพุตของ `xtask` และ benchmark
 2. **ห้าม** ใช้ `serde_json` กับ:
    - JSON ใด ๆ ที่มาจากเนื้อหาเว็บ หรือถูกเรียกจาก script ของหน้าเว็บ — เป็นหน้าที่ของ PatinaScript

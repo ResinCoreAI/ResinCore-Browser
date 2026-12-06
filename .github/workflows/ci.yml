@@ -106,12 +106,12 @@ jobs:
       - run: cargo build --release -p patina-shell
       - name: Cold-start budget (300 ms median)
         shell: bash
-        run: cargo xtask bench-startup --bin target/release/patina --runs 30 --max-ms 300 -- --version
+        run: cargo xtask bench-startup --bin target/release/resincore --runs 30 --max-ms 300 -- --version
       - name: Binary size budget (4 MiB)
         shell: bash
         run: |
-          bin=target/release/patina
-          [ -f "$bin" ] || bin=target/release/patina.exe
+          bin=target/release/resincore
+          [ -f "$bin" ] || bin=target/release/resincore.exe
           size=$(wc -c < "$bin")
           echo "release binary: $size bytes"
           [ "$size" -le 4194304 ] || { echo "::error::binary is $size bytes (budget 4 MiB)"; exit 1; }

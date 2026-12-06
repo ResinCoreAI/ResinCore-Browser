@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (เฟส 0–1) · ทบทวนเมื่อปิด M2.5 และ M3.6
 - **Date:** 2026-12-06
-- **Deciders:** Patina core team
+- **Deciders:** ResinCore core team
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (core team) — เจ้าของโปรเจกต์กลับคำตัดสินได้โดยไม่กระทบ interface (ดู Consequences)
 - **Date:** 2026-12-06
-- **Deciders:** Patina core team
+- **Deciders:** ResinCore core team
 - **เกี่ยวข้อง:** จำกัดขอบเขตของ [ADR 0009](0009-compression-codecs.md) ให้เหลือ brotli/zstd
 
 ## Context

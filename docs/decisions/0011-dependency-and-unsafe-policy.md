@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-06
-- **Deciders:** Patina core team
+- **Deciders:** ResinCore core team
 
 ## Context
 
@@ -25,7 +25,7 @@
 
 1. ไม่ใช่ engine หลักตามตาราง A
 2. มี ADR หรืออยู่ใต้ ADR ที่มีอยู่
-3. License ของ dependency เข้ากับ license ของ Patina คือ `AGPL-3.0-only` และอยู่ในรายการ allow ของ `deny.toml` (ตรวจด้วย `cargo-deny`)
+3. License ของ dependency เข้ากับ license ของ ResinCore Browser คือ `AGPL-3.0-only` และอยู่ในรายการ allow ของ `deny.toml` (ตรวจด้วย `cargo-deny`)
 4. Dependency แบบ transitive ที่เพิ่มมา: รายการและจำนวนอยู่ใน PR
 5. ผลต่อขนาด binary, เวลา build, และ startup ถูกวัด
 6. ไม่ต้องการ toolchain เพิ่มบนเครื่องนักพัฒนา (เช่น cmake, nasm, Perl) — ถ้าต้องการ ต้องมีเหตุผลใน ADR
