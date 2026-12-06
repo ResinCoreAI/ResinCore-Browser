@@ -81,9 +81,8 @@ fn fetch(args: &[String]) -> Result<(), String> {
         })
         .map(|(_, a)| a.as_str())
         .ok_or("fetch needs a URL")?;
-    // `--raw` keeps the body exactly as the server sent it. The client does
-    // not decode content codings yet, so today this only pins
-    // `Accept-Encoding: identity`, which is also the current default.
+    // `--raw`: send `Accept-Encoding: identity` and write the body exactly
+    // as the server sent it (no gzip/deflate decoding).
     let raw = flag(args, &["--raw"]);
     let response = patina_net::Client::new()
         .accept_compressed(!raw)

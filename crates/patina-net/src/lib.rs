@@ -7,8 +7,10 @@
 //! hard limits on every peer-controlled size. Blocking I/O, no async
 //! runtime and no background threads (see ADR 0003).
 //!
-//! Phase 1 adds keep-alive: idle connections are kept in a small pool
-//! shared by clones of one [`Client`] (see [`PoolConfig`]), and
+//! Phase 1 adds keep-alive (idle connections are kept in a small pool
+//! shared by clones of one [`Client`], see [`PoolConfig`]), `gzip` and
+//! `deflate` content decoding with decompression-bomb limits (see
+//! [`Client::accept_compressed`] and [`decode_content`]), and
 //! [`mime::parse_content_type`] for `Content-Type` values.
 //!
 //! ```no_run
@@ -18,6 +20,7 @@
 //! ```
 
 mod conn;
+mod content;
 pub mod http1;
 pub mod mime;
 mod pool;
@@ -29,6 +32,7 @@ use std::time::Duration;
 
 use patina_url::{Host, Url};
 
+pub use content::decode_content;
 pub use http1::Limits;
 pub use pool::PoolConfig;
 
@@ -199,8 +203,7 @@ pub struct Response {
     pub redirects: Vec<Url>,
     /// Whether the client removed a `Content-Encoding` from `body`.
     /// `headers` always stay as the server sent them, including
-    /// `Content-Encoding` and `Content-Length`. Content decoding is not
-    /// implemented yet, so this is currently always `false`.
+    /// `Content-Encoding` and `Content-Length`.
     pub content_decoded: bool,
 }
 
@@ -351,13 +354,16 @@ impl Client {
         self
     }
 
-    /// Whether to ask servers for compressed bodies (`gzip`, `deflate`) and
-    /// decode them, setting [`Response::content_decoded`]. Defaults to
-    /// `true`. The setting takes effect together with content decoding,
-    /// which is not part of this client yet: until then every request
-    /// sends `Accept-Encoding: identity` whatever this flag says. Clients
-    /// that must never receive a content coding (such as the updater)
-    /// should still set `false` now so the guarantee holds afterwards.
+    /// Whether to ask servers for compressed bodies and decode them.
+    /// Defaults to `true`.
+    ///
+    /// `true`: requests send `Accept-Encoding: gzip, deflate`, and a
+    /// response body in `gzip`, `x-gzip` or `deflate` is decoded (see
+    /// [`decode_content`] for the rules and limits), setting
+    /// [`Response::content_decoded`]. `false`: requests send
+    /// `Accept-Encoding: identity` and bodies are returned exactly as
+    /// received, whatever `Content-Encoding` says (the updater and
+    /// `patina fetch --raw` use this).
     pub fn accept_compressed(mut self, yes: bool) -> Self {
         self.accept_compressed = yes;
         self
@@ -432,6 +438,19 @@ impl Client {
                 redirects.push(previous);
                 continue;
             }
+            // Responses without a body (HEAD, 1xx, 204, 304) are never
+            // decoded; neither is anything when compression was not asked for.
+            let decodable = self.accept_compressed
+                && request.method != Method::Head
+                && !matches!(head.status, 100..=199 | 204 | 304);
+            let (body, content_decoded) = if decodable {
+                match decode_content(&head.headers, &body, &self.limits)? {
+                    Some(decoded) => (decoded, true),
+                    None => (body, false),
+                }
+            } else {
+                (body, false)
+            };
             return Ok(Response {
                 url: request.url,
                 status: head.status,
@@ -439,9 +458,15 @@ impl Client {
                 headers: head.headers,
                 body,
                 redirects,
-                content_decoded: false,
+                content_decoded,
             });
         }
+    }
+
+    /// Whether this client asks for and decodes compressed bodies (see
+    /// [`Client::accept_compressed`]).
+    pub fn accepts_compressed(&self) -> bool {
+        self.accept_compressed
     }
 
     /// Whether a response with `status` is a redirect this client follows.
@@ -449,12 +474,13 @@ impl Client {
         self.max_redirects > 0 && matches!(status, 301 | 302 | 303 | 307 | 308)
     }
 
-    /// The `Accept-Encoding` request value. Content decoding is not
-    /// implemented yet, so only `identity` is requested whatever
-    /// `accept_compressed` says (see [`Client::accept_compressed`]).
+    /// The `Accept-Encoding` request value.
     fn accept_encoding(&self) -> &'static str {
-        let _ = self.accept_compressed;
-        "identity"
+        if self.accept_compressed {
+            content::ACCEPT_COMPRESSED
+        } else {
+            "identity"
+        }
     }
 
     fn check_target(&self, url: &Url) -> Result<(String, u16, bool), Error> {
