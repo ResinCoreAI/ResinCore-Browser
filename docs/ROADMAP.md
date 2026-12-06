@@ -74,31 +74,35 @@ Design doc: [design/phase-0.md](design/phase-0.md), [design/auto-update.md](desi
 
 ## เฟส 1 — Text Browser
 
+Design doc: [design/phase-1.md](design/phase-1.md) · work package และ acceptance test รายชิ้นอยู่ใน §14 ของเอกสารนั้น
+
 ### M1.1 `patina-common` + `patina-encoding`
 - [ ] Atom table (static + dynamic), arena, bounded collection พร้อม test; static atom ไม่ใช้ heap (ยืนยันด้วย counting allocator)
-- [ ] Encoding Standard: UTF-8, UTF-16, windows-1252, **windows-874/TIS-620**, ISO-8859-x ที่ใช้บ่อย; ผ่าน encoding tests ของ WPT สำหรับ encoding ที่รองรับ; มี fuzz target
-- [ ] Encoding sniffing: BOM → header → `<meta>` prescan → ค่าเริ่มต้นตาม locale (ไทย → windows-874)
+- [ ] Encoding Standard: UTF-8, UTF-16, และ single-byte ทั้ง 28 ตัว (รวม windows-1252, **windows-874/TIS-620**, ISO-8859-x) — CJK แบบ multi-byte เลื่อนไป M6.5; ผ่านชุดทดสอบของ encoding ที่รองรับตามนิยามใน [phase-1 §5.4](design/phase-1.md#54-ทดสอบ) (index ครบทุก byte, label ครบ, กรณีผิดรูปที่ถอดจาก WPT, prescan ของ html5lib-tests — WPT ตัวจริงต้องรอ JS ในเฟส 4); มี fuzz target
+- [ ] Encoding sniffing: BOM → header → `<meta>` prescan → UTF-8 heuristic → TLD (`.th`) → ค่าเริ่มต้นตาม locale (ไทย → windows-874)
 
 ### M1.2 HTML tokenizer
-- [ ] ผ่าน `html5lib-tests/tokenizer` 100%
+- [ ] ผ่าน `html5lib-tests/tokenizer` 100% (token output และรหัส error; ตำแหน่ง line/col ของ error รายงานแต่ไม่ gate)
 - [ ] Streaming: ผลเหมือนกันไม่ว่า input ถูกแบ่ง chunk ที่ตำแหน่งใด (property test)
 - [ ] ≥ 100 MB/s บน R1 กับเอกสารทั่วไป; fuzz 10 นาทีไม่ crash
 
 ### M1.3 Tree builder + arena DOM
-- [ ] ผ่าน `html5lib-tests/tree-construction` ≥ 99% ของกรณีที่ไม่ต้องใช้ scripting (รายการยกเว้น commit ไว้)
-- [ ] `Node` ≤ 48 byte (compile-time assert); หน่วยความจำ DOM ของชุด static-10 เฉลี่ย ≤ 120 byte/node รวม attribute
+- [ ] ผ่าน `html5lib-tests/tree-construction` ≥ 99% ของกรณีที่ไม่ต้องรัน script (ทุกไฟล์นอก `scripted/`, นับทั้ง `#script-on`/`#script-off` และ fragment; รายการยกเว้น commit ไว้)
+- [ ] `Node` ≤ 48 byte (compile-time assert); หน่วยความจำโครงสร้าง DOM ของชุด static-10 เฉลี่ย ≤ 120 byte/node รวม attribute และ atom (ไม่นับ byte ของเนื้อหาข้อความ — นิยามใน [phase-1 §12.2](design/phase-1.md#122-ตัวชี้วัดและ-gate))
 - [ ] DOM API ภายในรองรับ mutation ผ่านจุดเดียว + generation check (test ว่า `NodeId` เก่าถูกปฏิเสธ)
 - [ ] Parse หน้า 1 MB < 30 ms บน R1
 
 ### M1.4 เครือข่ายรอบสอง
-- [ ] Keep-alive + connection pool; gzip/deflate ([ADR 0009](decisions/0009-compression-codecs.md)); เพดาน decompression ratio (กัน zip bomb)
+- [ ] Keep-alive + connection pool; gzip/deflate ด้วย `patina-inflate` ที่เขียนเอง ([ADR 0013](decisions/0013-inflate-in-house.md)); เพดาน decompression ratio (กัน zip bomb)
 - [ ] UTS #46 ใน `patina-url` ครบ: ผ่านกรณี IDNA ของ `urltestdata.json` และ `IdnaTestV2`; `http://ทดสอบ.ไทย/` parse ได้
 
 ### M1.5 Text renderer
-- [ ] `patina dump <url>`: แสดงข้อความตามโครง block (heading, paragraph, list, link พร้อมหมายเลข, ตารางแบบง่าย) และ `--tree` พิมพ์ DOM
+- [ ] `patina dump <url>` (crate `patina-dump`): แสดงข้อความตามโครง block (heading, paragraph, list, link พร้อมหมายเลข, ตารางแบบง่าย) และ `--tree` พิมพ์ DOM · ตัดบรรทัดที่ whitespace เท่านั้น (การตัดคำไทยมาใน M2.3)
 - [ ] ชุด static-10 แสดงผลอ่านได้ครบ รวมหน้าไทยที่เป็น windows-874
 - [ ] `patina dump` กับหน้า 1 MB: เวลารวม (ไม่นับเครือข่าย) < 80 ms, peak RSS < 20 MB บน R1
 - [ ] Startup ของ CLI ไม่ถดถอยจากเฟส 0 เกิน gate
+
+**ปิดเฟส 1 เมื่อ:** M1.1–M1.5 ครบ + ผล R1 ถูกบันทึกใน `docs/benchmarks/phase-1.md` + `patina dump` แสดงชุด static-10 ตรงกับ golden ที่ตรวจด้วยคน
 
 ---
 

@@ -201,15 +201,15 @@ struct Node {                                       // เป้า: ≤ 48 byte
 
 - 1 เอกสาร = 1 arena (`Vec<Node>` + free list) ลบ node = คืน slot + เพิ่ม generation → handle เก่า (รวมที่ JS ถืออยู่) ตรวจได้ว่าตายแล้ว ไม่มี use-after-free เชิงตรรกะ
 - **Side table แยกตามความถี่การใช้:** `ElementData` (attribute list, class list, id), `TextData` (ช่วง offset ใน text buffer ของเอกสาร), `RareData` (event listener, shadow root, form state) — node ทั่วไปไม่จ่ายแรมให้ของที่ไม่ได้ใช้
-- Attribute: `SmallVec` แบบ inline 2–3 ตัว, ชื่อเป็น `Atom`, ค่าเป็น `Atom` ถ้าสั้น/ซ้ำบ่อย (class, type, rel) ไม่งั้นเป็นช่วงใน string buffer
+- Attribute: pool ร่วมของเอกสาร โดย element ถือช่วงต่อเนื่องใน pool (ร่างเดิมเขียน `SmallVec` แบบ inline — เปลี่ยนใน [design/phase-1.md §7.1](design/phase-1.md#71-โครงข้อมูล) เพราะ `SmallVec` เป็น crate ภายนอกและ inline ทำให้ element ที่ไม่มี attribute จ่ายแรมเกิน), ชื่อเป็น `Atom`, ค่าเป็นช่วงใน string buffer (ค่าเป็น `Atom` สำหรับ class/id มาพร้อม selector matching ในเฟส 2)
 - ไม่มี `Rc<RefCell<>>` · การ mutate ผ่าน `&mut Document` เท่านั้น ซึ่งทำให้ borrow checker บังคับเรื่อง invalidation ให้
 - **JS-ready ตั้งแต่เฟส 1:** flag `has-wrapper`, ตาราง `NodeId → wrapper`, mutation ทุกชนิดผ่านจุดเดียว (เพื่อรองรับ MutationObserver, live collection, และ dirty marking ภายหลัง)
 
 ### 6.2 String interning (`patina-common`)
 
-- `Atom(u32)`: bit สูงสุดแยก **static atom** (tag, attribute, CSS property/keyword ที่รู้ล่วงหน้า — ตาราง perfect hash ที่ xtask สร้างตอน build, อยู่ใน `.rodata`, แชร์ทุก process, heap = 0) กับ **dynamic atom** (ต่อ process, hash table + refcount, ถูกเก็บกวาดเมื่อ refcount = 0)
+- `Atom(u32)`: bit สูงสุดแยก **static atom** (tag, attribute, CSS property/keyword ที่รู้ล่วงหน้า — ตาราง perfect hash ที่ xtask สร้างตอน build, อยู่ใน `.rodata`, แชร์ทุก process, heap = 0) กับ **dynamic atom** (อยู่ใน `AtomTable` ที่เอกสารเป็นเจ้าของ, ไม่มี refcount, ถูกคืนทั้งตารางเมื่อเอกสารถูกทิ้ง — [ADR 0014](decisions/0014-atom-table-per-document.md) เปลี่ยนจากร่างเดิมที่เป็นตารางต่อ process + refcount)
 - เปรียบเทียบ = เทียบ `u32` · CSS property id เป็น enum ที่ map ตรงกับ static atom
-- ASCII case-insensitive matching ของ HTML ทำตอน intern (เก็บรูป lowercase) ไม่ทำตอน match
+- ASCII case-insensitive matching ของ HTML ทำก่อน intern (tokenizer ส่งชื่อเป็น lowercase) ไม่ทำตอน match · ตาราง static สร้างด้วย `cargo xtask gen atoms` แล้ว commit (ไม่มี `build.rs`)
 
 ### 6.3 Shared `ComputedStyle` (`patina-css`)
 
@@ -395,7 +395,7 @@ Crate: `patina-net` · รายละเอียดเฟส 0 อยู่ใ
 | เฟส | ขอบเขต |
 |---|---|
 | 0 | HTTP/1.1 บน `rustls` (provider `aws-lc-rs`), blocking `std::net`, 1 thread ต่อ request, `Content-Length` + chunked + redirect, ไม่มี connection reuse ([ADR 0002](decisions/0002-tls-rustls-aws-lc-rs.md), [ADR 0003](decisions/0003-blocking-networking-phase-0.md)) |
-| 1 | Keep-alive + connection pool, gzip/deflate ([ADR 0009](decisions/0009-compression-codecs.md)), Encoding Standard |
+| 1 | Keep-alive + connection pool, gzip/deflate ด้วย `patina-inflate` ที่เขียนเอง ([ADR 0013](decisions/0013-inflate-in-house.md)), Encoding Standard ([design/phase-1.md](design/phase-1.md)) |
 | 3 | Network process, cookie store, HTTP cache (RFC 9111), HSTS, ORB, proxy ของระบบ, download |
 | 5 | HTTP/2 (HPACK + stream multiplexing เขียนเอง) — จุดทบทวน I/O model: event loop ของเราเองบน readiness API ของ OS (ผ่าน `mio` หรือ FFI ตรง) ไม่ใช่ async runtime เต็มรูปแบบ, brotli, WebSocket |
 | 6+ | HTTP/3/QUIC (ต้องมี ADR: เขียนเองหรือใช้ crate), DNS-over-HTTPS, Encrypted Client Hello |
@@ -502,6 +502,9 @@ Crate ถูกสร้างเมื่อเฟสของมันเร�
 | `patina-encoding` | 1 | Encoding Standard (รวม windows-874) | **ใหม่** |
 | `patina-html` | 1 | tokenizer + tree builder | — |
 | `patina-dom` | 1 | arena DOM, event target, mutation | — |
+| `patina-dump` | 1 | text renderer ของ `patina dump` (ข้อความตามโครง block, พิมพ์ DOM tree) | **ใหม่** ([design/phase-1.md](design/phase-1.md)) |
+| `patina-inflate` | 1 | DEFLATE/zlib/gzip decoder ที่เขียนเอง ([ADR 0013](decisions/0013-inflate-in-house.md)) | **ใหม่** |
+| `patina-testutil`, `patina-bench` | 1 | เครื่องมือ test และการวัด — ไม่เข้า binary ที่แจก ([ADR 0015](decisions/0015-external-data-and-test-crates.md)) | **ใหม่** |
 | `patina-css` | 2 | parser, selector, cascade, computed style | — |
 | `patina-text` | 2 | font, shaping, segmentation, line break | — |
 | `patina-layout` | 2 | block/inline → flex → grid/table | — |
@@ -518,7 +521,7 @@ Crate ถูกสร้างเมื่อเฟสของมันเร�
 | `patina-ext` | 5 | extension runtime | **ใหม่** |
 | `patina-a11y` | 6 | accessibility tree + สะพานไป API ของ OS | **ใหม่** |
 
-กราฟ dependency ต้องเป็นชั้น: `common` ← `url`/`encoding` ← `net`/`html`/`dom`/`css`/`text` ← `layout` ← `paint` ← `gfx` ← `renderer` ← `shell` · ห้าม crate ชั้นล่างพึ่งชั้นบน · `patina-update` พึ่งเฉพาะ `patina-net`, `patina-url`, `aws-lc-rs`, `serde_json`
+กราฟ dependency ต้องเป็นชั้น (เฟส 1: `url`, `encoding`, `inflate` ยังไม่พึ่ง `common`; `html` พึ่ง `dom`; กราฟจริงอยู่ใน [design/phase-1.md §2](design/phase-1.md#2-crate-และกราฟ-dependency)): `common` ← `url`/`encoding` ← `net`/`html`/`dom`/`css`/`text` ← `layout` ← `paint` ← `gfx` ← `renderer` ← `shell` · ห้าม crate ชั้นล่างพึ่งชั้นบน · `patina-update` พึ่งเฉพาะ `patina-net`, `patina-url`, `aws-lc-rs`, `serde_json`
 
 ---
 
@@ -552,6 +555,6 @@ Baseline ของ gate ข้อ 1 เก็บใน repo และอัป�
 2. **Lean process model** (ไม่มี GPU process เป็นค่าเริ่มต้น, raster ด้วย CPU) — ต่างจากแผนภาพในร่างแรก ([ADR 0008](decisions/0008-lean-process-model-and-software-first-rendering.md))
 3. **ไม่มี JIT ถึง 1.0** — กำหนดเพดานความเร็ว JS และประเภทเว็บที่ใช้ได้ดี ([ADR 0010](decisions/0010-patinascript-constraints.md))
 4. **ที่มาของ dictionary ไทย** และ license · ฟอนต์ที่จะฝัง (UI + fallback ไทย)
-5. **Compression codec** (gzip/brotli/zstd) จัดเป็น "codec ที่อนุญาตใช้ crate" เหมือน image codec หรือไม่ ([ADR 0009](decisions/0009-compression-codecs.md))
+5. **Compression codec** (brotli/zstd) จัดเป็น "codec ที่อนุญาตใช้ crate" เหมือน image codec หรือไม่ ([ADR 0009](decisions/0009-compression-codecs.md)) — gzip/deflate ไม่รอคำตอบนี้: เขียนเองในเฟส 1 ([ADR 0013](decisions/0013-inflate-in-house.md))
 6. **Media (video/audio)** ไม่อยู่ในแผนถึงเฟส 6 — เสนอใช้ decoder ของ OS ใน process แยกเมื่อถึงเวลา (ต้องมี ADR)
 7. คำถามของระบบอัปเดต — ดูท้าย [design/auto-update.md](design/auto-update.md)

@@ -1,6 +1,6 @@
 # 0009 — Compression codec (gzip/deflate, brotli, zstd)
 
-- **Status:** Proposed — ตัดสินก่อนเริ่ม M1.4
+- **Status:** Proposed (เฉพาะ brotli/zstd — ตัดสินก่อนเริ่ม M5.2) · ส่วน gzip/deflate ถูกตัดสินแล้วใน [ADR 0013](0013-inflate-in-house.md): เขียนเองในเฟส 1
 - **Date:** 2026-12-06
 - **Deciders:** Patina core team, Mrgunshi
 
@@ -16,7 +16,7 @@ Decompressor เป็นโค้ดที่: รับ input ไม่น่�
 
 1. จัด decompression เป็น **codec** ในกลุ่มเดียวกับ image codec: อนุญาต crate ภายนอกที่เป็น Rust ล้วน, ไม่มี `unsafe` หรือมีน้อยและผ่านการตรวจ, มีผู้ใช้กว้าง
 2. ผู้สมัคร (ยืนยันเวอร์ชัน/สถานะ audit ตอนตัดสิน):
-   - gzip/deflate: `miniz_oxide` (เฟส 1)
+   - gzip/deflate: ~~`miniz_oxide` (เฟส 1)~~ → เขียนเองใน `patina-inflate` ตาม [ADR 0013](0013-inflate-in-house.md); `miniz_oxide` เหลือเป็น decoder อ้างอิงของ fuzz เท่านั้น
    - brotli: `brotli-decompressor` (เฟส 5, พร้อม HTTP/2 และ WOFF2)
    - zstd: ตัดสินในเฟส 5+ (ต้องเป็น Rust ล้วน; ไม่ผูก library C)
 3. ห่อไว้หลัง interface ของ `patina-net` (streaming decoder ที่มี **เพดานอัตราขยายและขนาดผลลัพธ์** กัน decompression bomb) ให้เปลี่ยน implementation ได้
