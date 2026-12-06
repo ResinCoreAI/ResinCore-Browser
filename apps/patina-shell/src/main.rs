@@ -17,6 +17,7 @@
 //! resincore update check [--channel beta]  look for a newer signed release on GitHub
 //! resincore update apply [--channel beta] [--yes]
 //! resincore --version
+//! resincore --licenses                     license and third-party notices
 //! ```
 //!
 //! Only `open` creates a window (`winit` is used in `open.rs` alone); every other command
@@ -38,6 +39,7 @@ use patina_update::{Channel, Updater};
 use crate::dump::{EXIT_GENERAL, EXIT_USAGE, Failure};
 
 mod dump;
+mod licenses;
 mod open;
 mod render;
 
@@ -57,6 +59,8 @@ usage:
   resincore update check [--channel stable|beta]
   resincore update apply [--channel stable|beta] [--yes]
   resincore --version
+  resincore --licenses
+      the license of ResinCore Browser and the notices of the fonts and data it contains
 ";
 
 fn main() -> ExitCode {
@@ -92,6 +96,10 @@ fn main() -> ExitCode {
                 patina_update::CURRENT_VERSION,
                 patina_update::TARGET
             );
+            Ok(())
+        }
+        Some("--licenses" | "licenses") => {
+            print!("{}", licenses::notices());
             Ok(())
         }
         Some("-h" | "--help" | "help") | None => {
