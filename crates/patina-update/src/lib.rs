@@ -167,6 +167,7 @@ impl Fetch for NetFetch {
         let client = patina_net::Client::new()
             .https_only(true)
             .allowed_hosts(ALLOWED_HOSTS.iter().copied())
+            .accept_compressed(false)
             .limits(limits)
             .timeout(Duration::from_secs(60));
         let url = patina_url::Url::parse(url)

@@ -3,7 +3,10 @@
 //! Phase 0 ships a command-line front end:
 //!
 //! ```text
-//! patina fetch <url> [-i] [-o <file>]   download a URL (HTTP/1.1, HTTPS via rustls)
+//! patina fetch <url> [-i] [-o <file>] [--raw]
+//!                                       download a URL (HTTP/1.1, HTTPS via rustls);
+//!                                       --raw: do not request or decode content
+//!                                       codings (gzip/deflate), body as sent
 //! patina update check [--channel beta]  look for a newer signed release on GitHub
 //! patina update apply [--channel beta] [--yes]
 //! patina --version
@@ -18,7 +21,8 @@ const USAGE: &str = "\
 Patina browser
 
 usage:
-  patina fetch <url> [-i|--include] [-o|--output <file>]
+  patina fetch <url> [-i|--include] [-o|--output <file>] [--raw]
+      --raw   do not request or decode content codings; write the body as sent
   patina update check [--channel stable|beta]
   patina update apply [--channel stable|beta] [--yes]
   patina --version
@@ -77,7 +81,12 @@ fn fetch(args: &[String]) -> Result<(), String> {
         })
         .map(|(_, a)| a.as_str())
         .ok_or("fetch needs a URL")?;
+    // `--raw` keeps the body exactly as the server sent it. The client does
+    // not decode content codings yet, so today this only pins
+    // `Accept-Encoding: identity`, which is also the current default.
+    let raw = flag(args, &["--raw"]);
     let response = patina_net::Client::new()
+        .accept_compressed(!raw)
         .get(url)
         .map_err(|e| e.to_string())?;
     if flag(args, &["-i", "--include"]) {

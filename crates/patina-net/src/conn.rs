@@ -16,6 +16,40 @@ pub(crate) enum Stream {
     Tls(Box<StreamOwned<ClientConnection, TcpStream>>),
 }
 
+impl Stream {
+    /// The underlying TCP socket.
+    pub(crate) fn tcp(&self) -> &TcpStream {
+        match self {
+            Stream::Plain(s) => s,
+            Stream::Tls(s) => &s.sock,
+        }
+    }
+
+    /// Whether this is a TLS stream.
+    pub(crate) fn is_tls(&self) -> bool {
+        matches!(self, Stream::Tls(_))
+    }
+
+    /// Set the read and write timeouts (again, for a reused connection).
+    pub(crate) fn set_timeouts(&self, timeout: Duration) -> io::Result<()> {
+        self.tcp().set_read_timeout(Some(timeout))?;
+        self.tcp().set_write_timeout(Some(timeout))
+    }
+
+    /// Whether no decrypted bytes are left inside the TLS layer (always
+    /// true for plain TCP). Bytes there would belong to no request, so the
+    /// connection must not be reused.
+    pub(crate) fn tls_drained(&mut self) -> bool {
+        match self {
+            Stream::Plain(_) => true,
+            Stream::Tls(s) => match s.conn.process_new_packets() {
+                Ok(state) => state.plaintext_bytes_to_read() == 0 && !state.peer_has_closed(),
+                Err(_) => false,
+            },
+        }
+    }
+}
+
 impl Read for Stream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
