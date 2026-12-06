@@ -37,7 +37,7 @@ pub use state::UpdateState;
 pub use version::Version;
 
 /// The GitHub repository releases are published to.
-pub const REPOSITORY: &str = "luraselenehalo/Patina-browser";
+pub const REPOSITORY: &str = "ResinCoreAI/ResinCore-Browser";
 /// GitHub REST API base URL.
 pub const API_BASE: &str = "https://api.github.com";
 /// The only hosts the updater will talk to (including redirect targets).

@@ -17,8 +17,8 @@ Browser ที่ไม่อัปเดตตัวเองคือ browser 
 ## Decision
 
 1. **Crate `patina-update`** — ใช้โดย CLI (`patina update check`, `patina update apply`, `--channel stable|beta`) และ shell UI ภายหลัง
-2. **แหล่งความจริง:** GitHub Releases ของ `luraselenehalo/Patina-browser`
-   - stable: `GET https://api.github.com/repos/luraselenehalo/Patina-browser/releases/latest`
+2. **แหล่งความจริง:** GitHub Releases ของ `ResinCoreAI/ResinCore-Browser`
+   - stable: `GET https://api.github.com/repos/ResinCoreAI/ResinCore-Browser/releases/latest`
    - beta: `GET .../releases?per_page=10` (รวม prerelease)
    - ใช้ `patina-net` บน `rustls`; ตาม redirect; HTTPS เท่านั้น; host allowlist: `api.github.com`, `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`; มีเพดานขนาด response
 3. **Asset ต่อ release:** binary ดิบต่อ target `patina-<target-triple>[.exe]` + `patina-update.json` (manifest) + `patina-update.json.sig`

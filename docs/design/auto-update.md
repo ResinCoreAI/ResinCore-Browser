@@ -60,8 +60,8 @@ Exit code (ช่วง 10–19 ตาม [phase-0.md §5](phase-0.md#5-cli)):
 
 | ช่อง | Request |
 |---|---|
-| stable | `GET https://api.github.com/repos/luraselenehalo/Patina-browser/releases/latest` |
-| beta | `GET https://api.github.com/repos/luraselenehalo/Patina-browser/releases?per_page=10` (รวม prerelease) |
+| stable | `GET https://api.github.com/repos/ResinCoreAI/ResinCore-Browser/releases/latest` |
+| beta | `GET https://api.github.com/repos/ResinCoreAI/ResinCore-Browser/releases?per_page=10` (รวม prerelease) |
 
 Policy ของทุก request ใน updater (บังคับที่ `patina-net` ผ่าน `RedirectPolicy`/`Limits`):
 
@@ -248,7 +248,7 @@ Workflow `release.yml` ทำงานเมื่อ push tag `v*`:
 
 8. **Process ลูกหลัง apply (เฟส 3)** — browser ที่ยังรันอยู่จะ spawn renderer จาก path เดิมซึ่งตอนนี้เป็น binary ใหม่ → build id ไม่ตรง, IPC handshake ล้ม **ข้อเสนอ:** เก็บ binary เก่าไว้เป็น `.old` บนทุก OS และให้ browser ที่รันอยู่ spawn process ลูกจาก `.old` จนกว่าจะ restart (Linux ใช้ `/proc/self/exe` ได้ด้วย) พร้อมแถบ "restart เพื่อเสร็จสิ้นการอัปเดต"
 9. **Key online ตัวเดียวใน CI** — ถูกยึด = ลงนามได้ทุกอย่าง และการถอน key ทำได้ผ่าน release ที่ลงนามด้วย key ที่ยังเชื่อได้เท่านั้น **ข้อเสนอ:** (ก) ทันที: secret อยู่ใน GitHub Environment `release` ที่ต้องมีผู้อนุมัติ + tag protection + 2FA; (ข) ภายหลัง: root key แบบ offline ที่ลงนามรับรอง key ของ CI ซึ่งมีวันหมดอายุ (ต้องเพิ่ม field ใน manifest → `schema: 2`); (ค) เขียนขั้นตอนฉุกเฉินเมื่อ key รั่ว: ออก release ที่ถอด key เก่าออกจาก list โดยลงนามด้วย key สำรองที่ฝังไว้ล่วงหน้า — **จึงควรฝัง public key สำรอง (ที่ private key เก็บ offline) ตั้งแต่ release แรก**
-10. **ทางเลือกที่ไม่ใช้ GitHub API สำหรับ stable** — `https://github.com/luraselenehalo/Patina-browser/releases/latest/download/patina-update.json` redirect ไปไฟล์โดยตรง: ไม่ติด rate limit ของ API, ไม่ต้อง parse JSON ของ API (ลดพื้นที่ parse ของ input ที่ไม่ได้ลงนาม) แต่จะไม่มี `tag_name` ให้ทำข้อ 4 ของ §6 ตรง ๆ (ต้องอ่านจาก URL ปลายทางของ redirect หรือดาวน์โหลด binary ด้วย URL ที่สร้างจาก `manifest.version`) **ข้อเสนอ:** ใช้เป็น fallback เมื่อ API ตอบ 403/429
+10. **ทางเลือกที่ไม่ใช้ GitHub API สำหรับ stable** — `https://github.com/ResinCoreAI/ResinCore-Browser/releases/latest/download/patina-update.json` redirect ไปไฟล์โดยตรง: ไม่ติด rate limit ของ API, ไม่ต้อง parse JSON ของ API (ลดพื้นที่ parse ของ input ที่ไม่ได้ลงนาม) แต่จะไม่มี `tag_name` ให้ทำข้อ 4 ของ §6 ตรง ๆ (ต้องอ่านจาก URL ปลายทางของ redirect หรือดาวน์โหลด binary ด้วย URL ที่สร้างจาก `manifest.version`) **ข้อเสนอ:** ใช้เป็น fallback เมื่อ API ตอบ 403/429
 11. **ความเป็นส่วนตัว** — การตรวจเปิดเผย IP + version (ใน `User-Agent`) ต่อ GitHub **ข้อเสนอ:** บันทึกในเอกสารความเป็นส่วนตัว; พิจารณาตัด version ออกจาก `User-Agent` ของ updater
 12. **Release ที่ asset ยังไม่ครบ** — ถ้า publish ก่อนอัป asset ครบ client จะเจอ release ที่ไม่มี manifest → ต้องถือเป็น "ยังไม่มีอัปเดต" ไม่ใช่ error ถาวร (และ CI ควรใช้ draft → publish)
 13. **macOS** — binary ที่ดาวน์โหลดโดย updater เองไม่ติด quarantine และ binary `aarch64` ถูก ad-hoc sign โดย linker อยู่แล้ว จึงรันได้; แต่การติดตั้งครั้งแรกผ่าน browser อื่นจะเจอ Gatekeeper จนกว่าจะมี notarization (งานอนาคต)

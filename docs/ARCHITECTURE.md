@@ -478,7 +478,7 @@ Parser ทุกตัวมี fuzz target ก่อน merge: URL, HTTP respon
 รายละเอียดเต็ม: [design/auto-update.md](design/auto-update.md), [ADR 0004](decisions/0004-auto-update-github-releases.md) · สรุป:
 
 - Crate `patina-update` ใช้โดย CLI ตอนนี้ (`patina update check|apply`, `--channel stable|beta`) และ shell UI ภายหลัง
-- แหล่งข้อมูล: GitHub Releases ของ `luraselenehalo/Patina-browser` ผ่าน `patina-net` (HTTPS เท่านั้น, host allowlist, เพดานขนาด)
+- แหล่งข้อมูล: GitHub Releases ของ `ResinCoreAI/ResinCore-Browser` ผ่าน `patina-net` (HTTPS เท่านั้น, host allowlist, เพดานขนาด)
 - Release มี binary ต่อ target, `patina-update.json` (manifest: version, channel, ขนาด + SHA-256 ต่อ target) และ `patina-update.json.sig` (ed25519 บน byte ของ manifest, base64)
 - Client ตรวจ: ลายเซ็น (public key ฝังใน binary เป็น list เพื่อ rotate), version มากกว่าที่รันอยู่ (กัน downgrade/replay), version = tag, มี asset ของ target, ขนาดและ SHA-256 ตรง
 - ติดตั้ง: ดาวน์โหลดเป็น temp ข้าง exe → Windows: rename exe ที่รันอยู่เป็น `.old` แล้วย้ายตัวใหม่เข้าที่ · Unix: atomic rename · ล้มเหลว = rollback

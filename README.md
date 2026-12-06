@@ -49,7 +49,7 @@ GitHub CI (`.github/workflows/ci.yml`) ไม่รันอัตโนมั�
 
 ## ระบบอัปเดต
 
-Patina ตรวจและติดตั้งเวอร์ชันใหม่จาก [GitHub Releases](https://github.com/luraselenehalo/Patina-browser/releases) ของ repo นี้
+Patina ตรวจและติดตั้งเวอร์ชันใหม่จาก [GitHub Releases](https://github.com/ResinCoreAI/ResinCore-Browser/releases) ของ repo นี้
 GitHub และเครือข่ายถือเป็นช่องทางที่ไม่ไว้ใจ ติดตั้งได้ก็ต่อเมื่อ:
 
 1. `patina-update.json` มีลายเซ็น ed25519 ที่ถูกต้องจาก key ที่ฝังไว้ใน binary
