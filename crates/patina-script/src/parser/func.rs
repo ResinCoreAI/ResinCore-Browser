@@ -1,0 +1,516 @@
+//! Functions, arrows, methods and classes (ECMA-262 §15).
+
+use std::collections::HashSet;
+
+use super::scope::{self, Bind};
+use super::{PResult, Parser, kw};
+use crate::ast::{Class, FnFlags, Function, ListId, MethodKind, Name, NodeId, NodeKind};
+use crate::lexer::Tok;
+
+/// No accessor / getter / setter (method parameter-count rules).
+pub(super) const PLAIN: u8 = 0;
+pub(super) const GETTER: u8 = 1;
+pub(super) const SETTER: u8 = 2;
+
+impl Parser<'_> {
+    /// Do function declarations in the current scope bind like `var`?
+    fn current_functions_are_var(&self) -> bool {
+        // Mirrors `Scope::functions_are_var` for the innermost scope.
+        self.innermost_is_var_scope()
+    }
+
+    /// `function` expression; the current token is `function`.
+    pub(super) fn parse_function_expr(&mut self, start: u32, is_async: bool) -> PResult<NodeId> {
+        self.next()?;
+        let is_gen = self.eat(Tok::Star)?;
+        let mut flags = 0;
+        if is_async {
+            flags |= FnFlags::ASYNC;
+        }
+        if is_gen {
+            flags |= FnFlags::GENERATOR;
+        }
+        let id = if self.at(Tok::Ident) {
+            // The name of a function expression is in the function's own [Yield]/[Await].
+            let saved = self.ctx;
+            self.ctx.yield_ = is_gen;
+            self.ctx.await_ = is_async;
+            self.ctx.gen_params = false;
+            self.ctx.async_params = false;
+            let r = self.parse_binding_ident();
+            self.ctx = saved;
+            Some(r?)
+        } else {
+            None
+        };
+        self.parse_function_rest(start, id, flags, PLAIN)
+    }
+
+    /// `function` declaration; the current token is `function`.
+    pub(super) fn parse_function_decl(
+        &mut self,
+        start: u32,
+        is_async: bool,
+        name_optional: bool,
+    ) -> PResult<NodeId> {
+        self.next()?;
+        let is_gen = self.eat(Tok::Star)?;
+        let mut flags = FnFlags::DECLARATION;
+        if is_async {
+            flags |= FnFlags::ASYNC;
+        }
+        if is_gen {
+            flags |= FnFlags::GENERATOR;
+        }
+        let id = if self.at(Tok::Ident) {
+            Some(self.parse_binding_ident()?)
+        } else if name_optional {
+            None
+        } else {
+            return self.unexpected();
+        };
+        if let Some(id) = id {
+            let (name, at) = self.ident_of(id);
+            let bind = if self.ctx.strict || is_gen || is_async {
+                if self.current_functions_are_var() {
+                    Bind::Var
+                } else {
+                    Bind::Lexical
+                }
+            } else {
+                Bind::Function
+            };
+            self.declare(name, bind, at)?;
+        }
+        self.parse_function_rest(start, id, flags, PLAIN)
+    }
+
+    pub(super) fn ident_of(&self, id: NodeId) -> (Name, u32) {
+        let n = self.ast.node(id);
+        match n.kind {
+            NodeKind::Identifier { name } => (name, n.span.start),
+            _ => (Name(u32::MAX), n.span.start),
+        }
+    }
+
+    /// Method of a class or object literal; the current token is `(`.
+    pub(super) fn parse_method(
+        &mut self,
+        start: u32,
+        flags: u16,
+        accessor: u8,
+        super_call: bool,
+    ) -> PResult<NodeId> {
+        let saved = self.ctx;
+        self.ctx.super_prop = true;
+        self.ctx.super_call = super_call;
+        let r = self.parse_function_rest(start, None, flags | FnFlags::METHOD, accessor);
+        self.ctx = saved;
+        r
+    }
+
+    /// Parameters and body of a non-arrow function (one nesting level).
+    fn parse_function_rest(
+        &mut self,
+        start: u32,
+        id: Option<NodeId>,
+        flags: u16,
+        accessor: u8,
+    ) -> PResult<NodeId> {
+        self.enter()?;
+        let r = self.parse_function_rest_inner(start, id, flags, accessor);
+        self.leave();
+        r
+    }
+
+    fn parse_function_rest_inner(
+        &mut self,
+        start: u32,
+        id: Option<NodeId>,
+        flags: u16,
+        accessor: u8,
+    ) -> PResult<NodeId> {
+        let is_async = flags & FnFlags::ASYNC != 0;
+        let is_gen = flags & FnFlags::GENERATOR != 0;
+        let method = flags & FnFlags::METHOD != 0;
+        let saved_ctx = self.ctx;
+        let saved_labels = std::mem::take(&mut self.labels);
+        let saved_trackers = (
+            self.yield_pos.take(),
+            self.await_pos.take(),
+            self.await_ident_pos.take(),
+        );
+        let saved_pending = self.pending_cover.take();
+        let saved_in = self.no_in;
+        self.no_in = false;
+        self.ctx.in_function = true;
+        self.ctx.yield_ = is_gen;
+        self.ctx.await_ = is_async;
+        self.ctx.gen_params = is_gen;
+        self.ctx.async_params = is_async;
+        self.ctx.new_target = true;
+        if !method {
+            self.ctx.super_prop = false;
+            self.ctx.super_call = false;
+        }
+        self.enter_scope(scope::FUNCTION);
+        let (params, simple) = self.parse_formal_params()?;
+        let plist = self.ast.list(params);
+        match accessor {
+            GETTER if !plist.is_empty() => {
+                return self.err("getter must not have parameters", start);
+            }
+            SETTER
+                if plist.len() != 1
+                    || plist
+                        .first()
+                        .is_some_and(|&p| matches!(self.kind(p), NodeKind::Rest { .. })) =>
+            {
+                return self.err("setter must have exactly one parameter", start);
+            }
+            _ => {}
+        }
+        let mut names = Vec::new();
+        for &p in self.ast.list(params) {
+            self.bound_names(p, &mut names);
+        }
+        for &(n, at) in &names {
+            self.declare(n, Bind::Var, at)?;
+        }
+        self.ctx.gen_params = false;
+        self.ctx.async_params = false;
+        let (body, became) = self.parse_function_body(simple)?;
+        let strict = self.ctx.strict;
+        self.check_params(&names, became, !strict && simple && !method)?;
+        if let (true, Some(id)) = (became, id) {
+            let (n, at) = self.ident_of(id);
+            self.check_binding_strict(n, at)?;
+        }
+        self.exit_scope();
+        self.ctx = saved_ctx;
+        self.labels = saved_labels;
+        (self.yield_pos, self.await_pos, self.await_ident_pos) = saved_trackers;
+        self.pending_cover = saved_pending;
+        self.no_in = saved_in;
+        let mut f = flags;
+        if strict {
+            f |= FnFlags::STRICT;
+        }
+        if simple {
+            f |= FnFlags::SIMPLE_PARAMS;
+        }
+        Ok(self.node(
+            NodeKind::Function(Function {
+                id,
+                params,
+                body,
+                flags: FnFlags(f),
+            }),
+            start,
+        ))
+    }
+
+    /// Duplicate and retroactive strict-mode checks of parameter names.
+    fn check_params(&self, names: &[(Name, u32)], became: bool, allow_dups: bool) -> PResult<()> {
+        let mut seen = HashSet::new();
+        for &(n, at) in names {
+            if became {
+                self.check_binding_strict(n, at)?;
+            }
+            if !seen.insert(n) && !allow_dups {
+                return self.err("duplicate parameter name", at);
+            }
+        }
+        Ok(())
+    }
+
+    /// `( FormalParameters )`; returns the list and whether it is simple.
+    fn parse_formal_params(&mut self) -> PResult<(ListId, bool)> {
+        self.expect(Tok::LParen)?;
+        let mark = self.scratch.len();
+        let mut simple = true;
+        loop {
+            if self.at(Tok::RParen) {
+                break;
+            }
+            if self.at(Tok::Ellipsis) {
+                simple = false;
+                let s = self.tok.start;
+                self.next()?;
+                let argument = self.parse_binding_target()?;
+                if self.at(Tok::Eq) {
+                    return self.err("rest parameter may not have a default", self.tok.start);
+                }
+                let r = self.node(NodeKind::Rest { argument }, s);
+                self.scratch.push(r);
+                if !self.at(Tok::RParen) {
+                    return self.err("rest parameter must be last", self.tok.start);
+                }
+                break;
+            }
+            let e = self.parse_binding_element()?;
+            if !matches!(self.kind(e), NodeKind::Identifier { .. }) {
+                simple = false;
+            }
+            self.scratch.push(e);
+            if !self.eat(Tok::Comma)? {
+                break;
+            }
+        }
+        self.expect(Tok::RParen)?;
+        Ok((self.list_from(mark), simple))
+    }
+
+    /// `{ FunctionBody }`; returns the statements and whether a directive made it strict.
+    fn parse_function_body(&mut self, simple: bool) -> PResult<(ListId, bool)> {
+        self.expect(Tok::LBrace)?;
+        let mark = self.scratch.len();
+        let became = self.parse_directives(mark, simple)?;
+        while !self.at(Tok::RBrace) {
+            if self.at(Tok::Eof) {
+                return self.unexpected();
+            }
+            let s = self.parse_statement_list_item()?;
+            self.scratch.push(s);
+        }
+        let body = self.list_from(mark);
+        self.next()?;
+        Ok((body, became))
+    }
+
+    /// After arrow parameters; the current token is `=>` (one nesting level).
+    pub(super) fn parse_arrow_rest(
+        &mut self,
+        start: u32,
+        params: ListId,
+        is_async: bool,
+        simple: bool,
+    ) -> PResult<NodeId> {
+        self.enter()?;
+        let r = self.parse_arrow_rest_inner(start, params, is_async, simple);
+        self.leave();
+        r
+    }
+
+    fn parse_arrow_rest_inner(
+        &mut self,
+        start: u32,
+        params: ListId,
+        is_async: bool,
+        simple: bool,
+    ) -> PResult<NodeId> {
+        self.next()?;
+        let mut names = Vec::new();
+        for &p in self.ast.list(params) {
+            self.bound_names(p, &mut names);
+        }
+        if is_async {
+            if let Some(&(_, at)) = names.iter().find(|(n, _)| *n == kw::AWAIT) {
+                return self.err("await is not a valid parameter name here", at);
+            }
+        }
+        let saved_ctx = self.ctx;
+        let saved_labels = std::mem::take(&mut self.labels);
+        let saved_trackers = (
+            self.yield_pos.take(),
+            self.await_pos.take(),
+            self.await_ident_pos.take(),
+        );
+        let saved_pending = self.pending_cover.take();
+        self.ctx.in_function = true;
+        self.ctx.yield_ = false;
+        self.ctx.await_ = is_async;
+        self.ctx.gen_params = false;
+        self.ctx.async_params = false;
+        self.enter_scope(scope::FUNCTION);
+        for &(n, at) in &names {
+            self.declare(n, Bind::Var, at)?;
+        }
+        let mut flags = FnFlags::ARROW;
+        if is_async {
+            flags |= FnFlags::ASYNC;
+        }
+        let (body, became) = if self.at(Tok::LBrace) {
+            let saved_in = self.no_in;
+            self.no_in = false;
+            let r = self.parse_function_body(simple)?;
+            self.no_in = saved_in;
+            r
+        } else {
+            flags |= FnFlags::EXPRESSION_BODY;
+            let e = self.parse_assign()?;
+            (self.ast.push_list(&[e]), false)
+        };
+        let strict = self.ctx.strict;
+        self.check_params(&names, became, false)?;
+        self.exit_scope();
+        self.ctx = saved_ctx;
+        self.labels = saved_labels;
+        (self.yield_pos, self.await_pos, self.await_ident_pos) = saved_trackers;
+        self.pending_cover = saved_pending;
+        if strict {
+            flags |= FnFlags::STRICT;
+        }
+        if simple {
+            flags |= FnFlags::SIMPLE_PARAMS;
+        }
+        Ok(self.node(
+            NodeKind::Function(Function {
+                id: None,
+                params,
+                body,
+                flags: FnFlags(flags),
+            }),
+            start,
+        ))
+    }
+
+    /// `class`; the current token is `class`.
+    pub(super) fn parse_class(
+        &mut self,
+        start: u32,
+        declaration: bool,
+        name_optional: bool,
+    ) -> PResult<NodeId> {
+        self.enter()?;
+        let r = self.parse_class_inner(start, declaration, name_optional);
+        self.leave();
+        r
+    }
+
+    fn parse_class_inner(
+        &mut self,
+        start: u32,
+        declaration: bool,
+        name_optional: bool,
+    ) -> PResult<NodeId> {
+        self.next()?;
+        let saved_strict = self.ctx.strict;
+        self.ctx.strict = true;
+        let id = if self.at(Tok::Ident) && !self.is_kw(kw::EXTENDS) {
+            Some(self.parse_binding_ident()?)
+        } else if declaration && !name_optional {
+            return self.unexpected();
+        } else {
+            None
+        };
+        if declaration {
+            if let Some(id) = id {
+                let (n, at) = self.ident_of(id);
+                self.declare(n, Bind::Lexical, at)?;
+            }
+        }
+        let super_class = if self.eat_kw(kw::EXTENDS)? {
+            let saved = self.pending_cover.take();
+            let e = self.parse_lhs()?;
+            if self.is_bare_arrow(e) {
+                return self.err(
+                    "arrow function is not a valid class heritage",
+                    self.ast.node(e).span.start,
+                );
+            }
+            if let Some((at, msg)) = self.pending_cover {
+                return self.err(msg, at);
+            }
+            self.pending_cover = saved;
+            Some(e)
+        } else {
+            None
+        };
+        self.expect(Tok::LBrace)?;
+        let mark = self.scratch.len();
+        let mut has_ctor = false;
+        loop {
+            if self.eat(Tok::Semi)? {
+                continue;
+            }
+            if self.at(Tok::RBrace) {
+                break;
+            }
+            let m = self.parse_class_element(super_class.is_some(), &mut has_ctor)?;
+            self.scratch.push(m);
+        }
+        let body = self.list_from(mark);
+        self.ctx.strict = saved_strict;
+        self.expect(Tok::RBrace)?;
+        Ok(self.node(
+            NodeKind::Class(Class {
+                id,
+                super_class,
+                body,
+                declaration,
+            }),
+            start,
+        ))
+    }
+
+    fn parse_class_element(&mut self, derived: bool, has_ctor: &mut bool) -> PResult<NodeId> {
+        let start = self.tok.start;
+        let mut is_static = false;
+        if self.is_kw(kw::STATIC) && self.peek()?.kind != Tok::LParen {
+            is_static = true;
+            self.next()?;
+        }
+        let mut flags = 0u16;
+        let mut accessor = PLAIN;
+        if self.is_kw(kw::ASYNC) && self.modifier_applies()? && !self.peek()?.newline_before {
+            flags |= FnFlags::ASYNC;
+            self.next()?;
+        }
+        if self.at(Tok::Star) {
+            flags |= FnFlags::GENERATOR;
+            self.next()?;
+        }
+        if flags == 0 && (self.is_kw(kw::GET) || self.is_kw(kw::SET)) {
+            let p = self.peek()?;
+            if matches!(
+                p.kind,
+                Tok::Ident | Tok::String | Tok::Number | Tok::BigInt | Tok::LBracket
+            ) {
+                accessor = if self.is_kw(kw::GET) { GETTER } else { SETTER };
+                self.next()?;
+            }
+        }
+        let (key, computed, sname) = self.parse_property_name()?;
+        let mut kind = match accessor {
+            GETTER => MethodKind::Get,
+            SETTER => MethodKind::Set,
+            _ => MethodKind::Method,
+        };
+        if !computed && !is_static && sname == Some(kw::CONSTRUCTOR) {
+            if kind != MethodKind::Method || flags != 0 {
+                return self.err("class constructor may not be special", start);
+            }
+            if *has_ctor {
+                return self.err("duplicate class constructor", start);
+            }
+            *has_ctor = true;
+            kind = MethodKind::Constructor;
+        }
+        if !computed && is_static && sname == Some(kw::PROTOTYPE) {
+            return self.err(
+                "classes may not have a static member named prototype",
+                start,
+            );
+        }
+        if !self.at(Tok::LParen) {
+            return self.unexpected();
+        }
+        let value = self.parse_method(
+            start,
+            flags,
+            accessor,
+            kind == MethodKind::Constructor && derived,
+        )?;
+        Ok(self.node(
+            NodeKind::Method {
+                key,
+                value,
+                kind,
+                is_static,
+                computed,
+            },
+            start,
+        ))
+    }
+}
