@@ -107,7 +107,17 @@ impl ResourceLoader for Resources {
                     return None;
                 }
                 let rel = href.split(['?', '#']).next().unwrap_or("");
-                if rel.is_empty() {
+                // Only plain names below the page's folder: no `..`, drive (`C:x.css`), root
+                // or UNC prefix, so a local page cannot read files outside its folder.
+                if rel.is_empty()
+                    || !Path::new(rel).components().all(|c| {
+                        matches!(
+                            c,
+                            std::path::Component::Normal(_) | std::path::Component::CurDir
+                        )
+                    })
+                    || rel.contains(':')
+                {
                     return None;
                 }
                 let file = std::fs::File::open(dir.join(rel)).ok()?;
@@ -339,6 +349,18 @@ mod tests {
         assert_eq!(r.stylesheet("/a.css"), None);
         assert_eq!(r.stylesheet("https://example.com/a.css"), None);
         assert_eq!(r.stylesheet("missing.css"), None);
+        // Nothing outside the page's folder.
+        let sub = dir.join("sub");
+        std::fs::create_dir_all(&sub).expect("sub");
+        let inner = Resources::Dir(sub);
+        assert_eq!(inner.stylesheet("../a.css"), None);
+        assert_eq!(inner.stylesheet("./../a.css"), None);
+        std::fs::write(dir.join("sub").join("b.css"), "p {}").expect("css");
+        assert_eq!(inner.stylesheet("./b.css").as_deref(), Some("p {}"));
+        let abs = dir.join("a.css");
+        assert_eq!(inner.stylesheet(&abs.to_string_lossy()), None);
+        assert_eq!(inner.stylesheet("C:a.css"), None);
+        assert_eq!(inner.stylesheet(r"\\server\share\a.css"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
