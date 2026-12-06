@@ -246,6 +246,10 @@ pub(crate) enum Op<'a> {
         ns: Namespace,
         name: Atom,
     },
+    SetAttributes {
+        element: NodeId,
+        attrs: &'a [(Namespace, Atom, &'a str)],
+    },
     AppendText {
         node: NodeId,
         data: &'a str,
@@ -284,6 +288,7 @@ impl Op<'_> {
             | Op::Destroy { .. }
             | Op::SetAttribute { .. }
             | Op::RemoveAttribute { .. }
+            | Op::SetAttributes { .. }
             | Op::AppendText { .. }
             | Op::SetText { .. }
             | Op::SetTemplateContents { .. }
@@ -598,7 +603,11 @@ impl Store {
                 name,
                 value,
             } => {
-                self.set_attribute(element, ns, name, value, v, obs)?;
+                self.set_attribute(element, ns, name, value, false, v, obs)?;
+                Ok(Outcome::Done)
+            }
+            Op::SetAttributes { element, attrs } => {
+                self.set_attributes(element, attrs, v, obs)?;
                 Ok(Outcome::Done)
             }
             Op::RemoveAttribute { element, ns, name } => {
@@ -1038,12 +1047,16 @@ impl Store {
             .map(|p| start + p)
     }
 
+    /// `fresh`: the caller knows the element has no `(ns, name)` attribute yet (skips the
+    /// linear search).
+    #[allow(clippy::too_many_arguments)]
     fn set_attribute(
         &mut self,
         element: NodeId,
         ns: Namespace,
         name: Atom,
         value: &str,
+        fresh: bool,
         v: u64,
         obs: &mut Observer,
     ) -> Result<(), DomError> {
@@ -1053,7 +1066,7 @@ impl Store {
         }
         let mut e = *self.elements.get(d).ok_or(DomError::StaleNode)?;
         let id = self.id_of(i).unwrap_or(element);
-        if let Some(pos) = self.find_attr(&e, ns, name) {
+        if let Some(pos) = (!fresh).then(|| self.find_attr(&e, ns, name)).flatten() {
             let new = push_str(&mut self.attr_values, value)?;
             let old = match self.attrs.get_mut(pos) {
                 Some(a) => core::mem::replace(&mut a.value, new),
@@ -1131,6 +1144,50 @@ impl Store {
             new: Some(self.attr_values.get(new)),
         };
         emit(obs, v, &rec);
+        Ok(())
+    }
+
+    /// Several `set_attribute`s in one op, in order. Which names are new is decided with a
+    /// hash set, so the cost is linear in the number of attributes (the parser sets every
+    /// attribute of a start tag at once). Ids, atoms and limits are checked before anything
+    /// changes.
+    fn set_attributes(
+        &mut self,
+        element: NodeId,
+        attrs: &[(Namespace, Atom, &str)],
+        v: u64,
+        obs: &mut Observer,
+    ) -> Result<(), DomError> {
+        let (_, d) = self.element_index(element)?;
+        if attrs.iter().any(|&(_, n, _)| !self.atoms.contains(n)) {
+            return Err(DomError::WrongKind);
+        }
+        let e = *self.elements.get(d).ok_or(DomError::StaleNode)?;
+        let start = e.attrs_start as usize;
+        let mut seen: std::collections::HashSet<(Namespace, Atom)> = self
+            .attrs
+            .get(start..start + usize::from(e.attrs_len))
+            .unwrap_or(&[])
+            .iter()
+            .map(|a| (a.ns, a.name))
+            .collect();
+        let mut fresh = Vec::with_capacity(attrs.len());
+        let mut new_count = 0usize;
+        let mut bytes = 0u64;
+        for &(ns, name, value) in attrs {
+            let is_new = seen.insert((ns, name));
+            new_count += usize::from(is_new);
+            fresh.push(is_new);
+            bytes += value.len() as u64;
+        }
+        if usize::from(e.attrs_len) + new_count > usize::from(self.limits.max_attrs_per_element)
+            || self.attr_values.len() as u64 + bytes > u64::from(self.attr_values.max_bytes())
+        {
+            return Err(DomError::LimitExceeded);
+        }
+        for (&(ns, name, value), is_new) in attrs.iter().zip(fresh) {
+            self.set_attribute(element, ns, name, value, is_new, v, obs)?;
+        }
         Ok(())
     }
 

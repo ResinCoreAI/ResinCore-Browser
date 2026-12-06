@@ -195,6 +195,7 @@ fn call(doc: &mut Document, op: Op<'_>) -> Result<(), DomError> {
         Op::RemoveAttribute { element, ns, name } => {
             doc.remove_attribute(element, ns, name).map(drop)
         }
+        Op::SetAttributes { element, attrs } => doc.set_attributes(element, attrs),
         Op::AppendText { node, data } => doc.append_text(node, data),
         Op::SetText { node, data } => doc.set_text(node, data),
         Op::SetTemplateContents { template, fragment } => {
@@ -212,7 +213,7 @@ fn call(doc: &mut Document, op: Op<'_>) -> Result<(), DomError> {
     }
 }
 
-const OP_VARIANTS: usize = 18;
+const OP_VARIANTS: usize = 19;
 
 /// Exhaustive variant numbering, used to prove the sample list below covers every variant.
 fn variant(op: &Op<'_>) -> usize {
@@ -235,6 +236,7 @@ fn variant(op: &Op<'_>) -> usize {
         Op::SetQuirksMode { .. } => 15,
         Op::Intern { .. } => 16,
         Op::Compact => 17,
+        Op::SetAttributes { .. } => 18,
     }
 }
 
@@ -294,6 +296,13 @@ fn sample_ops(ids: [NodeId; 6]) -> Vec<Op<'static>> {
             element: div,
             ns: Namespace::None,
             name: atoms::ID,
+        },
+        Op::SetAttributes {
+            element: div,
+            attrs: &[
+                (Namespace::None, atoms::CLASS, "v"),
+                (Namespace::XLink, atoms::HREF, "h"),
+            ],
         },
         Op::AppendText {
             node: text,
@@ -1270,4 +1279,81 @@ fn random_mutations_keep_invariants() {
     assert!(ok_ops > 3000, "only {ok_ops} successful ops");
     let mut s = String::new();
     debug::write_html5lib_tree(&doc, doc.root(), &mut s).unwrap();
+}
+
+#[test]
+fn set_attributes_matches_set_attribute() {
+    let mut doc = Document::new();
+    let a = el(&mut doc, atoms::DIV);
+    let b = el(&mut doc, atoms::DIV);
+    doc.set_attribute(a, Namespace::None, atoms::ID, "old")
+        .unwrap();
+    doc.set_attribute(b, Namespace::None, atoms::ID, "old")
+        .unwrap();
+    let mut owned: Vec<(Namespace, Atom, String)> = vec![
+        (Namespace::None, atoms::ID, "new".to_string()),
+        (Namespace::XLink, atoms::HREF, "h".to_string()),
+        (Namespace::None, atoms::HREF, "plain".to_string()),
+        (Namespace::None, atoms::CLASS, "first".to_string()),
+        (Namespace::None, atoms::CLASS, "second".to_string()),
+    ];
+    for i in 0..40 {
+        let name = doc.intern(&format!("data-x{i}")).unwrap();
+        owned.push((Namespace::None, name, format!("v{i}")));
+    }
+    let list: Vec<(Namespace, Atom, &str)> =
+        owned.iter().map(|(n, a, v)| (*n, *a, v.as_str())).collect();
+    doc.set_attributes(a, &list).unwrap();
+    for &(ns, name, value) in &list {
+        doc.set_attribute(b, ns, name, value).unwrap();
+    }
+    let attrs = |doc: &Document, e: NodeId| -> Vec<(Namespace, String, String)> {
+        doc.get(e)
+            .unwrap()
+            .attrs()
+            .map(|x| (x.ns, x.name_str.to_string(), x.value.to_string()))
+            .collect()
+    };
+    assert_eq!(attrs(&doc, a), attrs(&doc, b));
+    assert_eq!(doc.get(a).unwrap().attr(atoms::CLASS), Some("second"));
+    assert_eq!(doc.get(a).unwrap().attrs().len(), 44);
+    check(&doc);
+}
+
+#[test]
+fn set_attributes_refusals_change_nothing() {
+    let mut doc = Document::with_limits(DomLimits {
+        max_attrs_per_element: 3,
+        ..DomLimits::default()
+    });
+    let e = el(&mut doc, atoms::DIV);
+    doc.set_attribute(e, Namespace::None, atoms::ID, "x")
+        .unwrap();
+    let before = doc.version();
+    let too_many = [
+        (Namespace::None, atoms::CLASS, "a"),
+        (Namespace::None, atoms::HREF, "b"),
+        (Namespace::None, atoms::TITLE, "c"),
+    ];
+    assert_eq!(
+        doc.set_attributes(e, &too_many),
+        Err(DomError::LimitExceeded)
+    );
+    let other = Document::new().intern("never-issued-here").unwrap();
+    let foreign_atom = [(Namespace::None, other, "v")];
+    assert_eq!(
+        doc.set_attributes(e, &foreign_atom),
+        Err(DomError::WrongKind)
+    );
+    assert_eq!(doc.version(), before);
+    assert_eq!(doc.get(e).unwrap().attrs().len(), 1);
+    // Replacing existing names does not count against the limit.
+    let fits = [
+        (Namespace::None, atoms::ID, "y"),
+        (Namespace::None, atoms::CLASS, "a"),
+        (Namespace::None, atoms::HREF, "b"),
+    ];
+    doc.set_attributes(e, &fits).unwrap();
+    assert_eq!(doc.get(e).unwrap().attrs().len(), 3);
+    check(&doc);
 }
