@@ -47,7 +47,7 @@ cargo build --release
 cargo xtask ci
 ```
 
-GitHub CI (`.github/workflows/ci.yml`) ไม่รันอัตโนมัติเพื่อประหยัดค่า Actions ใช้กด *Run workflow* เองเมื่อต้องการตรวจบน Linux/macOS หรือรัน fuzz
+GitHub CI (`.github/workflows/ci.yml`) รันทุก pull request และทุก push เข้า `main` (fmt, clippy, test บน Windows/Linux/macOS, cargo-deny, cargo-audit, fuzz สั้น ๆ, startup และขนาด binary) และกด *Run workflow* เองได้
 
 ## ระบบอัปเดต
 

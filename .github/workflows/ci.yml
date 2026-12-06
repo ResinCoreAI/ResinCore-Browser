@@ -1,8 +1,11 @@
-# Runs only when started by hand (Actions tab -> CI -> Run workflow), because
-# CI minutes cost money. Day-to-day checks run locally with `cargo xtask ci`.
+# Runs on every pull request, on pushes to main, and by hand (Actions tab ->
+# CI -> Run workflow). `cargo xtask ci` runs the same checks locally.
 name: CI
 
 on:
+  pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
