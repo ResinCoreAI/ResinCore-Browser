@@ -6,7 +6,8 @@
 //! - [`DisplayList::validate`] checks a list from an untrusted source (clip balance and depth,
 //!   glyph ranges, sizes, counts); [`DisplayList::encode`] / [`DisplayList::decode`] give it a
 //!   flat byte form.
-//! - [`fixture`] builds fragment trees by hand while `patina-layout` is in progress.
+//! - [`LayoutTree`] presents a `patina_layout::FragmentTree` through those traits (the real
+//!   pipeline); [`fixture`] builds fragment trees by hand for tests.
 //!
 //! All coordinates are 1/64 px fixed point. Nothing here panics on any input, recurses over
 //! input depth, or grows without a limit ([`PaintLimits`]).
@@ -14,6 +15,7 @@
 mod build;
 pub mod fixture;
 mod fragment;
+mod layout;
 mod list;
 mod types;
 
@@ -22,6 +24,7 @@ pub use fragment::{
     BoxStyle, Decoration, DecorationMetrics, FragmentKindView, FragmentSource, FragmentView,
     StyleSource, TextView,
 };
+pub use layout::{FRAGMENT_STYLE, LayoutTree};
 pub use list::{
     DecodeError, DisplayList, GlyphInstance, Item, MAX_GLYPH_SIZE_PX, PaintLimits, ValidateError,
 };
