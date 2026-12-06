@@ -1,6 +1,6 @@
 # 0017 — ฟอนต์ที่ฝังใน binary และฟอนต์อ้างอิงของ reftest
 
-- **Status:** Proposed (license และขนาด **ต้องตรวจ** ก่อนเปลี่ยนเป็น Accepted — [design/phase-2.md §17](../design/phase-2.md#17-สิ่งที่ต้องให้เจ้าของโปรเจกต์ตัดสิน))
+- **Status:** Proposed (license ตรวจแล้ว — ดูหัวข้อ Verified · ขนาด binary ที่มีฟอนต์ฝังรอวัดหลัง WP-I)
 - **Date:** 2026-12-07
 - **Deciders:** ResinCore core team
 

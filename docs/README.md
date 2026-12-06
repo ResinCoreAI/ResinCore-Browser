@@ -60,7 +60,7 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | [0015](decisions/0015-external-data-and-test-crates.md) | ข้อมูลภายนอก (vendor/lock) และ crate สำหรับ test/วัดผล | Accepted |
 | [0016](decisions/0016-window-and-present.md) | หน้าต่างและการ present: `winit` + `softbuffer` | Proposed |
 | [0017](decisions/0017-fonts.md) | ฟอนต์ที่ฝังใน binary และฟอนต์อ้างอิงของ reftest | Proposed |
-| [0018](decisions/0018-thai-dictionary.md) | ที่มาของ dictionary ตัดคำไทยและชุดทดสอบ | Proposed |
+| [0018](decisions/0018-thai-dictionary.md) | ที่มาของ dictionary ตัดคำไทยและชุดทดสอบ | Accepted |
 | [0019](decisions/0019-phase-2-test-data.md) | ข้อมูลทดสอบของเฟส 2 และ reftest | Proposed |
 
 ADR ที่เป็น **Proposed** รอการยืนยันจากเจ้าของโปรเจกต์ เพราะเปลี่ยนจากร่างแรกของแผนหรือเป็นการตีความ non-negotiable

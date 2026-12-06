@@ -1,12 +1,12 @@
 # 0018 — ที่มาของ dictionary ตัดคำไทยและชุดทดสอบ
 
-- **Status:** Proposed (ที่มาของรายการคำ **ต้องตรวจ** license — [design/phase-2.md §17](../design/phase-2.md#17-สิ่งที่ต้องให้เจ้าของโปรเจกต์ตัดสิน))
+- **Status:** Accepted (ตรวจ license ของรายการคำ ICU 79.1 แล้ว — ดูหัวข้อ Verified)
 - **Date:** 2026-12-07
 - **Deciders:** ResinCore core team
 
 ## Context
 
-Segmenter ไทย ([ARCHITECTURE §10.1](../ARCHITECTURE.md#101-ตัดคำและ-line-breaking)) ต้องมีรายการคำ ~40–60k คำ ฝังเป็น trie static ≤ 600 KiB · รายการคำต้องมี license ที่เข้ากับ AGPL-3.0 และแจกจ่ายใน binary ได้ · การวัด F1 ต้องมีชุดทองที่ตัดคำแล้ว — corpus ไทยที่รู้จักกันหลายชุดมีเงื่อนไขห้ามใช้เชิงพาณิชย์
+Segmenter ไทย ([ARCHITECTURE §10.1](../ARCHITECTURE.md#101-ตัดคำและ-line-breaking)) ต้องมีรายการคำไทย (ICU 79.1 มี 26,383 คำ บวกคำเสริมที่ทีมเขียน 76 คำ) ฝังเป็น trie static ≤ 600 KiB · รายการคำต้องมี license ที่เข้ากับ AGPL-3.0 และแจกจ่ายใน binary ได้ · การวัด F1 ต้องมีชุดทองที่ตัดคำแล้ว — corpus ไทยที่รู้จักกันหลายชุดมีเงื่อนไขห้ามใช้เชิงพาณิชย์
 
 ## Decision
 
