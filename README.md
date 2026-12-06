@@ -39,14 +39,13 @@ cargo build --release
 ./target/release/patina update apply
 ```
 
-ทดสอบและตรวจทั้งหมด:
+ตรวจทั้งชุดบนเครื่องก่อน push หรือออก release (fmt, clippy, test, cargo-deny, fuzz targets, release build, startup และขนาด binary):
 
 ```sh
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo deny check
-cargo xtask bench-startup --bin target/release/patina --max-ms 300 -- --version
+cargo xtask ci
 ```
+
+GitHub CI (`.github/workflows/ci.yml`) ไม่รันอัตโนมัติเพื่อประหยัดค่า Actions ใช้กด *Run workflow* เองเมื่อต้องการตรวจบน Linux/macOS หรือรัน fuzz
 
 ## ระบบอัปเดต
 

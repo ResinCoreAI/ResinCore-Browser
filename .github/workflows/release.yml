@@ -41,7 +41,7 @@ jobs:
             echo "::error::tag ${GITHUB_REF_NAME} does not match Cargo version ${crate_version}"
             exit 1
           fi
-      - run: cargo test --workspace --release
+      # Tests are run locally with `cargo xtask ci` before tagging; CI only builds.
       - run: cargo build --release -p patina-shell --target ${{ matrix.target }}
       - name: Stage binary
         shell: bash

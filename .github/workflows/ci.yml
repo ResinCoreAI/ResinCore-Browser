@@ -1,9 +1,9 @@
+# Runs only when started by hand (Actions tab -> CI -> Run workflow), because
+# CI minutes cost money. Day-to-day checks run locally with `cargo xtask ci`.
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -110,7 +110,8 @@ jobs:
       - name: Binary size budget (4 MiB)
         shell: bash
         run: |
-          bin=$(ls target/release/patina.exe target/release/patina 2>/dev/null | head -1)
+          bin=target/release/patina
+          [ -f "$bin" ] || bin=target/release/patina.exe
           size=$(wc -c < "$bin")
           echo "release binary: $size bytes"
           [ "$size" -le 4194304 ] || { echo "::error::binary is $size bytes (budget 4 MiB)"; exit 1; }

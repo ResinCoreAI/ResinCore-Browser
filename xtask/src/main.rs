@@ -1,6 +1,9 @@
 //! Patina developer tasks. Run with `cargo xtask <command>`.
 //!
 //! Commands:
+//! - `ci`: run the whole CI suite locally (fmt, clippy, tests, cargo-deny,
+//!   fuzz type-check, release build, startup and binary-size budgets). This
+//!   is the gate before pushing or tagging; GitHub CI only runs on demand.
 //! - `keygen --out <file>`: create an ed25519 update-signing key (PKCS#8,
 //!   base64) and print its public key for `crates/patina-update/src/keys.rs`.
 //! - `pubkey [--key-env <VAR>]`: print the public key of the signing key in `$VAR`.
@@ -31,13 +34,14 @@ type Result<T> = std::result::Result<T, String>;
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
+        Some("ci") => ci(),
         Some("keygen") => keygen(&args[1..]),
         Some("pubkey") => pubkey(&args[1..]),
         Some("make-manifest") => make_manifest(&args[1..]),
         Some("sign-manifest") => sign_manifest(&args[1..]),
         Some("verify-manifest") => verify_manifest(&args[1..]),
         Some("bench-startup") => bench_startup(&args[1..]),
-        _ => Err("usage: cargo xtask <keygen|pubkey|make-manifest|sign-manifest|verify-manifest|bench-startup> [options]".into()),
+        _ => Err("usage: cargo xtask <ci|keygen|pubkey|make-manifest|sign-manifest|verify-manifest|bench-startup> [options]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -58,6 +62,111 @@ fn opt<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 
 fn req<'a>(args: &'a [String], name: &str) -> Result<&'a str> {
     opt(args, name).ok_or_else(|| format!("missing {name}"))
+}
+
+/// Release binary size budget, matching the manual CI workflow.
+const MAX_BINARY_BYTES: u64 = 4 * 1024 * 1024;
+
+fn ci() -> Result<()> {
+    let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("no workspace root")?
+        .to_owned();
+    let run = |label: &str, args: &[&str]| -> Result<()> {
+        println!(
+            "
+=== {label}: cargo {}",
+            args.join(" ")
+        );
+        let status = Command::new(&cargo)
+            .args(args)
+            .current_dir(&root)
+            .status()
+            .map_err(|e| format!("{label}: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("{label} failed ({status})"))
+        }
+    };
+    let started = Instant::now();
+    run("format", &["fmt", "--all", "--check"])?;
+    run(
+        "clippy",
+        &[
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ],
+    )?;
+    run("tests", &["test", "--workspace"])?;
+    let has_deny = Command::new(&cargo)
+        .args(["deny", "--version"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if has_deny {
+        run("cargo-deny", &["deny", "check"])?;
+    } else {
+        println!(
+            "
+=== cargo-deny: SKIPPED (install with `cargo install cargo-deny --locked`)"
+        );
+    }
+    run(
+        "fuzz targets compile",
+        &["check", "--manifest-path", "fuzz/Cargo.toml"],
+    )?;
+    run(
+        "release build",
+        &["build", "--release", "-p", "patina-shell"],
+    )?;
+
+    let mut bin = root.join("target/release/patina");
+    if !bin.is_file() {
+        bin.set_extension("exe");
+    }
+    let bin_str = bin.to_str().ok_or("non-UTF-8 path")?.to_owned();
+    println!(
+        "
+=== startup budget"
+    );
+    bench_startup(&[
+        "--bin".into(),
+        bin_str,
+        "--runs".into(),
+        "30".into(),
+        "--max-ms".into(),
+        "300".into(),
+        "--".into(),
+        "--version".into(),
+    ])?;
+    let size = fs::metadata(&bin).map_err(|e| e.to_string())?.len();
+    println!(
+        "
+=== binary size: {size} bytes (budget {MAX_BINARY_BYTES})"
+    );
+    if size > MAX_BINARY_BYTES {
+        return Err(format!(
+            "binary is {size} bytes, over the {MAX_BINARY_BYTES} budget"
+        ));
+    }
+    println!(
+        "
+all checks passed in {:.0} s{}",
+        started.elapsed().as_secs_f64(),
+        if has_deny {
+            ""
+        } else {
+            " (cargo-deny skipped)"
+        }
+    );
+    Ok(())
 }
 
 fn keygen(args: &[String]) -> Result<()> {

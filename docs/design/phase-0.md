@@ -286,4 +286,5 @@ Workflow `fuzz-nightly.yml`: ทุก target 30 นาที, อัป artifac
 | ชื่อ error | `InvalidResponse`, `UnsupportedEncoding`, `UnexpectedEof` | `Error::Protocol(&str)`, `Error::Io` — พฤติกรรมการปฏิเสธตรงตามข้อกำหนด |
 | TLS test ด้วย server ใน fixture | มี | ยังไม่มี; ทดสอบกับเครือข่ายจริงด้วยมือ (badssl.com หมดอายุ → ปฏิเสธ, Cloudflare PQ → `kex=X25519MLKEM768`) |
 | ขนาด binary | < 8 MB ชั่วคราว | วัดได้ 2.6 MB (Windows, static CRT) → CI gate 4 MiB จนกว่าจะวัดครบทุก OS |
+| CI | รันทุก commit/PR | ผู้ดูแลตัดสินใจ 2026-12-06: GitHub CI รันเมื่อกดเองเท่านั้น (ค่าใช้จ่าย) · gate ประจำคือ `cargo xtask ci` บนเครื่อง · workflow release build 3 OS โดยไม่รัน test ซ้ำ · CI รันครั้งแรกบน PR #1: test ผ่านทั้ง 3 OS, fuzz 4 target ผ่าน, deny/audit ผ่าน, startup Linux median 0.6 ms |
 | Startup `patina --version` | ดู §8 | median 16 ms, p95 25 ms (Windows, release, 30 รอบ) |
