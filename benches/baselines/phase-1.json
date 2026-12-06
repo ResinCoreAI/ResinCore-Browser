@@ -1,0 +1,38 @@
+{
+  "about": "Deterministic phase-1 metrics per pointer width, written by `cargo xtask bench-phase1 --update-baseline`; gates in benches/budgets.toml.",
+  "pointer_width_64": {
+    "corpus_sha256": "28023e1f9284a32a61690ba54a49b59f6ea75d9fe10dd24f0f59b53eaf0b161a",
+    "metrics": {
+      "atoms.static_lookup_allocs": 0,
+      "dom.naive.bytes_per_node.en-article": 51.528,
+      "dom.naive.bytes_per_node.en-forms-misc": 59.272,
+      "dom.naive.bytes_per_node.en-legacy-1252": 54.214,
+      "dom.naive.bytes_per_node.en-reference": 50.202,
+      "dom.naive.bytes_per_node.mean": 54.604,
+      "dom.naive.bytes_per_node.th-blog-874-nometa": 54.769,
+      "dom.naive.bytes_per_node.th-docs": 50.375,
+      "dom.naive.bytes_per_node.th-gov-874": 58.048,
+      "dom.naive.bytes_per_node.th-literature": 52.474,
+      "dom.naive.bytes_per_node.th-news": 56.294,
+      "dom.naive.bytes_per_node.th-wiki": 58.862,
+      "dom.naive.memory_usage_vs_heap_pct": 100,
+      "dom.naive.nodes": 21152,
+      "dom.naive.text_bytes": 278820,
+      "dom.node_size": 36,
+      "enc.decode_874_allocs": 1,
+      "enc.decode_utf8_allocs": 1,
+      "idna.ascii_fast_path_allocs": 122,
+      "idna.thai_host_allocs": 48,
+      "inflate.bomb_allocs": 1,
+      "inflate.bomb_peak_live_bytes": 41072,
+      "inflate.plain_bytes": 458612,
+      "tok.alloc_bytes": 1545,
+      "tok.allocs": 19,
+      "tok.parse_errors": 3,
+      "tok.peak_live_bytes": 884,
+      "tok.tokens": 67543
+    },
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)"
+  },
+  "schema": 1
+}
