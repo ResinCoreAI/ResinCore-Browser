@@ -773,7 +773,7 @@ impl Client {
 
 **ขั้นตอน `domain_to_ascii`** (ค่าตาม URL Standard: non-transitional, `CheckHyphens = false`, `CheckBidi = true`, `CheckJoiners = true`, `UseSTD3ASCIIRules = false`, `VerifyDnsLength = false`):
 
-0. Fast path: ASCII ล้วนและไม่มี label ที่ขึ้นต้น `xn--` → lowercase แล้วจบ (เส้นทางของ updater และ URL ส่วนใหญ่ ไม่แตะตาราง)
+0. Fast path: domain ที่เป็น ASCII ล้วน → lowercase แล้วจบ แม้มี label ที่ขึ้นต้น `xn--` (ตาม URL Standard ปัจจุบันและ WPT b63305b743 "IDNA cannot fail ASCII domains") — เส้นทางของ updater และ URL ส่วนใหญ่ ไม่แตะตาราง
 1. Map ทุก code point ด้วยตาราง mapping (valid / mapped / ignored / deviation → คงไว้ / disallowed → error)
 2. NFC
 3. แยก label; label `xn--` → Punycode decode แล้วตรวจว่าผลเป็น NFC และผ่านขั้น 4 (ปิดความเบี่ยงเบนของเฟส 0)
@@ -1023,7 +1023,7 @@ Target เดิม (`url_parse`, `http_response`, `update_manifest`, `github_re
 | G | fixture ทุกไฟล์ byte ตรง; ตาราง error ทีละ variant; split-point ทุกตำแหน่ง + output 1 byte; `crc32`/`adler32` เทียบค่าที่รู้; bomb 1 KiB → 10 MiB ไม่ allocate เกิน window + buffer ของผู้เรียก | `crates/patina-inflate/tests/data/` |
 | H | รายการทดสอบท้าย §10.3 ทุกข้อ; `Content-Encoding` ทุกค่าใน §10.2 (รวม coding ที่ไม่รองรับ → error); `deflate` ทั้ง zlib และ raw; `max_decompression_ratio`; `parse_content_type` ตารางกรณี (quoted charset, ตัวพิมพ์, parameter ซ้ำ, ค่าผิดรูป); test เดิมของเฟส 0 ผ่านทั้งหมด; updater ยังส่ง `Accept-Encoding: identity` | server ใน process, fixture ของ G |
 | I | `IdnaTestV2.json` 100%; `SKIP_TOASCII` ว่าง; `urltestdata.json` 915/915; `NormalizationTest-sample.txt` 100%; `verify-unicode` ผ่าน (รันมือ, บันทึกผล); `gen idna --check`; `http://ทดสอบ.ไทย/` + กรณีไทยที่เขียนมือ; `idna.ascii_fast_path_allocs` ไม่เพิ่ม; ขนาด binary ผ่าน gate | `IdnaTestV2.json`, `toascii.json`, `urltestdata.json`, `NormalizationTest-sample.txt` |
-| J | unit ทุกแถวของตาราง §9.2; link: หมายเลข, URL ซ้ำ, `<base href>`, relative → absolute; ตาราง: พอดี/ไม่พอดี/ซ้อน; `display_width` กับข้อความไทยที่มีสระบน-ล่างและวรรณยุกต์ (เช่น "ที่นี่" = 3 คอลัมน์); property `width = 0` เทียบ `80`; tree ลึก 512 ไม่ stack overflow; `gen width --check` | (สร้างในโค้ด), `expected/*.txt` เมื่อ L |
+| J | unit ทุกแถวของตาราง §9.2; link: หมายเลข, URL ซ้ำ, `<base href>`, relative → absolute; ตาราง: พอดี/ไม่พอดี/ซ้อน; `display_width` กับข้อความไทยที่มีสระบน-ล่างและวรรณยุกต์ (เช่น "ที่นี่" = 2 คอลัมน์, "ที่นั่น" = 3 คอลัมน์); property `width = 0` เทียบ `80`; tree ลึก 512 ไม่ stack overflow; `gen width --check` | (สร้างในโค้ด), `expected/*.txt` เมื่อ L |
 | K | `AllocCounter`: นับถูกกับลำดับ alloc/realloc/dealloc ที่รู้; `patina-bench all` พิมพ์ JSON ที่ `xtask` อ่านได้; `bench-phase1 --check` fail เมื่อแก้ baseline ให้ต่ำลง 6% (test ของตัว gate เอง); `bench_1m()` ให้ SHA-256 คงที่; `cargo tree -p patina-shell -e normal` ไม่มี `patina-testutil` | static-10, `benches/` |
 | L | `patina dump tests/data/static-10/<name>.html` = golden `.txt` ทั้ง 10 หน้า; `--tree` = golden `.tree`; หน้า windows-874 ทั้งสอง: ทาง meta, ทาง header จำลอง, ทาง `--locale th`, ทาง host `.th`; integration กับ server ใน process: gzip + keep-alive + redirect + `Content-Type; charset=tis-620` → ข้อความไทยถูก; exit code 8; `--stats` เป็น JSON ที่ parse ได้; gate ทุกแถวของ §12.2; ผล R1 ใน `docs/benchmarks/phase-1.md` | ทั้งหมด |
 
