@@ -322,13 +322,15 @@ Spec อ้างอิง = ฉบับที่ตรงกับ commit ข�
 ```rust
 pub mod tokenizer {
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    pub enum State { Data, Rcdata, Rawtext, ScriptData, Plaintext, CdataSection, /* … ครบ 80 */ }
+    pub enum State { Data, Rcdata, Rawtext, ScriptData, Plaintext, CdataSection, /* … ครบ 80 + 5 state ของ processing instruction */ }
 
     pub enum Token<'a> {
         Doctype(Doctype<'a>),
         StartTag(Tag<'a>),
         EndTag(Tag<'a>),
         Comment(&'a str),
+        /// เฉพาะเมื่อเปิด `set_processing_instructions(true)` (ดูข้อท้าย §6.2)
+        ProcessingInstruction { target: &'a str, data: &'a str },
         /// ช่วงอักขระต่อเนื่อง (ไม่มี U+0000); ช่วงเดียวกันอาจถูกส่งเป็นหลาย token
         Characters(&'a str),
         /// U+0000 ที่ spec ให้ส่งเป็น character token (tree builder ตัดสินตาม insertion mode)
@@ -360,6 +362,7 @@ pub mod tokenizer {
         pub fn new() -> Self;
         pub fn set_state(&mut self, state: State);
         pub fn set_last_start_tag(&mut self, name: &str);
+        pub fn set_processing_instructions(&mut self, enabled: bool); // ค่าเริ่มต้น false
         pub fn feed<S: TokenSink>(&mut self, chunk: &str, sink: &mut S);
         pub fn finish<S: TokenSink>(&mut self, sink: &mut S);        // ส่ง token ที่ค้าง + Eof
     }
@@ -373,6 +376,7 @@ impl ParseError { pub fn code(self) -> &'static str; }               // เช�
 - Attribute ซ้ำ: ตัดตัวหลัง + parse error `duplicate-attribute` · การตรวจซ้ำต้องไม่เป็น O(n²) (เกิน 16 attribute ใช้ set ชั่วคราว) — ไม่ตั้งเพดานจำนวน attribute เพื่อไม่เบี่ยงจาก spec
 - เพดาน: ความยาวชื่อ tag/attribute, ค่า attribute, comment ถูกจำกัดด้วยขนาด input รวม (§8.5) เท่านั้น
 - `chunk` เป็น `&str` (ขอบ chunk อยู่บนขอบ code point เสมอ — การแบ่งกลาง sequence เป็นหน้าที่ของ `Decoder`)
+- **Processing instruction (เพิ่มตอน implement WP-C):** Living Standard ปัจจุบันและ html5lib-tests `tokenizer/` ที่ vendor (c5495c5) มี 5 state ของ processing instruction (`<?target data?>` → token `ProcessingInstruction`, รหัส error ใหม่ 4 ตัว) แต่ `tree-construction/` ที่ตรึงไว้ (9329e64) และ DOM เฟส 1 (ไม่มี node ชนิด PI) ยังเป็นพฤติกรรมเดิม (`<?` → `unexpected-question-mark-instead-of-tag-name` + bogus comment) → tokenizer มีทั้งสองโหมด: ค่าเริ่มต้น **ปิด** (พฤติกรรมเดิม ซึ่ง tree builder ใช้), runner ของ tokenizer tests เปิด · `State` จึงมี 85 ค่า · `SourcePos.column` นับเป็น UTF-16 code unit (ตรงกับ html5lib และ DOM)
 
 ### 6.3 ความเร็ว (เป้า ≥ 100 MB/s บน R1)
 
