@@ -1,4 +1,28 @@
 //! Fragment tree to flat display list (phase-2 design §8.1).
 //!
-//! Phase 2 scaffold (P0): the public API is defined in `docs/design/phase-2.md` and lands with
-//! its work package.
+//! - [`build_display_list`] walks a fragment tree (through the [`FragmentSource`] and
+//!   [`StyleSource`] traits) iteratively and emits a [`DisplayList`]: background fills, solid
+//!   borders, glyph runs, decoration lines and balanced clip push/pop pairs.
+//! - [`DisplayList::validate`] checks a list from an untrusted source (clip balance and depth,
+//!   glyph ranges, sizes, counts); [`DisplayList::encode`] / [`DisplayList::decode`] give it a
+//!   flat byte form.
+//! - [`fixture`] builds fragment trees by hand while `patina-layout` is in progress.
+//!
+//! All coordinates are 1/64 px fixed point. Nothing here panics on any input, recurses over
+//! input depth, or grows without a limit ([`PaintLimits`]).
+
+mod build;
+pub mod fixture;
+mod fragment;
+mod list;
+mod types;
+
+pub use build::{MAX_FRAGMENTS, build_display_list, build_display_list_with};
+pub use fragment::{
+    BoxStyle, Decoration, DecorationMetrics, FragmentKindView, FragmentSource, FragmentView,
+    StyleSource, TextView,
+};
+pub use list::{
+    DecodeError, DisplayList, GlyphInstance, Item, MAX_GLYPH_SIZE_PX, PaintLimits, ValidateError,
+};
+pub use types::{FontId, Point, Rect, Rgba, StyleId, UNITS_PER_PX};

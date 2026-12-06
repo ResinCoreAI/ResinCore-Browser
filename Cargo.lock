@@ -214,6 +214,7 @@ dependencies = [
 name = "patina-gfx"
 version = "0.1.0"
 dependencies = [
+ "patina-inflate",
  "patina-paint",
  "patina-testutil",
 ]

@@ -1,0 +1,452 @@
+//! The flat display list (phase-2 design §8.1): items, validation and a byte format.
+
+use core::fmt;
+use core::ops::Range;
+
+use crate::types::{FontId, Rect, Rgba};
+
+/// Largest glyph size, in px, that [`DisplayList::validate`] accepts. The rasterizer clamps to
+/// the same value.
+pub const MAX_GLYPH_SIZE_PX: f32 = 16384.0;
+
+/// Ceilings for a display list (phase-2 design §13).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PaintLimits {
+    /// Most items in one list. Default 10,000,000.
+    pub max_items: usize,
+    /// Most glyph instances in one list. Default 10,000,000.
+    pub max_glyphs: usize,
+    /// Deepest clip nesting. Default 4,096.
+    pub max_clip_depth: usize,
+}
+
+impl Default for PaintLimits {
+    fn default() -> Self {
+        Self {
+            max_items: 10_000_000,
+            max_glyphs: 10_000_000,
+            max_clip_depth: 4096,
+        }
+    }
+}
+
+/// One drawing command. Coordinates are 1/64 px in display-list space, which is the document
+/// shifted up by the scroll offset: `(0, 0)` is the top-left of the visible area.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Item {
+    /// Fill a rectangle with a colour (source-over).
+    FillRect {
+        /// Area to fill.
+        rect: Rect,
+        /// Fill colour (straight alpha).
+        color: Rgba,
+    },
+    /// Solid border inside `rect` (the border box). Order of `widths` and `colors`:
+    /// top, right, bottom, left.
+    Border {
+        /// Border box.
+        rect: Rect,
+        /// Side widths in 1/64 px: top, right, bottom, left.
+        widths: [i32; 4],
+        /// Side colours: top, right, bottom, left.
+        colors: [Rgba; 4],
+    },
+    /// Draw `glyphs[range]` from one font at one size in one colour.
+    Glyphs {
+        /// Font of every glyph in the range.
+        font: FontId,
+        /// Font size in px (the em square maps to this many pixels).
+        size_px: f32,
+        /// Glyph colour (straight alpha).
+        color: Rgba,
+        /// Index range into [`DisplayList::glyphs`].
+        range: Range<u32>,
+    },
+    /// Intersect the clip with `rect` until the matching [`Item::PopClip`].
+    PushClip {
+        /// Clip rectangle.
+        rect: Rect,
+    },
+    /// Restore the clip that was current before the matching [`Item::PushClip`].
+    PopClip,
+}
+
+/// One positioned glyph. `x`/`y` is the glyph origin on the baseline, 1/64 px.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct GlyphInstance {
+    /// Glyph id in the font of the owning [`Item::Glyphs`].
+    pub glyph: u16,
+    /// Pen x position, 1/64 px.
+    pub x: i32,
+    /// Baseline y position, 1/64 px.
+    pub y: i32,
+}
+
+/// A flat, pointer-free list of drawing commands.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct DisplayList {
+    /// Commands in painting order.
+    pub items: Vec<Item>,
+    /// Glyph instances referenced by [`Item::Glyphs`] ranges.
+    pub glyphs: Vec<GlyphInstance>,
+    /// Approximate union of everything painted (glyph ink is estimated from the font size).
+    pub bounds: Rect,
+}
+
+/// Why [`DisplayList::validate`] rejected a list. `item` is the index into `items`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ValidateError {
+    /// More items than [`PaintLimits::max_items`].
+    TooManyItems,
+    /// More glyph instances than [`PaintLimits::max_glyphs`].
+    TooManyGlyphs,
+    /// A [`Item::PopClip`] with no open [`Item::PushClip`].
+    UnbalancedPopClip {
+        /// Offending item.
+        item: usize,
+    },
+    /// The list ended with this many clips still open.
+    UnclosedClip {
+        /// Clips left open.
+        open: usize,
+    },
+    /// Clip nesting deeper than [`PaintLimits::max_clip_depth`].
+    ClipTooDeep {
+        /// Offending item.
+        item: usize,
+    },
+    /// A glyph range that is reversed or reaches past the end of `glyphs`.
+    GlyphRangeOutOfBounds {
+        /// Offending item.
+        item: usize,
+    },
+    /// A glyph size that is not finite, not positive, or above [`MAX_GLYPH_SIZE_PX`].
+    BadGlyphSize {
+        /// Offending item.
+        item: usize,
+    },
+    /// A rectangle with negative width or height, or a negative border width.
+    NegativeSize {
+        /// Offending item.
+        item: usize,
+    },
+}
+
+impl fmt::Display for ValidateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooManyItems => f.write_str("too many display items"),
+            Self::TooManyGlyphs => f.write_str("too many glyph instances"),
+            Self::UnbalancedPopClip { item } => write!(f, "item {item}: PopClip without PushClip"),
+            Self::UnclosedClip { open } => write!(f, "{open} clip(s) never popped"),
+            Self::ClipTooDeep { item } => write!(f, "item {item}: clip nesting too deep"),
+            Self::GlyphRangeOutOfBounds { item } => {
+                write!(f, "item {item}: glyph range out of bounds")
+            }
+            Self::BadGlyphSize { item } => write!(f, "item {item}: invalid glyph size"),
+            Self::NegativeSize { item } => write!(f, "item {item}: negative size"),
+        }
+    }
+}
+
+impl std::error::Error for ValidateError {}
+
+/// Why [`DisplayList::decode`] rejected a byte string.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DecodeError {
+    /// Missing or wrong magic/version.
+    BadMagic,
+    /// The input ended in the middle of a field.
+    Truncated,
+    /// An item tag that is not defined.
+    BadTag(u8),
+    /// A count above the limits.
+    TooLarge,
+    /// Bytes left after the list.
+    TrailingBytes,
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadMagic => f.write_str("not a display list"),
+            Self::Truncated => f.write_str("truncated display list"),
+            Self::BadTag(t) => write!(f, "unknown item tag {t}"),
+            Self::TooLarge => f.write_str("display list over limits"),
+            Self::TrailingBytes => f.write_str("trailing bytes after display list"),
+        }
+    }
+}
+
+impl std::error::Error for DecodeError {}
+
+const MAGIC: &[u8; 4] = b"PDL1";
+const TAG_FILL: u8 = 1;
+const TAG_BORDER: u8 = 2;
+const TAG_GLYPHS: u8 = 3;
+const TAG_PUSH: u8 = 4;
+const TAG_POP: u8 = 5;
+
+impl DisplayList {
+    /// An empty list.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Checks the list against the default [`PaintLimits`].
+    pub fn validate(&self) -> Result<(), ValidateError> {
+        self.validate_with(&PaintLimits::default())
+    }
+
+    /// Checks item and glyph counts, clip balance and depth, glyph ranges, glyph sizes and
+    /// negative sizes. Rasterizing never panics on an invalid list, but an invalid list may
+    /// draw differently from what its author meant.
+    pub fn validate_with(&self, limits: &PaintLimits) -> Result<(), ValidateError> {
+        if self.items.len() > limits.max_items {
+            return Err(ValidateError::TooManyItems);
+        }
+        if self.glyphs.len() > limits.max_glyphs {
+            return Err(ValidateError::TooManyGlyphs);
+        }
+        let mut depth = 0usize;
+        let neg = |r: &Rect| r.width < 0 || r.height < 0;
+        for (i, item) in self.items.iter().enumerate() {
+            match item {
+                Item::FillRect { rect, .. } => {
+                    if neg(rect) {
+                        return Err(ValidateError::NegativeSize { item: i });
+                    }
+                }
+                Item::Border { rect, widths, .. } => {
+                    if neg(rect) || widths.iter().any(|w| *w < 0) {
+                        return Err(ValidateError::NegativeSize { item: i });
+                    }
+                }
+                Item::Glyphs { size_px, range, .. } => {
+                    if !(size_px.is_finite() && *size_px > 0.0 && *size_px <= MAX_GLYPH_SIZE_PX) {
+                        return Err(ValidateError::BadGlyphSize { item: i });
+                    }
+                    if range.start > range.end || range.end as usize > self.glyphs.len() {
+                        return Err(ValidateError::GlyphRangeOutOfBounds { item: i });
+                    }
+                }
+                Item::PushClip { rect } => {
+                    if neg(rect) {
+                        return Err(ValidateError::NegativeSize { item: i });
+                    }
+                    depth += 1;
+                    if depth > limits.max_clip_depth {
+                        return Err(ValidateError::ClipTooDeep { item: i });
+                    }
+                }
+                Item::PopClip => {
+                    if depth == 0 {
+                        return Err(ValidateError::UnbalancedPopClip { item: i });
+                    }
+                    depth -= 1;
+                }
+            }
+        }
+        if depth != 0 {
+            return Err(ValidateError::UnclosedClip { open: depth });
+        }
+        Ok(())
+    }
+
+    /// Appends the list in a compact little-endian byte format (for fuzzing, IPC and tests).
+    /// [`DisplayList::decode`] reads it back exactly.
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(MAGIC);
+        put_rect(out, &self.bounds);
+        put_u32(out, self.items.len() as u32);
+        for item in &self.items {
+            match item {
+                Item::FillRect { rect, color } => {
+                    out.push(TAG_FILL);
+                    put_rect(out, rect);
+                    put_rgba(out, *color);
+                }
+                Item::Border {
+                    rect,
+                    widths,
+                    colors,
+                } => {
+                    out.push(TAG_BORDER);
+                    put_rect(out, rect);
+                    for w in widths {
+                        put_i32(out, *w);
+                    }
+                    for c in colors {
+                        put_rgba(out, *c);
+                    }
+                }
+                Item::Glyphs {
+                    font,
+                    size_px,
+                    color,
+                    range,
+                } => {
+                    out.push(TAG_GLYPHS);
+                    put_u32(out, font.0);
+                    put_u32(out, size_px.to_bits());
+                    put_rgba(out, *color);
+                    put_u32(out, range.start);
+                    put_u32(out, range.end);
+                }
+                Item::PushClip { rect } => {
+                    out.push(TAG_PUSH);
+                    put_rect(out, rect);
+                }
+                Item::PopClip => out.push(TAG_POP),
+            }
+        }
+        put_u32(out, self.glyphs.len() as u32);
+        for g in &self.glyphs {
+            out.extend_from_slice(&g.glyph.to_le_bytes());
+            put_i32(out, g.x);
+            put_i32(out, g.y);
+        }
+    }
+
+    /// Reads a list written by [`DisplayList::encode`]. The result is not validated; call
+    /// [`DisplayList::validate_with`] if the bytes are untrusted. Never allocates more than the
+    /// input length allows.
+    pub fn decode(bytes: &[u8], limits: &PaintLimits) -> Result<DisplayList, DecodeError> {
+        let mut r = Reader { bytes, pos: 0 };
+        if r.take(4).ok_or(DecodeError::BadMagic)? != MAGIC {
+            return Err(DecodeError::BadMagic);
+        }
+        let bounds = r.rect()?;
+        let n_items = r.u32()? as usize;
+        if n_items > limits.max_items {
+            return Err(DecodeError::TooLarge);
+        }
+        // Every item takes at least one byte, so the capacity is bounded by the input.
+        let mut items = Vec::with_capacity(n_items.min(r.remaining()));
+        for _ in 0..n_items {
+            let tag = r.u8()?;
+            let item = match tag {
+                TAG_FILL => Item::FillRect {
+                    rect: r.rect()?,
+                    color: r.rgba()?,
+                },
+                TAG_BORDER => {
+                    let rect = r.rect()?;
+                    let mut widths = [0i32; 4];
+                    for w in &mut widths {
+                        *w = r.i32()?;
+                    }
+                    let mut colors = [Rgba::TRANSPARENT; 4];
+                    for c in &mut colors {
+                        *c = r.rgba()?;
+                    }
+                    Item::Border {
+                        rect,
+                        widths,
+                        colors,
+                    }
+                }
+                TAG_GLYPHS => Item::Glyphs {
+                    font: FontId(r.u32()?),
+                    size_px: f32::from_bits(r.u32()?),
+                    color: r.rgba()?,
+                    range: r.u32()?..r.u32()?,
+                },
+                TAG_PUSH => Item::PushClip { rect: r.rect()? },
+                TAG_POP => Item::PopClip,
+                other => return Err(DecodeError::BadTag(other)),
+            };
+            items.push(item);
+        }
+        let n_glyphs = r.u32()? as usize;
+        if n_glyphs > limits.max_glyphs {
+            return Err(DecodeError::TooLarge);
+        }
+        let mut glyphs = Vec::with_capacity(n_glyphs.min(r.remaining() / 10));
+        for _ in 0..n_glyphs {
+            let glyph = u16::from_le_bytes([r.u8()?, r.u8()?]);
+            let x = r.i32()?;
+            let y = r.i32()?;
+            glyphs.push(GlyphInstance { glyph, x, y });
+        }
+        if r.remaining() != 0 {
+            return Err(DecodeError::TrailingBytes);
+        }
+        Ok(DisplayList {
+            items,
+            glyphs,
+            bounds,
+        })
+    }
+}
+
+fn put_u32(out: &mut Vec<u8>, v: u32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn put_i32(out: &mut Vec<u8>, v: i32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn put_rect(out: &mut Vec<u8>, r: &Rect) {
+    put_i32(out, r.x);
+    put_i32(out, r.y);
+    put_i32(out, r.width);
+    put_i32(out, r.height);
+}
+
+fn put_rgba(out: &mut Vec<u8>, c: Rgba) {
+    out.extend_from_slice(&[c.r, c.g, c.b, c.a]);
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn remaining(&self) -> usize {
+        self.bytes.len().saturating_sub(self.pos)
+    }
+
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let end = self.pos.checked_add(n)?;
+        let s = self.bytes.get(self.pos..end)?;
+        self.pos = end;
+        Some(s)
+    }
+
+    fn u8(&mut self) -> Result<u8, DecodeError> {
+        self.take(1)
+            .and_then(|s| s.first().copied())
+            .ok_or(DecodeError::Truncated)
+    }
+
+    fn u32(&mut self) -> Result<u32, DecodeError> {
+        let s = self.take(4).ok_or(DecodeError::Truncated)?;
+        let mut b = [0u8; 4];
+        b.copy_from_slice(s);
+        Ok(u32::from_le_bytes(b))
+    }
+
+    fn i32(&mut self) -> Result<i32, DecodeError> {
+        self.u32().map(|v| v as i32)
+    }
+
+    fn rect(&mut self) -> Result<Rect, DecodeError> {
+        Ok(Rect {
+            x: self.i32()?,
+            y: self.i32()?,
+            width: self.i32()?,
+            height: self.i32()?,
+        })
+    }
+
+    fn rgba(&mut self) -> Result<Rgba, DecodeError> {
+        let s = self.take(4).ok_or(DecodeError::Truncated)?;
+        match s {
+            [r, g, b, a] => Ok(Rgba::new(*r, *g, *b, *a)),
+            _ => Err(DecodeError::Truncated),
+        }
+    }
+}
