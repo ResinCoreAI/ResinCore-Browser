@@ -1048,6 +1048,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "patina-render"
+version = "0.1.0"
+dependencies = [
+ "patina-common",
+ "patina-css",
+ "patina-dom",
+ "patina-gfx",
+ "patina-html",
+ "patina-inflate",
+ "patina-layout",
+ "patina-paint",
+ "patina-testutil",
+ "patina-text",
+]
+
+[[package]]
 name = "patina-script"
 version = "0.1.0"
 dependencies = [
@@ -1065,6 +1081,7 @@ dependencies = [
  "patina-html",
  "patina-inflate",
  "patina-net",
+ "patina-render",
  "patina-testutil",
  "patina-update",
  "patina-url",
