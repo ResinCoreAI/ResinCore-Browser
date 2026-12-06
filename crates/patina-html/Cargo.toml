@@ -16,6 +16,8 @@ patina-dom.workspace = true
 
 [dev-dependencies]
 patina-testutil.workspace = true
+# `Document::check_invariants()` after every tree-construction case.
+patina-dom = { workspace = true, features = ["invariants"] }
 
 [lints]
 workspace = true

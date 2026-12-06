@@ -1,0 +1,2 @@
+# case-id<TAB>reason — see docs/design/phase-1.md §11.2
+# Milestone M1.3: at most 1% of the cases (test `budget` in tests/tree_construction.rs).

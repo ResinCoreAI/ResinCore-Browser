@@ -416,6 +416,21 @@ impl Document {
         })?)
     }
 
+    /// Set several attributes of element `el`, in order (the same result as one
+    /// [`set_attribute`](Self::set_attribute) per entry, a later duplicate replacing an earlier
+    /// one) in time linear in `attrs.len()`. Every id, atom and limit is checked first: a
+    /// refused call changes nothing.
+    pub fn set_attributes(
+        &mut self,
+        el: NodeId,
+        attrs: &[(Namespace, Atom, &str)],
+    ) -> Result<(), DomError> {
+        expect_done(
+            self.store
+                .commit(Op::SetAttributes { element: el, attrs })?,
+        )
+    }
+
     /// Remove the attribute `(ns, name)` of element `el`; `Ok(false)` if it was not set.
     pub fn remove_attribute(
         &mut self,
