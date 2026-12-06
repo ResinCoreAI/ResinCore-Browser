@@ -17,6 +17,8 @@ patina-text.workspace = true
 
 [dev-dependencies]
 patina-testutil.workspace = true
+# Test documents are written as HTML and parsed with the phase-1 parser (tests only).
+patina-html.workspace = true
 
 [lints]
 workspace = true
