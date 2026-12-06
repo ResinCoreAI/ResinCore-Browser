@@ -22,6 +22,8 @@ Results of `cargo xtask bench-phase1 --check --json` (design `docs/design/phase-
 | Runs | patina-bench: 2 warm-up + 9 measured runs per scenario; startup: 1 + 30 runs |
 | Result | all gates passed (`failures: []`) |
 
+After this run, one word in `en-article.html` changed ("three columns" → "two columns"), so the corpus SHA-256 is now `d80cbff62ab2448f56918e87f7fb038539efafb00e25fa4f3103e1ee65844850` and `benches/baselines/phase-1.json` was re-recorded. The numbers below are from the run at the commit above.
+
 Wall-clock gates use the **best** run (min time, max throughput) against a budget of twice the
 R1 target; the median is reported next to it.
 

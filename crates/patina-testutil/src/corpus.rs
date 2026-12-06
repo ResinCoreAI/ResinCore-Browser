@@ -9,7 +9,7 @@ use std::path::Path;
 pub const CORPUS_BYTES: usize = 1_048_576;
 
 /// SHA-256 of [`bench_1m`] (checked by a unit test and recorded with every benchmark run).
-pub const CORPUS_SHA256: &str = "28023e1f9284a32a61690ba54a49b59f6ea75d9fe10dd24f0f59b53eaf0b161a";
+pub const CORPUS_SHA256: &str = "d80cbff62ab2448f56918e87f7fb038539efafb00e25fa4f3103e1ee65844850";
 
 /// UTF-8 pages of static-10 used for the corpus, in a fixed order.
 pub const UTF8_PAGES: &[&str] = &[

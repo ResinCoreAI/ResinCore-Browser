@@ -153,7 +153,7 @@ horizontal space of their own. A segmenter, a line breaker, a cursor, and a
 deletion command must all treat a consonant and its marks as one unit, which
 Unicode calls an extended grapheme cluster^4[26]. A program that counts
 characters to decide how many fit on a line will think ที่นี่ ("here") is six
-characters wide, when on a terminal it occupies three columns.
+characters wide, when on a terminal it occupies two columns.
 
 ## Chinese, Japanese, and the forbidden line starts
 

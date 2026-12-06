@@ -86,7 +86,7 @@ license = "AGPL-3.0-only"
 
 [[page]]
 file = "en-article.html"
-sha256 = "6e89430c1bfb732d7dd6c1cdd6d19ac6c9ba1b37b50ad7fd234b8e0a5bb1e766"
+sha256 = "3dfaac14a8dc28a099651ad90a3d4c2ffb712407a8c8d08c59ceebf0b7192350"
 encoding = "UTF-8"
 content_type = "text/html"
 host = "www.example.com"
