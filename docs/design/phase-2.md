@@ -395,6 +395,6 @@ crate เปล่าที่ compile ได้ทุกตัวใน §2 + �
 | W | merge แล้ว | `6fa4ff0` | `open`, `render --png`, `--exit-after-first-frame`, exit code ของ `fetch`; link บน Linux/macOS ยังไม่ได้ตรวจใน CI |
 | L | merge แล้ว | `1453679` | geometry 368/370 (99.5%); timing ด้วย shaper fixture 4.7–5.3 ms / relayout 3.0–3.3 ms (ยังไม่ใช่ shaper จริง) |
 | J | merge แล้ว | `130b651` | test262 subset 5,404/5,487 (98.49%); checkout เต็ม 18,118/18,206 (99.52%) |
-| I | กำลังทำ | — | — |
+| I | merge แล้ว | `53bd97c` | `patina-render` pipeline เดียว; reftest 17 คู่ผ่าน; pixels-10 ตรึง hash 163 แถบ (ภาพ PNG ไม่ commit — ขนาด 19.7 MB, สร้างใหม่ได้); binary 4,854,784 byte; first-frame ยังไม่ได้วัด; ภาพทุกภาพรอคนตรวจ; ผลรายละเอียดใน [benchmarks/phase-2.md](../benchmarks/phase-2.md) |
 
 Fuzz target ของเฟส 2 ทุกตัว compile ผ่านแต่ยังไม่เคยรันจริงใต้ libFuzzer (ไม่มี `cargo fuzz` บนเครื่องที่ทำงาน)
