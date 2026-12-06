@@ -75,10 +75,10 @@ impl Huffman {
         // Kraft sum: `left` = number of unused codes at the current length.
         let mut left: i32 = 1;
         let mut used: u32 = 0;
-        for len in 1..=MAX_BITS {
+        for &count in &self.count[1..=MAX_BITS] {
             left <<= 1;
-            left -= i32::from(self.count[len]);
-            used += u32::from(self.count[len]);
+            left -= i32::from(count);
+            used += u32::from(count);
             if left < 0 {
                 return Err(()); // over-subscribed
             }
