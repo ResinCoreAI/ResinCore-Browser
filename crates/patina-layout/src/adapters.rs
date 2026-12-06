@@ -1,0 +1,640 @@
+//! The real implementations of layout's three adapter traits (phase-2 design §4–§7):
+//!
+//! - [`CssStyles`]: [`StyleSource`] over `patina_css::Styles`.
+//! - [`TextShaper`]: [`Shaper`] over `patina_text::FontSet` + `patina_text::shape`.
+//! - [`TextBreaker`]: [`LineBreaker`] over `patina_text::line_breaks`.
+//!
+//! Layout keeps its own copies of the shared value types (`GlyphRun`, `FontId`, `Rgba`, ...);
+//! these adapters convert at the boundary. Everything stays integer 1/64 px; the only float is
+//! `size_px = size / 64`, which is exact for every size layout produces.
+//!
+//! # Conventions fixed here
+//!
+//! - **Glyph offsets are y up** in layout's [`GlyphRun`] (the GPOS convention that
+//!   `patina-paint` reads: a glyph is drawn at `(pen_x + dx, baseline_y - dy)`).
+//!   `patina_text` reports y down, so [`TextShaper::shape`] negates `y`. Layout never reads
+//!   offsets itself.
+//! - **Clusters inside Thai runs are Thai Character Clusters** (`patina_text::thai_clusters`),
+//!   not grapheme clusters: layout's emergency breaks (`overflow-wrap`) and min-content
+//!   widths cut between clusters, and a grapheme boundary may separate a leading vowel
+//!   (เ แ โ ใ ไ) from its consonant.
+//! - **Long runs are shaped in pieces** cut at line-break opportunities (else Thai cluster or
+//!   grapheme boundaries) so that no piece exhausts `FontLimits::max_lookup_applications`;
+//!   a piece that still reports `ShapeStats::truncated` is halved and shaped again.
+//!   [`TextShaper::truncated_runs`] counts pieces that stayed truncated (tests assert 0).
+//! - **Control characters** (tab, line feed, ...) are shaped as spaces so they never draw a
+//!   `.notdef` box; layout sets the advance of preserved tabs itself.
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use patina_css::{self as css, ComputedStyle, FontFamily, Styles};
+use patina_dom::NodeId;
+use patina_text::{self as text, FontSet, Script, ShapeRequest};
+
+use crate::geom::{MAX_COORD, PX};
+use crate::style::{
+    BorderStyle, BoxSizing, Clear, DecorationLines, Display, Float, FontQuery, LayoutStyle, Length,
+    LineBreakStrictness, LineHeight, ListStyleType, Overflow, OverflowWrap, Position, Rgba,
+    StyleId, StyleSource, TextAlign, Visibility, WhiteSpace, WordBreak,
+};
+use crate::text::{
+    BreakKind, FontId, FontMetrics, GlyphRun, LineBreakOptions, LineBreaker, Shaper,
+};
+
+// ---------------------------------------------------------------------------------------------
+// Styles
+// ---------------------------------------------------------------------------------------------
+
+/// [`StyleSource`] over the computed styles of `patina-css`.
+///
+/// Every style group is converted once, up front, so lookups are a vector index. The layout
+/// [`StyleId`] of a node is the css group index ([`css::StyleId::index`]). `font-family`
+/// lists are interned: [`FontQuery::family`] is an index into [`CssStyles::families`].
+#[derive(Clone, Debug)]
+pub struct CssStyles<'a> {
+    styles: &'a Styles,
+    converted: Vec<LayoutStyle>,
+    families: Vec<Arc<[FontFamily]>>,
+}
+
+/// Most distinct `font-family` lists interned; later lists share key 0.
+const MAX_FAMILY_LISTS: usize = 65_536;
+
+impl<'a> CssStyles<'a> {
+    /// Convert every style group of `styles`.
+    pub fn new(styles: &'a Styles) -> CssStyles<'a> {
+        let mut families: Vec<Arc<[FontFamily]>> = Vec::new();
+        let mut index: HashMap<Arc<[FontFamily]>, u32> = HashMap::new();
+        let mut converted = Vec::with_capacity(styles.group_count());
+        for i in 0..styles.group_count() {
+            let Some(cs) = styles.group(i) else {
+                converted.push(LayoutStyle::default());
+                continue;
+            };
+            let family = match index.get(&cs.font_family) {
+                Some(&k) => k,
+                None if families.len() < MAX_FAMILY_LISTS => {
+                    let k = families.len() as u32;
+                    families.push(cs.font_family.clone());
+                    index.insert(cs.font_family.clone(), k);
+                    k
+                }
+                None => 0,
+            };
+            converted.push(convert_style(cs, family));
+        }
+        CssStyles {
+            styles,
+            converted,
+            families,
+        }
+    }
+
+    /// The interned `font-family` lists; [`FontQuery::family`] indexes this.
+    pub fn families(&self) -> &[Arc<[FontFamily]>] {
+        &self.families
+    }
+}
+
+impl StyleSource for CssStyles<'_> {
+    fn style_id(&self, node: NodeId) -> Option<StyleId> {
+        let id = self.styles.style_id(node)?;
+        u32::try_from(id.index())
+            .ok()
+            .filter(|&i| i != StyleId::ANONYMOUS.0)
+            .map(StyleId)
+    }
+
+    fn layout_style(&self, id: StyleId) -> Option<LayoutStyle> {
+        self.converted.get(id.0 as usize).copied()
+    }
+}
+
+fn length(l: css::Length) -> Length {
+    match l {
+        css::Length::Auto => Length::Auto,
+        css::Length::Px(v) => Length::Px(v),
+        css::Length::Percent(p) => Length::Percent(p),
+    }
+}
+
+fn sides<T: Copy, U>(s: css::Sides<T>, f: impl Fn(T) -> U) -> [U; 4] {
+    [f(s.top), f(s.right), f(s.bottom), f(s.left)]
+}
+
+fn rgba(c: css::Rgba) -> Rgba {
+    Rgba::new(c.r, c.g, c.b, c.a)
+}
+
+/// One computed style as layout's [`LayoutStyle`]; `family` is the interned family key.
+pub fn convert_style(cs: &ComputedStyle, family: u32) -> LayoutStyle {
+    let display = match cs.display {
+        css::Display::Block => Display::Block,
+        css::Display::Inline => Display::Inline,
+        css::Display::InlineBlock => Display::InlineBlock,
+        css::Display::ListItem => Display::ListItem,
+        css::Display::None => Display::None,
+    };
+    let position = match cs.position {
+        css::Position::Static => Position::Static,
+        // Phase 2 has no scrolling containers to stick to: `sticky` stays in flow.
+        css::Position::Relative | css::Position::Sticky => Position::Relative,
+        css::Position::Absolute => Position::Absolute,
+        css::Position::Fixed => Position::Fixed,
+    };
+    let float = match cs.float {
+        css::Float::None => Float::None,
+        css::Float::Left => Float::Left,
+        css::Float::Right => Float::Right,
+    };
+    let clear = match cs.clear {
+        css::Clear::None => Clear::None,
+        css::Clear::Left => Clear::Left,
+        css::Clear::Right => Clear::Right,
+        css::Clear::Both => Clear::Both,
+    };
+    let border_style = sides(cs.border_style, |b| match b {
+        css::BorderStyle::None | css::BorderStyle::Hidden => BorderStyle::None,
+        css::BorderStyle::Solid => BorderStyle::Solid,
+        _ => BorderStyle::Other,
+    });
+    let line_height = match cs.line_height {
+        css::LineHeight::Normal => LineHeight::Normal,
+        // The css number is 1/1024 of this group's font size; resolving it here is exact and
+        // anonymous children (the only boxes that inherit layout's value) share the size.
+        css::LineHeight::Number(_) => LineHeight::Px(cs.line_height_px(0).clamp(0, MAX_COORD)),
+        css::LineHeight::Px(v) => LineHeight::Px(v.clamp(0, MAX_COORD)),
+    };
+    let text_align = match cs.text_align {
+        css::TextAlign::Start | css::TextAlign::Left => TextAlign::Left,
+        css::TextAlign::End | css::TextAlign::Right => TextAlign::Right,
+        css::TextAlign::Center => TextAlign::Center,
+        css::TextAlign::Justify => TextAlign::Justify,
+    };
+    let white_space = match cs.white_space {
+        css::WhiteSpace::Normal => WhiteSpace::Normal,
+        css::WhiteSpace::Pre => WhiteSpace::Pre,
+        css::WhiteSpace::Nowrap => WhiteSpace::Nowrap,
+        css::WhiteSpace::PreWrap | css::WhiteSpace::BreakSpaces => WhiteSpace::PreWrap,
+        css::WhiteSpace::PreLine => WhiteSpace::PreLine,
+    };
+    let (word_break, legacy_break_word) = match cs.word_break {
+        css::WordBreak::Normal => (WordBreak::Normal, false),
+        css::WordBreak::BreakAll => (WordBreak::BreakAll, false),
+        css::WordBreak::KeepAll => (WordBreak::KeepAll, false),
+        css::WordBreak::BreakWord => (WordBreak::Normal, true),
+    };
+    let overflow_wrap = match cs.overflow_wrap {
+        _ if legacy_break_word => OverflowWrap::Anywhere,
+        css::OverflowWrap::Normal => OverflowWrap::Normal,
+        css::OverflowWrap::BreakWord => OverflowWrap::BreakWord,
+        css::OverflowWrap::Anywhere => OverflowWrap::Anywhere,
+    };
+    let line_break = match cs.line_break {
+        css::LineBreak::Auto => LineBreakStrictness::Auto,
+        css::LineBreak::Loose => LineBreakStrictness::Loose,
+        css::LineBreak::Normal => LineBreakStrictness::Normal,
+        css::LineBreak::Strict => LineBreakStrictness::Strict,
+        css::LineBreak::Anywhere => LineBreakStrictness::Anywhere,
+    };
+    let list_style_type = match cs.list_style_type {
+        css::ListStyleType::None => ListStyleType::None,
+        css::ListStyleType::Disc | css::ListStyleType::Circle | css::ListStyleType::Square => {
+            ListStyleType::Disc
+        }
+        css::ListStyleType::Thai => ListStyleType::Thai,
+        _ => ListStyleType::Decimal,
+    };
+    let visibility = match cs.visibility {
+        css::Visibility::Visible => Visibility::Visible,
+        css::Visibility::Hidden => Visibility::Hidden,
+        css::Visibility::Collapse => Visibility::Collapse,
+    };
+    let overflow = match cs.overflow {
+        css::Overflow::Visible => Overflow::Visible,
+        _ => Overflow::Hidden,
+    };
+    LayoutStyle {
+        display,
+        position,
+        inset: sides(cs.inset, length),
+        float,
+        clear,
+        width: length(cs.width),
+        height: length(cs.height),
+        min_width: length(cs.min_width),
+        min_height: length(cs.min_height),
+        max_width: length(cs.max_width),
+        max_height: length(cs.max_height),
+        margin: sides(cs.margin, length),
+        padding: sides(cs.padding, length),
+        border_width: sides(cs.border_width, |w| w),
+        border_style,
+        border_color: sides(cs.border_color, rgba),
+        box_sizing: match cs.box_sizing {
+            css::BoxSizing::ContentBox => BoxSizing::ContentBox,
+            css::BoxSizing::BorderBox => BoxSizing::BorderBox,
+        },
+        color: rgba(cs.color),
+        background_color: rgba(cs.background_color),
+        font: FontQuery {
+            family,
+            size: cs.font_size.clamp(0, MAX_COORD),
+            weight: cs.font_weight,
+            italic: cs.font_style != css::FontStyle::Normal,
+        },
+        line_height,
+        text_align,
+        text_indent: length(cs.text_indent),
+        text_decoration: DecorationLines {
+            underline: cs
+                .text_decoration_line
+                .contains(css::TextDecorationLine::UNDERLINE),
+            line_through: cs
+                .text_decoration_line
+                .contains(css::TextDecorationLine::LINE_THROUGH),
+        },
+        white_space,
+        word_break,
+        overflow_wrap,
+        line_break,
+        list_style_type,
+        visibility,
+        overflow,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Line breaking
+// ---------------------------------------------------------------------------------------------
+
+/// [`LineBreaker`] over `patina_text::line_breaks` (UAX #14 + Thai dictionary).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TextBreaker;
+
+/// Layout's break options as `patina_text`'s.
+pub fn text_break_options(opts: &LineBreakOptions) -> text::LineBreakOptions {
+    text::LineBreakOptions {
+        word_break: match opts.word_break {
+            WordBreak::Normal => text::WordBreak::Normal,
+            WordBreak::BreakAll => text::WordBreak::BreakAll,
+            WordBreak::KeepAll => text::WordBreak::KeepAll,
+        },
+        line_break: match opts.line_break {
+            LineBreakStrictness::Auto => text::LineBreakStrictness::Auto,
+            LineBreakStrictness::Loose => text::LineBreakStrictness::Loose,
+            LineBreakStrictness::Normal => text::LineBreakStrictness::Normal,
+            LineBreakStrictness::Strict => text::LineBreakStrictness::Strict,
+            LineBreakStrictness::Anywhere => text::LineBreakStrictness::Anywhere,
+        },
+    }
+}
+
+impl LineBreaker for TextBreaker {
+    fn line_breaks(&self, s: &str, opts: &LineBreakOptions, out: &mut Vec<(u32, BreakKind)>) {
+        let mut tmp = Vec::new();
+        text::line_breaks(s, &text_break_options(opts), &mut tmp);
+        out.clear();
+        out.extend(tmp.into_iter().map(|(o, k)| {
+            (
+                o,
+                match k {
+                    text::BreakKind::Mandatory => BreakKind::Mandatory,
+                    text::BreakKind::Allowed => BreakKind::Allowed,
+                },
+            )
+        }));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shaping
+// ---------------------------------------------------------------------------------------------
+
+/// Longest piece of text (bytes) shaped in one call before adaptive halving. About 1,000 Thai
+/// characters: well under the 10,000 lookup applications of `FontLimits` on every font tried.
+pub const SHAPE_PIECE_BYTES: usize = 3 * 1024;
+
+/// Most halvings of one piece after a truncated shaping result.
+const MAX_HALVINGS: u32 = 16;
+
+/// [`Shaper`] over a `patina_text::FontSet`.
+///
+/// Font ids are the indices of the set (layout's `FontId(n)` is `patina_text::FontId(n)`).
+/// Font selection is per character: the first face of the set's fallback order for the
+/// character's script that maps it (the embedded faces last). `font-family`, `font-weight`
+/// and `font-style` do not select faces yet (phase 2 embeds one regular Latin and one regular
+/// Thai face).
+#[derive(Debug)]
+pub struct TextShaper<'a> {
+    fonts: &'a FontSet,
+    truncated: Cell<u64>,
+    calls: Cell<u64>,
+}
+
+impl<'a> TextShaper<'a> {
+    /// A shaper over `fonts`.
+    pub fn new(fonts: &'a FontSet) -> TextShaper<'a> {
+        TextShaper {
+            fonts,
+            truncated: Cell::new(0),
+            calls: Cell::new(0),
+        }
+    }
+
+    /// The font set.
+    pub fn fonts(&self) -> &'a FontSet {
+        self.fonts
+    }
+
+    /// Pieces whose shaping stayed truncated (`ShapeStats::truncated`) after halving.
+    pub fn truncated_runs(&self) -> u64 {
+        self.truncated.get()
+    }
+
+    /// Calls to `patina_text::shape` so far.
+    pub fn shape_calls(&self) -> u64 {
+        self.calls.get()
+    }
+
+    /// Face used for `ch` when the previous character's face is `current`.
+    fn font_for_char(&self, ch: char, current: Option<text::FontId>) -> Option<text::FontId> {
+        let cp = ch as u32;
+        let script = Script::of_char(ch);
+        if let Some(cur) = current {
+            // Marks and invisible characters stay with their base; neutral characters stay
+            // with the run when its face has them.
+            if is_mark_or_invisible(cp) {
+                return Some(cur);
+            }
+            if matches!(script, Script::Common)
+                && self.fonts.get(cur).is_some_and(|f| f.has_glyph(ch))
+            {
+                return Some(cur);
+            }
+        }
+        self.fonts.font_for(script, ch)
+    }
+
+    /// Shape `s` (one script) with `font` at `size_px`, appending to `out` with clusters
+    /// offset by `base`. Splits long text into pieces (see the module docs).
+    fn shape_script_run(
+        &self,
+        s: &str,
+        base: u32,
+        font: &text::Font,
+        size_px: f32,
+        script: Script,
+        out: &mut GlyphRun,
+    ) {
+        // Safe cut points for long runs: break opportunities first, then Thai clusters and
+        // grapheme boundaries.
+        let (mut breaks, mut fallback) = (Vec::new(), Vec::new());
+        if s.len() > SHAPE_PIECE_BYTES {
+            let mut lb = Vec::new();
+            text::line_breaks(s, &text::LineBreakOptions::default(), &mut lb);
+            breaks.extend(lb.iter().map(|b| b.0));
+            let mut g = Vec::new();
+            text::grapheme_boundaries(s, &mut g);
+            let mut t = Vec::new();
+            text::thai_clusters(s, &mut t);
+            // Inside Thai runs only Thai cluster boundaries are safe (a grapheme boundary can
+            // follow a leading vowel); elsewhere grapheme boundaries.
+            fallback.extend(t.iter().copied());
+            fallback.extend(g.into_iter().filter(|&b| !in_thai_run(s, b)));
+            fallback.sort_unstable();
+            fallback.dedup();
+        }
+        let len = s.len() as u32;
+        let mut run = text::GlyphRun::new();
+        let mut pos = 0u32;
+        while pos < len {
+            let mut end =
+                cut_at_or_before(&breaks, &fallback, pos, pos + SHAPE_PIECE_BYTES as u32, len);
+            let mut halvings = 0;
+            let truncated = loop {
+                let piece = s.get(pos as usize..end as usize).unwrap_or("");
+                self.calls.set(self.calls.get() + 1);
+                let req = ShapeRequest {
+                    text: piece,
+                    font,
+                    size_px,
+                    script,
+                    features: &[],
+                };
+                let stats = match text::shape_with_stats(&req, &mut run) {
+                    Ok(st) => st,
+                    Err(_) => {
+                        run.clear();
+                        break false;
+                    }
+                };
+                if !stats.truncated || halvings >= MAX_HALVINGS {
+                    break stats.truncated;
+                }
+                let mid = cut_at_or_before(&breaks, &fallback, pos, pos + (end - pos) / 2, end);
+                if mid >= end || mid <= pos {
+                    break true;
+                }
+                end = mid;
+                halvings += 1;
+            };
+            if truncated {
+                self.truncated.set(self.truncated.get() + 1);
+            }
+            let n = run
+                .glyphs
+                .len()
+                .min(run.advances.len())
+                .min(run.offsets.len())
+                .min(run.clusters.len());
+            for i in 0..n {
+                out.glyphs.push(run.glyphs[i]);
+                out.advances.push(run.advances[i]);
+                let (x, y) = run.offsets[i];
+                // patina_text: y down. Layout and paint: y up.
+                out.offsets.push((x, y.saturating_neg()));
+                out.clusters
+                    .push(base.saturating_add(pos).saturating_add(run.clusters[i]));
+            }
+            pos = end;
+        }
+    }
+}
+
+/// The largest cut point in `(pos, limit]` (break opportunities preferred), else the smallest
+/// fallback point after `pos`, else `len`. Always `> pos` when `pos < len`.
+fn cut_at_or_before(breaks: &[u32], fallback: &[u32], pos: u32, limit: u32, len: u32) -> u32 {
+    if limit >= len {
+        return len;
+    }
+    let pick = |v: &[u32]| -> Option<u32> {
+        let i = v.partition_point(|&b| b <= limit);
+        v.get(..i)?.last().copied().filter(|&b| b > pos)
+    };
+    if let Some(b) = pick(breaks).or_else(|| pick(fallback)) {
+        return b;
+    }
+    let i = fallback.partition_point(|&b| b <= pos);
+    fallback.get(i).copied().filter(|&b| b < len).unwrap_or(len)
+}
+
+/// True if byte offset `b` of `s` is inside a Thai run (the characters on both sides are
+/// Thai), where only Thai cluster boundaries may be cut.
+fn in_thai_run(s: &str, b: u32) -> bool {
+    let b = b as usize;
+    let after = s.get(b..).and_then(|t| t.chars().next());
+    let before = s.get(..b).and_then(|t| t.chars().next_back());
+    matches!((before, after), (Some(x), Some(y)) if is_thai(x) && is_thai(y))
+}
+
+fn is_thai(c: char) -> bool {
+    ('\u{0E01}'..='\u{0E5B}').contains(&c)
+}
+
+/// Combining marks and default-ignorable characters: they never start a font run.
+fn is_mark_or_invisible(cp: u32) -> bool {
+    matches!(cp,
+        0x0300..=0x036F | 0x0483..=0x0489 | 0x0591..=0x05BD | 0x0E31 | 0x0E33..=0x0E3A
+        | 0x0E47..=0x0E4E | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF
+        | 0xFE00..=0xFE2F | 0x00AD | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E
+        | 0x2060..=0x2064 | 0xFEFF)
+}
+
+/// Map each cluster inside a Thai run to the start of its Thai Character Cluster. `bounds` is
+/// the output of `patina_text::thai_clusters` for `s`; clusters are relative to `s` plus
+/// `base`. Monotone, so clusters stay non-decreasing.
+fn coarsen_thai_clusters(s: &str, base: u32, bounds: &[u32], clusters: &mut [u32]) {
+    if bounds.is_empty() {
+        return;
+    }
+    for c in clusters.iter_mut() {
+        let rel = c.saturating_sub(base);
+        let starts_thai = s
+            .get(rel as usize..)
+            .and_then(|t| t.chars().next())
+            .is_some_and(|ch| is_thai(ch) || is_mark_or_invisible(ch as u32));
+        if !starts_thai {
+            continue;
+        }
+        let i = bounds.partition_point(|&b| b <= rel);
+        if let Some(&start) = i.checked_sub(1).and_then(|i| bounds.get(i)) {
+            *c = base.saturating_add(start);
+        }
+    }
+}
+
+impl Shaper for TextShaper<'_> {
+    fn primary_font(&self, _font: &FontQuery) -> FontId {
+        FontId(self.fonts.font_for(Script::Latin, 'x').map_or(0, |f| f.0))
+    }
+
+    fn split_fonts(&self, s: &str, _font: &FontQuery, out: &mut Vec<(u32, FontId)>) {
+        let mut cur: Option<text::FontId> = None;
+        for (i, ch) in s.char_indices() {
+            let f = self.font_for_char(ch, cur);
+            if let (Some(c), Some(n)) = (cur, f) {
+                if c != n {
+                    out.push((i as u32, FontId(c.0)));
+                }
+            }
+            if f.is_some() {
+                cur = f;
+            }
+        }
+        if let Some(c) = cur {
+            out.push((s.len() as u32, FontId(c.0)));
+        }
+    }
+
+    fn metrics(&self, font: FontId, size: i32) -> FontMetrics {
+        let Some(f) = self.fonts.get(text::FontId(font.0)) else {
+            return FontMetrics {
+                ascent: size.max(0) * 3 / 4,
+                descent: size.max(0) / 4,
+                ..FontMetrics::default()
+            };
+        };
+        let m = f.metrics();
+        let size_px = size.clamp(0, MAX_COORD) as f32 / PX as f32;
+        let px = |u: i32| m.to_px64(u, size_px);
+        let thickness = px(m.underline_thickness).max(1);
+        FontMetrics {
+            ascent: px(m.ascender),
+            descent: px(m.descender).saturating_neg(),
+            line_gap: px(m.line_gap).max(0),
+            // `post.underlinePosition` is the top of the underline, y up.
+            underline_offset: px(m.underline_position).saturating_neg(),
+            underline_thickness: thickness,
+            // No strikeout data in `FontMetrics`: centre the line on half the x-height.
+            strikeout_offset: (px(m.x_height) / 2).saturating_add(thickness / 2),
+        }
+        .sanitized()
+    }
+
+    fn shape(&self, s: &str, font: FontId, size: i32, out: &mut GlyphRun) {
+        out.clear();
+        let Some(f) = self.fonts.get(text::FontId(font.0)) else {
+            return;
+        };
+        if size <= 0 || s.is_empty() {
+            return;
+        }
+        let size_px = size.min(MAX_COORD) as f32 / PX as f32;
+        // Control characters shape as spaces (same length, so clusters are unchanged).
+        let cleaned;
+        let s = if s.chars().any(|c| c.is_control()) {
+            cleaned = s
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect::<String>();
+            cleaned.as_str()
+        } else {
+            s
+        };
+        let mut runs = Vec::new();
+        Script::runs(s, &mut runs);
+        let mut bounds = Vec::new();
+        for &(a, b, script) in &runs {
+            let Some(sub) = s.get(a as usize..b as usize) else {
+                continue;
+            };
+            let first = out.clusters.len();
+            self.shape_script_run(sub, a, f, size_px, script, out);
+            if sub.chars().any(is_thai) {
+                text::thai_clusters(sub, &mut bounds);
+                coarsen_thai_clusters(sub, a, &bounds, &mut out.clusters[first..]);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cut_points() {
+        let br = [10, 20, 30];
+        let fb = [1, 2, 3, 15, 25, 35];
+        assert_eq!(cut_at_or_before(&br, &fb, 0, 25, 40), 20);
+        assert_eq!(cut_at_or_before(&br, &fb, 20, 29, 40), 25);
+        assert_eq!(cut_at_or_before(&br, &fb, 0, 50, 40), 40);
+        assert_eq!(cut_at_or_before(&[], &[], 0, 5, 40), 40);
+        assert_eq!(cut_at_or_before(&[], &[30], 0, 5, 40), 30);
+    }
+
+    #[test]
+    fn thai_clusters_absorb_leading_vowels() {
+        // เก็บ: grapheme clusters are เ | ก็ | บ; the Thai cluster is เก็ | บ (or one cluster).
+        let s = "เก็บ";
+        let mut b = Vec::new();
+        text::thai_clusters(s, &mut b);
+        let mut cl = vec![0u32, 3, 3, 9];
+        coarsen_thai_clusters(s, 0, &b, &mut cl);
+        assert_eq!(cl[0], cl[1], "{b:?} {cl:?}");
+        assert!(cl.windows(2).all(|w| w[0] <= w[1]));
+    }
+}

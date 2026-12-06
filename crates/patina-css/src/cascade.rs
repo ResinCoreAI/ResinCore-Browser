@@ -85,6 +85,13 @@ impl Styles {
         self.groups.get(id.index()).map(|a| &**a)
     }
 
+    /// The computed style of group number `index` (`0..group_count()`, the value of
+    /// [`StyleId::index`]); lets adapters that store the index as a plain integer look the
+    /// group up again.
+    pub fn group(&self, index: usize) -> Option<&ComputedStyle> {
+        self.groups.get(index).map(|a| &**a)
+    }
+
     /// The shared computed style of a group.
     pub fn style_arc(&self, id: StyleId) -> Option<&Arc<ComputedStyle>> {
         self.groups.get(id.index())

@@ -19,6 +19,7 @@ patina-encoding.workspace = true
 patina-gfx.workspace = true
 patina-html.workspace = true
 patina-net.workspace = true
+patina-render.workspace = true
 patina-update.workspace = true
 patina-url.workspace = true
 # ADR 0016: the window and input of `resincore open` only. No Wayland client-side decorations

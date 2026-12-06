@@ -46,8 +46,14 @@ pub(crate) fn parse_host(input: &str, is_opaque: bool) -> Result<Host, ParseErro
         return parse_opaque_host(input);
     }
     debug_assert!(!input.is_empty());
-    let decoded = percent_decode(input);
-    let domain = String::from_utf8_lossy(&decoded);
+    // Without `%` the percent-decoded UTF-8 is the input itself: skip the copy.
+    let decoded;
+    let domain = if input.contains('%') {
+        decoded = percent_decode(input);
+        String::from_utf8_lossy(&decoded)
+    } else {
+        std::borrow::Cow::Borrowed(input)
+    };
     let ascii_domain = idna::domain_to_ascii(&domain).map_err(|()| ParseErrorKind::IdnaError)?;
     if ascii_domain.chars().any(is_forbidden_domain_code_point) {
         return Err(ParseErrorKind::InvalidDomainCharacter);

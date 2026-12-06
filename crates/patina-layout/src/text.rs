@@ -50,7 +50,8 @@ pub struct GlyphRun {
     pub glyphs: Vec<u16>,
     /// Advances in 1/64 px. In a text fragment, justification space is already added.
     pub advances: Vec<i32>,
-    /// `(x, y)` offsets in 1/64 px from mark positioning.
+    /// `(x, y)` offsets in 1/64 px from mark positioning, **y up** (the GPOS convention paint
+    /// reads; [`crate::adapters::TextShaper`] converts from `patina_text`, which is y down).
     pub offsets: Vec<(i32, i32)>,
     /// Byte offset of each glyph's cluster in the shaped text (non-decreasing). In a text
     /// fragment, relative to the start of the fragment's text.

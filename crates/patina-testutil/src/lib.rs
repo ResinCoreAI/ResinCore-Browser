@@ -7,6 +7,7 @@
 //! - [`alloc`]: counting global allocator for deterministic allocation metrics.
 //! - [`corpus`]: deterministic benchmark corpus built from the static-10 pages.
 //! - [`sha256`]: SHA-256 for pinning test data.
+//! - [`png`]: a compressing PNG writer for reference images awaiting review.
 //!
 //! This crate is a dev-dependency of engine crates and must never reach the shipped binary.
 
@@ -15,6 +16,7 @@ pub mod corpus;
 pub mod dat;
 pub mod expect;
 pub mod json;
+pub mod png;
 pub mod sha256;
 
 use std::path::PathBuf;

@@ -12,15 +12,16 @@
 //!    pass emits the [`FragmentTree`]. Only this stage depends on the width, so
 //!    [`relayout_width`] reuses all shaping and segmentation.
 //!
-//! # Adapters (what WP-I wires)
+//! # Adapters
 //!
-//! Layout depends on `patina-css` and `patina-text` only through three traits:
+//! Layout depends on `patina-css` and `patina-text` only through three traits. The real
+//! implementations are in [`adapters`]:
 //!
 //! | Trait | Real implementation |
 //! |---|---|
-//! | [`StyleSource`] | `patina_css::Styles`: `style_id(node)` → the node's `StyleId`; `layout_style(id)` converts that group's `ComputedStyle` to [`LayoutStyle`] (lengths stay 1/64 px; `display` values outside the phase-2 set → `Block`; `font-family` → an interned `u32` key the shaper understands) |
-//! | [`Shaper`] | `patina_text::FontSet` + `shape()`: `primary_font` = first available font of the family list; `split_fonts` = font fallback per script (Thai text → the Thai font actually chosen); `metrics` = `Font::metrics()` scaled to the size; `shape` = `shape(&ShapeRequest { text, font, size_px: size / 64, script, features })` |
-//! | [`LineBreaker`] | `patina_text::line_breaks(text, &LineBreakOptions { word_break, line_break }, out)` |
+//! | [`StyleSource`] | [`adapters::CssStyles`] over `patina_css::Styles`: the layout [`StyleId`] is the css group index; every group is converted once (`line-height: <number>` resolved to px per group, `display` outside the phase-2 set → `Block`, `font-family` lists interned into [`FontQuery::family`]) |
+//! | [`Shaper`] | [`adapters::TextShaper`] over `patina_text::FontSet` + `shape_with_stats`: per-character font fallback, metrics from `Font::metrics` at `size / 64` px, long runs shaped in pieces cut at break opportunities, Thai clusters coarsened to Thai Character Clusters, glyph offsets returned **y up** |
+//! | [`LineBreaker`] | [`adapters::TextBreaker`]: `patina_text::line_breaks` over the whole paragraph |
 //!
 //! The test implementations are in [`fixtures`].
 //!
@@ -40,6 +41,7 @@
 //! No `unsafe`, no panics on any input, no recursion over input depth; every structure is
 //! bounded by [`LayoutLimits`]. Adapter output is sanitized before use.
 
+pub mod adapters;
 mod boxtree;
 pub mod fixtures;
 mod flow;

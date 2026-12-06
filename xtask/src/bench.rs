@@ -1,23 +1,28 @@
-//! `cargo xtask bench-phase1`: phase 1 measurements and budget gates (design §12).
+//! `cargo xtask bench` (alias `bench-phase1`): the measurements and budget gates of phase 1
+//! (phase-1 design §12) and phase 2 (phase-2 design §12).
 //!
 //! ```text
-//! cargo xtask bench-phase1 [--check] [--update-baseline] [--json] [--runs N]
-//!                          [--no-shell] [--wall-advisory]
-//!                          [--from <bench.json>] [--budgets <file>] [--baseline <file>]
+//! cargo xtask bench [--check] [--update-baseline] [--json] [--runs N]
+//!                   [--no-shell] [--wall-advisory]
+//!                   [--from <bench.json>] [--budgets <file>] [--baseline <file>]
 //! ```
 //!
 //! 1. Builds `patina-bench` (and `patina-shell`, unless `--no-shell`) with the release
 //!    profile, runs `patina-bench all`, and measures `startup.version_ms`, `binary.size`
 //!    and `dump.rss_peak_bytes` (peak RSS of `resincore dump` on the 1 MiB corpus) of the
-//!    shipped binary. `--from` reads a saved `patina-bench` JSON instead.
+//!    shipped binary, plus `mem.blank_rss` and `mem.static10_rss_mean` (peak RSS of
+//!    `resincore render` on an empty page and on each static-10 page at 1280 x 800: the
+//!    offscreen pipeline, without a window). `--from` reads a saved `patina-bench` JSON
+//!    instead. `startup.first_frame_cold_ms` / `_warm_ms` open a real window, so they are
+//!    never measured here: `cargo xtask bench-startup --first-frame` measures them by hand.
 //! 2. Compares with `benches/budgets.toml` (absolute limits) and
-//!    `benches/baselines/phase-1.json` (deterministic values per pointer width) and prints
+//!    `benches/baselines/phase-2.json` (deterministic values per pointer width) and prints
 //!    a table. `--check` makes any failed gate an error; `--wall-advisory` turns failures
 //!    of wall-clock gates into warnings (deterministic gates still fail).
 //! 3. `--update-baseline` records the deterministic metrics of this run as the new
 //!    baseline for this pointer width (the PR must say why).
 //! 4. `--json` prints the whole result as JSON on stdout (the table goes to stderr), for
-//!    `docs/benchmarks/phase-1.md` (§12.3).
+//!    `docs/benchmarks/phase-2.md`.
 //!
 //! `budgets.toml` is `key = number` lines under four sections: `[max]` and `[min]` (absolute
 //! limits on the gated value), `[above_baseline_pct]` (may exceed the baseline by at most
@@ -36,11 +41,17 @@ use serde_json::{Map, Value};
 use crate::Result;
 
 const BUDGETS: &str = "benches/budgets.toml";
-const BASELINE: &str = "benches/baselines/phase-1.json";
+const BASELINE: &str = "benches/baselines/phase-2.json";
 const BENCH_SCHEMA: u64 = 1;
 const STARTUP_RUNS: usize = 30;
 /// Measured by xtask around the `resincore dump` process; a gate on Linux only (§12.2).
 const RSS_KEY: &str = "dump.rss_peak_bytes";
+/// Peak RSS of `resincore render` on an empty page (phase-2 design §12).
+const BLANK_RSS_KEY: &str = "mem.blank_rss";
+/// Mean peak RSS of `resincore render` over the static-10 pages.
+const STATIC10_RSS_KEY: &str = "mem.static10_rss_mean";
+/// Metrics that need a window: never measured by `bench`.
+const FIRST_FRAME_KEYS: [&str; 2] = ["startup.first_frame_cold_ms", "startup.first_frame_warm_ms"];
 /// How long the RSS measurement waits for `resincore dump` to finish its work.
 const RSS_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -365,7 +376,7 @@ pub fn evaluate(
         !budgets.above_baseline_pct.is_empty() || !budgets.baseline_band_pct.is_empty();
     match baseline {
         None if uses_baseline => ev.failures.push(format!(
-            "{BASELINE} has no entry for pointer width {}; run `cargo xtask bench-phase1 --update-baseline`",
+            "{BASELINE} has no entry for pointer width {}; run `cargo xtask bench --update-baseline`",
             bench.pointer_width
         )),
         Some(b) if b.corpus_sha256 != bench.corpus_sha256 => ev.failures.push(format!(
@@ -439,9 +450,8 @@ pub fn evaluate(
         let mut baseline_problems: Vec<String> = Vec::new();
         if above.is_some() || band.is_some() {
             match baseline.and_then(|b| b.metrics.get(&key)) {
-                None => baseline_problems.push(
-                    "no baseline value; run `cargo xtask bench-phase1 --update-baseline`".into(),
-                ),
+                None => baseline_problems
+                    .push("no baseline value; run `cargo xtask bench --update-baseline`".into()),
                 Some(&base) => {
                     if let Some(pct) = above {
                         let limit = base * (1.0 + pct / 100.0);
@@ -587,7 +597,7 @@ fn parse_options(root: &Path, args: &[String]) -> Result<Options> {
             "--from" => o.from = Some(PathBuf::from(value("--from")?)),
             "--budgets" => o.budgets = PathBuf::from(value("--budgets")?),
             "--baseline" => o.baseline = PathBuf::from(value("--baseline")?),
-            other => return Err(format!("bench-phase1: unknown option {other}")),
+            other => return Err(format!("bench: unknown option {other}")),
         }
     }
     Ok(o)
@@ -653,7 +663,7 @@ fn dump_rss(root: &Path, shell: &Path) -> Result<std::result::Result<f64, String
         &root.join("tests/data/static-10"),
         patina_testutil::corpus::CORPUS_BYTES,
     )?;
-    let dir = target_dir(root).join("bench-phase1");
+    let dir = target_dir(root).join("bench");
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let input = dir.join("corpus-1m.html");
     let output = dir.join("corpus-1m.txt");
@@ -661,12 +671,34 @@ fn dump_rss(root: &Path, shell: &Path) -> Result<std::result::Result<f64, String
     fs::write(&input, &corpus).map_err(|e| format!("{}: {e}", input.display()))?;
     let _ = fs::remove_file(&report);
 
+    process_rss(
+        shell,
+        &[
+            "dump".as_ref(),
+            input.as_os_str(),
+            "-o".as_ref(),
+            output.as_os_str(),
+        ],
+        &report,
+    )
+}
+
+/// Peak RSS in bytes of one run of `shell <args>`, which must call the shell's benchmark
+/// hook (`PATINA_BENCH_REPORT`, `PATINA_BENCH_HOLD`). Errors as for [`dump_rss`].
+fn process_rss(
+    shell: &Path,
+    args: &[&std::ffi::OsStr],
+    report: &Path,
+) -> Result<std::result::Result<f64, String>> {
+    let _ = fs::remove_file(report);
+    let what = args
+        .iter()
+        .map(|a| a.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(" ");
     let mut child = Command::new(shell)
-        .arg("dump")
-        .arg(&input)
-        .arg("-o")
-        .arg(&output)
-        .env("PATINA_BENCH_REPORT", &report)
+        .args(args)
+        .env("PATINA_BENCH_REPORT", report)
         .env("PATINA_BENCH_HOLD", "1")
         .env_remove("PATINA_LOCALE")
         .env_remove("LC_ALL")
@@ -679,7 +711,7 @@ fn dump_rss(root: &Path, shell: &Path) -> Result<std::result::Result<f64, String
         .map_err(|e| format!("{}: {e}", shell.display()))?;
     let started = Instant::now();
     let text = loop {
-        if let Ok(t) = fs::read_to_string(&report) {
+        if let Ok(t) = fs::read_to_string(report) {
             break Some(t);
         }
         if child.try_wait().map_err(|e| e.to_string())?.is_some() {
@@ -705,17 +737,56 @@ fn dump_rss(root: &Path, shell: &Path) -> Result<std::result::Result<f64, String
     let status = child.wait().map_err(|e| e.to_string())?;
     let Some(reading) = reading else {
         return Err(format!(
-            "`resincore dump` on the corpus did not report ({status}); \
-             run `resincore dump {}` to see why",
-            input.display()
+            "`resincore {what}` did not report ({status}); run it by hand to see why"
         ));
     };
     if !status.success() {
-        return Err(format!(
-            "`resincore dump` on the corpus exited with {status}"
-        ));
+        return Err(format!("`resincore {what}` exited with {status}"));
     }
     Ok(reading)
+}
+
+/// `mem.blank_rss` and `mem.static10_rss_mean`: peak RSS of `resincore render` on an empty
+/// page and the mean over the static-10 pages, 1280 x 800 (errors as for [`dump_rss`]).
+fn render_rss(root: &Path, shell: &Path) -> Result<std::result::Result<(f64, f64), String>> {
+    let dir = target_dir(root).join("bench");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let report = dir.join("render-report.txt");
+    let png = dir.join("render.png");
+    let blank = dir.join("blank.html");
+    fs::write(&blank, "").map_err(|e| format!("{}: {e}", blank.display()))?;
+    let run = |page: &Path| {
+        process_rss(
+            shell,
+            &[
+                "render".as_ref(),
+                page.as_os_str(),
+                "--png".as_ref(),
+                png.as_os_str(),
+            ],
+            &report,
+        )
+    };
+    let blank_rss = match run(&blank)? {
+        Ok(v) => v,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    let static10 = root.join("tests/data/static-10");
+    let mut pages: Vec<PathBuf> = fs::read_dir(&static10)
+        .map_err(|e| format!("{}: {e}", static10.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "html"))
+        .collect();
+    pages.sort();
+    let mut total = 0.0;
+    for page in &pages {
+        match run(page)? {
+            Ok(v) => total += v,
+            Err(reason) => return Ok(Err(reason)),
+        }
+    }
+    let _ = fs::remove_file(&png);
+    Ok(Ok((blank_rss, total / pages.len().max(1) as f64)))
 }
 
 /// `PeakWorkingSet64` of process `pid`, read through PowerShell.
@@ -738,7 +809,7 @@ fn peak_working_set(pid: u32) -> std::result::Result<f64, String> {
     }
 }
 
-/// Entry point of `cargo xtask bench-phase1`.
+/// Entry point of `cargo xtask bench` (and its alias `bench-phase1`).
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
     let o = parse_options(root, args)?;
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".into());
@@ -751,7 +822,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             if !o.no_shell {
                 build.extend(["-p", "patina-shell"]);
             }
-            eprintln!("bench-phase1: cargo {}", build.join(" "));
+            eprintln!("bench: cargo {}", build.join(" "));
             let status = Command::new(&cargo)
                 .args(&build)
                 .current_dir(root)
@@ -774,7 +845,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 .output()
                 .map_err(|e| format!("{}: {e}", bench.display()))?;
             eprintln!(
-                "bench-phase1: patina-bench all took {:.1} s",
+                "bench: patina-bench all took {:.1} s",
                 started.elapsed().as_secs_f64()
             );
             let text = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -786,6 +857,14 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     };
     let mut bench = parse_bench(&raw)?;
     let bench_only = bench.clone();
+    for key in FIRST_FRAME_KEYS {
+        bench.unavailable.insert(
+            key.into(),
+            "opens a window: not run by `bench` or `ci`; measure by hand with \
+             `cargo xtask bench-startup --first-frame`"
+                .into(),
+        );
+    }
 
     if o.no_shell || o.from.is_some() {
         for key in ["startup.version_ms", "binary.size"] {
@@ -794,10 +873,12 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 "not measured (--no-shell or --from); `cargo xtask ci` checks it".into(),
             );
         }
-        bench.unavailable.insert(
-            RSS_KEY.into(),
-            "not measured (--no-shell or --from); needs the release `resincore`".into(),
-        );
+        for key in [RSS_KEY, BLANK_RSS_KEY, STATIC10_RSS_KEY] {
+            bench.unavailable.insert(
+                key.into(),
+                "not measured (--no-shell or --from); needs the release `resincore`".into(),
+            );
+        }
     } else {
         let shell = exe(&release, "resincore");
         let (min, median) = startup_ms(&shell)?;
@@ -822,6 +903,27 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 median: None,
             },
         );
+        match render_rss(root, &shell)? {
+            Ok((blank, mean)) => {
+                for (key, value) in [(BLANK_RSS_KEY, blank), (STATIC10_RSS_KEY, mean)] {
+                    bench.metrics.insert(
+                        key.into(),
+                        Measurement {
+                            kind: Kind::Os,
+                            unit: "bytes".into(),
+                            value,
+                            median: None,
+                        },
+                    );
+                }
+            }
+            Err(reason) => {
+                eprintln!("bench: mem.* skipped: {reason}");
+                for key in [BLANK_RSS_KEY, STATIC10_RSS_KEY] {
+                    bench.unavailable.insert(key.into(), reason.clone());
+                }
+            }
+        }
         match dump_rss(root, &shell)? {
             Ok(bytes) => {
                 bench.metrics.insert(
@@ -835,7 +937,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 );
             }
             Err(reason) => {
-                eprintln!("bench-phase1: {RSS_KEY} skipped: {reason}");
+                eprintln!("bench: {RSS_KEY} skipped: {reason}");
                 bench.unavailable.insert(RSS_KEY.into(), reason);
             }
         }
@@ -846,7 +948,9 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     let mut budgets = parse_budgets(&budgets_text)?;
     if !cfg!(target_os = "linux") {
         // Peak working set on Windows and macOS counts other things than VmHWM: report only.
-        budgets.max.remove(RSS_KEY);
+        for key in [RSS_KEY, BLANK_RSS_KEY, STATIC10_RSS_KEY] {
+            budgets.max.remove(key);
+        }
     }
     let baseline_text = match fs::read_to_string(&o.baseline) {
         Ok(t) => Some(t),
@@ -876,7 +980,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         }
         fs::write(&o.baseline, text).map_err(|e| format!("{}: {e}", o.baseline.display()))?;
         eprintln!(
-            "bench-phase1: wrote the pointer-width-{} baseline to {}",
+            "bench: wrote the pointer-width-{} baseline to {}",
             bench.pointer_width,
             o.baseline.display()
         );
@@ -908,7 +1012,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         eprintln!("warning: {w}");
     }
     if ev.failures.is_empty() {
-        eprintln!("bench-phase1: all gates passed");
+        eprintln!("bench: all gates passed");
         return Ok(());
     }
     for f in &ev.failures {
@@ -917,7 +1021,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     if o.check {
         Err(format!("{} benchmark gate(s) failed", ev.failures.len()))
     } else {
-        eprintln!("bench-phase1: (report only; pass --check to fail on these)");
+        eprintln!("bench: (report only; pass --check to fail on these)");
         Ok(())
     }
 }
@@ -933,8 +1037,8 @@ fn write_baseline(old: Option<&str>, bench: &Bench, rustc: &str) -> Result<Strin
     file.insert(
         "about".into(),
         Value::from(
-            "Deterministic phase-1 metrics per pointer width, written by \
-             `cargo xtask bench-phase1 --update-baseline`; gates in benches/budgets.toml.",
+            "Deterministic metrics (phases 1 and 2) per pointer width, written by \
+             `cargo xtask bench --update-baseline`; gates in benches/budgets.toml.",
         ),
     );
     let mut metrics = Map::new();
@@ -975,7 +1079,13 @@ fn result_json(
 ) -> Result<String> {
     let mut raw: Value = serde_json::from_str(raw.trim()).map_err(|e| e.to_string())?;
     if let Some(metrics) = raw.get_mut("metrics").and_then(Value::as_object_mut) {
-        for key in ["startup.version_ms", "binary.size", RSS_KEY] {
+        for key in [
+            "startup.version_ms",
+            "binary.size",
+            RSS_KEY,
+            BLANK_RSS_KEY,
+            STATIC10_RSS_KEY,
+        ] {
             if let Some(m) = bench.metrics.get(key) {
                 let mut o = Map::new();
                 let kind = match m.kind {

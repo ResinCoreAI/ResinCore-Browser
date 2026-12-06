@@ -563,12 +563,13 @@ fn json_escape(s: &str) -> String {
     out
 }
 
-/// Benchmark hook (design §12.2, `dump.rss_peak_bytes`). Only when `PATINA_BENCH_REPORT` is
-/// set: write `<path>` with the peak resident set size on Linux (`VmHWM` of
+/// Benchmark hook (phase-1 design §12.2 `dump.rss_peak_bytes`; `render` calls it too for the
+/// phase-2 `mem.*` metrics). Only when `PATINA_BENCH_REPORT` is set: write `<path>` with the
+/// peak resident set size on Linux (`VmHWM` of
 /// `/proc/self/status`, read as an ordinary file) or `done` elsewhere. With
 /// `PATINA_BENCH_HOLD` also set, wait for standard input to close before exiting so that the
 /// parent can read the peak working set of this still-running process (Windows).
-fn bench_report() {
+pub(crate) fn bench_report() {
     let Some(path) = std::env::var_os("PATINA_BENCH_REPORT") else {
         return;
     };
