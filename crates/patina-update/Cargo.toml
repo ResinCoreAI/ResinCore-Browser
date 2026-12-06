@@ -1,0 +1,23 @@
+[package]
+name = "patina-update"
+description = "Signed self-update from GitHub Releases for the Patina browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs = "1.19.0"
+patina-net.workspace = true
+patina-url.workspace = true
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

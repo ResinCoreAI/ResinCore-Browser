@@ -1,0 +1,10 @@
+/target
+**/*.rs.bk
+/fuzz/target
+/fuzz/corpus
+/fuzz/artifacts
+*.pdb
+# never commit update signing keys
+*.pk8
+*.pk8.b64
+/keys

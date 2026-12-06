@@ -1,0 +1,42 @@
+[package]
+name = "patina-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+patina-url = { path = "../crates/patina-url" }
+patina-net = { path = "../crates/patina-net" }
+patina-update = { path = "../crates/patina-update" }
+
+[[bin]]
+name = "url_parse"
+path = "fuzz_targets/url_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_response"
+path = "fuzz_targets/http_response.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "update_manifest"
+path = "fuzz_targets/update_manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "github_release"
+path = "fuzz_targets/github_release.rs"
+test = false
+doc = false
+bench = false
