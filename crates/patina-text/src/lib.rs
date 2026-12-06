@@ -7,3 +7,6 @@ pub mod font;
 pub mod linebreak;
 pub mod segment;
 pub mod shape;
+
+pub use linebreak::{BreakKind, LineBreakOptions, LineBreakStrictness, WordBreak, line_breaks};
+pub use segment::{grapheme_boundaries, thai_clusters, thai_words};
