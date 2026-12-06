@@ -7,8 +7,9 @@
 //! ```
 //!
 //! 1. Builds `patina-bench` (and `patina-shell`, unless `--no-shell`) with the release
-//!    profile, runs `patina-bench all`, and measures `startup.version_ms` and `binary.size`
-//!    of the shipped binary. `--from` reads a saved `patina-bench` JSON instead.
+//!    profile, runs `patina-bench all`, and measures `startup.version_ms`, `binary.size`
+//!    and `dump.rss_peak_bytes` (peak RSS of `resincore dump` on the 1 MiB corpus) of the
+//!    shipped binary. `--from` reads a saved `patina-bench` JSON instead.
 //! 2. Compares with `benches/budgets.toml` (absolute limits) and
 //!    `benches/baselines/phase-1.json` (deterministic values per pointer width) and prints
 //!    a table. `--check` makes any failed gate an error; `--wall-advisory` turns failures
@@ -38,6 +39,10 @@ const BUDGETS: &str = "benches/budgets.toml";
 const BASELINE: &str = "benches/baselines/phase-1.json";
 const BENCH_SCHEMA: u64 = 1;
 const STARTUP_RUNS: usize = 30;
+/// Measured by xtask around the `resincore dump` process; a gate on Linux only (§12.2).
+const RSS_KEY: &str = "dump.rss_peak_bytes";
+/// How long the RSS measurement waits for `resincore dump` to finish its work.
+const RSS_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How a metric was measured (the `kind` field of `patina-bench`'s JSON).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -636,6 +641,103 @@ fn startup_ms(bin: &Path) -> Result<(f64, f64)> {
     Ok((ms(times[0]), ms(times[times.len() / 2])))
 }
 
+/// Peak RSS in bytes of the release `resincore dump <corpus>` (design §12.2). The outer
+/// error means the run itself failed; the inner one that this OS gives no reading (the
+/// metric is then reported unavailable with that reason).
+///
+/// The shell writes its own `VmHWM` on Linux when `PATINA_BENCH_REPORT` is set. With
+/// `PATINA_BENCH_HOLD` it then waits for stdin to close, so on Windows the peak working
+/// set of the still-running process can be read through PowerShell.
+fn dump_rss(root: &Path, shell: &Path) -> Result<std::result::Result<f64, String>> {
+    let corpus = patina_testutil::corpus::try_build(
+        &root.join("tests/data/static-10"),
+        patina_testutil::corpus::CORPUS_BYTES,
+    )?;
+    let dir = target_dir(root).join("bench-phase1");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let input = dir.join("corpus-1m.html");
+    let output = dir.join("corpus-1m.txt");
+    let report = dir.join("dump-report.txt");
+    fs::write(&input, &corpus).map_err(|e| format!("{}: {e}", input.display()))?;
+    let _ = fs::remove_file(&report);
+
+    let mut child = Command::new(shell)
+        .arg("dump")
+        .arg(&input)
+        .arg("-o")
+        .arg(&output)
+        .env("PATINA_BENCH_REPORT", &report)
+        .env("PATINA_BENCH_HOLD", "1")
+        .env_remove("PATINA_LOCALE")
+        .env_remove("LC_ALL")
+        .env_remove("LC_CTYPE")
+        .env_remove("LANG")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("{}: {e}", shell.display()))?;
+    let started = Instant::now();
+    let text = loop {
+        if let Ok(t) = fs::read_to_string(&report) {
+            break Some(t);
+        }
+        if child.try_wait().map_err(|e| e.to_string())?.is_some() {
+            break None;
+        }
+        if started.elapsed() > RSS_TIMEOUT {
+            let _ = child.kill();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let reading = match &text {
+        None => None,
+        Some(t) => match t.trim().strip_prefix("vmhwm_bytes ") {
+            Some(n) => n.trim().parse::<f64>().ok().map(Ok),
+            None if cfg!(windows) => Some(peak_working_set(child.id())),
+            None => Some(Err(
+                "no peak-RSS source on this OS (Linux VmHWM, Windows PeakWorkingSet64)".into(),
+            )),
+        },
+    };
+    drop(child.stdin.take());
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let Some(reading) = reading else {
+        return Err(format!(
+            "`resincore dump` on the corpus did not report ({status}); \
+             run `resincore dump {}` to see why",
+            input.display()
+        ));
+    };
+    if !status.success() {
+        return Err(format!(
+            "`resincore dump` on the corpus exited with {status}"
+        ));
+    }
+    Ok(reading)
+}
+
+/// `PeakWorkingSet64` of process `pid`, read through PowerShell.
+fn peak_working_set(pid: u32) -> std::result::Result<f64, String> {
+    let script = format!("(Get-Process -Id {pid}).PeakWorkingSet64");
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run PowerShell to read the peak working set: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    match text.trim().parse::<f64>() {
+        Ok(v) if out.status.success() && v > 0.0 => Ok(v),
+        _ => Err(format!(
+            "PowerShell gave no peak working set ({}): {}",
+            out.status,
+            text.trim()
+        )),
+    }
+}
+
 /// Entry point of `cargo xtask bench-phase1`.
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
     let o = parse_options(root, args)?;
@@ -692,6 +794,10 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 "not measured (--no-shell or --from); `cargo xtask ci` checks it".into(),
             );
         }
+        bench.unavailable.insert(
+            RSS_KEY.into(),
+            "not measured (--no-shell or --from); needs the release `resincore`".into(),
+        );
     } else {
         let shell = exe(&release, "resincore");
         let (min, median) = startup_ms(&shell)?;
@@ -716,11 +822,32 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 median: None,
             },
         );
+        match dump_rss(root, &shell)? {
+            Ok(bytes) => {
+                bench.metrics.insert(
+                    RSS_KEY.into(),
+                    Measurement {
+                        kind: Kind::Os,
+                        unit: "bytes".into(),
+                        value: bytes,
+                        median: None,
+                    },
+                );
+            }
+            Err(reason) => {
+                eprintln!("bench-phase1: {RSS_KEY} skipped: {reason}");
+                bench.unavailable.insert(RSS_KEY.into(), reason);
+            }
+        }
     }
 
     let budgets_text =
         fs::read_to_string(&o.budgets).map_err(|e| format!("{}: {e}", o.budgets.display()))?;
-    let budgets = parse_budgets(&budgets_text)?;
+    let mut budgets = parse_budgets(&budgets_text)?;
+    if !cfg!(target_os = "linux") {
+        // Peak working set on Windows and macOS counts other things than VmHWM: report only.
+        budgets.max.remove(RSS_KEY);
+    }
     let baseline_text = match fs::read_to_string(&o.baseline) {
         Ok(t) => Some(t),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -848,13 +975,15 @@ fn result_json(
 ) -> Result<String> {
     let mut raw: Value = serde_json::from_str(raw.trim()).map_err(|e| e.to_string())?;
     if let Some(metrics) = raw.get_mut("metrics").and_then(Value::as_object_mut) {
-        for key in ["startup.version_ms", "binary.size"] {
+        for key in ["startup.version_ms", "binary.size", RSS_KEY] {
             if let Some(m) = bench.metrics.get(key) {
                 let mut o = Map::new();
-                o.insert(
-                    "kind".into(),
-                    Value::from(if m.kind == Kind::Wall { "wall" } else { "det" }),
-                );
+                let kind = match m.kind {
+                    Kind::Wall => "wall",
+                    Kind::Det => "det",
+                    Kind::Os => "os",
+                };
+                o.insert("kind".into(), Value::from(kind));
                 o.insert("unit".into(), Value::from(m.unit.clone()));
                 o.insert("value".into(), json_num(m.value));
                 if let Some(median) = m.median {
@@ -963,6 +1092,7 @@ mod tests {
             b.max.get("inflate.bomb_peak_live_bytes"),
             Some(&2_097_152.0)
         );
+        assert_eq!(b.max.get(RSS_KEY), Some(&20_000_000.0));
     }
 
     #[test]

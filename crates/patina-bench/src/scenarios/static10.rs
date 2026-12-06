@@ -19,20 +19,6 @@ impl Page {
     pub fn stem(&self) -> &str {
         self.file.strip_suffix(".html").unwrap_or(&self.file)
     }
-
-    /// The page decoded to UTF-8 (a leading BOM of its own encoding removed).
-    pub fn decode(&self) -> Result<String, String> {
-        let mut decoder = self.encoding.new_decoder_with_bom_removal();
-        let mut out = String::with_capacity(decoder.max_utf8_len(self.bytes.len()));
-        if decoder.decode_to_string(&self.bytes, &mut out, true) {
-            return Err(format!(
-                "{} has bytes that are malformed in {}",
-                self.file,
-                self.encoding.name()
-            ));
-        }
-        Ok(out)
-    }
 }
 
 /// All pages listed in `tests/data/static-10/MANIFEST.toml`, in manifest order.

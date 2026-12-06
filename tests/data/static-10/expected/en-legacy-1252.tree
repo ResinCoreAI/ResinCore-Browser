@@ -1,0 +1,2973 @@
+#document
+| <html>
+|   <head>
+|     "
+"
+|     <meta>
+|       content="text/html"
+|       http-equiv="Content-Type"
+|     "
+"
+|     <meta>
+|       content="Mozilla/4.7 [en] (Win98; I) [Netscape]"
+|       name="GENERATOR"
+|     "
+"
+|     <meta>
+|       content="Harold P. Whitcombe"
+|       name="Author"
+|     "
+"
+|     <meta>
+|       content="astronomy, telescope, stars, planets, Millbrook, club, star party"
+|       name="Keywords"
+|     "
+"
+|     <title>
+|       "Millbrook Amateur Astronomy Club - Home Page"
+|     "
+"
+|   "
+"
+|   <body>
+|     alink="#FF6600"
+|     background="images/stars.gif"
+|     bgcolor="#000033"
+|     link="#66CCFF"
+|     text="#FFFFCC"
+|     vlink="#CC99FF"
+|     "
+"
+|     <basefont>
+|       face="Verdana, Arial, Helvetica"
+|       size="3"
+|     "
+"
+|     <!--  Begin top banner  -->
+|     "
+"
+|     <center>
+|       "
+"
+|       <img>
+|         alt="Millbrook Amateur Astronomy Club"
+|         border="0"
+|         height="60"
+|         src="images/mac_banner.gif"
+|         width="468"
+|       "
+"
+|       <br>
+|       "
+"
+|       <font>
+|         color="#999999"
+|         size="-1"
+|         <i>
+|           "“Keep looking up!” — since 1974 – 25 years of clear skies (mostly)"
+|       "
+"
+|       <br>
+|       <br>
+|       "
+"
+|       <marquee>
+|         behavior="scroll"
+|         bgcolor="#000066"
+|         scrollamount="4"
+|         width="80%"
+|         <font>
+|           color="#FFFF00"
+|           "*** NEXT MEETING: Thursday, December 16th, 7:30 PM at the Millbrook Public Library – Topic: “The Winter Hexagon” – Hot cocoa provided! ***"
+|       "
+"
+|     "
+"
+|     <br>
+|     "
+"
+|     <!--  End top banner  -->
+|     "
+"
+|     <table>
+|       border="0"
+|       cellpadding="6"
+|       cellspacing="0"
+|       width="100%"
+|       "
+"
+|       <tbody>
+|         <tr>
+|           "
+"
+|           <!--  left navigation  -->
+|           "
+"
+|           <td>
+|             bgcolor="#000066"
+|             valign="TOP"
+|             width="150"
+|             "
+"
+|             <font>
+|               face="Arial, Helvetica"
+|               size="2"
+|               "
+"
+|               <b>
+|                 <font>
+|                   color="#FFCC00"
+|                   "Navigation"
+|               <br>
+|               "
+"
+|               <img>
+|                 height="2"
+|                 src="images/bluebar.gif"
+|                 width="140"
+|               <br>
+|               "
+• "
+|               <a>
+|                 href="index.html"
+|                 "Home"
+|               <br>
+|               "
+• "
+|               <a>
+|                 href="news.html"
+|                 "What’s New"
+|               <br>
+|               "
+• "
+|               <a>
+|                 href="meetings.html"
+|                 "Meetings"
+|               <br>
+|               "
+• "
+|               <a>
+|                 href="observing.html"
+|                 "Observing Log"
+|               <br>
+|               "
+• "
+|               <a>
+|                 href="members.html"
+|                 "Members’ Corner"
+|               <br>
+|               "
+• "
+|               <a>
+|                 href="gallery.html"
+|                 "Photo Gallery"
+|               <br>
+|               "
+• "
+|               <a>
+|                 href="links.html"
+|                 "Links"
+|               <br>
+|               "
+• "
+|               <a>
+|                 href="join.html"
+|                 "Join the Club!"
+|               <br>
+|               "
+• "
+|               <a>
+|                 href="cgi-bin/guestbook.cgi?action=view&copy=1"
+|                 "Guestbook"
+|               <br>
+|               "
+• "
+|               <a>
+|                 href="mailto:webmaster@example.com?subject=Club%20website"
+|                 "E-mail Us"
+|               <br>
+|               "
+"
+|               <br>
+|               "
+"
+|               <b>
+|                 <font>
+|                   color="#FFCC00"
+|                   "Sky Tonight"
+|               <br>
+|               "
+"
+|               <img>
+|                 height="2"
+|                 src="images/bluebar.gif"
+|                 width="140"
+|               <br>
+|               "
+"
+|               <font>
+|                 size="1"
+|                 "Moon: waxing crescent"
+|                 <br>
+|                 "
+Sunset: 4:31 PM"
+|                 <br>
+|                 "
+Low tonight: 28°F (-2°C)"
+|                 <br>
+|                 "
+Seeing: fair"
+|                 <br>
+|                 "
+Transparency: good"
+|               <br>
+|               "
+"
+|               <br>
+|               "
+"
+|               <center>
+|                 "
+"
+|                 <a>
+|                   href="http://www.example.com/darksky/"
+|                   <img>
+|                     alt="Dark Sky Friendly"
+|                     border="0"
+|                     height="31"
+|                     src="images/darksky_badge.gif"
+|                     width="88"
+|                 <br>
+|                 <br>
+|                 "
+"
+|                 <a>
+|                   href="http://www.example.com/browser/"
+|                   <img>
+|                     border="0"
+|                     height="31"
+|                     src="images/best_viewed.gif"
+|                     width="88"
+|                 <br>
+|                 "
+"
+|                 <font>
+|                   size="1"
+|                   "Best viewed at 800x600"
+|                   <br>
+|                   "with Netscape 4 or IE 4"
+|                 "
+"
+|               "
+"
+|             "
+"
+|           "
+"
+|           <!--  main column  -->
+|           "
+"
+|           <td>
+|             valign="TOP"
+|             "
+"
+|             <spacer>
+|               size="10"
+|               type="vertical"
+|               "
+"
+|               <h1>
+|                 <font>
+|                   color="#FFCC66"
+|                   face="Georgia, Times New Roman"
+|                   "Welcome to the Millbrook Amateur Astronomy Club!"
+|               "
+"
+|               <p>
+|                 <img>
+|                   align="RIGHT"
+|                   border="1"
+|                   height="150"
+|                   hspace="10"
+|                   src="images/club_scope.jpg"
+|                   vspace="5"
+|                   width="200"
+|                 "
+Hello and welcome, fellow stargazers! The Millbrook Amateur Astronomy Club is a group of about sixty friendly folks who share a love of the night sky. Some of us own big telescopes, some of us own a pair of old binoculars, and some of us just like lying on a blanket and asking “what’s that bright one?” You don’t need any equipment or experience to join – just curiosity and a warm coat.
+"
+|               <p>
+|                 "We meet on the third Thursday of every month at the "
+|                 <b>
+|                   "Millbrook Public Library"
+|                 " (in the community room downstairs — follow the signs). Meetings start at 7:30 PM with club business, followed by a talk or demonstration, and if the sky is clear we head out to the library parking lot afterwards for some observing. Visitors are "
+|                 <u>
+|                   "always"
+|                 " welcome and there is no charge to attend.
+"
+|               <p>
+|                 "Once a month, on the Saturday closest to the new moon, we hold a "
+|                 <i>
+|                   "star party"
+|                 " at Miller’s Field, about 12 miles north of town on Route 9. It’s dark out there … really dark. Bring a red flashlight, a chair, and something hot to drink. Children are welcome but must be supervised near the telescopes, please!
+"
+|                 <br>
+|                 <br>
+|                 <br>
+|                 "
+"
+|                 <table>
+|                   align="CENTER"
+|                   border="1"
+|                   bordercolor="#336699"
+|                   cellpadding="4"
+|                   cellspacing="0"
+|                   width="95%"
+|                   "
+"
+|                   <tbody>
+|                     <tr>
+|                       bgcolor="#003366"
+|                       <td>
+|                         colspan="3"
+|                         <font>
+|                           color="#FFFF99"
+|                           face="Arial"
+|                           size="2"
+|                           <b>
+|                             "Upcoming Events"
+|                     "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           <b>
+|                             "Date"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           <b>
+|                             "Event"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           <b>
+|                             "Where"
+|                     "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Thu Dec 16"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Monthly meeting: “The Winter Hexagon” by Ruth Abernathy"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Library"
+|                     "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Sat Jan 8"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Star party (weather permitting)"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Miller’s Field"
+|                     "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Thu Jan 20"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Monthly meeting & annual elections"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Library"
+|                     "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Thu Jan 20"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Total lunar eclipse viewing after the meeting!"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Library lot"
+|                     "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Sat Feb 5"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Star party – Messier warm-up"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Miller’s Field"
+|                     "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Thu Feb 17"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Monthly meeting: Mirror grinding demo"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Library"
+|                     "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Sat Mar 4"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Star party"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Miller’s Field"
+|                     "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Thu Mar 16"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Monthly meeting: Members’ show & tell"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Library"
+|                     "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Sat Apr 1"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Messier Marathon (all night — bring snacks)"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Miller’s Field"
+|                     "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Sat Apr 29"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Astronomy Day booth at the mall"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Millbrook Mall"
+|                     "
+"
+|                 "
+"
+|                 <br>
+|                 <br>
+|                 "
+"
+|               <hr>
+|                 noshade=""
+|                 size="1"
+|                 width="80%"
+|               "
+"
+|               <h2>
+|                 <font>
+|                   color="#FFCC66"
+|                   face="Georgia"
+|                   "What’s New"
+|               "
+"
+|               <ul>
+|                 "
+"
+|                 <li>
+|                   <tt>
+|                     "12/03/99"
+|                   " – Added photos from the November star party. Thanks to Dot for scanning them! "
+|                   <img>
+|                     alt="NEW!"
+|                     height="12"
+|                     src="images/new.gif"
+|                     width="31"
+|                   "
+"
+|                 <li>
+|                   <tt>
+|                     "11/28/99"
+|                   " – Meeting minutes for November are up. Treasurer’s report included.
+"
+|                 <li>
+|                   <tt>
+|                     "11/15/99"
+|                   " – Leonid meteor report — we counted 212 in two hours from Miller’s Field.
+"
+|                 <li>
+|                   <tt>
+|                     "11/02/99"
+|                   " – New page: “Eyepiece Buying Guide”. Comments welcome.
+"
+|                 <li>
+|                   <tt>
+|                     "10/19/99"
+|                   " – Fixed broken links on the Links page. Sorry about that…
+"
+|                 <li>
+|                   <tt>
+|                     "10/05/99"
+|                   " – Club dues for 2000 announced (see Membership).
+"
+|                 <li>
+|                   <tt>
+|                     "09/21/99"
+|                   " – Welcome to our 9 new members from the library workshop!
+"
+|                 <li>
+|                   <tt>
+|                     "09/02/99"
+|                   " – Changed the background. Is it easier to read now? Let me know.
+"
+|                 <li>
+|                   <tt>
+|                     "08/14/99"
+|                   " – Perseid night was clouded out. We ate the cake anyway.
+"
+|                 <li>
+|                   <tt>
+|                     "07/30/99"
+|                   " – Page moved to our new address. Please update your bookmarks!!
+"
+|               "
+"
+|               <hr>
+|                 noshade=""
+|                 size="1"
+|                 width="80%"
+|               "
+"
+|               <h2>
+|                 <font>
+|                   color="#FFCC66"
+|                   face="Georgia"
+|                   "From the Observing Log"
+|               "
+"
+|               <p>
+|                 <font>
+|                   size="2"
+|                   <i>
+|                     "Entries are written by members and lightly edited. Times are local."
+|                 "
+"
+|               <dl>
+|                 "
+"
+|                 <dt>
+|                   <b>
+|                     "November 6, 1999 — Miller’s Field"
+|                   " (Harold W.)
+"
+|                 <dd>
+|                   "Arrived at 6:15 PM. Sky was hazy at first but cleared by eight. Seeing about 6/10, transparency excellent once the haze lifted. Spent most of the evening on the Andromeda Galaxy (M31) and its two companions, M32 and M110. With the 10" Dob at 48×, M110 was a faint oval smudge that took averted vision; M32 was easy, like an out-of-focus star. Later swung over to the Double Cluster in Perseus, which never gets old. Packed up at 11:40 when the dew got serious. Temperature 34°F at the end.
+"
+|                 <dt>
+|                   <b>
+|                     "October 23, 1999 — my back yard"
+|                   " (Ruth A.)
+"
+|                 <dd>
+|                   "Only had an hour, so I took out the little 80mm refractor. Jupiter showed all four Galilean moons in a neat line, two on each side, and I could just make out the two main cloud belts. Saturn’s rings were wide open and beautiful … I always gasp, no matter how many times I see them. Tried for Uranus but the neighbour’s new security light defeated me. Must write a polite letter.
+"
+|                 <dt>
+|                   <b>
+|                     "October 9, 1999 — Miller’s Field"
+|                   " (Dot K. & Frank K.)
+"
+|                 <dd>
+|                   "Club star party. Eleven members and four visitors, including two kids from the Scout troop who were very good about the ‘red-light rule’. Highlights: the Ring Nebula (M57) in Frank’s 8-inch, a bright meteor at 9:52 PM that left a green trail for a second or two, and the Milky Way overhead so bright it cast a faint glow on the field. Dot brought her famous oatmeal cookies. A good night.
+"
+|                 <dt>
+|                   <b>
+|                     "September 25, 1999 — library parking lot"
+|                   " (Marcus T.)
+"
+|                 <dd>
+|                   "After the meeting we set up three scopes for the public. The Moon was just past first quarter and the terminator ran right through the crater Copernicus, which looked spectacular with its central peaks catching the sun. About thirty people stopped to look, including one gentleman who said he had lived in Millbrook for seventy years and had never looked through a telescope. He came back for seconds.
+"
+|                 <dt>
+|                   <b>
+|                     "September 11, 1999 — Miller’s Field"
+|                   " (Harold W.)
+"
+|                 <dd>
+|                   "Clouds, clouds and more clouds. Saw Vega twice through gaps. Went home early. Not every night is a good one, folks!
+"
+|               "
+"
+|               <hr>
+|                 noshade=""
+|                 size="1"
+|                 width="80%"
+|               "
+"
+|               <h2>
+|                 <font>
+|                   color="#FFCC66"
+|                   face="Georgia"
+|                   "Quote of the Month"
+|               "
+"
+|               <table>
+|                 align="CENTER"
+|                 bgcolor="#000055"
+|                 border="0"
+|                 cellpadding="10"
+|                 cellspacing="0"
+|                 width="90%"
+|                 "
+"
+|                 <tbody>
+|                   <tr>
+|                     <td>
+|                       <font>
+|                         face="Georgia, Times"
+|                         size="2"
+|                         <i>
+|                           "“When in the Course of human events, it becomes necessary for one people to dissolve the political bands which have connected them with another, and to assume among the powers of the earth, the separate and equal station to which the Laws of Nature and of Nature’s God entitle them, a decent respect to the opinions of mankind requires that they should declare the causes which impel them to the separation.”"
+|                         <br>
+|                         "
+"
+|                         <div>
+|                           align="RIGHT"
+|                           "— "
+|                           <b>
+|                             "The Declaration of Independence"
+|                           ", July 4, 1776"
+|                         "
+"
+|                         <br>
+|                         "
+Our member Frank chose this one because, as he says, the “Laws of Nature” are what we go out to watch every month. We’ll let the historians argue about whether that’s what the authors meant!"
+|                   "
+"
+|               "
+"
+|               <hr>
+|                 noshade=""
+|                 size="1"
+|                 width="80%"
+|               "
+"
+|               <h2>
+|                 <font>
+|                   color="#FFCC66"
+|                   face="Georgia"
+|                   "Membership"
+|               "
+"
+|               <p>
+|                 "Annual dues are just "
+|                 <b>
+|                   "$15"
+|                 " for individuals, "
+|                 <b>
+|                   "$20"
+|                 " for families, and "
+|                 <b>
+|                   "$7.50"
+|                 " for students. Overseas members (yes, we have two!) may pay €15 or the equivalent by money order. Dues cover the newsletter, the loaner telescope program, and coffee. Lots of coffee.
+"
+|               <p>
+|                 "To join, print out the "
+|                 <a>
+|                   href="join.html"
+|                   "membership form"
+|                 ", fill it in, and bring it to any meeting, or mail it with a check made out to "
+|                 <i>
+|                   "“Millbrook A.A.C.”"
+|                 " to:
+"
+|               <blockquote>
+|                 <tt>
+|                   "Millbrook Amateur Astronomy Club"
+|                   <br>
+|                   "
+c/o Treasurer"
+|                   <br>
+|                   "
+P.O. Box 1974"
+|                   <br>
+|                   "
+Millbrook, XX 00000"
+|               "
+"
+|               <p>
+|                 <b>
+|                   "Loaner telescopes:"
+|                 " members in good standing may borrow one of the club’s three loaner scopes (a 4½" reflector, a 60mm refractor and an 8" Dobsonian) for up to one month. Sign-up sheet at meetings. Please return them clean & with all the caps!
+"
+|               <hr>
+|                 noshade=""
+|                 size="1"
+|                 width="80%"
+|               "
+"
+|               <h2>
+|                 <font>
+|                   color="#FFCC66"
+|                   face="Georgia"
+|                   <a>
+|                     name="links"
+|                     "Favorite Links"
+|               "
+"
+|               <p>
+|                 <font>
+|                   size="2"
+|                   "We are not responsible for the content of other sites. If a link is broken please "
+|                   <a>
+|                     href="mailto:webmaster@example.com"
+|                     "tell the webmaster"
+|                   "."
+|                 "
+"
+|               <h3>
+|                 <font>
+|                   color="#99CCFF"
+|                   face="Arial"
+|                   "Beginners"
+|               "
+"
+|               <ul>
+|                 "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/yourfirsttelescopean.html"
+|                     "Your First Telescope: A No-Nonsense Guide"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Read this before you spend a penny."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/binocularastronomyfo.html"
+|                     "Binocular Astronomy for Lazy People"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Lie on a deck chair, look up, enjoy."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/starhoppingmadesimpl.html"
+|                     "Star Hopping Made Simple"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "How to find faint things using bright things."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/themoonamonthofeveni.html"
+|                     "The Moon: A Month of Evenings"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "One feature to look for every night."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/whyismytelescopeupsi.html"
+|                     "Why Is My Telescope Upside Down?"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "And other questions people are afraid to ask."
+|                   "
+"
+|               "
+"
+|               <h3>
+|                 <font>
+|                   color="#99CCFF"
+|                   face="Arial"
+|                   "Equipment & Making Things"
+|               "
+"
+|               <ul>
+|                 "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/grindinga6inchmirror.html"
+|                     "Grinding a 6-inch Mirror in Your Garage"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Carborundum, patience and a barrel."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/cardboarddobsonianpl.html"
+|                     "Cardboard Dobsonian Plans"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Our club project from the spring of '97."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/redflashlightsfromju.html"
+|                     "Red Flashlights from Junk-Drawer Parts"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Keep your night vision, save a dollar."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/dewheatersonabudget.html"
+|                     "Dew Heaters on a Budget"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Resistors, a car battery and a little courage."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/collimationwithoutte.html"
+|                     "Collimation Without Tears"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Line up your mirrors in ten minutes."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/eyepiecebuyingguideu.html"
+|                     "Eyepiece Buying Guide (Updated!)"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Plössl, Kellner, Orthoscopic — what the words mean."
+|                   "
+"
+|               "
+"
+|               <h3>
+|                 <font>
+|                   color="#99CCFF"
+|                   face="Arial"
+|                   "Observing"
+|               "
+"
+|               <ul>
+|                 "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/messiermarathoncheck.html"
+|                     "Messier Marathon Checklist"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "All 110 objects in one night, if the weather lets you."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/variablestarcharts.html"
+|                     "Variable Star Charts"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Send your estimates to the national association."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/meteorshowercalendar.html"
+|                     "Meteor Shower Calendar"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Dates, rates and where to look."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/planetfinderfor19991.html"
+|                     "Planet Finder for 1999–2000"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Where the planets are, month by month."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/drawingattheeyepiece.html"
+|                     "Drawing at the Eyepiece"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Pencils beat cameras for learning to see."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/lightpollutionmapoft.html"
+|                     "Light Pollution Map of the County"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Find a dark field within an hour's drive."
+|                   "
+"
+|               "
+"
+|               <h3>
+|                 <font>
+|                   color="#99CCFF"
+|                   face="Arial"
+|                   "Other Clubs & Organisations"
+|               "
+"
+|               <ul>
+|                 "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/rivertonstargazers.html"
+|                     "Riverton Stargazers"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Our friendly rivals across the valley."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/northcountyastronomi.html"
+|                     "North County Astronomical Society"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Monthly lectures, big library."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/lakeshoreobservatory.html"
+|                     "Lakeshore Observatory Open Nights"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Public viewing every clear Friday."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/thedarkskycampaign.html"
+|                     "The Dark Sky Campaign"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Keeping the night sky dark for everyone."
+|                   "
+"
+|                 <li>
+|                   <a>
+|                     href="http://www.example.com/~astro/amateurtelescopemake.html"
+|                     "Amateur Telescope Makers List"
+|                   " – "
+|                   <font>
+|                     size="2"
+|                     "Mailing list for mirror grinders."
+|                   "
+"
+|               "
+"
+|               <hr>
+|                 noshade=""
+|                 size="1"
+|                 width="80%"
+|               "
+"
+|               <h2>
+|                 <font>
+|                   color="#FFCC66"
+|                   face="Georgia"
+|                   "Past Meetings"
+|               "
+"
+|               <p>
+|                 <font>
+|                   size="2"
+|                   "A record of talks given at our monthly meetings. Handouts for most talks are available from the club librarian."
+|                 "
+"
+|                 <table>
+|                   align="CENTER"
+|                   border="1"
+|                   bordercolor="#336699"
+|                   cellpadding="3"
+|                   cellspacing="0"
+|                   width="95%"
+|                   "
+"
+|                   <tbody>
+|                     <tr>
+|                       bgcolor="#003366"
+|                       <th>
+|                         <font>
+|                           size="2"
+|                           "Date"
+|                       <th>
+|                         <font>
+|                           size="2"
+|                           "Speaker"
+|                       <th>
+|                         <font>
+|                           size="2"
+|                           "Topic"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Nov 1999"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Harold Whitcombe"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Choosing your first telescope"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Oct 1999"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dr. Ellen Shaw"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "The planets of 1999 and where to find them"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Sep 1999"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "guest speaker from the university"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "The life of Galileo"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Aug 1999"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Marcus Tate"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Galaxies beyond the Local Group"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jul 1999"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Grace Huang"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "How stars are born"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jun 1999"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dot Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Variable star observing"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "May 1999"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Sam Lindqvist"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Mars at opposition"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Apr 1999"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Frank Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Members’ show and tell"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Mar 1999"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "June Okonkwo"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Reading star charts"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Feb 1999"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Ruth Abernathy"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Meteor showers: counting for science"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jan 1999"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Pete Ramirez"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Solar observing safely"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Dec 1998"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Harold Whitcombe"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Photographing the Moon with a box camera"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Nov 1998"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dr. Ellen Shaw"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Double stars for small telescopes"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Oct 1998"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "guest speaker from the university"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Eclipses past and future"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Sep 1998"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Marcus Tate"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Keeping warm on winter nights"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Aug 1998"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Grace Huang"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Building an observatory shed for under $300"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jul 1998"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dot Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Sundials and how they work"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jun 1998"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Sam Lindqvist"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "What is a light year?"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "May 1998"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Frank Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "The Messier catalogue and its history"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Apr 1998"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "June Okonkwo"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Light pollution and what we can do about it"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Mar 1998"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Ruth Abernathy"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Grinding and polishing a mirror"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Feb 1998"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Pete Ramirez"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "The constellations of the ancient world"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jan 1998"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Harold Whitcombe"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Comets: dirty snowballs or snowy dirtballs?"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Dec 1997"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dr. Ellen Shaw"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "A tour of the summer Milky Way"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Nov 1997"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "guest speaker from the university"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Navigating by the stars"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Oct 1997"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Marcus Tate"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Choosing your first telescope"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Sep 1997"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Grace Huang"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "The planets of 1999 and where to find them"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Aug 1997"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dot Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "The life of Galileo"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jul 1997"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Sam Lindqvist"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Galaxies beyond the Local Group"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jun 1997"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Frank Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "How stars are born"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "May 1997"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "June Okonkwo"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Variable star observing"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Apr 1997"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Ruth Abernathy"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Mars at opposition"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Mar 1997"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Pete Ramirez"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Members’ show and tell"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Feb 1997"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Harold Whitcombe"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Reading star charts"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jan 1997"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dr. Ellen Shaw"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Meteor showers: counting for science"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Dec 1996"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "guest speaker from the university"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Solar observing safely"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Nov 1996"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Marcus Tate"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Photographing the Moon with a box camera"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Oct 1996"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Grace Huang"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Double stars for small telescopes"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Sep 1996"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dot Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Eclipses past and future"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Aug 1996"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Sam Lindqvist"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Keeping warm on winter nights"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jul 1996"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Frank Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Building an observatory shed for under $300"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jun 1996"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "June Okonkwo"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Sundials and how they work"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "May 1996"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Ruth Abernathy"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "What is a light year?"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Apr 1996"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Pete Ramirez"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "The Messier catalogue and its history"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Mar 1996"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Harold Whitcombe"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Light pollution and what we can do about it"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Feb 1996"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dr. Ellen Shaw"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Grinding and polishing a mirror"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jan 1996"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "guest speaker from the university"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "The constellations of the ancient world "
+|                           <font>
+|                             color="#FF9999"
+|                             size="1"
+|                             "(cancelled – snow)"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Dec 1995"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Marcus Tate"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Comets: dirty snowballs or snowy dirtballs?"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Nov 1995"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Grace Huang"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "A tour of the summer Milky Way"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Oct 1995"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dot Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Navigating by the stars"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Sep 1995"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Sam Lindqvist"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Choosing your first telescope"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Aug 1995"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Frank Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "The planets of 1999 and where to find them"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jul 1995"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "June Okonkwo"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "The life of Galileo"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jun 1995"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Ruth Abernathy"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Galaxies beyond the Local Group"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "May 1995"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Pete Ramirez"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "How stars are born"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Apr 1995"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Harold Whitcombe"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Variable star observing"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Mar 1995"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dr. Ellen Shaw"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Mars at opposition"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Feb 1995"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "guest speaker from the university"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Members’ show and tell"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jan 1995"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Marcus Tate"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Reading star charts"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Dec 1994"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Grace Huang"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Meteor showers: counting for science"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Nov 1994"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dot Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Solar observing safely"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Oct 1994"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Sam Lindqvist"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Photographing the Moon with a box camera"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Sep 1994"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Frank Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Double stars for small telescopes"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Aug 1994"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "June Okonkwo"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Eclipses past and future"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jul 1994"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Ruth Abernathy"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Keeping warm on winter nights"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jun 1994"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Pete Ramirez"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Building an observatory shed for under $300"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "May 1994"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Harold Whitcombe"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Sundials and how they work"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Apr 1994"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dr. Ellen Shaw"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "What is a light year?"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Mar 1994"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "guest speaker from the university"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "The Messier catalogue and its history"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Feb 1994"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Marcus Tate"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Light pollution and what we can do about it"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jan 1994"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Grace Huang"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Grinding and polishing a mirror"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Dec 1993"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dot Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "The constellations of the ancient world"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Nov 1993"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Sam Lindqvist"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Comets: dirty snowballs or snowy dirtballs?"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Oct 1993"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Frank Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "A tour of the summer Milky Way"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Sep 1993"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "June Okonkwo"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Navigating by the stars"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Aug 1993"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Ruth Abernathy"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Choosing your first telescope"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jul 1993"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Pete Ramirez"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "The planets of 1999 and where to find them"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jun 1993"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Harold Whitcombe"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "The life of Galileo"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "May 1993"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dr. Ellen Shaw"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Galaxies beyond the Local Group"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Apr 1993"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "guest speaker from the university"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "How stars are born"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Mar 1993"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Marcus Tate"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Variable star observing"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Feb 1993"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Grace Huang"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Mars at opposition"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jan 1993"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dot Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Members’ show and tell"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Dec 1992"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Sam Lindqvist"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Reading star charts"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Nov 1992"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Frank Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Meteor showers: counting for science"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Oct 1992"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "June Okonkwo"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Solar observing safely"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Sep 1992"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Ruth Abernathy"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Photographing the Moon with a box camera"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Aug 1992"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Pete Ramirez"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Double stars for small telescopes"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jul 1992"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Harold Whitcombe"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Eclipses past and future"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jun 1992"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dr. Ellen Shaw"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Keeping warm on winter nights"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "May 1992"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "guest speaker from the university"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Building an observatory shed for under $300"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Apr 1992"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Marcus Tate"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Sundials and how they work"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Mar 1992"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Grace Huang"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "What is a light year?"
+|                         "
+"
+|                     <tr>
+|                       bgcolor="#000044"
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Feb 1992"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Dot Kowalski"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "The Messier catalogue and its history"
+|                         "
+"
+|                     <tr>
+|                       <td>
+|                         nowrap=""
+|                         <font>
+|                           size="2"
+|                           "Jan 1992"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Sam Lindqvist"
+|                       <td>
+|                         <font>
+|                           size="2"
+|                           "Light pollution and what we can do about it"
+|                         "
+"
+|                 "
+"
+|                 <br>
+|                 "
+"
+|               <h2>
+|                 <font>
+|                   color="#FFCC66"
+|                   face="Georgia"
+|                   "Members’ Corner: Meet Dot Kowalski"
+|               "
+"
+|               <p>
+|                 <img>
+|                   align="LEFT"
+|                   alt="Dot at the eyepiece"
+|                   border="1"
+|                   height="150"
+|                   hspace="8"
+|                   src="images/dot.jpg"
+|                   width="120"
+|                 "
+Dot joined the club in 1983, the same year she retired from teaching fourth grade. “I had spent thirty years telling children to look things up,” she says, “so I thought I had better start looking up myself.” She has since logged more than four hundred observing sessions, served two terms as club president, and baked what we estimate to be eleven thousand oatmeal cookies for star parties. Her favourite object is the Orion Nebula (“it looks different every single time”) and her least favourite is the neighbour’s new floodlight. Dot and her husband Frank built their 8-inch Dobsonian together in 1988 from a kit, and they still argue about who did the better job on the mirror cell.
+"
+|                 <br>
+|                   clear="ALL"
+|                 "
+"
+|               <h2>
+|                 <font>
+|                   color="#FFCC66"
+|                   face="Georgia"
+|                   "A Few Words for Beginners"
+|               "
+"
+|               <dl>
+|                 "
+"
+|                 <dt>
+|                   <b>
+|                     "Aperture"
+|                 <dd>
+|                   "The diameter of the main lens or mirror. Bigger aperture gathers more light and shows fainter things.
+"
+|                 <dt>
+|                   <b>
+|                     "Averted vision"
+|                 <dd>
+|                   "Looking slightly to one side of a faint object so that its light falls on the more sensitive part of your eye.
+"
+|                 <dt>
+|                   <b>
+|                     "Dobsonian"
+|                 <dd>
+|                   "A simple, sturdy telescope mount that swivels left-right and up-down. Cheap to build and easy to use.
+"
+|                 <dt>
+|                   <b>
+|                     "Light year"
+|                 <dd>
+|                   "The distance light travels in a year, about six trillion miles. A distance, not a time!
+"
+|                 <dt>
+|                   <b>
+|                     "Magnitude"
+|                 <dd>
+|                   "A measure of brightness. Confusingly, smaller numbers mean brighter stars.
+"
+|                 <dt>
+|                   <b>
+|                     "Messier object"
+|                 <dd>
+|                   "One of the 110 nebulae, clusters and galaxies listed by Charles Messier in the 1700s, so he would not mistake them for comets.
+"
+|                 <dt>
+|                   <b>
+|                     "Seeing"
+|                 <dd>
+|                   "How steady the air is. Bad seeing makes stars twinkle and planets wobble.
+"
+|                 <dt>
+|                   <b>
+|                     "Transparency"
+|                 <dd>
+|                   "How clear the air is. Haze and humidity reduce transparency.
+"
+|                 <dt>
+|                   <b>
+|                     "Zenith"
+|                 <dd>
+|                   "The point directly overhead. Objects near the zenith are seen through the least air.
+"
+|               "
+"
+|               <br>
+|               "
+"
+|               <hr>
+|                 noshade=""
+|                 size="1"
+|                 width="80%"
+|               "
+"
+|               <h2>
+|                 <font>
+|                   color="#FFCC66"
+|                   face="Georgia"
+|                   "Club History"
+|               "
+"
+|               <p>
+|                 "The club was founded in the autumn of 1974 by a handful of science teachers and a retired railroad engineer named Walter Briggs, who had built his own 12½-inch telescope in a converted chicken coop. For the first few years meetings were held in Walter’s kitchen, and the “club library” was a single shelf above his stove. Walter used to say that the best thing about astronomy was that “the sky is the same size for everybody,” and that idea – that you don’t need money or a degree to enjoy the universe – is still at the heart of everything we do.
+"
+|               <p>
+|                 "In 1981 we moved to the library, and in 1986 hundreds of townspeople came out to Miller’s Field to look for Halley’s Comet through club telescopes. (Most of them agreed it was a bit of a disappointment, but the hot dogs were excellent.) In 1993 the club helped persuade the town council to replace the streetlights on Main Street with shielded fixtures, which cut glare and saved the town a tidy sum on its electric bill. We are still very proud of that.
+"
+|               <p>
+|                 "Today we have about sixty members ranging in age from 9 to 91. We publish a monthly newsletter, "
+|                 <i>
+|                   "The Millbrook Meridian"
+|                 ", run a telescope loan program, visit schools, and hold public viewing nights several times a year. Not bad for a club that started at a kitchen table!
+"
+|                 <br>
+|                 <br>
+|                 "
+"
+|               <center>
+|                 "
+"
+|                 <table>
+|                   border="2"
+|                   bordercolor="#666699"
+|                   cellpadding="5"
+|                   cellspacing="0"
+|                   "
+"
+|                   <tbody>
+|                     <tr>
+|                       <td>
+|                         align="CENTER"
+|                         bgcolor="#000044"
+|                         <font>
+|                           face="Arial"
+|                           size="1"
+|                           "
+This site is a member of the "
+|                           <b>
+|                             "Backyard Astronomy WebRing"
+|                           <br>
+|                           "
+[ "
+|                           <a>
+|                             href="http://ring.example.com/prev?id=42"
+|                             "<< Prev"
+|                           " | "
+|                           <a>
+|                             href="http://ring.example.com/random?id=42"
+|                             "Random"
+|                           " | "
+|                           <a>
+|                             href="http://ring.example.com/list?id=42"
+|                             "List Sites"
+|                           " | "
+|                           <a>
+|                             href="http://ring.example.com/next?id=42"
+|                             "Next >>"
+|                           " ]
+"
+|                     "
+"
+|                 "
+"
+|                 <br>
+|                 "
+"
+|                 <font>
+|                   size="1"
+|                   "You are visitor number"
+|                 <br>
+|                 "
+"
+|                 <img>
+|                   alt="counter"
+|                   height="20"
+|                   src="cgi-bin/counter.cgi?df=mac.dat&dd=C"
+|                   width="90"
+|                 <br>
+|                 "
+"
+|                 <font>
+|                   size="1"
+|                   "since July 30, 1999"
+|                 "
+"
+|                 <br>
+|                 <br>
+|                 "
+"
+|                 <img>
+|                   alt="Under construction"
+|                   height="38"
+|                   src="images/construction.gif"
+|                   width="38"
+|                 <br>
+|                 "
+"
+|                 <font>
+|                   color="#FF9999"
+|                   size="1"
+|                   <blink>
+|                     "This site is always under construction!"
+|                 "
+"
+|               "
+"
+|               <br>
+|               "
+"
+|           "
+"
+|         "
+"
+|     "
+"
+|     <hr>
+|     "
+"
+|     <center>
+|       "
+"
+|       <font>
+|         face="Arial"
+|         size="1"
+|         "
+"
+|         <a>
+|           href="index.html"
+|           "Home"
+|         " | "
+|         <a>
+|           href="news.html"
+|           "What’s New"
+|         " | "
+|         <a>
+|           href="meetings.html"
+|           "Meetings"
+|         " | "
+|         <a>
+|           href="observing.html"
+|           "Observing Log"
+|         " | "
+|         <a>
+|           href="members.html"
+|           "Members"
+|         " | "
+|         <a>
+|           href="gallery.html"
+|           "Gallery"
+|         " | "
+|         <a>
+|           href="links.html"
+|           "Links"
+|         " | "
+|         <a>
+|           href="join.html"
+|           "Join"
+|         <br>
+|         <br>
+|         "
+Copyright © 1997-1999 Millbrook Amateur Astronomy Club. All rights reserved."
+|         <br>
+|         "
+© Photos remain the property of the photographers & may not be used without permission."
+|         <br>
+|         "
+Page maintained by "
+|         <a>
+|           href="mailto:webmaster@example.com"
+|           "Harold P. Whitcombe"
+|         " — last updated 12/03/99."
+|         <br>
+|         "
+This club, its members and this page are fictional, made for software testing. The text is original except for the quoted sentence from the Declaration of Independence (1776), which is in the public domain."
+|         <br>
+|         "
+"
+|         <nobr>
+|           "Telescope® and Dobsonian&trade are used here as plain words, not trademarks."
+|         " Café nights resume in spring – see you there!"
+|         <br>
+|         "
+Spam filter test: write to us at <webmaster at example dot com> – and remember, a dollar sign is not the same as £ or ¥. A famous parser trap: ¬it; should come out as the not sign followed by “it;”.
+"
+|       "
+"
+|     "
+
+
+"

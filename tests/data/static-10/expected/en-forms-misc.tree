@@ -1,0 +1,3146 @@
+#document
+| <!DOCTYPE html>
+| <html>
+|   lang="en"
+|   <head>
+|     "
+"
+|     <meta>
+|       charset="utf-8"
+|     "
+"
+|     <title>
+|       "Account Settings & Kitchen-Sink Form – Example Services"
+|     "
+"
+|     <meta>
+|       content="width=device-width, initial-scale=1"
+|       name="viewport"
+|     "
+"
+|     <link>
+|       href="/css/forms.css"
+|       rel="stylesheet"
+|     "
+"
+|     <noscript>
+|       <link>
+|         href="/css/noscript.css"
+|         rel="stylesheet"
+|     "
+"
+|     <template>
+|       id="tpl-head-note"
+|       content
+|         <p>
+|           "Templates may appear in the head too."
+|     "
+"
+|     <style>
+|       "
+  fieldset { margin: 1em 0; border: 1px solid #bbb }
+  label { display: inline-block; min-width: 10em }
+  .row { margin: .4em 0 }
+  ruby rt { font-size: 50% }
+"
+|     "
+"
+|     <!--  No scripts on this page: every control works with a plain form submission.  -->
+|     "
+"
+|   "
+"
+|   <body>
+|     "
+"
+|     <header>
+|       "
+  "
+|       <a>
+|         class="logo"
+|         href="/"
+|         "Example Services"
+|       "
+  "
+|       <nav>
+|         aria-label="Account"
+|         <a>
+|           href="/account/"
+|           "Account"
+|         " | "
+|         <a>
+|           href="/billing/"
+|           "Billing"
+|         " | "
+|         <a>
+|           href="/help/"
+|           "Help"
+|         " | "
+|         <a>
+|           href="/logout"
+|           "Sign out"
+|       "
+"
+|     "
+"
+|     <noscript>
+|       <p>
+|         class="banner"
+|         "This page works without JavaScript. Some conveniences, such as live validation hints, are unavailable."
+|     "
+"
+|     <!--  -->
+|     "
+"
+|     <!--  a comment -- with a double hyphen inside  -->
+|     "
+"
+|     <!-- [if lt IE 9]><p class="old-ie">You are using an outdated browser.</p><![endif] -->
+|     "
+"
+|     <!-- ?php echo "leftover server tag"; ? -->
+|     "
+"
+|     <main>
+|       "
+"
+|       <hgroup>
+|         "
+  "
+|         <h1>
+|           "Account settings"
+|         "
+  "
+|         <p>
+|           "Every kind of form control, plus a few unusual elements"
+|         "
+"
+|       "
+"
+|       <p>
+|         "Fields marked "
+|         <abbr>
+|           title="required"
+|           "*"
+|         " are required. Your changes are saved only when you press "
+|         <kbd>
+|           "Save changes"
+|         ". See the "
+|         <a>
+|           href="#misc"
+|           "miscellaneous section"
+|         " for SVG, MathML, ruby and other elements."
+|       "
+
+"
+|       <form>
+|         action="/account/settings"
+|         autocomplete="on"
+|         enctype="multipart/form-data"
+|         id="settings"
+|         method="post"
+|         "
+"
+|         <input>
+|           name="csrf"
+|           type="hidden"
+|           value="0123456789abcdef"
+|         "
+"
+|         <fieldset>
+|           "
+  "
+|           <legend>
+|             "Profile"
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="name"
+|               "Full name "
+|               <abbr>
+|                 title="required"
+|                 "*"
+|             " "
+|             <input>
+|               autocomplete="name"
+|               dirname="name.dir"
+|               id="name"
+|               maxlength="80"
+|               minlength="2"
+|               name="name"
+|               placeholder="e.g. Alex Doe"
+|               required=""
+|               type="text"
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="nick"
+|               "Display name"
+|             " "
+|             <input>
+|               id="nick"
+|               name="nick"
+|               spellcheck="false"
+|               value="alex & co"
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="email"
+|               "E-mail "
+|               <abbr>
+|                 title="required"
+|                 "*"
+|             " "
+|             <input>
+|               autocomplete="email"
+|               id="email"
+|               multiple=""
+|               name="email"
+|               required=""
+|               type="email"
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="pw"
+|               "Password"
+|             " "
+|             <input>
+|               autocomplete="new-password"
+|               id="pw"
+|               minlength="12"
+|               name="pw"
+|               type="password"
+|             " "
+|             <small>
+|               "At least 12 characters."
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="url"
+|               "Website"
+|             " "
+|             <input>
+|               id="url"
+|               name="url"
+|               placeholder="https://"
+|               type="url"
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="tel"
+|               "Phone"
+|             " "
+|             <input>
+|               id="tel"
+|               inputmode="tel"
+|               name="tel"
+|               pattern="[0-9 +()-]{6,20}"
+|               type="tel"
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="bio"
+|               "About you"
+|             <br>
+|             "
+  "
+|             <textarea>
+|               cols="60"
+|               id="bio"
+|               maxlength="2000"
+|               name="bio"
+|               rows="5"
+|               "The first newline after the start tag is ignored.
+Text here is RCDATA: <b>this is not bold</b> & this ampersand is decoded,
+and a fake end tag like </textare> does not close the element."
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="avatar"
+|               "Profile picture"
+|             " "
+|             <input>
+|               accept="image/png, image/jpeg"
+|               capture="user"
+|               id="avatar"
+|               name="avatar"
+|               type="file"
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="color"
+|               "Theme colour"
+|             " "
+|             <input>
+|               id="color"
+|               name="color"
+|               type="color"
+|               value="#3366cc"
+|           "
+"
+|         "
+
+"
+|         <fieldset>
+|           "
+  "
+|           <legend>
+|             "Location & time"
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="country"
+|               "Country"
+|             "
+  "
+|             <select>
+|               autocomplete="country-name"
+|               id="country"
+|               name="country"
+|               "
+    "
+|               <option>
+|                 value=""
+|                 "— choose a country —"
+|               "
+    "
+|               <optgroup>
+|                 label="Africa"
+|                 "
+      "
+|                 <option>
+|                   value="algeria"
+|                   "Algeria
+      "
+|                 <option>
+|                   value="angola"
+|                   "Angola
+      "
+|                 <option>
+|                   value="benin"
+|                   "Benin
+      "
+|                 <option>
+|                   value="botswana"
+|                   "Botswana
+      "
+|                 <option>
+|                   value="burkina-faso"
+|                   "Burkina Faso
+      "
+|                 <option>
+|                   value="burundi"
+|                   "Burundi
+      "
+|                 <option>
+|                   value="cabo-verde"
+|                   "Cabo Verde
+      "
+|                 <option>
+|                   value="cameroon"
+|                   "Cameroon
+      "
+|                 <option>
+|                   value="central-african-republic"
+|                   "Central African Republic
+      "
+|                 <option>
+|                   value="chad"
+|                   "Chad
+      "
+|                 <option>
+|                   value="comoros"
+|                   "Comoros
+      "
+|                 <option>
+|                   value="congo"
+|                   "Congo
+      "
+|                 <option>
+|                   value="democratic-republic-of-the-congo"
+|                   "Democratic Republic of the Congo
+      "
+|                 <option>
+|                   value="cote-divoire"
+|                   "Côte d’Ivoire
+      "
+|                 <option>
+|                   value="djibouti"
+|                   "Djibouti
+      "
+|                 <option>
+|                   value="egypt"
+|                   "Egypt
+      "
+|                 <option>
+|                   value="equatorial-guinea"
+|                   "Equatorial Guinea
+      "
+|                 <option>
+|                   value="eritrea"
+|                   "Eritrea
+      "
+|                 <option>
+|                   value="eswatini"
+|                   "Eswatini
+      "
+|                 <option>
+|                   value="ethiopia"
+|                   "Ethiopia
+      "
+|                 <option>
+|                   value="gabon"
+|                   "Gabon
+      "
+|                 <option>
+|                   value="gambia"
+|                   "Gambia
+      "
+|                 <option>
+|                   value="ghana"
+|                   "Ghana
+      "
+|                 <option>
+|                   value="guinea"
+|                   "Guinea
+      "
+|                 <option>
+|                   value="guinea-bissau"
+|                   "Guinea-Bissau
+      "
+|                 <option>
+|                   value="kenya"
+|                   "Kenya
+      "
+|                 <option>
+|                   value="lesotho"
+|                   "Lesotho
+      "
+|                 <option>
+|                   value="liberia"
+|                   "Liberia
+      "
+|                 <option>
+|                   value="libya"
+|                   "Libya
+      "
+|                 <option>
+|                   value="madagascar"
+|                   "Madagascar
+      "
+|                 <option>
+|                   value="malawi"
+|                   "Malawi
+      "
+|                 <option>
+|                   value="mali"
+|                   "Mali
+      "
+|                 <option>
+|                   value="mauritania"
+|                   "Mauritania
+      "
+|                 <option>
+|                   value="mauritius"
+|                   "Mauritius
+      "
+|                 <option>
+|                   value="morocco"
+|                   "Morocco
+      "
+|                 <option>
+|                   value="mozambique"
+|                   "Mozambique
+      "
+|                 <option>
+|                   value="namibia"
+|                   "Namibia
+      "
+|                 <option>
+|                   value="niger"
+|                   "Niger
+      "
+|                 <option>
+|                   value="nigeria"
+|                   "Nigeria
+      "
+|                 <option>
+|                   value="rwanda"
+|                   "Rwanda
+      "
+|                 <option>
+|                   value="sao-tome-and-principe"
+|                   "São Tomé and Príncipe
+      "
+|                 <option>
+|                   value="senegal"
+|                   "Senegal
+      "
+|                 <option>
+|                   value="seychelles"
+|                   "Seychelles
+      "
+|                 <option>
+|                   value="sierra-leone"
+|                   "Sierra Leone
+      "
+|                 <option>
+|                   value="somalia"
+|                   "Somalia
+      "
+|                 <option>
+|                   value="south-africa"
+|                   "South Africa
+      "
+|                 <option>
+|                   value="south-sudan"
+|                   "South Sudan
+      "
+|                 <option>
+|                   value="sudan"
+|                   "Sudan
+      "
+|                 <option>
+|                   value="tanzania"
+|                   "Tanzania
+      "
+|                 <option>
+|                   value="togo"
+|                   "Togo
+      "
+|                 <option>
+|                   value="tunisia"
+|                   "Tunisia
+      "
+|                 <option>
+|                   value="uganda"
+|                   "Uganda
+      "
+|                 <option>
+|                   value="zambia"
+|                   "Zambia
+      "
+|                 <option>
+|                   value="zimbabwe"
+|                   "Zimbabwe
+    "
+|               "
+    "
+|               <optgroup>
+|                 label="Americas"
+|                 "
+      "
+|                 <option>
+|                   value="antigua-and-barbuda"
+|                   "Antigua and Barbuda
+      "
+|                 <option>
+|                   value="argentina"
+|                   "Argentina
+      "
+|                 <option>
+|                   value="bahamas"
+|                   "Bahamas
+      "
+|                 <option>
+|                   value="barbados"
+|                   "Barbados
+      "
+|                 <option>
+|                   value="belize"
+|                   "Belize
+      "
+|                 <option>
+|                   value="bolivia"
+|                   "Bolivia
+      "
+|                 <option>
+|                   value="brazil"
+|                   "Brazil
+      "
+|                 <option>
+|                   value="canada"
+|                   "Canada
+      "
+|                 <option>
+|                   value="chile"
+|                   "Chile
+      "
+|                 <option>
+|                   value="colombia"
+|                   "Colombia
+      "
+|                 <option>
+|                   value="costa-rica"
+|                   "Costa Rica
+      "
+|                 <option>
+|                   value="cuba"
+|                   "Cuba
+      "
+|                 <option>
+|                   value="dominica"
+|                   "Dominica
+      "
+|                 <option>
+|                   value="dominican-republic"
+|                   "Dominican Republic
+      "
+|                 <option>
+|                   value="ecuador"
+|                   "Ecuador
+      "
+|                 <option>
+|                   value="el-salvador"
+|                   "El Salvador
+      "
+|                 <option>
+|                   value="grenada"
+|                   "Grenada
+      "
+|                 <option>
+|                   value="guatemala"
+|                   "Guatemala
+      "
+|                 <option>
+|                   value="guyana"
+|                   "Guyana
+      "
+|                 <option>
+|                   value="haiti"
+|                   "Haiti
+      "
+|                 <option>
+|                   value="honduras"
+|                   "Honduras
+      "
+|                 <option>
+|                   value="jamaica"
+|                   "Jamaica
+      "
+|                 <option>
+|                   value="mexico"
+|                   "Mexico
+      "
+|                 <option>
+|                   value="nicaragua"
+|                   "Nicaragua
+      "
+|                 <option>
+|                   value="panama"
+|                   "Panama
+      "
+|                 <option>
+|                   value="paraguay"
+|                   "Paraguay
+      "
+|                 <option>
+|                   value="peru"
+|                   "Peru
+      "
+|                 <option>
+|                   value="saint-kitts-and-nevis"
+|                   "Saint Kitts and Nevis
+      "
+|                 <option>
+|                   value="saint-lucia"
+|                   "Saint Lucia
+      "
+|                 <option>
+|                   value="saint-vincent-and-the-grenadines"
+|                   "Saint Vincent and the Grenadines
+      "
+|                 <option>
+|                   value="suriname"
+|                   "Suriname
+      "
+|                 <option>
+|                   value="trinidad-and-tobago"
+|                   "Trinidad and Tobago
+      "
+|                 <option>
+|                   value="united-states"
+|                   "United States
+      "
+|                 <option>
+|                   value="uruguay"
+|                   "Uruguay
+      "
+|                 <option>
+|                   value="venezuela"
+|                   "Venezuela
+    "
+|               "
+    "
+|               <optgroup>
+|                 label="Asia"
+|                 "
+      "
+|                 <option>
+|                   value="afghanistan"
+|                   "Afghanistan
+      "
+|                 <option>
+|                   value="armenia"
+|                   "Armenia
+      "
+|                 <option>
+|                   value="azerbaijan"
+|                   "Azerbaijan
+      "
+|                 <option>
+|                   value="bahrain"
+|                   "Bahrain
+      "
+|                 <option>
+|                   value="bangladesh"
+|                   "Bangladesh
+      "
+|                 <option>
+|                   value="bhutan"
+|                   "Bhutan
+      "
+|                 <option>
+|                   value="brunei"
+|                   "Brunei
+      "
+|                 <option>
+|                   value="cambodia"
+|                   "Cambodia
+      "
+|                 <option>
+|                   value="china"
+|                   "China
+      "
+|                 <option>
+|                   value="cyprus"
+|                   "Cyprus
+      "
+|                 <option>
+|                   value="georgia"
+|                   "Georgia
+      "
+|                 <option>
+|                   value="india"
+|                   "India
+      "
+|                 <option>
+|                   value="indonesia"
+|                   "Indonesia
+      "
+|                 <option>
+|                   value="iran"
+|                   "Iran
+      "
+|                 <option>
+|                   value="iraq"
+|                   "Iraq
+      "
+|                 <option>
+|                   value="israel"
+|                   "Israel
+      "
+|                 <option>
+|                   value="japan"
+|                   "Japan
+      "
+|                 <option>
+|                   value="jordan"
+|                   "Jordan
+      "
+|                 <option>
+|                   value="kazakhstan"
+|                   "Kazakhstan
+      "
+|                 <option>
+|                   value="kuwait"
+|                   "Kuwait
+      "
+|                 <option>
+|                   value="kyrgyzstan"
+|                   "Kyrgyzstan
+      "
+|                 <option>
+|                   value="laos"
+|                   "Laos
+      "
+|                 <option>
+|                   value="lebanon"
+|                   "Lebanon
+      "
+|                 <option>
+|                   value="malaysia"
+|                   "Malaysia
+      "
+|                 <option>
+|                   value="maldives"
+|                   "Maldives
+      "
+|                 <option>
+|                   value="mongolia"
+|                   "Mongolia
+      "
+|                 <option>
+|                   value="myanmar"
+|                   "Myanmar
+      "
+|                 <option>
+|                   value="nepal"
+|                   "Nepal
+      "
+|                 <option>
+|                   value="north-korea"
+|                   "North Korea
+      "
+|                 <option>
+|                   value="oman"
+|                   "Oman
+      "
+|                 <option>
+|                   value="pakistan"
+|                   "Pakistan
+      "
+|                 <option>
+|                   value="philippines"
+|                   "Philippines
+      "
+|                 <option>
+|                   value="qatar"
+|                   "Qatar
+      "
+|                 <option>
+|                   value="saudi-arabia"
+|                   "Saudi Arabia
+      "
+|                 <option>
+|                   value="singapore"
+|                   "Singapore
+      "
+|                 <option>
+|                   value="south-korea"
+|                   "South Korea
+      "
+|                 <option>
+|                   value="sri-lanka"
+|                   "Sri Lanka
+      "
+|                 <option>
+|                   value="syria"
+|                   "Syria
+      "
+|                 <option>
+|                   value="tajikistan"
+|                   "Tajikistan
+      "
+|                 <option>
+|                   selected=""
+|                   value="thailand"
+|                   "Thailand
+      "
+|                 <option>
+|                   value="timor-leste"
+|                   "Timor-Leste
+      "
+|                 <option>
+|                   value="turkmenistan"
+|                   "Turkmenistan
+      "
+|                 <option>
+|                   value="united-arab-emirates"
+|                   "United Arab Emirates
+      "
+|                 <option>
+|                   value="uzbekistan"
+|                   "Uzbekistan
+      "
+|                 <option>
+|                   value="vietnam"
+|                   "Vietnam
+      "
+|                 <option>
+|                   value="yemen"
+|                   "Yemen
+    "
+|               "
+    "
+|               <optgroup>
+|                 label="Europe"
+|                 "
+      "
+|                 <option>
+|                   value="albania"
+|                   "Albania
+      "
+|                 <option>
+|                   value="andorra"
+|                   "Andorra
+      "
+|                 <option>
+|                   value="austria"
+|                   "Austria
+      "
+|                 <option>
+|                   value="belarus"
+|                   "Belarus
+      "
+|                 <option>
+|                   value="belgium"
+|                   "Belgium
+      "
+|                 <option>
+|                   value="bosnia-and-herzegovina"
+|                   "Bosnia and Herzegovina
+      "
+|                 <option>
+|                   value="bulgaria"
+|                   "Bulgaria
+      "
+|                 <option>
+|                   value="croatia"
+|                   "Croatia
+      "
+|                 <option>
+|                   value="czechia"
+|                   "Czechia
+      "
+|                 <option>
+|                   value="denmark"
+|                   "Denmark
+      "
+|                 <option>
+|                   value="estonia"
+|                   "Estonia
+      "
+|                 <option>
+|                   value="finland"
+|                   "Finland
+      "
+|                 <option>
+|                   value="france"
+|                   "France
+      "
+|                 <option>
+|                   value="germany"
+|                   "Germany
+      "
+|                 <option>
+|                   value="greece"
+|                   "Greece
+      "
+|                 <option>
+|                   value="hungary"
+|                   "Hungary
+      "
+|                 <option>
+|                   value="iceland"
+|                   "Iceland
+      "
+|                 <option>
+|                   value="ireland"
+|                   "Ireland
+      "
+|                 <option>
+|                   value="italy"
+|                   "Italy
+      "
+|                 <option>
+|                   value="latvia"
+|                   "Latvia
+      "
+|                 <option>
+|                   value="liechtenstein"
+|                   "Liechtenstein
+      "
+|                 <option>
+|                   value="lithuania"
+|                   "Lithuania
+      "
+|                 <option>
+|                   value="luxembourg"
+|                   "Luxembourg
+      "
+|                 <option>
+|                   value="malta"
+|                   "Malta
+      "
+|                 <option>
+|                   value="moldova"
+|                   "Moldova
+      "
+|                 <option>
+|                   value="monaco"
+|                   "Monaco
+      "
+|                 <option>
+|                   value="montenegro"
+|                   "Montenegro
+      "
+|                 <option>
+|                   value="netherlands"
+|                   "Netherlands
+      "
+|                 <option>
+|                   value="north-macedonia"
+|                   "North Macedonia
+      "
+|                 <option>
+|                   value="norway"
+|                   "Norway
+      "
+|                 <option>
+|                   value="poland"
+|                   "Poland
+      "
+|                 <option>
+|                   value="portugal"
+|                   "Portugal
+      "
+|                 <option>
+|                   value="romania"
+|                   "Romania
+      "
+|                 <option>
+|                   value="russia"
+|                   "Russia
+      "
+|                 <option>
+|                   value="san-marino"
+|                   "San Marino
+      "
+|                 <option>
+|                   value="serbia"
+|                   "Serbia
+      "
+|                 <option>
+|                   value="slovakia"
+|                   "Slovakia
+      "
+|                 <option>
+|                   value="slovenia"
+|                   "Slovenia
+      "
+|                 <option>
+|                   value="spain"
+|                   "Spain
+      "
+|                 <option>
+|                   value="sweden"
+|                   "Sweden
+      "
+|                 <option>
+|                   value="switzerland"
+|                   "Switzerland
+      "
+|                 <option>
+|                   value="turkiye"
+|                   "Türkiye
+      "
+|                 <option>
+|                   value="ukraine"
+|                   "Ukraine
+      "
+|                 <option>
+|                   value="united-kingdom"
+|                   "United Kingdom
+    "
+|               "
+    "
+|               <optgroup>
+|                 label="Oceania"
+|                 "
+      "
+|                 <option>
+|                   value="australia"
+|                   "Australia
+      "
+|                 <option>
+|                   value="fiji"
+|                   "Fiji
+      "
+|                 <option>
+|                   value="kiribati"
+|                   "Kiribati
+      "
+|                 <option>
+|                   value="marshall-islands"
+|                   "Marshall Islands
+      "
+|                 <option>
+|                   value="micronesia"
+|                   "Micronesia
+      "
+|                 <option>
+|                   value="nauru"
+|                   "Nauru
+      "
+|                 <option>
+|                   value="new-zealand"
+|                   "New Zealand
+      "
+|                 <option>
+|                   value="palau"
+|                   "Palau
+      "
+|                 <option>
+|                   value="papua-new-guinea"
+|                   "Papua New Guinea
+      "
+|                 <option>
+|                   value="samoa"
+|                   "Samoa
+      "
+|                 <option>
+|                   value="solomon-islands"
+|                   "Solomon Islands
+      "
+|                 <option>
+|                   value="tonga"
+|                   "Tonga
+      "
+|                 <option>
+|                   value="tuvalu"
+|                   "Tuvalu
+      "
+|                 <option>
+|                   value="vanuatu"
+|                   "Vanuatu
+    "
+|               "
+  "
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="tz"
+|               "Time zone"
+|             "
+  "
+|             <select>
+|               id="tz"
+|               name="tz"
+|               "
+    "
+|               <option>
+|                 "UTC−12:00"
+|               "
+    "
+|               <option>
+|                 "UTC−10:00 Hawaii"
+|               "
+    "
+|               <option>
+|                 "UTC−08:00 Pacific"
+|               "
+    "
+|               <option>
+|                 "UTC−05:00 Eastern"
+|               "
+    "
+|               <option>
+|                 "UTC−03:00 Buenos Aires"
+|               "
+    "
+|               <option>
+|                 "UTC±00:00 London"
+|               "
+    "
+|               <option>
+|                 "UTC+01:00 Paris"
+|               "
+    "
+|               <option>
+|                 "UTC+02:00 Cairo"
+|               "
+    "
+|               <option>
+|                 "UTC+03:00 Nairobi"
+|               "
+    "
+|               <option>
+|                 "UTC+05:30 India"
+|               "
+    "
+|               <option>
+|                 selected=""
+|                 "UTC+07:00 Bangkok"
+|               "
+    "
+|               <option>
+|                 "UTC+08:00 Singapore"
+|               "
+    "
+|               <option>
+|                 "UTC+09:00 Tokyo"
+|               "
+    "
+|               <option>
+|                 "UTC+10:00 Sydney"
+|               "
+    "
+|               <option>
+|                 "UTC+12:00 Auckland"
+|               "
+  "
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="langs"
+|               "Languages you read"
+|             "
+  "
+|             <select>
+|               id="langs"
+|               multiple=""
+|               name="langs"
+|               size="5"
+|               "
+    "
+|               <option>
+|                 selected=""
+|                 value="th"
+|                 "ไทย (Thai)"
+|               "
+    "
+|               <option>
+|                 selected=""
+|                 value="en"
+|                 "English"
+|               "
+    "
+|               <option>
+|                 value="ja"
+|                 "日本語 (Japanese)"
+|               "
+    "
+|               <option>
+|                 dir="rtl"
+|                 value="ar"
+|                 "العربية (Arabic)"
+|               "
+    "
+|               <option>
+|                 dir="rtl"
+|                 value="he"
+|                 "עברית (Hebrew)"
+|               "
+    "
+|               <option>
+|                 value="hi"
+|                 "हिन्दी (Hindi)"
+|               "
+    "
+|               <option>
+|                 value="km"
+|                 "ខ្មែរ (Khmer)"
+|               "
+    "
+|               <option>
+|                 value="lo"
+|                 "ລາວ (Lao)"
+|               "
+    "
+|               <option>
+|                 value="my"
+|                 "မြန်မာ (Burmese)"
+|               "
+    "
+|               <option>
+|                 disabled=""
+|                 value="disabled"
+|                 "More coming soon"
+|               "
+  "
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="city"
+|               "City"
+|             " "
+|             <input>
+|               id="city"
+|               list="cities"
+|               name="city"
+|             <datalist>
+|               id="cities"
+|               <option>
+|                 value="Bangkok"
+|               <option>
+|                 value="Chiang Mai"
+|               <option>
+|                 value="Khon Kaen"
+|               <option>
+|                 value="Hat Yai"
+|               <option>
+|                 value="Phuket"
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="dob"
+|               "Date of birth"
+|             " "
+|             <input>
+|               id="dob"
+|               max="2026-12-31"
+|               min="1900-01-01"
+|               name="dob"
+|               type="date"
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="wake"
+|               "Wake-up time"
+|             " "
+|             <input>
+|               id="wake"
+|               name="wake"
+|               step="900"
+|               type="time"
+|               value="06:30"
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="meet"
+|               "Next meeting"
+|             " "
+|             <input>
+|               id="meet"
+|               name="meet"
+|               type="datetime-local"
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="month"
+|               "Billing month"
+|             " "
+|             <input>
+|               id="month"
+|               name="month"
+|               type="month"
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="week"
+|               "Holiday week"
+|             " "
+|             <input>
+|               id="week"
+|               name="week"
+|               type="week"
+|           "
+"
+|         "
+
+"
+|         <fieldset>
+|           "
+  "
+|           <legend>
+|             "Preferences"
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="age"
+|               "Age"
+|             " "
+|             <input>
+|               id="age"
+|               max="120"
+|               min="13"
+|               name="age"
+|               step="1"
+|               type="number"
+|               value="30"
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="vol"
+|               "Notification volume"
+|             " "
+|             <input>
+|               id="vol"
+|               max="10"
+|               min="0"
+|               name="vol"
+|               type="range"
+|               value="7"
+|             " "
+|             <output>
+|               for="vol"
+|               name="volout"
+|               "7"
+|           "
+  "
+|           <div>
+|             class="row"
+|             <label>
+|               for="q"
+|               "Search history"
+|             " "
+|             <input>
+|               enterkeyhint="search"
+|               id="q"
+|               name="q"
+|               type="search"
+|           "
+  "
+|           <fieldset>
+|             "
+    "
+|             <legend>
+|               "Newsletter"
+|             "
+    "
+|             <label>
+|               <input>
+|                 name="news"
+|                 type="radio"
+|                 value="daily"
+|               " Daily"
+|             "
+    "
+|             <label>
+|               <input>
+|                 checked=""
+|                 name="news"
+|                 type="radio"
+|                 value="weekly"
+|               " Weekly"
+|             "
+    "
+|             <label>
+|               <input>
+|                 name="news"
+|                 type="radio"
+|                 value="never"
+|               " Never"
+|             "
+  "
+|           "
+  "
+|           <fieldset>
+|             "
+    "
+|             <legend>
+|               "Topics"
+|             "
+    "
+|             <label>
+|               <input>
+|                 checked=""
+|                 name="topic"
+|                 type="checkbox"
+|                 value="tech"
+|               " Technology"
+|             "
+    "
+|             <label>
+|               <input>
+|                 name="topic"
+|                 type="checkbox"
+|                 value="travel"
+|               " Travel"
+|             "
+    "
+|             <label>
+|               <input>
+|                 checked=""
+|                 name="topic"
+|                 type="checkbox"
+|                 value="food"
+|               " Food"
+|             "
+    "
+|             <label>
+|               <input>
+|                 checked=""
+|                 name="topic"
+|                 type="checkbox"
+|                 value="thai"
+|               " ภาษาไทย"
+|             "
+    "
+|             <label>
+|               <input>
+|                 name="terms"
+|                 required=""
+|                 type="checkbox"
+|               " I accept the "
+|               <a>
+|                 href="/terms"
+|                 "terms"
+|               " "
+|               <abbr>
+|                 title="required"
+|                 "*"
+|             "
+  "
+|           "
+  "
+|           <fieldset>
+|             disabled=""
+|             "
+    "
+|             <legend>
+|               "Beta features (unavailable)"
+|             "
+    "
+|             <label>
+|               <input>
+|                 name="beta1"
+|                 type="checkbox"
+|               " Offline mode"
+|             "
+    "
+|             <label>
+|               <input>
+|                 name="beta2"
+|                 type="checkbox"
+|               " Smart replies"
+|             "
+  "
+|           "
+  "
+|           <div>
+|             class="row"
+|             "Storage used: "
+|             <progress>
+|               max="100"
+|               value="72"
+|               "72%"
+|             " 7.2 GB of 10 GB"
+|           "
+  "
+|           <div>
+|             class="row"
+|             "Password strength: "
+|             <meter>
+|               high="66"
+|               low="33"
+|               max="100"
+|               min="0"
+|               optimum="100"
+|               value="58"
+|               "58 out of 100"
+|           "
+"
+|         "
+
+"
+|         <fieldset>
+|           "
+  "
+|           <legend>
+|             "Addresses"
+|           "
+  "
+|           <fieldset>
+|             class="address"
+|             "
+    "
+|             <legend>
+|               "Shipping address"
+|             "
+    "
+|             <div>
+|               class="row"
+|               <label>
+|                 for="ship-line1"
+|                 "Address line 1"
+|               " "
+|               <input>
+|                 autocomplete="shipping address-line1"
+|                 id="ship-line1"
+|                 name="ship-line1"
+|             "
+    "
+|             <div>
+|               class="row"
+|               <label>
+|                 for="ship-line2"
+|                 "Address line 2"
+|               " "
+|               <input>
+|                 autocomplete="shipping address-line2"
+|                 id="ship-line2"
+|                 name="ship-line2"
+|             "
+    "
+|             <div>
+|               class="row"
+|               <label>
+|                 for="ship-city"
+|                 "City or district"
+|               " "
+|               <input>
+|                 id="ship-city"
+|                 name="ship-city"
+|             "
+    "
+|             <div>
+|               class="row"
+|               <label>
+|                 for="ship-postal"
+|                 "Postal code"
+|               " "
+|               <input>
+|                 id="ship-postal"
+|                 inputmode="numeric"
+|                 name="ship-postal"
+|                 pattern="[0-9]{5}"
+|                 size="6"
+|             "
+    "
+|             <div>
+|               class="row"
+|               <label>
+|                 for="ship-notes"
+|                 "Delivery notes"
+|               " "
+|               <textarea>
+|                 cols="40"
+|                 id="ship-notes"
+|                 name="ship-notes"
+|                 placeholder="Gate code, landmarks…"
+|                 rows="2"
+|             "
+  "
+|           "
+  "
+|           <fieldset>
+|             class="address"
+|             "
+    "
+|             <legend>
+|               "Billing address"
+|             "
+    "
+|             <div>
+|               class="row"
+|               <label>
+|                 for="bill-line1"
+|                 "Address line 1"
+|               " "
+|               <input>
+|                 autocomplete="billing address-line1"
+|                 id="bill-line1"
+|                 name="bill-line1"
+|             "
+    "
+|             <div>
+|               class="row"
+|               <label>
+|                 for="bill-line2"
+|                 "Address line 2"
+|               " "
+|               <input>
+|                 autocomplete="billing address-line2"
+|                 id="bill-line2"
+|                 name="bill-line2"
+|             "
+    "
+|             <div>
+|               class="row"
+|               <label>
+|                 for="bill-city"
+|                 "City or district"
+|               " "
+|               <input>
+|                 id="bill-city"
+|                 name="bill-city"
+|             "
+    "
+|             <div>
+|               class="row"
+|               <label>
+|                 for="bill-postal"
+|                 "Postal code"
+|               " "
+|               <input>
+|                 id="bill-postal"
+|                 inputmode="numeric"
+|                 name="bill-postal"
+|                 pattern="[0-9]{5}"
+|                 size="6"
+|             "
+    "
+|             <div>
+|               class="row"
+|               <label>
+|                 for="bill-notes"
+|                 "Delivery notes"
+|               " "
+|               <textarea>
+|                 cols="40"
+|                 id="bill-notes"
+|                 name="bill-notes"
+|                 placeholder="Gate code, landmarks…"
+|                 rows="2"
+|             "
+  "
+|           "
+  "
+|           <label>
+|             <input>
+|               checked=""
+|               name="same-address"
+|               type="checkbox"
+|             " Billing address is the same as shipping"
+|           "
+"
+|         "
+
+"
+|         <fieldset>
+|           "
+  "
+|           <legend>
+|             "Notifications"
+|           "
+  "
+|           <table>
+|             class="matrix"
+|             "
+    "
+|             <caption>
+|               "Choose how we contact you about each event"
+|             "
+    "
+|             <thead>
+|               <tr>
+|                 <th>
+|                   scope="col"
+|                   "Event"
+|                 <th>
+|                   scope="col"
+|                   "E-mail"
+|                 <th>
+|                   scope="col"
+|                   "SMS"
+|                 <th>
+|                   scope="col"
+|                   "Push"
+|                 <th>
+|                   scope="col"
+|                   "Never"
+|             "
+    "
+|             <tbody>
+|               "
+      "
+|               <tr>
+|                 <th>
+|                   scope="row"
+|                   "New sign-in from an unknown device"
+|                 <td>
+|                   <input>
+|                     aria-label="New sign-in from an unknown device: email"
+|                     checked=""
+|                     name="n0"
+|                     type="checkbox"
+|                     value="email"
+|                 <td>
+|                   <input>
+|                     aria-label="New sign-in from an unknown device: sms"
+|                     name="n0"
+|                     type="checkbox"
+|                     value="sms"
+|                 <td>
+|                   <input>
+|                     aria-label="New sign-in from an unknown device: push"
+|                     name="n0"
+|                     type="checkbox"
+|                     value="push"
+|                 <td>
+|                   <input>
+|                     aria-label="New sign-in from an unknown device: never"
+|                     name="never0"
+|                     type="radio"
+|                     value="1"
+|               "
+      "
+|               <tr>
+|                 <th>
+|                   scope="row"
+|                   "Password changed"
+|                 <td>
+|                   <input>
+|                     aria-label="Password changed: email"
+|                     name="n1"
+|                     type="checkbox"
+|                     value="email"
+|                 <td>
+|                   <input>
+|                     aria-label="Password changed: sms"
+|                     name="n1"
+|                     type="checkbox"
+|                     value="sms"
+|                 <td>
+|                   <input>
+|                     aria-label="Password changed: push"
+|                     checked=""
+|                     name="n1"
+|                     type="checkbox"
+|                     value="push"
+|                 <td>
+|                   <input>
+|                     aria-label="Password changed: never"
+|                     name="never1"
+|                     type="radio"
+|                     value="1"
+|               "
+      "
+|               <tr>
+|                 <th>
+|                   scope="row"
+|                   "Payment received"
+|                 <td>
+|                   <input>
+|                     aria-label="Payment received: email"
+|                     name="n2"
+|                     type="checkbox"
+|                     value="email"
+|                 <td>
+|                   <input>
+|                     aria-label="Payment received: sms"
+|                     checked=""
+|                     name="n2"
+|                     type="checkbox"
+|                     value="sms"
+|                 <td>
+|                   <input>
+|                     aria-label="Payment received: push"
+|                     name="n2"
+|                     type="checkbox"
+|                     value="push"
+|                 <td>
+|                   <input>
+|                     aria-label="Payment received: never"
+|                     name="never2"
+|                     type="radio"
+|                     value="1"
+|               "
+      "
+|               <tr>
+|                 <th>
+|                   scope="row"
+|                   "Payment failed"
+|                 <td>
+|                   <input>
+|                     aria-label="Payment failed: email"
+|                     checked=""
+|                     name="n3"
+|                     type="checkbox"
+|                     value="email"
+|                 <td>
+|                   <input>
+|                     aria-label="Payment failed: sms"
+|                     name="n3"
+|                     type="checkbox"
+|                     value="sms"
+|                 <td>
+|                   <input>
+|                     aria-label="Payment failed: push"
+|                     name="n3"
+|                     type="checkbox"
+|                     value="push"
+|                 <td>
+|                   <input>
+|                     aria-label="Payment failed: never"
+|                     name="never3"
+|                     type="radio"
+|                     value="1"
+|               "
+      "
+|               <tr>
+|                 <th>
+|                   scope="row"
+|                   "Invoice available"
+|                 <td>
+|                   <input>
+|                     aria-label="Invoice available: email"
+|                     name="n4"
+|                     type="checkbox"
+|                     value="email"
+|                 <td>
+|                   <input>
+|                     aria-label="Invoice available: sms"
+|                     name="n4"
+|                     type="checkbox"
+|                     value="sms"
+|                 <td>
+|                   <input>
+|                     aria-label="Invoice available: push"
+|                     checked=""
+|                     name="n4"
+|                     type="checkbox"
+|                     value="push"
+|                 <td>
+|                   <input>
+|                     aria-label="Invoice available: never"
+|                     name="never4"
+|                     type="radio"
+|                     value="1"
+|               "
+      "
+|               <tr>
+|                 <th>
+|                   scope="row"
+|                   "Storage almost full"
+|                 <td>
+|                   <input>
+|                     aria-label="Storage almost full: email"
+|                     name="n5"
+|                     type="checkbox"
+|                     value="email"
+|                 <td>
+|                   <input>
+|                     aria-label="Storage almost full: sms"
+|                     checked=""
+|                     name="n5"
+|                     type="checkbox"
+|                     value="sms"
+|                 <td>
+|                   <input>
+|                     aria-label="Storage almost full: push"
+|                     name="n5"
+|                     type="checkbox"
+|                     value="push"
+|                 <td>
+|                   <input>
+|                     aria-label="Storage almost full: never"
+|                     name="never5"
+|                     type="radio"
+|                     value="1"
+|               "
+      "
+|               <tr>
+|                 <th>
+|                   scope="row"
+|                   "Shared file updated"
+|                 <td>
+|                   <input>
+|                     aria-label="Shared file updated: email"
+|                     checked=""
+|                     name="n6"
+|                     type="checkbox"
+|                     value="email"
+|                 <td>
+|                   <input>
+|                     aria-label="Shared file updated: sms"
+|                     name="n6"
+|                     type="checkbox"
+|                     value="sms"
+|                 <td>
+|                   <input>
+|                     aria-label="Shared file updated: push"
+|                     name="n6"
+|                     type="checkbox"
+|                     value="push"
+|                 <td>
+|                   <input>
+|                     aria-label="Shared file updated: never"
+|                     name="never6"
+|                     type="radio"
+|                     value="1"
+|               "
+      "
+|               <tr>
+|                 <th>
+|                   scope="row"
+|                   "Comment on your document"
+|                 <td>
+|                   <input>
+|                     aria-label="Comment on your document: email"
+|                     name="n7"
+|                     type="checkbox"
+|                     value="email"
+|                 <td>
+|                   <input>
+|                     aria-label="Comment on your document: sms"
+|                     name="n7"
+|                     type="checkbox"
+|                     value="sms"
+|                 <td>
+|                   <input>
+|                     aria-label="Comment on your document: push"
+|                     checked=""
+|                     name="n7"
+|                     type="checkbox"
+|                     value="push"
+|                 <td>
+|                   <input>
+|                     aria-label="Comment on your document: never"
+|                     name="never7"
+|                     type="radio"
+|                     value="1"
+|               "
+      "
+|               <tr>
+|                 <th>
+|                   scope="row"
+|                   "Someone mentions you"
+|                 <td>
+|                   <input>
+|                     aria-label="Someone mentions you: email"
+|                     name="n8"
+|                     type="checkbox"
+|                     value="email"
+|                 <td>
+|                   <input>
+|                     aria-label="Someone mentions you: sms"
+|                     checked=""
+|                     name="n8"
+|                     type="checkbox"
+|                     value="sms"
+|                 <td>
+|                   <input>
+|                     aria-label="Someone mentions you: push"
+|                     name="n8"
+|                     type="checkbox"
+|                     value="push"
+|                 <td>
+|                   <input>
+|                     aria-label="Someone mentions you: never"
+|                     name="never8"
+|                     type="radio"
+|                     value="1"
+|               "
+      "
+|               <tr>
+|                 <th>
+|                   scope="row"
+|                   "Weekly activity summary"
+|                 <td>
+|                   <input>
+|                     aria-label="Weekly activity summary: email"
+|                     checked=""
+|                     name="n9"
+|                     type="checkbox"
+|                     value="email"
+|                 <td>
+|                   <input>
+|                     aria-label="Weekly activity summary: sms"
+|                     name="n9"
+|                     type="checkbox"
+|                     value="sms"
+|                 <td>
+|                   <input>
+|                     aria-label="Weekly activity summary: push"
+|                     name="n9"
+|                     type="checkbox"
+|                     value="push"
+|                 <td>
+|                   <input>
+|                     aria-label="Weekly activity summary: never"
+|                     name="never9"
+|                     type="radio"
+|                     value="1"
+|               "
+      "
+|               <tr>
+|                 <th>
+|                   scope="row"
+|                   "Product news"
+|                 <td>
+|                   <input>
+|                     aria-label="Product news: email"
+|                     name="n10"
+|                     type="checkbox"
+|                     value="email"
+|                 <td>
+|                   <input>
+|                     aria-label="Product news: sms"
+|                     name="n10"
+|                     type="checkbox"
+|                     value="sms"
+|                 <td>
+|                   <input>
+|                     aria-label="Product news: push"
+|                     checked=""
+|                     name="n10"
+|                     type="checkbox"
+|                     value="push"
+|                 <td>
+|                   <input>
+|                     aria-label="Product news: never"
+|                     name="never10"
+|                     type="radio"
+|                     value="1"
+|               "
+      "
+|               <tr>
+|                 <th>
+|                   scope="row"
+|                   "Scheduled maintenance"
+|                 <td>
+|                   <input>
+|                     aria-label="Scheduled maintenance: email"
+|                     name="n11"
+|                     type="checkbox"
+|                     value="email"
+|                 <td>
+|                   <input>
+|                     aria-label="Scheduled maintenance: sms"
+|                     checked=""
+|                     name="n11"
+|                     type="checkbox"
+|                     value="sms"
+|                 <td>
+|                   <input>
+|                     aria-label="Scheduled maintenance: push"
+|                     name="n11"
+|                     type="checkbox"
+|                     value="push"
+|                 <td>
+|                   <input>
+|                     aria-label="Scheduled maintenance: never"
+|                     name="never11"
+|                     type="radio"
+|                     value="1"
+|               "
+    "
+|             "
+  "
+|           "
+"
+|         "
+
+"
+|         <fieldset>
+|           "
+  "
+|           <legend>
+|             "Devices"
+|           "
+  "
+|           <table>
+|             class="devices"
+|             "
+    "
+|             <caption>
+|               "Signed-in devices"
+|             "
+    "
+|             <input>
+|               name="devices-version"
+|               type="hidden"
+|               value="3"
+|             "
+    "
+|             <thead>
+|               <tr>
+|                 <th>
+|                   "Device"
+|                 <th>
+|                   "Last seen"
+|                 <th>
+|                   "Keep?"
+|             "
+    "
+|             <tbody>
+|               "
+      "
+|               <tr>
+|                 <td>
+|                   "Laptop (Firefox)"
+|                 <td>
+|                   <time>
+|                     datetime="2026-12-01T21:14"
+|                     "yesterday"
+|                 <td>
+|                   <input>
+|                     aria-label="Keep laptop"
+|                     checked=""
+|                     name="keep"
+|                     type="checkbox"
+|                     value="1"
+|               "
+      "
+|               <tr>
+|                 <td>
+|                   "Phone"
+|                 <td>
+|                   <time>
+|                     datetime="2026-12-02T07:02"
+|                     "today"
+|                 <td>
+|                   <input>
+|                     aria-label="Keep phone"
+|                     checked=""
+|                     name="keep"
+|                     type="checkbox"
+|                     value="2"
+|               "
+      "
+|               <tr>
+|                 <td>
+|                   "Old tablet"
+|                 <td>
+|                   <time>
+|                     datetime="2025-03-18"
+|                     "last year"
+|                 <td>
+|                   <input>
+|                     aria-label="Keep old tablet"
+|                     name="keep"
+|                     type="checkbox"
+|                     value="3"
+|               "
+    "
+|             "
+  "
+|           "
+  "
+|           <template>
+|             id="tpl-device-row"
+|             content
+|               "
+    "
+|               <tr>
+|                 <td>
+|                   class="device"
+|                 <td>
+|                   class="seen"
+|                 <td>
+|                   <input>
+|                     name="keep"
+|                     type="checkbox"
+|               "
+  "
+|           "
+"
+|         "
+
+"
+|         <div>
+|           class="actions"
+|           "
+  "
+|           <button>
+|             name="action"
+|             type="submit"
+|             value="save"
+|             "Save changes"
+|           "
+  "
+|           <button>
+|             type="reset"
+|             "Undo all"
+|           "
+  "
+|           <button>
+|             disabled=""
+|             type="button"
+|             "Export (soon)"
+|           "
+  "
+|           <input>
+|             name="action"
+|             type="submit"
+|             value="Save and exit"
+|           "
+  "
+|           <input>
+|             type="reset"
+|             value="Reset form"
+|           "
+  "
+|           <input>
+|             type="button"
+|             value="Does nothing"
+|           "
+  "
+|           <input>
+|             alt="Save (image button)"
+|             height="24"
+|             src="/img/save.png"
+|             type="image"
+|             width="24"
+|           "
+"
+|         "
+"
+|         <p>
+|           "A form start tag nested inside another form is ignored by the parser."
+|       "
+
+
+"
+|       <form>
+|         action="/account/delete"
+|         id="danger"
+|         method="post"
+|         "
+  "
+|         <p>
+|           <label>
+|             for="confirm"
+|             "Type "
+|             <q>
+|               "DELETE"
+|             " to remove your account:"
+|           " "
+|           <input>
+|             form="danger"
+|             id="confirm"
+|             name="confirm"
+|             pattern="DELETE"
+|             required=""
+|         "
+  "
+|         <button>
+|           formaction="/account/delete?really=1"
+|           formmethod="post"
+|           formnovalidate=""
+|           type="submit"
+|           "Delete my account"
+|         "
+  "
+|         <button>
+|           "outer button "
+|         <button>
+|           "inner button closes the outer one"
+|         "
+"
+|       "
+"
+|       <p>
+|         <label>
+|           for="outside"
+|           "An input outside its form, associated by the form attribute:"
+|         " "
+|         <input>
+|           form="settings"
+|           id="outside"
+|           name="outside"
+|           value="still submitted with settings"
+|       "
+
+"
+|       <section>
+|         id="misc"
+|         "
+"
+|         <h2>
+|           "Miscellaneous elements"
+|         "
+
+"
+|         <h3>
+|           "Inline SVG"
+|         "
+"
+|         <p>
+|           "A chart drawn in SVG, with a "
+|           <code>
+|             "foreignObject"
+|           " that contains HTML. The attribute "
+|           <code>
+|             "viewbox"
+|           " is written in lowercase in the source and the parser must correct it to "
+|           <code>
+|             "viewBox"
+|           "."
+|         "
+"
+|         <svg svg>
+|           aria-labelledby="chart-title chart-desc"
+|           height="180"
+|           role="img"
+|           viewBox="0 0 320 180"
+|           width="320"
+|           xmlns xmlns="http://www.w3.org/2000/svg"
+|           "
+  "
+|           <svg title>
+|             id="chart-title"
+|             "Monthly sign-ups"
+|           "
+  "
+|           <svg desc>
+|             id="chart-desc"
+|             "Bar chart of sign-ups for four months: "
+|             <b>
+|               "120"
+|             ", 180, 150 and 210."
+|           "
+  "
+|           <svg defs>
+|             "
+    "
+|             <svg linearGradient>
+|               id="bar"
+|               x1="0"
+|               x2="0"
+|               y1="0"
+|               y2="1"
+|               "
+      "
+|               <svg stop>
+|                 offset="0%"
+|                 stop-color="#6699ff"
+|               "
+      "
+|               <svg stop>
+|                 offset="100%"
+|                 stop-color="#3355aa"
+|               "
+    "
+|             "
+    "
+|             <svg clipPath>
+|               id="clip"
+|               <svg rect>
+|                 height="180"
+|                 width="320"
+|                 x="0"
+|                 y="0"
+|             "
+  "
+|           "
+  "
+|           <svg g>
+|             clip-path="url(#clip)"
+|             font-family="sans-serif"
+|             font-size="12"
+|             "
+    "
+|             <svg rect>
+|               fill="url(#bar)"
+|               height="60"
+|               width="50"
+|               x="20"
+|               y="100"
+|             "
+    "
+|             <svg rect>
+|               fill="url(#bar)"
+|               height="90"
+|               width="50"
+|               x="90"
+|               y="70"
+|             "
+    "
+|             <svg rect>
+|               fill="url(#bar)"
+|               height="75"
+|               width="50"
+|               x="160"
+|               y="85"
+|             "
+    "
+|             <svg rect>
+|               fill="url(#bar)"
+|               height="105"
+|               width="50"
+|               x="230"
+|               y="55"
+|             "
+    "
+|             <svg path>
+|               d="M20 160 H300"
+|               stroke="#333"
+|               stroke-width="1"
+|             "
+    "
+|             <svg text>
+|               text-anchor="middle"
+|               x="45"
+|               y="175"
+|               "Aug"
+|             "
+    "
+|             <svg text>
+|               text-anchor="middle"
+|               x="115"
+|               y="175"
+|               "Sep"
+|             "
+    "
+|             <svg text>
+|               text-anchor="middle"
+|               x="185"
+|               y="175"
+|               "Oct"
+|             "
+    "
+|             <svg text>
+|               text-anchor="middle"
+|               x="255"
+|               y="175"
+|               "Nov"
+|               <svg tspan>
+|                 dx="4"
+|                 font-weight="bold"
+|                 "★"
+|             "
+    "
+|             <svg foreignObject>
+|               height="40"
+|               width="115"
+|               x="200"
+|               y="5"
+|               "
+      "
+|               <div>
+|                 xmlns="http://www.w3.org/1999/xhtml"
+|                 <p>
+|                   style="margin:0"
+|                   "HTML inside "
+|                   <em>
+|                     "SVG"
+|               "
+    "
+|             "
+  "
+|           "
+  "
+|           <svg a>
+|             href="/stats/signups"
+|             <svg circle>
+|               cx="300"
+|               cy="20"
+|               fill="#c33"
+|               r="8"
+|           "
+"
+|         "
+"
+|         <p>
+|           "The next SVG contains an HTML "
+|           <code>
+|             "b"
+|           " element, which breaks out of foreign content: the "
+|           <code>
+|             "svg"
+|           " element is closed early and the bold text becomes an HTML sibling."
+|         "
+"
+|         <svg svg>
+|           height="20"
+|           width="40"
+|           <svg circle>
+|             cx="10"
+|             cy="10"
+|             fill="green"
+|             r="8"
+|         <b>
+|           "bold text that escapes the SVG"
+|         "
+
+"
+|         <h3>
+|           "MathML"
+|         "
+"
+|         <p>
+|           "The quadratic formula:"
+|         "
+"
+|         <math math>
+|           display="block"
+|           xmlns xmlns="http://www.w3.org/1998/Math/MathML"
+|           "
+  "
+|           <math mrow>
+|             "
+    "
+|             <math mi>
+|               "x"
+|             <math mo>
+|               "="
+|             "
+    "
+|             <math mfrac>
+|               "
+      "
+|               <math mrow>
+|                 <math mo>
+|                   "−"
+|                 <math mi>
+|                   "b"
+|                 <math mo>
+|                   "±"
+|                 <math msqrt>
+|                   <math msup>
+|                     <math mi>
+|                       "b"
+|                     <math mn>
+|                       "2"
+|                   <math mo>
+|                     "−"
+|                   <math mn>
+|                     "4"
+|                   <math mi>
+|                     "a"
+|                   <math mi>
+|                     "c"
+|               "
+      "
+|               <math mrow>
+|                 <math mn>
+|                   "2"
+|                 <math mi>
+|                   "a"
+|               "
+    "
+|             "
+  "
+|           "
+"
+|         "
+"
+|         <p>
+|           "Inline maths with an HTML integration point: "
+|           <math math>
+|             <math semantics>
+|               <math mrow>
+|                 <math msub>
+|                   <math mi>
+|                     "a"
+|                   <math mi>
+|                     "n"
+|                 <math mo>
+|                   "="
+|                 <math msup>
+|                   <math mn>
+|                     "2"
+|                   <math mi>
+|                     "n"
+|               <math annotation-xml>
+|                 encoding="text/html"
+|                 <span>
+|                   "a"
+|                   <sub>
+|                     "n"
+|                   " = 2"
+|                   <sup>
+|                     "n"
+|           ", and an "
+|           <code>
+|             "mtext"
+|           " with HTML inside: "
+|           <math math>
+|             <math mtext>
+|               "area "
+|               <b>
+|                 "in square metres"
+|             <math mo>
+|               "="
+|             <math mi>
+|               definitionURL="https://example.com/def/pi"
+|               "π"
+|             <math msup>
+|               <math mi>
+|                 "r"
+|               <math mn>
+|                 "2"
+|           "."
+|         "
+
+"
+|         <h3>
+|           "Ruby annotations"
+|         "
+"
+|         <p>
+|           "Japanese with fallback parentheses: "
+|           <ruby>
+|             "漢"
+|             <rp>
+|               "("
+|             <rt>
+|               "かん"
+|             <rp>
+|               ")"
+|             "字"
+|             <rp>
+|               "("
+|             <rt>
+|               "じ"
+|             <rp>
+|               ")"
+|           ".
+Grouped bases with a text container: "
+|           <ruby>
+|             <rb>
+|               "東"
+|             <rb>
+|               "京"
+|             <rtc>
+|               <rt>
+|                 "とう"
+|               <rt>
+|                 "きょう"
+|           ".
+Thai with a romanised reading: "
+|           <ruby>
+|             lang="th"
+|             "สุนทรภู่"
+|             <rp>
+|               " ("
+|             <rt>
+|               lang="en"
+|               "Sunthon Phu"
+|             <rp>
+|               ")"
+|           ".
+Unclosed "
+|           <code>
+|             "rt"
+|           " elements: "
+|           <ruby>
+|             "明"
+|             <rt>
+|               "めい"
+|             <rb>
+|               "日"
+|             <rt>
+|               "にち"
+|           "."
+|         "
+
+"
+|         <h3>
+|           "Text-level semantics"
+|         "
+"
+|         <p>
+|           <s>
+|             "Old price 990 baht"
+|           " "
+|           <ins>
+|             datetime="2026-11-01"
+|             "now 790 baht"
+|           ". "
+|           <del>
+|             "Removed sentence."
+|           " "
+|           <mark>
+|             "Highlighted"
+|           ", "
+|           <small>
+|             "fine print"
+|           ", H"
+|           <sub>
+|             "2"
+|           "O, E = mc"
+|           <sup>
+|             "2"
+|           ", "
+|           <cite>
+|             "The Example Review"
+|           ", "
+|           <dfn>
+|             "a definition"
+|           ", "
+|           <abbr>
+|             title="HyperText Markup Language"
+|             "HTML"
+|           ", "
+|           <time>
+|             datetime="2026-12-02"
+|             "2 December"
+|           ", "
+|           <data>
+|             value="8851234567890"
+|             "product 8851234567890"
+|           ", "
+|           <kbd>
+|             "Ctrl"
+|           "+"
+|           <kbd>
+|             "S"
+|           ", "
+|           <samp>
+|             "Saved."
+|           ", "
+|           <var>
+|             "n"
+|           ", "
+|           <code>
+|             "printf()"
+|           ", "
+|           <q>
+|             "a short quote"
+|           ", "
+|           <u>
+|             "an annotation"
+|           ", "
+|           <i>
+|             "an idiomatic phrase"
+|           ", "
+|           <b>
+|             "keywords"
+|           ", "
+|           <em>
+|             "stress"
+|           ", "
+|           <strong>
+|             "importance"
+|           "."
+|         "
+"
+|         <p>
+|           "Bidirectional text: user "
+|           <bdi>
+|             "إيان"
+|           " scored 90 points; user "
+|           <bdi>
+|             "Alex"
+|           " scored 85. "
+|           <bdo>
+|             dir="rtl"
+|             "This text is forced right to left."
+|           " Hebrew in a sentence: "
+|           <span>
+|             dir="rtl"
+|             lang="he"
+|             "שלום עולם"
+|           "."
+|         "
+"
+|         <p>
+|           "Line break opportunities: Super"
+|           <wbr>
+|           "cali"
+|           <wbr>
+|           "fragilistic"
+|           <wbr>
+|           "expiali"
+|           <wbr>
+|           "docious, and a very long URL https://example.com/a/very/long/path/"
+|           <wbr>
+|           "that/keeps/"
+|           <wbr>
+|           "going/and/going/index.html. A soft hyphen: inter­nation­al­isation."
+|         "
+"
+|         <address>
+|           "Example Services Ltd, 1 Sample Street, Exampletown. "
+|           <a>
+|             href="mailto:help@example.com"
+|             "help@example.com"
+|         "
+
+"
+|         <h3>
+|           "Embedded content"
+|         "
+"
+|         <picture>
+|           "
+  "
+|           <source>
+|             srcset="/img/team.avif"
+|             type="image/avif"
+|           "
+  "
+|           <source>
+|             srcset="/img/team.webp"
+|             type="image/webp"
+|           "
+  "
+|           <img>
+|             alt="Our support team at the summer picnic"
+|             height="225"
+|             src="/img/team.jpg"
+|             width="400"
+|           "
+"
+|         "
+"
+|         <img>
+|           alt="An image tag spelled image, which the parser renames to img"
+|           src="/img/legacy.png"
+|         "
+"
+|         <video>
+|           controls=""
+|           height="180"
+|           poster="/video/intro.jpg"
+|           width="320"
+|           "
+  "
+|           <source>
+|             src="/video/intro.webm"
+|             type="video/webm"
+|           "
+  "
+|           <source>
+|             src="/video/intro.mp4"
+|             type="video/mp4"
+|           "
+  "
+|           <track>
+|             kind="captions"
+|             label="English"
+|             src="/video/intro.en.vtt"
+|             srclang="en"
+|           "
+  "
+|           <track>
+|             kind="captions"
+|             label="ไทย"
+|             src="/video/intro.th.vtt"
+|             srclang="th"
+|           "
+  "
+|           <p>
+|             "Your browser cannot play this video. "
+|             <a>
+|               href="/video/intro.mp4"
+|               "Download it"
+|             " instead."
+|           "
+"
+|         "
+"
+|         <audio>
+|           controls=""
+|           src="/audio/welcome.ogg"
+|           "Audio fallback text: "
+|           <a>
+|             href="/audio/welcome.ogg"
+|             "welcome message"
+|           "."
+|         "
+"
+|         <canvas>
+|           height="100"
+|           width="200"
+|           "Canvas fallback: a sparkline of daily visits, rising from 40 to 95."
+|         "
+"
+|         <object>
+|           data="/docs/manual.pdf"
+|           height="200"
+|           type="application/pdf"
+|           width="300"
+|           <param>
+|             name="view"
+|             value="fit"
+|           <p>
+|             "Object fallback: "
+|             <a>
+|               href="/docs/manual.pdf"
+|               "read the manual (PDF)"
+|             "."
+|         "
+"
+|         <embed>
+|           height="1"
+|           src="/media/legacy.swf"
+|           type="application/x-shockwave-flash"
+|           width="1"
+|         "
+"
+|         <iframe>
+|           height="60"
+|           srcdoc="<p>This paragraph lives in an <b>srcdoc</b> attribute.</p>"
+|           title="Inline frame"
+|           width="300"
+|           "Iframe content is raw text: <b>not bold</b>"
+|         "
+"
+|         <p>
+|           <img>
+|             alt="Office floor plan"
+|             height="150"
+|             src="/img/map.png"
+|             usemap="#office-map"
+|             width="300"
+|         "
+"
+|         <map>
+|           name="office-map"
+|           "
+  "
+|           <area>
+|             alt="North wing"
+|             coords="0,0,150,150"
+|             href="/office/north"
+|             shape="rect"
+|           "
+  "
+|           <area>
+|             alt="South wing"
+|             coords="150,0,300,150"
+|             href="/office/south"
+|             shape="rect"
+|           "
+"
+|         "
+
+"
+|         <h3>
+|           "Raw text and legacy elements"
+|         "
+"
+|         <xmp>
+|           "The xmp element is raw text: <b>tags</b> and &amp; entities stay as written."
+|         "
+"
+|         <noembed>
+|           "<p>noembed content is raw text in browsers that support embed.</p>"
+|         "
+"
+|         <noframes>
+|           "<p>noframes content is raw text too.</p>"
+|         "
+"
+|         <listing>
+|           "listing behaves like pre,
+and drops one leading newline."
+|         "
+
+"
+|         <h3>
+|           "Interactive elements"
+|         "
+"
+|         <details>
+|           "
+  "
+|           <summary>
+|             "What happens to my data when I delete my account?"
+|           "
+  "
+|           <p>
+|             "It is removed from our servers within 30 days. Backups are overwritten within 90 days."
+|           "
+"
+|         "
+"
+|         <details>
+|           open=""
+|           "
+  "
+|           <summary>
+|             "Can I change my e-mail address?"
+|           "
+  "
+|           <p>
+|             "Yes. A confirmation message is sent to both the old and the new address."
+|           "
+"
+|         "
+"
+|         <dialog>
+|           open=""
+|           "
+  "
+|           <p>
+|             "This is an open dialog element with a form that closes it."
+|           "
+  "
+|           <form>
+|             method="dialog"
+|             <button>
+|               value="ok"
+|               "OK"
+|           "
+"
+|         "
+"
+|         <menu>
+|           "
+  "
+|           <li>
+|             <button>
+|               type="button"
+|               "Copy"
+|           "
+  "
+|           <li>
+|             <button>
+|               type="button"
+|               "Paste"
+|           "
+"
+|         "
+"
+|         <search>
+|           "
+  "
+|           <form>
+|             action="/help/search"
+|             <label>
+|               for="hs"
+|               "Search help"
+|             " "
+|             <input>
+|               id="hs"
+|               name="q"
+|               type="search"
+|             <button>
+|               "Go"
+|           "
+"
+|         "
+"
+|       "
+"
+|     "
+"
+|     <footer>
+|       "
+  "
+|       <p>
+|         "© 2026 Example Services. A fictional company; this page is test data. "
+|         <a>
+|           href="/privacy"
+|           "Privacy"
+|         " · "
+|         <a>
+|           href="/accessibility"
+|           "Accessibility"
+|       "
+"
+|     "
+"
+|     <!--  last comment, after the footer
+spanning two lines  -->
+|     "
+
+
+"

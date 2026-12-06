@@ -10,12 +10,13 @@ use crate::harness::Ctx;
 
 mod atoms;
 mod dom;
+mod dump;
 mod enc;
 mod idna;
 mod inflate;
-mod pending;
 mod static10;
 mod tok;
+mod tree;
 
 /// A named group of measurements.
 #[derive(Clone, Copy)]
@@ -47,13 +48,13 @@ pub const SCENARIOS: &[Scenario] = &[
     },
     Scenario {
         name: "dom",
-        about: "DOM node size and bytes per node of DOMs built from static-10 tokens (M1.3)",
+        about: "DOM node size and bytes per node of the parsed static-10 pages (M1.3)",
         run: dom::run,
     },
     Scenario {
         name: "tree",
-        about: "tree builder over the 1 MiB corpus (M1.3, needs WP-E)",
-        run: pending::tree,
+        about: "parse_bytes of the 1 MiB corpus (M1.3)",
+        run: tree::run,
     },
     Scenario {
         name: "idna",
@@ -67,8 +68,8 @@ pub const SCENARIOS: &[Scenario] = &[
     },
     Scenario {
         name: "dump",
-        about: "parse + text render of the 1 MiB corpus (M1.5, needs WP-E and WP-J)",
-        run: pending::dump,
+        about: "parse + text render of the 1 MiB corpus into a sink (M1.5)",
+        run: dump::run,
     },
 ];
 

@@ -12,17 +12,17 @@
 [max]
 # M1.1
 "atoms.static_lookup_allocs" = 0
-# M1.3 (tree.* and dom.bytes_per_node.* are skipped until the tree builder, WP-E, lands)
+# M1.3
 "tree.parse_1m_ms" = 60
 "dom.bytes_per_node.*" = 120
-"dom.naive.bytes_per_node.*" = 120
 "dom.node_size" = 48
 # M1.4
 "inflate.bomb_peak_live_bytes" = 2_097_152
-# M1.5 (skipped until WP-J/WP-L). dump.rss_peak_bytes < 20 MB is a gate on Linux only and is
-# added with the RSS measurement.
+# M1.5. dump.rss_peak_bytes (20 MB, measured by xtask around `resincore dump`) is a gate on
+# Linux only: on Windows and macOS xtask drops this limit and reports the value.
 "dump.total_1m_ms" = 160
 "dump.peak_live_bytes" = 10_485_760
+"dump.rss_peak_bytes" = 20_000_000
 # Phase 0 budgets, measured on the release `resincore` binary (not with --no-shell).
 # `cargo xtask ci` still checks the same two values itself (MAX_BINARY_BYTES, --max-ms 300).
 "startup.version_ms" = 300
@@ -38,7 +38,6 @@
 "tree.alloc_bytes" = 5
 "tree.peak_live_bytes" = 5
 "dom.bytes_per_node.*" = 5
-"dom.naive.bytes_per_node.*" = 5
 "dump.peak_live_bytes" = 5
 # No more allocations than phase 0 on the ASCII host fast path.
 "idna.ascii_fast_path_allocs" = 0
