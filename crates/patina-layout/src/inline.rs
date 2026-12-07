@@ -856,6 +856,7 @@ impl Engine<'_> {
         let (pf, ox, oy, _) = *stack.last().unwrap_or(&(NONE, 0, 0, NONE));
         {
             let fr = &mut self.frags[frag as usize];
+            fr.bx = bx;
             fr.x = sub(x, ox);
             fr.y = sub(top, oy);
             fr.h = h.max(0);
