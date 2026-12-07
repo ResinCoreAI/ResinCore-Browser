@@ -16,7 +16,7 @@ use crate::computed::*;
 use crate::generated::{ALL_PROPS, Kw, PROP_COUNT, PROP_INHERITED, PropId, Sh};
 use crate::presentational;
 use crate::props;
-use crate::selector::Matcher;
+use crate::selector::{ElementState, Matcher, dynamic_mask};
 use crate::sheet::{Decl, Family, R32, SheetData, SheetView, Target, Value, Wide};
 use crate::stylesheet::{CssLimits, Origin, RuleIndex, Stylesheet, parse_style_attribute};
 use crate::syntax::Item;
@@ -224,6 +224,16 @@ impl StyleEngine {
         self.sheets.len()
     }
 
+    /// Which dynamic pseudo-classes (bits of [`crate::dynamic`]) any sheet uses: a state
+    /// change outside this mask cannot change a computed style.
+    pub fn dynamic_pseudo_classes(&self) -> u8 {
+        let mut mask = dynamic_mask(&ua_stylesheet().view());
+        for s in &self.sheets {
+            mask |= dynamic_mask(&s.view());
+        }
+        mask
+    }
+
     fn view(&self, sheet: u16) -> SheetView<'_> {
         if sheet == 0 {
             ua_stylesheet().view()
@@ -240,7 +250,17 @@ impl StyleEngine {
     /// Compute the style of every element (and give text nodes their parent's style),
     /// iteratively — no recursion over the depth of the DOM.
     pub fn style_document(&mut self, doc: &Document) -> Styles {
-        let mut pass = Pass::new(self, doc);
+        self.style_document_with_state(doc, None)
+    }
+
+    /// [`StyleEngine::style_document`] with the dynamic pseudo-class state of the page
+    /// (`:hover`, `:focus`, live `:checked`, ...; phase-3 design §8).
+    pub fn style_document_with_state(
+        &mut self,
+        doc: &Document,
+        state: Option<&ElementState>,
+    ) -> Styles {
+        let mut pass = Pass::new(self, doc, state);
         let mut styles = Styles::default();
         // Stack of (node, parent style, parent custom properties).
         let initial = Arc::new(ComputedStyle::initial());
@@ -327,7 +347,7 @@ struct Pass<'e, 'd> {
 }
 
 impl<'e, 'd> Pass<'e, 'd> {
-    fn new(engine: &'e StyleEngine, doc: &'d Document) -> Self {
+    fn new(engine: &'e StyleEngine, doc: &'d Document, state: Option<&'d ElementState>) -> Self {
         let w = engine.viewport.width as f64 / PX as f64;
         let h = engine.viewport.height as f64 / PX as f64;
         let mut media_ok = vec![Vec::new()];
@@ -336,7 +356,7 @@ impl<'e, 'd> Pass<'e, 'd> {
         }
         Self {
             engine,
-            matcher: Matcher::new(doc),
+            matcher: Matcher::with_state(doc, state),
             media_ok,
             groups: Vec::new(),
             intern: HashMap::new(),

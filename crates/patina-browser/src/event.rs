@@ -1,0 +1,168 @@
+//! What goes into the browser core ([`ShellEvent`]) and what comes out ([`ShellEffect`])
+//! (design §5). The window adapter turns OS events into `ShellEvent`s and carries out the
+//! effects; tests drive the same enums through `BrowserHarness`.
+
+use patina_ipc::net::{FromNet, ToNet};
+use patina_ipc::renderer::{FromRenderer, ToRenderer};
+use patina_ipc::types::{BuildId, CursorKind, InputEvent, RendererId};
+use patina_render::PxRect;
+
+/// Time in milliseconds on the browser's own monotonic clock (not `std::time::Instant`, so
+/// tests make it up).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Monotonic(pub u64);
+
+/// Window size in pixels (CSS px = device px in phase 3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Size {
+    /// Width.
+    pub width: u32,
+    /// Height.
+    pub height: u32,
+}
+
+impl Size {
+    /// `Size { width, height }`.
+    pub const fn new(width: u32, height: u32) -> Size {
+        Size { width, height }
+    }
+}
+
+/// A part of the window to draw again, in window pixels.
+pub type DamageRect = PxRect;
+
+/// Input from the window. The same shape as the renderer's `InputEvent`, but positions are in
+/// window space (1/64 px); the browser routes each event to the chrome or, translated into
+/// the page's viewport, to the active tab's renderer.
+pub type UiInput = InputEvent;
+
+/// Input method events from the window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImeEvent {
+    /// The composition (preedit) changed; `cursor` is a byte range in `text`.
+    Preedit {
+        /// Preedit text (empty ends the composition).
+        text: String,
+        /// Cursor range.
+        cursor: Option<(u32, u32)>,
+    },
+    /// Text was committed.
+    Commit(String),
+}
+
+/// A tab, as the browser numbers them (stable while the tab lives).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TabId(pub u32);
+
+/// A browser command: from a menu, a shortcut the window adapter maps itself, or a test.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Open a new tab with the new-tab page and focus the address bar.
+    NewTab,
+    /// Open `url` (address-bar text) in a new active tab.
+    OpenInNewTab(String),
+    /// Close a tab.
+    CloseTab(TabId),
+    /// Make a tab active.
+    ActivateTab(TabId),
+    /// Activate the next tab (wraps).
+    NextTab,
+    /// Activate the previous tab (wraps).
+    PreviousTab,
+    /// Move a tab to `index` (kept inside its pinned or unpinned group).
+    MoveTab {
+        /// Tab.
+        tab: TabId,
+        /// Target index in the strip.
+        index: usize,
+    },
+    /// Pin or unpin a tab.
+    PinTab {
+        /// Tab.
+        tab: TabId,
+        /// Pinned.
+        pinned: bool,
+    },
+    /// Go to address-bar text in the active tab (as if typed and Enter pressed).
+    Navigate(String),
+    /// Back in the active tab.
+    Back,
+    /// Forward in the active tab.
+    Forward,
+    /// Reload the active tab.
+    Reload,
+    /// Stop loading the active tab.
+    Stop,
+    /// Focus the address bar and select its text.
+    FocusAddress,
+    /// Answer "yes" to the open-as-https question.
+    AcceptPrompt,
+    /// Answer "no" to the open-as-https question.
+    DismissPrompt,
+    /// Copy the selection (address bar or page).
+    Copy,
+    /// Cut the selection.
+    Cut,
+    /// Paste: the browser asks for the clipboard with [`ShellEffect::ClipboardRead`].
+    Paste,
+    /// Select all in the focused field or page.
+    SelectAll,
+    /// The clipboard text, in answer to [`ShellEffect::ClipboardRead`].
+    ClipboardText(String),
+    /// Close the browser.
+    Quit,
+}
+
+/// Everything the browser core reacts to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShellEvent {
+    /// The window has a new size.
+    Resize(Size),
+    /// Pointer, wheel, keyboard or focus input in window space.
+    Input(UiInput),
+    /// Input method event.
+    Ime(ImeEvent),
+    /// The clock advanced (drives the loading animation).
+    Tick(Monotonic),
+    /// A message from a renderer.
+    Renderer(RendererId, FromRenderer),
+    /// A message from the network service.
+    Net(FromNet),
+    /// A browser command.
+    Command(Command),
+}
+
+/// Everything the browser core asks of the outside world.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShellEffect {
+    /// Draw this part of the window again (call `Browser::composite`).
+    Redraw(DamageRect),
+    /// Show this mouse cursor.
+    SetCursor(CursorKind),
+    /// Place the IME candidate window next to this rectangle (window px); `None` hides it.
+    SetImeArea(Option<PxRect>),
+    /// Put text on the clipboard.
+    ClipboardWrite(String),
+    /// Read the clipboard and answer with [`Command::ClipboardText`].
+    ClipboardRead,
+    /// The window title changed.
+    SetTitle(String),
+    /// Start a renderer; its channel's shared memory is `Browser::renderer_memory(renderer)`.
+    SpawnRenderer {
+        /// Id the browser gave it.
+        renderer: RendererId,
+        /// Site it will be locked to (`None`: not locked in wave A).
+        site: Option<String>,
+        /// Build id the renderer must answer `Hello` with.
+        build: BuildId,
+    },
+    /// Deliver a message to a renderer.
+    ToRenderer(RendererId, ToRenderer),
+    /// The renderer is gone for the browser (after `Shutdown`, or killed for a bad message):
+    /// drop its channel / end its process.
+    CloseRenderer(RendererId),
+    /// Deliver a message to the network service.
+    ToNet(ToNet),
+    /// The last tab closed or `Quit`: close the window.
+    Exit,
+}

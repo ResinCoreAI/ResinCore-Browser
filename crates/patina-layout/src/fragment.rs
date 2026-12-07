@@ -23,7 +23,7 @@ pub struct Decoration {
     pub underline: bool,
     /// Draw a line-through.
     pub line_through: bool,
-    /// Line color (the `color` of the decorating box).
+    /// Line color (the `text-decoration-color` of the decorating box).
     pub color: Rgba,
     /// Line thickness (1/64 px, at least 1/64).
     pub thickness: i32,
@@ -92,7 +92,8 @@ pub struct Fragment {
     /// intersected with ancestor clips: paint nests them.
     pub clip: Option<Rect>,
     /// DOM node that generated the fragment (addition, for tests and hit testing); `None` for
-    /// anonymous boxes and the initial containing block.
+    /// anonymous boxes and the initial containing block. For text from a DOM text node it is
+    /// that text node, and the run's clusters are offsets into its data.
     pub node: Option<NodeId>,
 }
 

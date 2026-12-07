@@ -1,22 +1,1367 @@
 //! The renderer side of the browser ↔ renderer contract (phase-3 design §4, WP-BR): turns
-//! `ToRenderer` messages into `Page` calls and `PageOutput` into `FromRenderer`, owns the root
-//! scroll offset, lifecycle and tile drawing.
+//! [`ToRenderer`] messages into [`Page`] calls and [`PageOutput`] into [`FromRenderer`], owns
+//! the root scroll offset, the lifecycle state and the drawing of tiles.
 //!
-//! P0 status: state only.
+//! [`RendererHost`] is transport-free: it takes one message by value and returns the
+//! messages to send back, so the same code runs behind an in-process link (wave A), the
+//! encoded `Loopback` transport, and a real pipe (wave B). Shared memory (tile buffers, large
+//! bodies) is reached only through [`HostMemory`], which wave A backs with process memory and
+//! wave B with OS shared-memory sections.
+//!
+//! Loading (design §4.1, §4.3): `Navigate` starts a body; `BodyChunk`s are kept (at most
+//! [`MAX_DOCUMENT_BYTES`]) until `BodyEnd`; then the document is parsed, every
+//! `<link rel=stylesheet>` is asked for with `RequestResource`, and when all of them have
+//! arrived or failed the page is laid out with them, `DidCommitNavigation` is sent and the
+//! first `Frame` follows. Subresources the page itself asks for (images) travel the same way
+//! under host-chosen request ids.
+//!
+//! Tiles (design §4.4): the visible part of the document is drawn into 256 × 256 tiles the
+//! browser granted. The tile memory holds `Canvas` pixels (`0xAARRGGBB`, premultiplied, one
+//! `u32` per pixel, little-endian when seen as bytes, 1,024 B per row). A tile sent in a
+//! `Frame` is not written again until the browser lists it in `TilesReleased`.
 
-use patina_ipc::types::Lifecycle;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::page::Page;
+use patina_common::atoms;
+use patina_dom::{Document, NodeKind};
+use patina_gfx::Canvas;
+use patina_html::{ByteInput, ParseOptions};
+use patina_ipc::codec::{BoundedString, BoundedVec};
+use patina_ipc::renderer::{
+    Bytes, FromRenderer, IpcUrl, MAX_FORM_BODY, MAX_FORM_STATE, MAX_TILES, MAX_TITLE,
+    ResourceError, ResponseMeta, TileUpdate, ToRenderer,
+};
+use patina_ipc::types::{
+    BodyId, BuildId, EditCommand, InputEvent, IpcPoint, IpcRect, Key, Lifecycle, NamedKey, NavId,
+    ReqId, ResourceKind, ShmId, TileId, WheelMode,
+};
+use patina_url::Url;
 
-/// Host-owned state of a page.
+use crate::output::PageOutput;
+use crate::page::{Page, PxRect, Viewport};
+use crate::sheets::{self, ResourceLoader};
+use crate::{LoadOptions, MAX_SIDE};
+
+/// Side of a tile in pixels (design §4.4).
+pub const TILE_SIDE: u32 = 256;
+/// Pixels in one tile.
+pub const TILE_PIXELS: usize = (TILE_SIDE * TILE_SIDE) as usize;
+/// Largest document body kept for parsing; the rest is dropped.
+pub const MAX_DOCUMENT_BYTES: usize = 32 << 20;
+/// Largest linked style sheet accepted.
+pub const MAX_STYLESHEET_BYTES: usize = 4 << 20;
+/// Most subresource requests outstanding at once (style sheets and the page's own).
+pub const MAX_OUTSTANDING: usize = 512;
+/// Pixels scrolled per wheel line ([`WheelMode::Line`], one line = 64 units).
+pub const LINE_PX: i64 = 18;
+
+/// Host-owned state of a page: the root scroll offset and the lifecycle state.
 #[derive(Debug, Default)]
 pub struct HostState {
     lifecycle: Option<Lifecycle>,
+    scroll_y: i32,
 }
 
 impl Page {
-    /// Change the page's lifecycle state (design §16). P0 stub: records it.
+    /// Change the page's lifecycle state (design §16): recorded here; the host stops drawing
+    /// tiles while the page is not [`Lifecycle::Active`].
     pub fn set_lifecycle(&mut self, lifecycle: Lifecycle) {
         self.host.lifecycle = Some(lifecycle);
+    }
+
+    /// The lifecycle state last set, if any.
+    pub fn lifecycle(&self) -> Option<Lifecycle> {
+        self.host.lifecycle
+    }
+
+    /// The root scroll offset (CSS px) the host keeps.
+    pub fn root_scroll(&self) -> i32 {
+        self.host.scroll_y
+    }
+
+    /// Largest root scroll offset for the current layout (CSS px).
+    pub fn max_root_scroll(&self) -> i32 {
+        let max = i64::from(self.content_height()) - i64::from(self.viewport().height);
+        max.clamp(0, i64::from(i32::MAX)) as i32
+    }
+
+    /// Scroll the root scroller to `y` (clamped to the page); `true` if it moved.
+    pub fn set_root_scroll(&mut self, y: i32) -> bool {
+        let y = y.clamp(0, self.max_root_scroll());
+        let moved = y != self.host.scroll_y;
+        self.host.scroll_y = y;
+        moved
+    }
+}
+
+/// Shared memory as the renderer reaches it (design §4.4, §12.4). Wave A backs it with
+/// process memory; wave B with OS shared-memory sections mapped into the renderer.
+pub trait HostMemory {
+    /// Copy one tile's [`TILE_PIXELS`] pixels into region `shm`; `false` if `shm` is not a
+    /// tile region this renderer may write.
+    fn write_tile(&self, shm: ShmId, pixels: &[u32]) -> bool;
+    /// Take the bytes of a one-shot region the browser sent (a large body), at most `len`.
+    fn take_bytes(&self, shm: ShmId, len: u32) -> Option<Vec<u8>>;
+    /// Put `bytes` in a new one-shot region for the browser; `None` if there is no room.
+    fn put_bytes(&self, bytes: &[u8]) -> Option<ShmId>;
+}
+
+/// Memory with no regions: tiles cannot be written and large bodies are lost.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoMemory;
+
+impl HostMemory for NoMemory {
+    fn write_tile(&self, _shm: ShmId, _pixels: &[u32]) -> bool {
+        false
+    }
+    fn take_bytes(&self, _shm: ShmId, _len: u32) -> Option<Vec<u8>> {
+        None
+    }
+    fn put_bytes(&self, _bytes: &[u8]) -> Option<ShmId> {
+        None
+    }
+}
+
+/// Counters of one host, for tests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HostStats {
+    /// Messages handled.
+    pub messages: u64,
+    /// `Input` messages passed to the page.
+    pub inputs: u64,
+    /// Navigations committed.
+    pub commits: u64,
+    /// Frames sent.
+    pub frames: u64,
+    /// Tiles drawn.
+    pub tiles_drawn: u64,
+}
+
+/// What a host-chosen request id stands for.
+#[derive(Clone, Copy, Debug)]
+enum Pending {
+    /// Style sheet `index` of navigation `nav`.
+    Sheet { nav: NavId, index: usize },
+    /// A request of the page, under the page's own id.
+    Page(ReqId),
+}
+
+/// A linked style sheet being loaded.
+#[derive(Debug)]
+struct Sheet {
+    href: String,
+    text: Option<String>,
+    done: bool,
+}
+
+/// A navigation between `Navigate` and the commit.
+struct Loading {
+    nav: NavId,
+    meta: ResponseMeta,
+    body: BodyId,
+    bytes: Vec<u8>,
+    /// Parsed at `BodyEnd`.
+    doc: Option<Document>,
+    sheets: Vec<Sheet>,
+}
+
+/// Records the `href` of every linked style sheet [`sheets::collect`] asks for.
+#[derive(Default)]
+struct Recorder(RefCell<Vec<String>>);
+
+impl ResourceLoader for Recorder {
+    fn stylesheet(&self, href: &str) -> Option<String> {
+        let mut v = self.0.borrow_mut();
+        if v.len() < sheets::MAX_SHEETS && !v.iter().any(|h| h == href) {
+            v.push(href.to_owned());
+        }
+        None
+    }
+}
+
+/// Serves the style sheets a navigation loaded, by `href` as written.
+struct Loaded<'a>(&'a [Sheet]);
+
+impl ResourceLoader for Loaded<'_> {
+    fn stylesheet(&self, href: &str) -> Option<String> {
+        self.0
+            .iter()
+            .find(|s| s.href == href)
+            .and_then(|s| s.text.clone())
+    }
+}
+
+/// The renderer role of one channel: a page, its tiles and its loads.
+pub struct RendererHost {
+    build: BuildId,
+    shut_down: bool,
+    viewport: Viewport,
+    page: Option<Page>,
+    /// Address of the committed page.
+    url: Option<Url>,
+    loading: Option<Loading>,
+    granted: BTreeMap<TileId, ShmId>,
+    free: BTreeSet<TileId>,
+    /// Tiles the browser holds, by document position (px), with the content epoch they
+    /// were drawn in.
+    shown: BTreeMap<(i32, i32), (TileId, u64)>,
+    /// Bumped whenever the page's pixels change: tiles of older epochs are stale.
+    epoch: u64,
+    /// The next frame's damage is the whole viewport.
+    full_damage: bool,
+    /// Lifecycle state the browser set (applied to each committed page).
+    lifecycle: Lifecycle,
+    /// A frame is owed (scroll moved, tiles missing for lack of free buffers).
+    frame_owed: bool,
+    next_req: u32,
+    requests: BTreeMap<ReqId, Pending>,
+    stats: HostStats,
+}
+
+impl std::fmt::Debug for RendererHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RendererHost")
+            .field("viewport", &self.viewport)
+            .field("url", &self.url.as_ref().map(Url::as_str))
+            .field("stats", &self.stats)
+            .finish()
+    }
+}
+
+impl RendererHost {
+    /// A host that answers `Hello` with `build`.
+    pub fn new(build: BuildId) -> RendererHost {
+        RendererHost {
+            build,
+            shut_down: false,
+            viewport: Viewport::new(
+                crate::DEFAULT_VIEWPORT.width,
+                crate::DEFAULT_VIEWPORT.height,
+            ),
+            page: None,
+            url: None,
+            loading: None,
+            granted: BTreeMap::new(),
+            free: BTreeSet::new(),
+            shown: BTreeMap::new(),
+            epoch: 0,
+            full_damage: true,
+            lifecycle: Lifecycle::Active,
+            frame_owed: false,
+            next_req: 1,
+            requests: BTreeMap::new(),
+            stats: HostStats::default(),
+        }
+    }
+
+    /// The committed page, if any.
+    pub fn page(&self) -> Option<&Page> {
+        self.page.as_ref()
+    }
+
+    /// Address of the committed page.
+    pub fn url(&self) -> Option<&str> {
+        self.url.as_ref().map(Url::as_str)
+    }
+
+    /// Counters.
+    pub fn stats(&self) -> HostStats {
+        self.stats
+    }
+
+    /// Whether `Shutdown` arrived.
+    pub fn is_shut_down(&self) -> bool {
+        self.shut_down
+    }
+
+    /// Handle one message; returns the messages for the browser, in order.
+    pub fn handle(&mut self, msg: ToRenderer, mem: &dyn HostMemory) -> Vec<FromRenderer> {
+        let mut out = Vec::new();
+        if self.shut_down {
+            return out;
+        }
+        self.stats.messages += 1;
+        match msg {
+            ToRenderer::Hello { .. } => out.push(FromRenderer::Ready { build: self.build }),
+            ToRenderer::GrantTiles(list) => {
+                for &(tile, shm) in list.as_slice() {
+                    if self.granted.len() >= MAX_TILES || self.granted.contains_key(&tile) {
+                        continue;
+                    }
+                    self.granted.insert(tile, shm);
+                    self.free.insert(tile);
+                }
+                self.frame_owed = true;
+            }
+            ToRenderer::TilesReleased(list) => {
+                for &tile in list.as_slice() {
+                    if self.granted.contains_key(&tile) {
+                        self.free.insert(tile);
+                        self.shown.retain(|_, (t, _)| *t != tile);
+                    }
+                }
+            }
+            ToRenderer::Navigate { nav, meta, body } => {
+                self.loading = Some(Loading {
+                    nav,
+                    meta,
+                    body,
+                    bytes: Vec::new(),
+                    doc: None,
+                    sheets: Vec::new(),
+                });
+            }
+            ToRenderer::BodyChunk { body, bytes } => {
+                let data = match bytes {
+                    Bytes::Inline(v) => Some(v.into_vec()),
+                    Bytes::Shared { shm, len } => mem.take_bytes(shm, len),
+                };
+                if let (Some(l), Some(data)) = (self.loading.as_mut(), data) {
+                    if l.body == body && l.doc.is_none() {
+                        let room = MAX_DOCUMENT_BYTES.saturating_sub(l.bytes.len());
+                        l.bytes.extend_from_slice(&data[..data.len().min(room)]);
+                    }
+                }
+            }
+            ToRenderer::BodyEnd { body } => {
+                if self
+                    .loading
+                    .as_ref()
+                    .is_some_and(|l| l.body == body && l.doc.is_none())
+                {
+                    self.parse_and_request(&mut out);
+                }
+            }
+            ToRenderer::ResourceData { req, bytes, .. } => {
+                let data = match bytes {
+                    Bytes::Inline(v) => Some(v.into_vec()),
+                    Bytes::Shared { shm, len } => mem.take_bytes(shm, len),
+                };
+                let result = data.ok_or(ResourceError::Network);
+                self.resource(req, result, &mut out);
+            }
+            ToRenderer::ResourceFailed { req, error } => self.resource(req, Err(error), &mut out),
+            ToRenderer::Resize { width, height, .. } => {
+                let vp = Viewport::new(width, height);
+                if vp != self.viewport {
+                    self.viewport = vp;
+                    if let Some(p) = self.page.as_mut() {
+                        p.resize(vp);
+                        p.set_root_scroll(p.root_scroll());
+                    }
+                    self.invalidate();
+                }
+            }
+            ToRenderer::Input(event) => {
+                self.stats.inputs += 1;
+                self.input(&event, &mut out);
+            }
+            ToRenderer::ScrollTo(p) => self.scroll_to(p.y.div_euclid(64)),
+            ToRenderer::SetLifecycle(state) => {
+                self.lifecycle = state;
+                if let Some(p) = self.page.as_mut() {
+                    p.set_lifecycle(state);
+                }
+                if state == Lifecycle::Active {
+                    self.frame_owed = true;
+                }
+            }
+            ToRenderer::Find { text, options } => {
+                if let Some(p) = self.page.as_mut() {
+                    let outputs = p.find(text.as_str(), options);
+                    self.outputs(outputs, &mut out);
+                }
+            }
+            ToRenderer::Edit(cmd) => {
+                if let Some(p) = self.page.as_mut() {
+                    let outputs = p.edit(&cmd);
+                    let copy = matches!(cmd, EditCommand::Copy | EditCommand::Cut);
+                    let text = copy.then(|| p.selection_text());
+                    self.outputs(outputs, &mut out);
+                    if let Some(text) = text {
+                        out.push(FromRenderer::SelectionText(to_bytes(text.as_bytes(), mem)));
+                    }
+                }
+            }
+            ToRenderer::ImeSetComposition { text, cursor } => {
+                if let Some(p) = self.page.as_mut() {
+                    let outputs = p.ime_set_composition(text.as_str(), cursor);
+                    self.outputs(outputs, &mut out);
+                }
+            }
+            ToRenderer::ImeCommit(text) => {
+                if let Some(p) = self.page.as_mut() {
+                    let outputs = p.ime_commit(text.as_str());
+                    self.outputs(outputs, &mut out);
+                }
+            }
+            ToRenderer::Shutdown => {
+                self.shut_down = true;
+                self.page = None;
+                self.loading = None;
+                self.requests.clear();
+                return out;
+            }
+        }
+        self.maybe_frame(mem, &mut out);
+        out
+    }
+
+    /// Parse the finished body, then ask for its linked style sheets (or commit at once).
+    fn parse_and_request(&mut self, out: &mut Vec<FromRenderer>) {
+        let Some(l) = self.loading.as_mut() else {
+            return;
+        };
+        let bytes = std::mem::take(&mut l.bytes);
+        let url = Url::parse(l.meta.url.as_str()).ok();
+        let doc = parse_document(&bytes, &l.meta, url.as_ref());
+        let recorder = Recorder::default();
+        sheets::collect(&doc, &recorder);
+        l.doc = Some(doc);
+        let hrefs = recorder.0.into_inner();
+        let nav = l.nav;
+        let mut wanted = Vec::new();
+        for href in hrefs {
+            let target = url.as_ref().and_then(|u| u.join(&href).ok()).filter(|u| {
+                matches!(u.scheme(), "http" | "https" | "file") && u.as_str().len() <= 8192
+            });
+            l.sheets.push(Sheet {
+                href,
+                text: None,
+                done: target.is_none(),
+            });
+            if let Some(t) = target {
+                wanted.push((l.sheets.len() - 1, t));
+            }
+        }
+        for (index, target) in wanted {
+            match self.new_request(Pending::Sheet { nav, index }) {
+                Some(req) => out.push(FromRenderer::RequestResource {
+                    req,
+                    url: BoundedString::truncated(target.as_str()),
+                    kind: ResourceKind::Stylesheet,
+                }),
+                None => {
+                    if let Some(s) = self.loading.as_mut().and_then(|l| l.sheets.get_mut(index)) {
+                        s.done = true;
+                    }
+                }
+            }
+        }
+        self.commit_if_ready(out);
+    }
+
+    fn new_request(&mut self, what: Pending) -> Option<ReqId> {
+        if self.requests.len() >= MAX_OUTSTANDING {
+            return None;
+        }
+        let req = ReqId(self.next_req);
+        self.next_req = self.next_req.wrapping_add(1).max(1);
+        self.requests.insert(req, what);
+        Some(req)
+    }
+
+    /// Lay the page out and commit once every style sheet has arrived or failed.
+    fn commit_if_ready(&mut self, out: &mut Vec<FromRenderer>) {
+        let ready = self
+            .loading
+            .as_ref()
+            .is_some_and(|l| l.doc.is_some() && l.sheets.iter().all(|s| s.done));
+        if !ready {
+            return;
+        }
+        let Some(mut l) = self.loading.take() else {
+            return;
+        };
+        let Some(doc) = l.doc.take() else {
+            return;
+        };
+        // Requests of the previous page are answered into nothing from now on.
+        self.requests
+            .retain(|_, p| matches!(p, Pending::Sheet { .. }));
+        let title = document_title(&doc);
+        let opts = LoadOptions {
+            loader: &Loaded(&l.sheets),
+            ..LoadOptions::default()
+        };
+        let mut page = Page::from_document_with(doc, self.viewport, &opts);
+        page.set_lifecycle(self.lifecycle);
+        self.page = Some(page);
+        self.url = Url::parse(l.meta.url.as_str()).ok();
+        self.invalidate();
+        self.stats.commits += 1;
+        out.push(FromRenderer::DidCommitNavigation {
+            nav: l.nav,
+            url: l.meta.url,
+            title: BoundedString::truncated(&title),
+        });
+        if let Some(p) = self.page.as_mut() {
+            let outputs = p.pending_resources();
+            self.outputs(outputs, out);
+        }
+    }
+
+    fn resource(
+        &mut self,
+        req: ReqId,
+        result: Result<Vec<u8>, ResourceError>,
+        out: &mut Vec<FromRenderer>,
+    ) {
+        let Some(pending) = self.requests.remove(&req) else {
+            return;
+        };
+        match pending {
+            Pending::Sheet { nav, index } => {
+                let Some(l) = self.loading.as_mut().filter(|l| l.nav == nav) else {
+                    return;
+                };
+                if let Some(s) = l.sheets.get_mut(index) {
+                    s.done = true;
+                    s.text = result
+                        .ok()
+                        .filter(|b| b.len() <= MAX_STYLESHEET_BYTES)
+                        .map(|b| {
+                            let t = String::from_utf8_lossy(&b);
+                            t.strip_prefix('\u{FEFF}').unwrap_or(&t).to_owned()
+                        });
+                }
+                self.commit_if_ready(out);
+            }
+            Pending::Page(page_req) => {
+                if let Some(p) = self.page.as_mut() {
+                    let outputs = p.resource_arrived(page_req, result.as_deref().map_err(|e| *e));
+                    self.outputs(outputs, out);
+                }
+            }
+        }
+    }
+
+    fn input(&mut self, event: &InputEvent, out: &mut Vec<FromRenderer>) {
+        let Some(p) = self.page.as_mut() else {
+            return;
+        };
+        let scroll = p.root_scroll();
+        let outputs = p.handle_input(event, scroll);
+        let consumed = outputs.iter().any(|o| matches!(o, PageOutput::Redraw(_)));
+        self.outputs(outputs, out);
+        let vh = i64::from(self.viewport.height);
+        let target = match event {
+            InputEvent::Wheel { delta_y, mode, .. } => {
+                let dy = match mode {
+                    WheelMode::Pixel => i64::from(*delta_y) / 64,
+                    WheelMode::Line => i64::from(*delta_y) * LINE_PX / 64,
+                };
+                Some(i64::from(scroll) + dy)
+            }
+            // Keyboard scrolling when the page did not use the key (no focused control
+            // redrew).
+            InputEvent::KeyDown {
+                key: Key::Named(k),
+                mods,
+                ..
+            } if !consumed && mods.0 & !patina_ipc::types::Modifiers::SHIFT == 0 => {
+                let page_step = (vh - 2 * LINE_PX).max(LINE_PX);
+                let s = i64::from(scroll);
+                match k {
+                    NamedKey::ArrowDown => Some(s + 3 * LINE_PX),
+                    NamedKey::ArrowUp => Some(s - 3 * LINE_PX),
+                    NamedKey::PageDown => Some(s + page_step),
+                    NamedKey::PageUp => Some(s - page_step),
+                    NamedKey::Space if mods.has(patina_ipc::types::Modifiers::SHIFT) => {
+                        Some(s - page_step)
+                    }
+                    NamedKey::Space => Some(s + page_step),
+                    NamedKey::Home => Some(0),
+                    NamedKey::End => Some(i64::from(i32::MAX)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some(t) = target {
+            self.scroll_to(t.clamp(0, i64::from(i32::MAX)) as i32);
+        }
+    }
+
+    /// The page's pixels changed: every tile is stale and the next frame repaints the
+    /// viewport.
+    fn invalidate(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.full_damage = true;
+        self.frame_owed = true;
+    }
+
+    fn scroll_to(&mut self, y: i32) {
+        if let Some(p) = self.page.as_mut() {
+            if p.set_root_scroll(y) {
+                self.frame_owed = true;
+            }
+        }
+    }
+
+    /// Turn page outputs into messages (requests get host ids).
+    fn outputs(&mut self, outputs: Vec<PageOutput>, out: &mut Vec<FromRenderer>) {
+        for o in outputs {
+            match o {
+                PageOutput::Redraw(_) => self.invalidate(),
+                PageOutput::RequestResource { req, url, kind } => {
+                    let ok = url.len() <= 8192;
+                    match ok.then(|| self.new_request(Pending::Page(req))).flatten() {
+                        Some(host_req) => out.push(FromRenderer::RequestResource {
+                            req: host_req,
+                            url: BoundedString::truncated(&url),
+                            kind,
+                        }),
+                        None => {
+                            if let Some(p) = self.page.as_mut() {
+                                let more = p.resource_arrived(req, Err(ResourceError::Blocked));
+                                // A refusal does not start new requests; drop further output.
+                                for m in more {
+                                    if matches!(m, PageOutput::Redraw(_)) {
+                                        self.invalidate();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                PageOutput::ScrollTo(y) => self.scroll_to(y),
+                PageOutput::FormStateChanged => {
+                    if let Some(p) = self.page.as_ref() {
+                        if let Some(v) = BoundedVec::<u8, MAX_FORM_STATE>::new(p.form_state()) {
+                            out.push(FromRenderer::FormState(v));
+                        }
+                    }
+                }
+                other => {
+                    if let Some(m) = convert_output(other) {
+                        out.push(m);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Draw the tiles that are missing or stale and send a `Frame` if anything changed.
+    fn maybe_frame(&mut self, mem: &dyn HostMemory, out: &mut Vec<FromRenderer>) {
+        if !self.frame_owed {
+            return;
+        }
+        let Some(page) = self.page.as_mut() else {
+            return;
+        };
+        if self.lifecycle != Lifecycle::Active {
+            return;
+        }
+        self.frame_owed = false;
+        let scroll = page.root_scroll();
+        let (vw, vh) = (self.viewport.width, self.viewport.height);
+        let side = TILE_SIDE as i32;
+        let cols = vw.div_ceil(TILE_SIDE).clamp(1, MAX_SIDE / TILE_SIDE) as i32;
+        let first_row = scroll.div_euclid(side) * side;
+        let bottom = i64::from(scroll) + i64::from(vh);
+        let mut updates = BoundedVec::<TileUpdate, MAX_TILES>::default();
+        let mut strip: Option<Canvas> = None;
+        let mut tile = vec![0u32; TILE_PIXELS];
+        let mut y = first_row;
+        let mut short = false;
+        while i64::from(y) < bottom {
+            let mut strip_y = None;
+            for c in 0..cols {
+                let pos = (c * side, y);
+                if self.shown.get(&pos).is_some_and(|(_, e)| *e == self.epoch) {
+                    continue;
+                }
+                let Some(&id) = self.free.iter().next() else {
+                    short = true;
+                    break;
+                };
+                let Some(&shm) = self.granted.get(&id) else {
+                    self.free.remove(&id);
+                    continue;
+                };
+                if strip_y != Some(y) {
+                    let s = strip.get_or_insert_with(|| {
+                        Canvas::new(cols as u32 * TILE_SIDE, TILE_SIDE).unwrap_or_default()
+                    });
+                    page.paint(y, PxRect::new(0, 0, s.width, TILE_SIDE), s);
+                    strip_y = Some(y);
+                }
+                let Some(s) = strip.as_ref() else {
+                    break;
+                };
+                copy_tile(s, (c * side) as usize, &mut tile);
+                self.free.remove(&id);
+                if !mem.write_tile(shm, &tile) {
+                    // A region this renderer cannot write is never offered again.
+                    self.granted.remove(&id);
+                    continue;
+                }
+                self.stats.tiles_drawn += 1;
+                self.shown.insert(pos, (id, self.epoch));
+                if updates
+                    .push(TileUpdate {
+                        tile: id,
+                        x: pos.0,
+                        y: pos.1,
+                    })
+                    .is_err()
+                {
+                    short = true;
+                    break;
+                }
+            }
+            if short {
+                break;
+            }
+            y = y.saturating_add(side);
+            if y == i32::MAX {
+                break;
+            }
+        }
+        if short {
+            // Drawn again when tiles come back (`TilesReleased` / `GrantTiles`).
+            self.frame_owed = true;
+        }
+        let full = self.full_damage;
+        self.full_damage = false;
+        let damage = if full {
+            IpcRect {
+                x: 0,
+                y: 0,
+                width: px64(vw),
+                height: px64(vh),
+            }
+        } else {
+            union_damage(updates.as_slice(), scroll, vw, vh)
+        };
+        let content_w = vw;
+        let content_h = page.content_height();
+        self.stats.frames += 1;
+        out.push(FromRenderer::Frame {
+            tiles: updates,
+            damage,
+            content: (content_w, content_h),
+            scroll: IpcPoint {
+                x: 0,
+                y: scroll.saturating_mul(64),
+            },
+        });
+    }
+}
+
+fn px64(v: u32) -> i32 {
+    (i64::from(v) * 64).min(i64::from(i32::MAX)) as i32
+}
+
+/// The viewport area (1/64 px) covered by `updates` at scroll `scroll`.
+fn union_damage(updates: &[TileUpdate], scroll: i32, vw: u32, vh: u32) -> IpcRect {
+    let (mut x0, mut y0, mut x1, mut y1) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
+    for u in updates {
+        let ty = i64::from(u.y) - i64::from(scroll);
+        x0 = x0.min(i64::from(u.x));
+        y0 = y0.min(ty);
+        x1 = x1.max(i64::from(u.x) + i64::from(TILE_SIDE));
+        y1 = y1.max(ty + i64::from(TILE_SIDE));
+    }
+    let (x0, y0) = (x0.max(0), y0.max(0));
+    let (x1, y1) = (x1.min(i64::from(vw)), y1.min(i64::from(vh)));
+    if x1 <= x0 || y1 <= y0 {
+        return IpcRect::default();
+    }
+    IpcRect {
+        x: (x0 * 64) as i32,
+        y: (y0 * 64) as i32,
+        width: ((x1 - x0) * 64) as i32,
+        height: ((y1 - y0) * 64) as i32,
+    }
+}
+
+/// Copy the 256 × 256 square at column `x0` of a 256-row `strip` into `tile`.
+fn copy_tile(strip: &Canvas, x0: usize, tile: &mut [u32]) {
+    let stride = strip.width as usize;
+    let side = TILE_SIDE as usize;
+    for (row, dst) in tile.chunks_exact_mut(side).enumerate() {
+        let start = row * stride + x0;
+        match strip.pixels.get(start..start + side) {
+            Some(src) => dst.copy_from_slice(src),
+            None => dst.fill(0),
+        }
+    }
+}
+
+/// Bytes for a message: inline when small, else a one-shot region, else cut to fit inline.
+fn to_bytes(data: &[u8], mem: &dyn HostMemory) -> Bytes {
+    if data.len() > patina_ipc::MAX_INLINE_BYTES {
+        if let (Some(shm), Ok(len)) = (mem.put_bytes(data), u32::try_from(data.len())) {
+            return Bytes::Shared { shm, len };
+        }
+    }
+    let n = data.len().min(patina_ipc::MAX_INLINE_BYTES);
+    Bytes::Inline(BoundedVec::new(data[..n].to_vec()).unwrap_or_default())
+}
+
+/// The message for a page output that needs no host state (`None` when it cannot be sent:
+/// a URL or body over the contract's limits).
+pub fn convert_output(output: PageOutput) -> Option<FromRenderer> {
+    Some(match output {
+        PageOutput::Navigate {
+            url,
+            method,
+            body,
+            disposition,
+            user_gesture,
+        } => FromRenderer::RequestNavigation {
+            url: IpcUrl::new(url)?,
+            method,
+            body: match body {
+                Some(b) => Some(BoundedVec::<u8, MAX_FORM_BODY>::new(b)?),
+                None => None,
+            },
+            disposition,
+            user_gesture,
+        },
+        PageOutput::Cursor(c) => FromRenderer::CursorChanged(c),
+        PageOutput::Title(t) => {
+            FromRenderer::TitleChanged(BoundedString::<MAX_TITLE>::truncated(&collapse(&t)))
+        }
+        PageOutput::ImeCaret(r) => FromRenderer::ImeCaret(r.map(|r| IpcRect {
+            x: r.x.saturating_mul(64),
+            y: r.y.saturating_mul(64),
+            width: px64(r.width),
+            height: px64(r.height),
+        })),
+        PageOutput::FindResult { matches, current } => {
+            FromRenderer::FindResult { matches, current }
+        }
+        PageOutput::RequestResource { req, url, kind } => FromRenderer::RequestResource {
+            req,
+            url: IpcUrl::new(url)?,
+            kind,
+        },
+        PageOutput::Redraw(_) | PageOutput::FormStateChanged | PageOutput::ScrollTo(_) => {
+            return None;
+        }
+    })
+}
+
+/// Parse a document body by its MIME type: HTML (with the transport charset), plain text as
+/// preformatted text, anything else as a short notice.
+fn parse_document(bytes: &[u8], meta: &ResponseMeta, url: Option<&Url>) -> Document {
+    let mime = meta.mime.as_str();
+    let opts = ParseOptions::default();
+    if mime.is_empty() || mime == "text/html" || mime == "application/xhtml+xml" {
+        let host = url.and_then(Url::host_str);
+        return patina_html::parse_bytes(
+            &ByteInput {
+                bytes,
+                override_label: None,
+                transport_label: meta.charset.as_ref().map(|c| c.as_str().as_bytes()),
+                host,
+                locale: None,
+            },
+            &opts,
+        )
+        .document;
+    }
+    let html = if mime.starts_with("text/") {
+        format!(
+            "<pre>{}</pre>",
+            escape_html(&String::from_utf8_lossy(bytes))
+        )
+    } else {
+        format!(
+            "<p>This page is of type {} and cannot be shown.</p>",
+            escape_html(mime)
+        )
+    };
+    patina_html::parse_str(&html, &opts).document
+}
+
+fn escape_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Whitespace runs collapsed to one space, trimmed.
+fn collapse(s: &str) -> String {
+    s.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Text of the first `<title>`, collapsed, at most [`MAX_TITLE`] bytes.
+pub fn document_title(doc: &Document) -> String {
+    let Some(root) = doc.get(doc.root()) else {
+        return String::new();
+    };
+    let Some(t) = root.descendants().find(|n| n.is_html(atoms::TITLE)) else {
+        return String::new();
+    };
+    let mut raw = String::new();
+    for c in t.children() {
+        if c.kind() == NodeKind::Text {
+            let s = c.text().unwrap_or("");
+            if raw.len() + s.len() > 4 * MAX_TITLE {
+                break;
+            }
+            raw.push_str(s);
+        }
+    }
+    BoundedString::<MAX_TITLE>::truncated(&collapse(&raw)).into_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    use patina_ipc::types::{
+        CursorKind, Disposition, Modifiers, MouseButton, NavMethod, RendererId,
+    };
+
+    use super::*;
+
+    /// Tile regions `0..n` and one-shot byte regions from `1000`.
+    #[derive(Default)]
+    struct Mem {
+        tiles: RefCell<BTreeMap<u32, Vec<u32>>>,
+        blobs: RefCell<BTreeMap<u32, Vec<u8>>>,
+    }
+
+    impl HostMemory for Mem {
+        fn write_tile(&self, shm: ShmId, pixels: &[u32]) -> bool {
+            if shm.0 >= 1000 || pixels.len() != TILE_PIXELS {
+                return false;
+            }
+            self.tiles.borrow_mut().insert(shm.0, pixels.to_vec());
+            true
+        }
+        fn take_bytes(&self, shm: ShmId, len: u32) -> Option<Vec<u8>> {
+            let mut b = self.blobs.borrow_mut().remove(&shm.0)?;
+            b.truncate(len as usize);
+            Some(b)
+        }
+        fn put_bytes(&self, bytes: &[u8]) -> Option<ShmId> {
+            let mut blobs = self.blobs.borrow_mut();
+            let id = 1000 + blobs.len() as u32;
+            blobs.insert(id, bytes.to_vec());
+            Some(ShmId(id))
+        }
+    }
+
+    fn meta(url: &str) -> ResponseMeta {
+        ResponseMeta {
+            status: 200,
+            url: IpcUrl::new(url).unwrap_or_default(),
+            mime: BoundedString::truncated("text/html"),
+            charset: None,
+        }
+    }
+
+    fn chunk(body: u32, data: &[u8]) -> ToRenderer {
+        ToRenderer::BodyChunk {
+            body: BodyId(body),
+            bytes: Bytes::Inline(BoundedVec::new(data.to_vec()).unwrap_or_default()),
+        }
+    }
+
+    fn start(host: &mut RendererHost, mem: &Mem, tiles: u32) {
+        let out = host.handle(
+            ToRenderer::Hello {
+                build: BuildId([7; 32]),
+                renderer: RendererId(1),
+                site: None,
+            },
+            mem,
+        );
+        assert!(matches!(out.as_slice(), [FromRenderer::Ready { .. }]));
+        let grant = (0..tiles).map(|i| (TileId(i), ShmId(i))).collect();
+        host.handle(
+            ToRenderer::GrantTiles(BoundedVec::new(grant).unwrap_or_default()),
+            mem,
+        );
+        host.handle(
+            ToRenderer::Resize {
+                width: 300,
+                height: 200,
+                scale_64: 64,
+            },
+            mem,
+        );
+    }
+
+    fn navigate(host: &mut RendererHost, mem: &Mem, url: &str, html: &str) -> Vec<FromRenderer> {
+        host.handle(
+            ToRenderer::Navigate {
+                nav: NavId(5),
+                meta: meta(url),
+                body: BodyId(9),
+            },
+            mem,
+        );
+        host.handle(chunk(9, html.as_bytes()), mem);
+        host.handle(ToRenderer::BodyEnd { body: BodyId(9) }, mem)
+    }
+
+    #[test]
+    fn commits_and_draws_visible_tiles() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId([7; 32]));
+        start(&mut host, &mem, 16);
+        let out = navigate(
+            &mut host,
+            &mem,
+            "https://a.test/",
+            "<title> Hello \n page </title><body style='margin:0;background:#00f'>",
+        );
+        let [commit, frame] = out.as_slice() else {
+            panic!("{out:?}");
+        };
+        assert!(
+            matches!(commit, FromRenderer::DidCommitNavigation { nav: NavId(5), title, url }
+            if title.as_str() == "Hello page" && url.as_str() == "https://a.test/")
+        );
+        let FromRenderer::Frame {
+            tiles,
+            content,
+            scroll,
+            ..
+        } = frame
+        else {
+            panic!("{frame:?}");
+        };
+        // 300 x 200 viewport: 2 columns, 1 row.
+        let pos: Vec<_> = tiles.as_slice().iter().map(|t| (t.x, t.y)).collect();
+        assert_eq!(pos, [(0, 0), (256, 0)]);
+        assert_eq!(content.0, 300);
+        assert_eq!(scroll.y, 0);
+        let t = &mem.tiles.borrow()[&tiles.as_slice()[0].tile.0];
+        assert_eq!(t[0], 0xFF00_00FF, "blue body");
+        assert_eq!(host.stats().commits, 1);
+    }
+
+    #[test]
+    fn stylesheets_are_requested_before_commit() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let out = navigate(
+            &mut host,
+            &mem,
+            "https://a.test/dir/page.html",
+            "<link rel=stylesheet href=s.css><link rel=stylesheet href=s.css><body style=margin:0>",
+        );
+        let [FromRenderer::RequestResource { req, url, kind }] = out.as_slice() else {
+            panic!("{out:?}");
+        };
+        assert_eq!(url.as_str(), "https://a.test/dir/s.css");
+        assert_eq!(*kind, ResourceKind::Stylesheet);
+        let out = host.handle(
+            ToRenderer::ResourceData {
+                req: *req,
+                meta: meta("https://a.test/dir/s.css"),
+                bytes: Bytes::Inline(
+                    BoundedVec::new(b"body{background:#0f0}".to_vec()).unwrap_or_default(),
+                ),
+            },
+            &mem,
+        );
+        assert!(matches!(
+            out.first(),
+            Some(FromRenderer::DidCommitNavigation { .. })
+        ));
+        let Some(FromRenderer::Frame { tiles, .. }) = out.get(1) else {
+            panic!("{out:?}");
+        };
+        let t = &mem.tiles.borrow()[&tiles.as_slice()[0].tile.0];
+        assert_eq!(t[0], 0xFF00_FF00, "style sheet applied");
+    }
+
+    #[test]
+    fn failed_stylesheet_still_commits() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let out = navigate(
+            &mut host,
+            &mem,
+            "https://a.test/",
+            "<link rel=stylesheet href=x.css>",
+        );
+        let [FromRenderer::RequestResource { req, .. }] = out.as_slice() else {
+            panic!("{out:?}");
+        };
+        let out = host.handle(
+            ToRenderer::ResourceFailed {
+                req: *req,
+                error: ResourceError::Network,
+            },
+            &mem,
+        );
+        assert!(matches!(
+            out.first(),
+            Some(FromRenderer::DidCommitNavigation { .. })
+        ));
+    }
+
+    #[test]
+    fn tiles_wait_for_release_and_scroll_draws_new_rows() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        // Two columns × up to two rows visible: give exactly 4 tiles.
+        start(&mut host, &mem, 4);
+        let tall = "<body style=margin:0><div style='height:2000px;background:#f00'></div>";
+        let out = navigate(&mut host, &mem, "https://a.test/", tall);
+        let Some(FromRenderer::Frame { tiles, .. }) = out.get(1) else {
+            panic!("{out:?}");
+        };
+        assert_eq!(tiles.as_slice().len(), 2);
+        // Scroll by 100 px: row 256 becomes visible and takes the two remaining tiles.
+        let out = host.handle(
+            ToRenderer::Input(InputEvent::Wheel {
+                pos: IpcPoint::default(),
+                delta_x: 0,
+                delta_y: 100 * 64,
+                mode: WheelMode::Pixel,
+                mods: Modifiers::default(),
+            }),
+            &mem,
+        );
+        let [FromRenderer::Frame { tiles, scroll, .. }] = out.as_slice() else {
+            panic!("{out:?}");
+        };
+        assert_eq!(scroll.y, 100 * 64);
+        let pos: Vec<_> = tiles.as_slice().iter().map(|t| (t.x, t.y)).collect();
+        assert_eq!(pos, [(0, 256), (256, 256)]);
+        // Scroll to 400: row 512 needs tiles but none are free.
+        let out = host.handle(ToRenderer::ScrollTo(IpcPoint { x: 0, y: 400 * 64 }), &mem);
+        let [FromRenderer::Frame { tiles, .. }] = out.as_slice() else {
+            panic!("{out:?}");
+        };
+        assert!(tiles.as_slice().is_empty());
+        // The browser releases row 0; the owed tiles are drawn.
+        let first: Vec<TileId> = host
+            .shown
+            .iter()
+            .filter(|((_, y), _)| *y == 0)
+            .map(|(_, (t, _))| *t)
+            .collect();
+        let out = host.handle(
+            ToRenderer::TilesReleased(BoundedVec::new(first).unwrap_or_default()),
+            &mem,
+        );
+        let [FromRenderer::Frame { tiles, .. }] = out.as_slice() else {
+            panic!("{out:?}");
+        };
+        let pos: Vec<_> = tiles.as_slice().iter().map(|t| (t.x, t.y)).collect();
+        assert_eq!(pos, [(0, 512), (256, 512)]);
+    }
+
+    #[test]
+    fn a_repaint_short_of_tiles_finishes_after_release() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        // Two tiles visible, three granted: a full repaint cannot draw both at once.
+        start(&mut host, &mem, 3);
+        let red = "<body style='margin:0;background:#f00'>";
+        let out = navigate(&mut host, &mem, "https://a.test/", red);
+        let Some(FromRenderer::Frame { tiles, .. }) = out.get(1) else {
+            panic!("{out:?}");
+        };
+        // What the browser holds, by position.
+        let mut held: BTreeMap<(i32, i32), TileId> = tiles
+            .as_slice()
+            .iter()
+            .map(|t| ((t.x, t.y), t.tile))
+            .collect();
+        let green = "<body style='margin:0;background:#0f0'>";
+        let mut out = navigate(&mut host, &mem, "https://a.test/2", green);
+        for _ in 0..4 {
+            let mut released = Vec::new();
+            for m in &out {
+                if let FromRenderer::Frame { tiles, .. } = m {
+                    for t in tiles.as_slice() {
+                        if let Some(old) = held.insert((t.x, t.y), t.tile) {
+                            released.push(old);
+                        }
+                    }
+                }
+            }
+            if released.is_empty() {
+                break;
+            }
+            out = host.handle(
+                ToRenderer::TilesReleased(BoundedVec::new(released).unwrap_or_default()),
+                &mem,
+            );
+        }
+        assert_eq!(held.len(), 2);
+        for (pos, t) in &held {
+            assert_eq!(mem.tiles.borrow()[&t.0][0], 0xFF00_FF00, "tile at {pos:?}");
+        }
+    }
+
+    #[test]
+    fn lifecycle_set_before_the_page_applies_to_it() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 8);
+        host.handle(ToRenderer::SetLifecycle(Lifecycle::Background), &mem);
+        let out = navigate(&mut host, &mem, "https://a.test/", "x");
+        assert!(matches!(
+            out.as_slice(),
+            [FromRenderer::DidCommitNavigation { .. }]
+        ));
+        assert_eq!(
+            host.page().and_then(Page::lifecycle),
+            Some(Lifecycle::Background)
+        );
+    }
+
+    #[test]
+    fn background_pages_do_not_draw() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 8);
+        navigate(&mut host, &mem, "https://a.test/", "x");
+        host.handle(ToRenderer::SetLifecycle(Lifecycle::Background), &mem);
+        let out = host.handle(
+            ToRenderer::Resize {
+                width: 400,
+                height: 200,
+                scale_64: 64,
+            },
+            &mem,
+        );
+        assert!(out.is_empty());
+        let out = host.handle(ToRenderer::SetLifecycle(Lifecycle::Active), &mem);
+        assert!(matches!(out.as_slice(), [FromRenderer::Frame { .. }]));
+    }
+
+    #[test]
+    fn input_reaches_the_page_and_large_bodies_use_regions() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 8);
+        // A body larger than one inline chunk, through a region.
+        let mut html = String::from("<title>big</title><!--");
+        html.push_str(&"x".repeat(100_000));
+        html.push_str("--><div style=height:900px>");
+        let shm = mem.put_bytes(html.as_bytes()).expect("region");
+        host.handle(
+            ToRenderer::Navigate {
+                nav: NavId(1),
+                meta: meta("https://a.test/"),
+                body: BodyId(2),
+            },
+            &mem,
+        );
+        host.handle(
+            ToRenderer::BodyChunk {
+                body: BodyId(2),
+                bytes: Bytes::Shared {
+                    shm,
+                    len: html.len() as u32,
+                },
+            },
+            &mem,
+        );
+        let out = host.handle(ToRenderer::BodyEnd { body: BodyId(2) }, &mem);
+        assert!(matches!(out.first(),
+            Some(FromRenderer::DidCommitNavigation { title, .. }) if title.as_str() == "big"));
+        host.handle(
+            ToRenderer::Input(InputEvent::PointerDown {
+                pos: IpcPoint { x: 640, y: 640 },
+                button: MouseButton::Primary,
+                click_count: 1,
+                mods: Modifiers::default(),
+            }),
+            &mem,
+        );
+        assert_eq!(host.stats().inputs, 1);
+        assert!(host.page().is_some_and(|p| p.content_height() > 200));
+    }
+
+    #[test]
+    fn outputs_convert_to_messages() {
+        let nav = convert_output(PageOutput::Navigate {
+            url: "https://b.test/x".into(),
+            method: NavMethod::Get,
+            body: None,
+            disposition: Disposition::NewTab,
+            user_gesture: true,
+        });
+        assert!(
+            matches!(nav, Some(FromRenderer::RequestNavigation { url, disposition: Disposition::NewTab, .. })
+            if url.as_str() == "https://b.test/x")
+        );
+        assert!(
+            convert_output(PageOutput::Navigate {
+                url: "x".repeat(9000),
+                method: NavMethod::Get,
+                body: None,
+                disposition: Disposition::CurrentTab,
+                user_gesture: true,
+            })
+            .is_none()
+        );
+        assert_eq!(
+            convert_output(PageOutput::Cursor(CursorKind::Pointer)),
+            Some(FromRenderer::CursorChanged(CursorKind::Pointer))
+        );
+        assert!(matches!(
+            convert_output(PageOutput::ImeCaret(Some(PxRect::new(1, 2, 3, 4)))),
+            Some(FromRenderer::ImeCaret(Some(IpcRect {
+                x: 64,
+                y: 128,
+                width: 192,
+                height: 256
+            })))
+        ));
+        assert!(convert_output(PageOutput::Redraw(PxRect::default())).is_none());
+    }
+
+    #[test]
+    fn garbage_order_does_not_panic() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        host.handle(ToRenderer::BodyEnd { body: BodyId(1) }, &mem);
+        host.handle(chunk(3, b"<p>x"), &mem);
+        host.handle(ToRenderer::ScrollTo(IpcPoint { x: -5, y: i32::MIN }), &mem);
+        host.handle(
+            ToRenderer::ResourceFailed {
+                req: ReqId(77),
+                error: ResourceError::Blocked,
+            },
+            &mem,
+        );
+        host.handle(
+            ToRenderer::Resize {
+                width: 0,
+                height: u32::MAX,
+                scale_64: 0,
+            },
+            &mem,
+        );
+        host.handle(ToRenderer::Shutdown, &mem);
+        assert!(
+            host.handle(
+                ToRenderer::Hello {
+                    build: BuildId::default(),
+                    renderer: RendererId(0),
+                    site: None
+                },
+                &mem
+            )
+            .is_empty()
+        );
     }
 }
