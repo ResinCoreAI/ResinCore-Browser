@@ -4,17 +4,19 @@
 //! - `properties.txt`: longhands (inherited flag, UA value kind), shorthands, aliases,
 //! - `keywords.txt`: every keyword the crate knows,
 //! - `colors.txt`: CSS named colors,
-//! - `ua.css`: the user-agent stylesheet.
+//! - `ua.css`: the user-agent stylesheet,
+//! - `ua-controls.css`: the UA rules for form controls (phase-3 design §9.1), a separate sheet
+//!   that the style engine applies only when `StyleOptions::form_controls` is on.
 //!
 //! Output: `crates/patina-css/src/generated.rs` with the property, keyword and color tables
-//! and the UA sheet compiled to the crate's flat sheet records (`CompiledSheet`), so that
-//! nothing parses CSS for the UA sheet at run time.
+//! and both UA sheets compiled to the crate's flat sheet records (`CompiledSheet`), so that
+//! nothing parses CSS for the UA sheets at run time.
 //!
 //! `ua.css` is compiled by a deliberately small, strict parser: anything outside its subset
-//! (type/universal/attribute selectors, `:link`, `:visited`, `:is()`, descendant and child
-//! combinators; typed values per property kind; box and border shorthands) is an error, not
-//! silently dropped. A test in `patina-css` parses `ua.css` with the real parser and checks
-//! that both give the same rules.
+//! (type/universal/attribute selectors with an optional `i` flag, `:link`, `:visited`, `:is()`,
+//! descendant and child combinators; typed values per property kind; box, border and
+//! `overflow` shorthands) is an error, not silently dropped. A test in `patina-css` parses both
+//! sheets with the real parser and checks that both give the same rules.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -27,6 +29,7 @@ const PROPERTIES: &str = "crates/patina-css/data/properties.txt";
 const KEYWORDS: &str = "crates/patina-css/data/keywords.txt";
 const COLORS: &str = "crates/patina-css/data/colors.txt";
 const UA: &str = "crates/patina-css/data/ua.css";
+const UA_CONTROLS: &str = "crates/patina-css/data/ua-controls.css";
 const TARGET: &str = "crates/patina-css/src/generated.rs";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -37,6 +40,10 @@ enum Kind {
     Color,
     Family,
     Deco,
+    Int,
+    Num,
+    Pair,
+    Ratio,
 }
 
 struct Longhand {
@@ -79,6 +86,7 @@ pub fn generate(root: &Path) -> Result<Generated> {
     let kw_b = read(KEYWORDS)?;
     let colors_b = read(COLORS)?;
     let ua_b = read(UA)?;
+    let controls_b = read(UA_CONTROLS)?;
     let text = |p: &str, b: &[u8]| -> Result<String> {
         String::from_utf8(b.to_vec()).map_err(|e| format!("{p}: {e}"))
     };
@@ -91,6 +99,7 @@ pub fn generate(root: &Path) -> Result<Generated> {
     };
     let tables = parse_properties(&text(PROPERTIES, &props_b)?, tables)?;
     let sheet = compile_ua(&text(UA, &ua_b)?, &tables)?;
+    let controls = compile_ua(&text(UA_CONTROLS, &controls_b)?, &tables)?;
     let mut out = header(
         "css-ua",
         &[
@@ -98,9 +107,10 @@ pub fn generate(root: &Path) -> Result<Generated> {
             (KEYWORDS, &kw_b),
             (COLORS, &colors_b),
             (UA, &ua_b),
+            (UA_CONTROLS, &controls_b),
         ],
     );
-    emit(&mut out, &tables, &sheet);
+    emit(&mut out, &tables, &sheet, &controls);
     Ok(Generated::Files(vec![Output {
         path: PathBuf::from(TARGET),
         contents: out,
@@ -172,6 +182,10 @@ fn parse_properties(text: &str, mut t: Tables) -> Result<Tables> {
                     "color" => Kind::Color,
                     "family" => Kind::Family,
                     "deco" => Kind::Deco,
+                    "int" => Kind::Int,
+                    "num" => Kind::Num,
+                    "pair" => Kind::Pair,
+                    "ratio" => Kind::Ratio,
                     k => return Err(format!("{PROPERTIES}:{n}: unknown kind `{k}`")),
                 };
                 if t.longhand(name).is_some() {
@@ -347,7 +361,7 @@ fn tokenize(src: &str) -> Result<Vec<Tok>> {
 enum SimpleT {
     Universal,
     Type(String),
-    Attr(String, Option<String>),
+    Attr(String, Option<String>, bool),
     Link,
     Never,
     Is(Vec<SelT>),
@@ -374,6 +388,8 @@ enum ValueT {
     Color([u8; 4]),
     Families(Vec<FamilyT>),
     Deco(u8),
+    Int(i32),
+    Pair(f64, String, f64, String),
 }
 
 #[derive(Clone, Debug)]
@@ -467,11 +483,20 @@ fn parse_compound(p: &mut P<'_>) -> Result<CompoundT> {
                 } else {
                     None
                 };
+                p.skip_ws();
+                let ci = match p.peek() {
+                    Some(Tok::Ident(f)) if f == "i" && value.is_some() => {
+                        p.i += 1;
+                        p.skip_ws();
+                        true
+                    }
+                    _ => false,
+                };
                 if p.peek() != Some(&Tok::Delim(']')) {
                     return Err(format!("{UA}: expected `]`"));
                 }
                 p.i += 1;
-                simples.push(SimpleT::Attr(name, value));
+                simples.push(SimpleT::Attr(name, value, ci));
             }
             Some(Tok::Delim(':')) => {
                 p.i += 1;
@@ -584,6 +609,12 @@ fn typed(t: &Tables, kind: Kind, tok: &Tok) -> Result<ValueT> {
         (Kind::Len | Kind::LenNum, Tok::Pct(v)) => Ok(ValueT::Len(*v, "%".into())),
         (Kind::Len, Tok::Num(v)) if *v == 0.0 => Ok(ValueT::Len(0.0, "px".into())),
         (Kind::LenNum, Tok::Num(v)) => Ok(ValueT::Num(*v)),
+        (Kind::Int | Kind::Num | Kind::Ratio, Tok::Ident(n)) => kw(n),
+        (Kind::Int, Tok::Num(v)) if v.fract() == 0.0 => {
+            Ok(ValueT::Int(v.clamp(i32::MIN as f64, i32::MAX as f64) as i32))
+        }
+        (Kind::Num, Tok::Num(v)) => Ok(ValueT::Num(*v)),
+        (Kind::Num, Tok::Pct(v)) => Ok(ValueT::Num(*v / 100.0)),
         (Kind::Color, Tok::Hash(h)) => Ok(ValueT::Color(parse_hex(h)?)),
         (Kind::Color, Tok::Ident(n)) => {
             if n == "transparent" {
@@ -612,7 +643,8 @@ fn typed(t: &Tables, kind: Kind, tok: &Tok) -> Result<ValueT> {
 }
 
 fn parse_value(t: &Tables, prop: &str, vals: &[Tok], out: &mut Vec<(usize, ValueT)>) -> Result<()> {
-    if let [Tok::Ident(n)] = vals {
+    let non_ws: Vec<&Tok> = vals.iter().filter(|t| **t != Tok::Ws).collect();
+    if let [Tok::Ident(n)] = non_ws.as_slice() {
         let wide = match n.as_str() {
             "inherit" => Some("Inherit"),
             "initial" => Some("Initial"),
@@ -650,6 +682,30 @@ fn parse_value(t: &Tables, prop: &str, vals: &[Tok], out: &mut Vec<(usize, Value
                     }
                 }
                 ValueT::Families(fams)
+            }
+            Kind::Pair => {
+                let vs: Vec<&Tok> = vals.iter().filter(|t| **t != Tok::Ws).collect();
+                let len = |t: &Tok| -> Result<(f64, String)> {
+                    match t {
+                        Tok::Dim(v, u) if !unit_variant(u).is_empty() && *v >= 0.0 => {
+                            Ok((*v, u.clone()))
+                        }
+                        Tok::Num(v) if *v == 0.0 => Ok((0.0, "px".into())),
+                        t => Err(format!("{UA}: `{prop}` takes lengths, found {t:?}")),
+                    }
+                };
+                match vs.as_slice() {
+                    [a] => {
+                        let (v, u) = len(a)?;
+                        ValueT::Pair(v, u.clone(), v, u)
+                    }
+                    [a, b] => {
+                        let (v1, u1) = len(a)?;
+                        let (v2, u2) = len(b)?;
+                        ValueT::Pair(v1, u1, v2, u2)
+                    }
+                    _ => return Err(format!("{UA}: `{prop}` takes one or two lengths")),
+                }
             }
             Kind::Deco => {
                 let mut flags = 0u8;
@@ -689,6 +745,20 @@ fn parse_value(t: &Tables, prop: &str, vals: &[Tok], out: &mut Vec<(usize, Value
                 3 => [0, 1, 2, 1],
                 4 => [0, 1, 2, 3],
                 _ => return Err(format!("{UA}: `{prop}` takes 1 to 4 values")),
+            };
+            for (k, &lh) in longs.iter().enumerate() {
+                out.push((lh, typed_vs[pick[k]].clone()));
+            }
+        }
+        "overflow" => {
+            let typed_vs: Vec<ValueT> = vs
+                .iter()
+                .map(|v| typed(t, Kind::Kw, v))
+                .collect::<Result<_>>()?;
+            let pick: [usize; 2] = match typed_vs.len() {
+                1 => [0, 0],
+                2 => [0, 1],
+                _ => return Err(format!("{UA}: `{prop}` takes 1 or 2 values")),
             };
             for (k, &lh) in longs.iter().enumerate() {
                 out.push((lh, typed_vs[pick[k]].clone()));
@@ -852,7 +922,7 @@ impl Flat {
                         c += 1;
                         format!("Simple::Type({})", self.s(n))
                     }
-                    SimpleT::Attr(n, v) => {
+                    SimpleT::Attr(n, v, ci) => {
                         b += 1;
                         let name = self.s(n);
                         match v {
@@ -860,9 +930,14 @@ impl Flat {
                                 "Simple::Attr {{ name: {name}, op: AttrOp::Exists, value: R32::EMPTY, ci: false }}"
                             ),
                             Some(v) => {
-                                let v = self.s(v);
+                                // The run-time parser lowercases values matched with `i`.
+                                let v = if *ci {
+                                    self.s(&v.to_ascii_lowercase())
+                                } else {
+                                    self.s(v)
+                                };
                                 format!(
-                                    "Simple::Attr {{ name: {name}, op: AttrOp::Equals, value: {v}, ci: false }}"
+                                    "Simple::Attr {{ name: {name}, op: AttrOp::Equals, value: {v}, ci: {ci} }}"
                                 )
                             }
                         }
@@ -944,7 +1019,7 @@ fn f32_lit(v: f64) -> String {
     }
 }
 
-fn emit(out: &mut String, t: &Tables, rules: &[RuleT]) {
+fn emit(out: &mut String, t: &Tables, ua: &[RuleT], controls: &[RuleT]) {
     out.push_str(
         "//! Property, keyword and named-color tables and the compiled UA stylesheet\n\
          //! (phase-2 design §4).\n\n",
@@ -1065,7 +1140,24 @@ fn emit(out: &mut String, t: &Tables, rules: &[RuleT]) {
     }
     out.push_str("];\n\n");
 
-    // UA sheet
+    emit_sheet(
+        out,
+        t,
+        ua,
+        "UA_SHEET",
+        "The user-agent stylesheet (`data/ua.css`) as flat sheet records.",
+    );
+    out.push('\n');
+    emit_sheet(
+        out,
+        t,
+        controls,
+        "UA_CONTROLS_SHEET",
+        "The user-agent rules for form controls (`data/ua-controls.css`) as flat sheet records.",
+    );
+}
+
+fn emit_sheet(out: &mut String, t: &Tables, rules: &[RuleT], name: &str, doc: &str) {
     let mut f = Flat::default();
     for r in rules {
         let (sel, _) = f.list(&r.selectors);
@@ -1083,6 +1175,14 @@ fn emit(out: &mut String, t: &Tables, rules: &[RuleT]) {
                     c[0], c[1], c[2], c[3]
                 ),
                 ValueT::Deco(d) => format!("Value::Deco({d})"),
+                ValueT::Int(v) => format!("Value::Int({v})"),
+                ValueT::Pair(v1, u1, v2, u2) => format!(
+                    "Value::Pair({}, Unit::{}, {}, Unit::{})",
+                    f32_lit(*v1),
+                    unit_variant(u1),
+                    f32_lit(*v2),
+                    unit_variant(u2)
+                ),
                 ValueT::Families(fams) => {
                     let s0 = f.families.len();
                     for fam in fams {
@@ -1105,7 +1205,10 @@ fn emit(out: &mut String, t: &Tables, rules: &[RuleT]) {
             "Rule {{ selectors: {sel}, decls: R32::new({d0}, {d1}), media: R32::EMPTY }}"
         ));
     }
-    out.push_str("/// The user-agent stylesheet (`data/ua.css`) as flat sheet records.\n#[rustfmt::skip]\npub(crate) static UA_SHEET: CompiledSheet = CompiledSheet {\n");
+    let _ = write!(
+        out,
+        "/// {doc}\n#[rustfmt::skip]\npub(crate) static {name}: CompiledSheet = CompiledSheet {{\n"
+    );
     let _ = writeln!(
         out,
         "    strings: \"{}\",",

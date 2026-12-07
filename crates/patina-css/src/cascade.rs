@@ -14,6 +14,7 @@ use patina_dom::{Document, Namespace, NodeId, NodeKind, NodeRef};
 
 use crate::computed::*;
 use crate::generated::{ALL_PROPS, Kw, PROP_COUNT, PROP_INHERITED, PropId, Sh};
+use crate::presentational;
 use crate::props;
 use crate::selector::Matcher;
 use crate::sheet::{Decl, Family, R32, SheetData, SheetView, Target, Value, Wide};
@@ -123,13 +124,29 @@ impl Styles {
     }
 }
 
+/// Optional parts of HTML rendering (phase-3 design §6.1, §9.1). Both are off by default
+/// because each changes how phase-2 pages render: the work package that turns one on
+/// re-blesses `pixels-10` and has the new images reviewed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct StyleOptions {
+    /// Map presentational attributes (`bgcolor`, `width`, `align`, `<font>`, `cellpadding`,
+    /// ...) to author-level declarations of specificity zero (HTML §15).
+    pub presentational_hints: bool,
+    /// Apply the UA rules for form controls (`data/ua-controls.css`): font, border, padding,
+    /// background and cursor of `input`, `button`, `select`, `textarea`, and
+    /// `input[type=hidden] { display: none }`.
+    pub form_controls: bool,
+}
+
 /// The style engine: the UA sheet, author sheets and the viewport.
 #[derive(Debug)]
 pub struct StyleEngine {
     viewport: Viewport,
     limits: CssLimits,
     ua_index: RuleIndex,
+    controls_index: RuleIndex,
     sheets: Vec<Stylesheet>,
+    options: StyleOptions,
 }
 
 /// A matched rule (or the `style=""` block) during the cascade.
@@ -144,6 +161,10 @@ struct Matched {
 }
 
 const INLINE: u16 = u16::MAX;
+/// Sheet number of the form-control UA rules (UA origin, after every other UA-origin sheet).
+const CONTROLS: u16 = u16::MAX - 1;
+/// Sheet number of the presentational hints of the element being styled.
+const HINTS: u16 = u16::MAX - 2;
 
 /// Context for computing values of one element.
 struct Ctx<'a> {
@@ -164,13 +185,26 @@ impl StyleEngine {
             viewport,
             limits,
             ua_index: RuleIndex::build(&ua_stylesheet().view()),
+            controls_index: RuleIndex::build(&crate::generated::UA_CONTROLS_SHEET.view()),
             sheets: Vec::new(),
+            options: StyleOptions::default(),
         }
+    }
+
+    /// Turn the optional parts of HTML rendering on or off (re-run
+    /// [`StyleEngine::style_document`] afterwards).
+    pub fn set_options(&mut self, options: StyleOptions) {
+        self.options = options;
+    }
+
+    /// The current options.
+    pub fn options(&self) -> StyleOptions {
+        self.options
     }
 
     /// Add an author (or UA-origin) sheet; later sheets win ties.
     pub fn add_sheet(&mut self, sheet: Stylesheet) {
-        if self.sheets.len() < (u16::MAX - 2) as usize {
+        if self.sheets.len() < (HINTS - 1) as usize {
             self.sheets.push(sheet);
         }
     }
@@ -193,6 +227,8 @@ impl StyleEngine {
     fn view(&self, sheet: u16) -> SheetView<'_> {
         if sheet == 0 {
             ua_stylesheet().view()
+        } else if sheet == CONTROLS {
+            crate::generated::UA_CONTROLS_SHEET.view()
         } else {
             match self.sheets.get(sheet as usize - 1) {
                 Some(s) => s.view(),
@@ -284,6 +320,7 @@ struct Pass<'e, 'd> {
     /// kept alive so its address (part of the key) cannot be reused within the pass.
     share: HashMap<ShareKey, (u32, Arc<CustomEnv>, Arc<CustomEnv>)>,
     inline: SheetData,
+    hints: SheetData,
     scratch: SheetData,
     root_font: i32,
     matched: Vec<Matched>,
@@ -305,6 +342,7 @@ impl<'e, 'd> Pass<'e, 'd> {
             intern: HashMap::new(),
             share: HashMap::new(),
             inline: SheetData::default(),
+            hints: SheetData::default(),
             scratch: SheetData::default(),
             root_font: MEDIUM_FONT_SIZE,
             matched: Vec::new(),
@@ -328,6 +366,8 @@ impl<'e, 'd> Pass<'e, 'd> {
         let view = engine.view(sheet);
         let index = if sheet == 0 {
             &engine.ua_index
+        } else if sheet == CONTROLS {
+            &engine.controls_index
         } else {
             match engine.sheets.get(sheet as usize - 1) {
                 Some(s) => &s.index,
@@ -387,6 +427,9 @@ impl<'e, 'd> Pass<'e, 'd> {
     ) -> (u32, Arc<CustomEnv>) {
         self.matched.clear();
         self.collect(0, 0, el);
+        if self.engine.options.form_controls {
+            self.collect(CONTROLS, 0, el);
+        }
         for i in 0..self.engine.sheets.len() {
             let origin = match self.engine.sheets[i].origin {
                 Origin::UserAgent => 0,
@@ -404,7 +447,14 @@ impl<'e, 'd> Pass<'e, 'd> {
         } else {
             None
         };
-        let key = if style_attr.is_none() {
+        self.hints.clear();
+        let hints_range = if self.engine.options.presentational_hints {
+            presentational::collect(el, &mut self.hints)
+        } else {
+            R32::EMPTY
+        };
+        // Elements with hints or `style=""` are not shared: the share key has no attributes.
+        let key = if style_attr.is_none() && hints_range.range().is_empty() {
             let mut rules: Vec<(u16, u32, u32)> = self
                 .matched
                 .iter()
@@ -438,9 +488,12 @@ impl<'e, 'd> Pass<'e, 'd> {
         let mut custom: Vec<(R32, u16, Value)> = Vec::new();
         let engine = self.engine;
         let inline_view = self.inline.view();
+        let hints_view = self.hints.view();
         let view_of = |s: u16| -> SheetView<'_> {
             if s == INLINE {
                 inline_view
+            } else if s == HINTS {
+                hints_view
             } else {
                 engine.view(s)
             }
@@ -456,11 +509,24 @@ impl<'e, 'd> Pass<'e, 'd> {
                 None => (&[], m.sheet),
             }
         };
-        // Normal declarations: UA, then author, then `style=""`.
+        // Normal declarations: UA, then presentational hints (author level, specificity 0,
+        // before every author rule), then author, then `style=""`.
+        let mut hints_done = false;
         for m in &self.matched {
+            if m.origin == 1 && !hints_done {
+                hints_done = true;
+                for d in hints_view.decls(hints_range) {
+                    apply(d, HINTS, &mut custom);
+                }
+            }
             let (ds, src) = decls_of(m);
             for d in ds.iter().filter(|d| !d.important) {
                 apply(d, src, &mut custom);
+            }
+        }
+        if !hints_done {
+            for d in hints_view.decls(hints_range) {
+                apply(d, HINTS, &mut custom);
             }
         }
         for d in inline_view
@@ -530,6 +596,10 @@ impl<'e, 'd> Pass<'e, 'd> {
             if p == PropId::BorderTopColor {
                 // `color` is computed by now; the initial border color is `currentcolor`.
                 s.border_color = Sides::all(s.color);
+            }
+            if p == PropId::TextDecorationColor {
+                // Initial value `currentcolor`, like the border colors.
+                s.text_decoration_color = s.color;
             }
             let Some((v, src)) = cascaded[p as usize] else {
                 continue;
@@ -743,7 +813,10 @@ fn border_style(k: Kw) -> Option<BorderStyle> {
 fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId) {
     use PropId as P;
     match p {
-        P::Display => dst.display = src.display,
+        P::Display => {
+            dst.display = src.display;
+            dst.display_inside = src.display_inside;
+        }
         P::Position => dst.position = src.position,
         P::Top => dst.inset.top = src.inset.top,
         P::Right => dst.inset.right = src.inset.right,
@@ -794,7 +867,32 @@ fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId) {
         P::LineBreak => dst.line_break = src.line_break,
         P::ListStyleType => dst.list_style_type = src.list_style_type,
         P::Visibility => dst.visibility = src.visibility,
-        P::Overflow => dst.overflow = src.overflow,
+        P::OverflowX => dst.overflow_x = src.overflow_x,
+        P::OverflowY => dst.overflow_y = src.overflow_y,
+        P::ZIndex => dst.z_index = src.z_index,
+        P::Opacity => dst.opacity = src.opacity,
+        P::VerticalAlign => dst.vertical_align = src.vertical_align,
+        P::TextDecorationColor => dst.text_decoration_color = src.text_decoration_color,
+        P::FlexDirection => dst.flex_direction = src.flex_direction,
+        P::FlexWrap => dst.flex_wrap = src.flex_wrap,
+        P::FlexGrow => dst.flex_grow = src.flex_grow,
+        P::FlexShrink => dst.flex_shrink = src.flex_shrink,
+        P::FlexBasis => dst.flex_basis = src.flex_basis,
+        P::JustifyContent => dst.justify_content = src.justify_content,
+        P::AlignItems => dst.align_items = src.align_items,
+        P::AlignSelf => dst.align_self = src.align_self,
+        P::AlignContent => dst.align_content = src.align_content,
+        P::Order => dst.order = src.order,
+        P::RowGap => dst.row_gap = src.row_gap,
+        P::ColumnGap => dst.column_gap = src.column_gap,
+        P::BorderCollapse => dst.border_collapse = src.border_collapse,
+        P::BorderSpacing => dst.border_spacing = src.border_spacing,
+        P::TableLayout => dst.table_layout = src.table_layout,
+        P::CaptionSide => dst.caption_side = src.caption_side,
+        P::EmptyCells => dst.empty_cells = src.empty_cells,
+        P::AspectRatio => dst.aspect_ratio = src.aspect_ratio,
+        P::Cursor => dst.cursor = src.cursor,
+        P::PointerEvents => dst.pointer_events = src.pointer_events,
     }
 }
 
@@ -827,6 +925,9 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
             if p == P::FontFamily {
                 s.font_family = Arc::from(vec![FontFamily::SansSerif]);
             }
+            if p == P::TextDecorationColor {
+                s.text_decoration_color = s.color;
+            }
         }
         return;
     }
@@ -848,6 +949,7 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
                     Kw::Ruby | Kw::RubyText | Kw::RubyBase | Kw::RunIn => Display::Inline,
                     _ => Display::Block,
                 };
+                s.display_inside = display_inside(k);
             }
         }
         P::Position => {
@@ -1136,17 +1238,342 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
                 };
             }
         }
-        P::Overflow => {
+        P::OverflowX | P::OverflowY => {
             if let Some(k) = kw {
-                s.overflow = match k {
+                let o = match k {
                     Kw::Hidden => Overflow::Hidden,
                     Kw::Clip => Overflow::Clip,
                     Kw::Scroll => Overflow::Scroll,
                     Kw::Auto => Overflow::Auto,
                     _ => Overflow::Visible,
                 };
+                if p == P::OverflowX {
+                    s.overflow_x = o;
+                } else {
+                    s.overflow_y = o;
+                }
             }
         }
+        P::ZIndex => match v {
+            Value::Kw(Kw::Auto) => s.z_index = None,
+            Value::Int(i) => s.z_index = Some(i),
+            _ => {}
+        },
+        P::Order => {
+            if let Value::Int(i) = v {
+                s.order = i;
+            }
+        }
+        P::Opacity => {
+            if let Value::Num(n) = v {
+                s.opacity = opacity_alpha(n);
+            }
+        }
+        P::VerticalAlign => match v {
+            Value::Kw(k) => {
+                s.vertical_align = match k {
+                    Kw::Sub => VerticalAlign::Sub,
+                    Kw::Super => VerticalAlign::Super,
+                    Kw::TextTop => VerticalAlign::TextTop,
+                    Kw::TextBottom => VerticalAlign::TextBottom,
+                    Kw::Middle => VerticalAlign::Middle,
+                    Kw::Top => VerticalAlign::Top,
+                    Kw::Bottom => VerticalAlign::Bottom,
+                    _ => VerticalAlign::Baseline,
+                }
+            }
+            Value::Len(x, u) => {
+                s.vertical_align = VerticalAlign::Length(compute_len(x, u, em, ctx))
+            }
+            _ => {}
+        },
+        P::TextDecorationColor => match v {
+            Value::Color(c) => s.text_decoration_color = c,
+            Value::Kw(Kw::Currentcolor) => s.text_decoration_color = s.color,
+            _ => {}
+        },
+        P::FlexDirection => {
+            if let Some(k) = kw {
+                s.flex_direction = match k {
+                    Kw::RowReverse => FlexDirection::RowReverse,
+                    Kw::Column => FlexDirection::Column,
+                    Kw::ColumnReverse => FlexDirection::ColumnReverse,
+                    _ => FlexDirection::Row,
+                };
+            }
+        }
+        P::FlexWrap => {
+            if let Some(k) = kw {
+                s.flex_wrap = match k {
+                    Kw::Wrap => FlexWrap::Wrap,
+                    Kw::WrapReverse => FlexWrap::WrapReverse,
+                    _ => FlexWrap::Nowrap,
+                };
+            }
+        }
+        P::FlexGrow | P::FlexShrink => {
+            if let Value::Num(n) = v {
+                let f = flex_factor(n);
+                if p == P::FlexGrow {
+                    s.flex_grow = f;
+                } else {
+                    s.flex_shrink = f;
+                }
+            }
+        }
+        P::FlexBasis => match v {
+            Value::Kw(k) => {
+                s.flex_basis = match k {
+                    Kw::Content => FlexBasis::Content,
+                    Kw::MinContent => FlexBasis::MinContent,
+                    Kw::MaxContent => FlexBasis::MaxContent,
+                    Kw::FitContent => FlexBasis::FitContent,
+                    _ => FlexBasis::Auto,
+                }
+            }
+            Value::Len(x, u) => {
+                let l = match compute_len(x, u, em, ctx) {
+                    Length::Px(v) => Length::Px(v.max(0)),
+                    l => l,
+                };
+                s.flex_basis = FlexBasis::Length(l);
+            }
+            _ => {}
+        },
+        P::JustifyContent => {
+            if let Some(k) = kw {
+                s.justify_content = match k {
+                    Kw::FlexStart => JustifyContent::FlexStart,
+                    Kw::FlexEnd => JustifyContent::FlexEnd,
+                    Kw::Center => JustifyContent::Center,
+                    Kw::SpaceBetween => JustifyContent::SpaceBetween,
+                    Kw::SpaceAround => JustifyContent::SpaceAround,
+                    Kw::SpaceEvenly => JustifyContent::SpaceEvenly,
+                    Kw::Stretch => JustifyContent::Stretch,
+                    Kw::Start => JustifyContent::Start,
+                    Kw::End => JustifyContent::End,
+                    Kw::Left => JustifyContent::Left,
+                    Kw::Right => JustifyContent::Right,
+                    _ => JustifyContent::Normal,
+                };
+            }
+        }
+        P::AlignItems => {
+            if let Some(k) = kw {
+                s.align_items = align_items(k);
+            }
+        }
+        P::AlignSelf => {
+            if let Some(k) = kw {
+                s.align_self = (k != Kw::Auto).then(|| align_items(k));
+            }
+        }
+        P::AlignContent => {
+            if let Some(k) = kw {
+                s.align_content = match k {
+                    Kw::FlexStart => AlignContent::FlexStart,
+                    Kw::FlexEnd => AlignContent::FlexEnd,
+                    Kw::Center => AlignContent::Center,
+                    Kw::SpaceBetween => AlignContent::SpaceBetween,
+                    Kw::SpaceAround => AlignContent::SpaceAround,
+                    Kw::SpaceEvenly => AlignContent::SpaceEvenly,
+                    Kw::Stretch => AlignContent::Stretch,
+                    Kw::Start => AlignContent::Start,
+                    Kw::End => AlignContent::End,
+                    Kw::Baseline => AlignContent::Baseline,
+                    Kw::LastBaseline => AlignContent::LastBaseline,
+                    _ => AlignContent::Normal,
+                };
+            }
+        }
+        P::RowGap | P::ColumnGap => {
+            let g = match v {
+                Value::Kw(Kw::Normal) => Some(Length::Auto),
+                Value::Len(x, u) => Some(match compute_len(x, u, em, ctx) {
+                    Length::Px(v) => Length::Px(v.max(0)),
+                    l => l,
+                }),
+                _ => None,
+            };
+            if let Some(g) = g {
+                if p == P::RowGap {
+                    s.row_gap = g;
+                } else {
+                    s.column_gap = g;
+                }
+            }
+        }
+        P::BorderCollapse => {
+            if let Some(k) = kw {
+                s.border_collapse = match k {
+                    Kw::Collapse => BorderCollapse::Collapse,
+                    _ => BorderCollapse::Separate,
+                };
+            }
+        }
+        P::BorderSpacing => {
+            if let Value::Pair(x1, u1, x2, u2) = v {
+                let px = |x, u| match compute_len(x, u, em, ctx) {
+                    Length::Px(v) => v.max(0),
+                    _ => 0,
+                };
+                s.border_spacing = (px(x1, u1), px(x2, u2));
+            }
+        }
+        P::TableLayout => {
+            if let Some(k) = kw {
+                s.table_layout = match k {
+                    Kw::Fixed => TableLayout::Fixed,
+                    _ => TableLayout::Auto,
+                };
+            }
+        }
+        P::CaptionSide => {
+            if let Some(k) = kw {
+                s.caption_side = match k {
+                    Kw::Bottom => CaptionSide::Bottom,
+                    _ => CaptionSide::Top,
+                };
+            }
+        }
+        P::EmptyCells => {
+            if let Some(k) = kw {
+                s.empty_cells = match k {
+                    Kw::Hide => EmptyCells::Hide,
+                    _ => EmptyCells::Show,
+                };
+            }
+        }
+        P::AspectRatio => match v {
+            Value::Kw(Kw::Auto) => s.aspect_ratio = AspectRatio::AUTO,
+            Value::Ratio(w, h, auto) => {
+                s.aspect_ratio = AspectRatio {
+                    auto,
+                    ratio: ratio_fixed(w, h),
+                }
+            }
+            _ => {}
+        },
+        P::Cursor => {
+            if let Some(k) = kw {
+                s.cursor = cursor_kw(k);
+            }
+        }
+        P::PointerEvents => {
+            if let Some(k) = kw {
+                s.pointer_events = match k {
+                    Kw::None => PointerEvents::None,
+                    _ => PointerEvents::Auto,
+                };
+            }
+        }
+    }
+}
+
+/// The inner display type of a `display` keyword.
+fn display_inside(k: Kw) -> DisplayInside {
+    match k {
+        Kw::FlowRoot => DisplayInside::FlowRoot,
+        Kw::Flex | Kw::InlineFlex => DisplayInside::Flex,
+        Kw::Grid | Kw::InlineGrid => DisplayInside::Grid,
+        Kw::Table | Kw::InlineTable => DisplayInside::Table,
+        Kw::TableRowGroup => DisplayInside::TableRowGroup,
+        Kw::TableHeaderGroup => DisplayInside::TableHeaderGroup,
+        Kw::TableFooterGroup => DisplayInside::TableFooterGroup,
+        Kw::TableRow => DisplayInside::TableRow,
+        Kw::TableCell => DisplayInside::TableCell,
+        Kw::TableColumnGroup => DisplayInside::TableColumnGroup,
+        Kw::TableColumn => DisplayInside::TableColumn,
+        Kw::TableCaption => DisplayInside::TableCaption,
+        Kw::Contents => DisplayInside::Contents,
+        _ => DisplayInside::Flow,
+    }
+}
+
+/// `opacity` (clamped to `[0, 1]`) as an alpha value; anything below 1 is at most 254.
+fn opacity_alpha(n: f32) -> u8 {
+    if n.is_nan() || n <= 0.0 {
+        0
+    } else if n >= 1.0 {
+        255
+    } else {
+        ((n as f64 * 255.0).round() as i32).clamp(0, 254) as u8
+    }
+}
+
+/// A non-negative flex factor in [`NUMBER_SCALE`] units, capped at [`MAX_FLEX_FACTOR`].
+fn flex_factor(n: f32) -> i32 {
+    let v = (n as f64 * NUMBER_SCALE as f64).round();
+    if v.is_nan() {
+        0
+    } else {
+        v.clamp(0.0, MAX_FLEX_FACTOR as f64) as i32
+    }
+}
+
+/// `<ratio>` as two positive integers in [`AspectRatio::SCALE`] units; `None` if degenerate.
+fn ratio_fixed(w: f32, h: f32) -> Option<(u32, u32)> {
+    let side = |v: f32| -> Option<u32> {
+        let x = (v as f64 * AspectRatio::SCALE as f64).round();
+        (x >= 1.0 && x <= u32::MAX as f64).then_some(x as u32)
+    };
+    Some((side(w)?, side(h)?))
+}
+
+fn align_items(k: Kw) -> AlignItems {
+    match k {
+        Kw::Stretch => AlignItems::Stretch,
+        Kw::FlexStart => AlignItems::FlexStart,
+        Kw::FlexEnd => AlignItems::FlexEnd,
+        Kw::Center => AlignItems::Center,
+        Kw::Baseline => AlignItems::Baseline,
+        Kw::LastBaseline => AlignItems::LastBaseline,
+        Kw::Start => AlignItems::Start,
+        Kw::End => AlignItems::End,
+        Kw::SelfStart => AlignItems::SelfStart,
+        Kw::SelfEnd => AlignItems::SelfEnd,
+        _ => AlignItems::Normal,
+    }
+}
+
+fn cursor_kw(k: Kw) -> Cursor {
+    match k {
+        Kw::Default => Cursor::Default,
+        Kw::None => Cursor::None,
+        Kw::ContextMenu => Cursor::ContextMenu,
+        Kw::Help => Cursor::Help,
+        Kw::Pointer => Cursor::Pointer,
+        Kw::Progress => Cursor::Progress,
+        Kw::Wait => Cursor::Wait,
+        Kw::Cell => Cursor::Cell,
+        Kw::Crosshair => Cursor::Crosshair,
+        Kw::Text => Cursor::Text,
+        Kw::VerticalText => Cursor::VerticalText,
+        Kw::Alias => Cursor::Alias,
+        Kw::Copy => Cursor::Copy,
+        Kw::Move => Cursor::Move,
+        Kw::NoDrop => Cursor::NoDrop,
+        Kw::NotAllowed => Cursor::NotAllowed,
+        Kw::Grab => Cursor::Grab,
+        Kw::Grabbing => Cursor::Grabbing,
+        Kw::AllScroll => Cursor::AllScroll,
+        Kw::ColResize => Cursor::ColResize,
+        Kw::RowResize => Cursor::RowResize,
+        Kw::NResize => Cursor::NResize,
+        Kw::EResize => Cursor::EResize,
+        Kw::SResize => Cursor::SResize,
+        Kw::WResize => Cursor::WResize,
+        Kw::NeResize => Cursor::NeResize,
+        Kw::NwResize => Cursor::NwResize,
+        Kw::SeResize => Cursor::SeResize,
+        Kw::SwResize => Cursor::SwResize,
+        Kw::EwResize => Cursor::EwResize,
+        Kw::NsResize => Cursor::NsResize,
+        Kw::NeswResize => Cursor::NeswResize,
+        Kw::NwseResize => Cursor::NwseResize,
+        Kw::ZoomIn => Cursor::ZoomIn,
+        Kw::ZoomOut => Cursor::ZoomOut,
+        _ => Cursor::Auto,
     }
 }
 
@@ -1160,8 +1587,9 @@ fn set_border_color(s: &mut ComputedStyle, p: PropId, c: Rgba) {
 }
 
 /// Fix-ups after all properties are computed: used border widths, blockification,
-/// `float` of absolutely positioned boxes, initial `currentcolor` borders.
-fn finish(s: &mut ComputedStyle, _parent: &ComputedStyle, is_root: bool) {
+/// `float` of absolutely positioned boxes, initial `currentcolor` borders, the per-axis
+/// `overflow` rule and the single-value `overflow` field.
+fn finish(s: &mut ComputedStyle, parent: &ComputedStyle, is_root: bool) {
     let snap = |w: i32, st: BorderStyle| -> i32 {
         if matches!(st, BorderStyle::None | BorderStyle::Hidden) || w <= 0 {
             0
@@ -1184,6 +1612,44 @@ fn finish(s: &mut ComputedStyle, _parent: &ComputedStyle, is_root: bool) {
     if blockify && matches!(s.display, Display::Inline | Display::InlineBlock) {
         s.display = Display::Block;
     }
+    // Flex and grid items are blockified too (CSS Flexbox 1 §4, CSS Display 3 §2.7).
+    let item = !is_root
+        && parent.display != Display::None
+        && matches!(
+            parent.display_inside,
+            DisplayInside::Flex | DisplayInside::Grid
+        );
+    if item && s.display != Display::None {
+        if matches!(s.display, Display::Inline | Display::InlineBlock) {
+            s.display = Display::Block;
+        }
+        if s.display_inside.is_internal_table() {
+            s.display_inside = DisplayInside::Flow;
+        }
+    }
+    // A blockified internal table box is a block (CSS 2.1 §9.7); a root `display: contents`
+    // is a block (CSS Display 3 §2.5).
+    if blockify && s.display_inside.is_internal_table()
+        || is_root && s.display_inside == DisplayInside::Contents
+    {
+        s.display_inside = DisplayInside::Flow;
+    }
+    // CSS Overflow 3 §3.1: `visible`/`clip` next to a scrolling axis compute to `auto`/`hidden`.
+    let scrolls = |o: Overflow| !matches!(o, Overflow::Visible | Overflow::Clip);
+    if scrolls(s.overflow_x) != scrolls(s.overflow_y) {
+        let fix = |o: Overflow| match o {
+            Overflow::Visible => Overflow::Auto,
+            Overflow::Clip => Overflow::Hidden,
+            o => o,
+        };
+        s.overflow_x = fix(s.overflow_x);
+        s.overflow_y = fix(s.overflow_y);
+    }
+    s.overflow = if s.overflow_x == s.overflow_y {
+        s.overflow_x
+    } else {
+        Overflow::Visible
+    };
 }
 
 #[cfg(test)]
@@ -1229,6 +1695,36 @@ mod tests {
         parent.list_style_type = ListStyleType::Thai;
         parent.visibility = Visibility::Hidden;
         parent.overflow = Overflow::Hidden;
+        parent.display_inside = DisplayInside::Flex;
+        parent.overflow_x = Overflow::Hidden;
+        parent.overflow_y = Overflow::Scroll;
+        parent.z_index = Some(3);
+        parent.opacity = 7;
+        parent.vertical_align = VerticalAlign::Middle;
+        parent.text_decoration_color = Rgba::WHITE;
+        parent.flex_direction = FlexDirection::Column;
+        parent.flex_wrap = FlexWrap::Wrap;
+        parent.flex_grow = 9;
+        parent.flex_shrink = 9;
+        parent.flex_basis = FlexBasis::Content;
+        parent.justify_content = JustifyContent::Center;
+        parent.align_items = AlignItems::Center;
+        parent.align_self = Some(AlignItems::End);
+        parent.align_content = AlignContent::Center;
+        parent.order = 2;
+        parent.row_gap = Length::Px(1);
+        parent.column_gap = Length::Px(1);
+        parent.border_collapse = BorderCollapse::Collapse;
+        parent.border_spacing = (1, 2);
+        parent.table_layout = TableLayout::Fixed;
+        parent.caption_side = CaptionSide::Bottom;
+        parent.empty_cells = EmptyCells::Hide;
+        parent.aspect_ratio = AspectRatio {
+            auto: false,
+            ratio: Some((1, 1)),
+        };
+        parent.cursor = Cursor::Pointer;
+        parent.pointer_events = PointerEvents::None;
         let mut child = ComputedStyle::initial();
         child.inherit_from(&parent);
         let init = ComputedStyle::initial();

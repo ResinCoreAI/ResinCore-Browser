@@ -313,6 +313,102 @@ pub(crate) const LIST_STYLE_TYPE: &[Kw] = &[
 const VISIBILITY: &[Kw] = &[Kw::Visible, Kw::Hidden, Kw::Collapse];
 const OVERFLOW: &[Kw] = &[Kw::Visible, Kw::Hidden, Kw::Clip, Kw::Scroll, Kw::Auto];
 const SIZE_KW: &[Kw] = &[Kw::Auto, Kw::MinContent, Kw::MaxContent, Kw::FitContent];
+const VERTICAL_ALIGN: &[Kw] = &[
+    Kw::Baseline,
+    Kw::Sub,
+    Kw::Super,
+    Kw::TextTop,
+    Kw::TextBottom,
+    Kw::Middle,
+    Kw::Top,
+    Kw::Bottom,
+];
+const FLEX_DIRECTION: &[Kw] = &[Kw::Row, Kw::RowReverse, Kw::Column, Kw::ColumnReverse];
+const FLEX_WRAP: &[Kw] = &[Kw::Nowrap, Kw::Wrap, Kw::WrapReverse];
+const FLEX_BASIS_KW: &[Kw] = &[
+    Kw::Auto,
+    Kw::Content,
+    Kw::MinContent,
+    Kw::MaxContent,
+    Kw::FitContent,
+];
+const JUSTIFY_CONTENT: &[Kw] = &[
+    Kw::Normal,
+    Kw::FlexStart,
+    Kw::FlexEnd,
+    Kw::Center,
+    Kw::SpaceBetween,
+    Kw::SpaceAround,
+    Kw::SpaceEvenly,
+    Kw::Stretch,
+    Kw::Start,
+    Kw::End,
+    Kw::Left,
+    Kw::Right,
+];
+const ALIGN_ITEMS: &[Kw] = &[
+    Kw::Normal,
+    Kw::Stretch,
+    Kw::FlexStart,
+    Kw::FlexEnd,
+    Kw::Center,
+    Kw::Baseline,
+    Kw::Start,
+    Kw::End,
+    Kw::SelfStart,
+    Kw::SelfEnd,
+];
+const ALIGN_CONTENT: &[Kw] = &[
+    Kw::Normal,
+    Kw::FlexStart,
+    Kw::FlexEnd,
+    Kw::Center,
+    Kw::SpaceBetween,
+    Kw::SpaceAround,
+    Kw::SpaceEvenly,
+    Kw::Stretch,
+    Kw::Start,
+    Kw::End,
+    Kw::Baseline,
+];
+pub(crate) const CURSOR: &[Kw] = &[
+    Kw::Auto,
+    Kw::Default,
+    Kw::None,
+    Kw::ContextMenu,
+    Kw::Help,
+    Kw::Pointer,
+    Kw::Progress,
+    Kw::Wait,
+    Kw::Cell,
+    Kw::Crosshair,
+    Kw::Text,
+    Kw::VerticalText,
+    Kw::Alias,
+    Kw::Copy,
+    Kw::Move,
+    Kw::NoDrop,
+    Kw::NotAllowed,
+    Kw::Grab,
+    Kw::Grabbing,
+    Kw::AllScroll,
+    Kw::ColResize,
+    Kw::RowResize,
+    Kw::NResize,
+    Kw::EResize,
+    Kw::SResize,
+    Kw::WResize,
+    Kw::NeResize,
+    Kw::NwResize,
+    Kw::SeResize,
+    Kw::SwResize,
+    Kw::EwResize,
+    Kw::NsResize,
+    Kw::NeswResize,
+    Kw::NwseResize,
+    Kw::ZoomIn,
+    Kw::ZoomOut,
+];
 const MAX_SIZE_KW: &[Kw] = &[Kw::None, Kw::MinContent, Kw::MaxContent, Kw::FitContent];
 const GENERIC_FAMILY: &[Kw] = &[
     Kw::Serif,
@@ -359,6 +455,14 @@ pub(crate) fn parse_longhand(
     match p {
         P::FontFamily => return families(data, items, s, e),
         P::TextDecorationLine => return deco_lines(items, s, e),
+        P::BorderSpacing => return border_spacing(items, s, e),
+        P::AspectRatio => return aspect_ratio(items, s, e),
+        P::Cursor => return cursor(items, s, e),
+        P::AlignItems | P::AlignSelf | P::AlignContent => {
+            if let Some(v) = two_word_baseline(items, s, e) {
+                return Some(v);
+            }
+        }
         _ => {}
     }
     let k = single(items, s, e)?;
@@ -426,9 +530,157 @@ fn longhand_component(p: PropId, items: &[Item], k: usize, it: &Item) -> Option<
         P::LineBreak => kw_in(it, LINE_BREAK),
         P::ListStyleType => kw_in(it, LIST_STYLE_TYPE),
         P::Visibility => kw_in(it, VISIBILITY),
-        P::Overflow => kw_in(it, OVERFLOW),
-        P::FontFamily | P::TextDecorationLine => None,
+        P::OverflowX | P::OverflowY => kw_in(it, OVERFLOW),
+        P::ZIndex => kw_in(it, &[Kw::Auto]).or_else(|| integer(it)),
+        P::Order => integer(it),
+        P::Opacity => match it {
+            Item::Token(Token::Number(n)) => Some(Value::Num(clampf(n.value))),
+            Item::Token(Token::Percentage(n)) => Some(Value::Num(clampf(n.value / 100.0))),
+            _ => None,
+        },
+        P::VerticalAlign => kw_in(it, VERTICAL_ALIGN).or_else(|| length(it, true, false)),
+        P::TextDecorationColor => color_value(items, k),
+        P::FlexDirection => kw_in(it, FLEX_DIRECTION),
+        P::FlexWrap => kw_in(it, FLEX_WRAP),
+        P::FlexGrow | P::FlexShrink => match it {
+            Item::Token(Token::Number(n)) if n.value >= 0.0 => Some(Value::Num(clampf(n.value))),
+            _ => None,
+        },
+        P::FlexBasis => kw_in(it, FLEX_BASIS_KW).or_else(|| length(it, true, true)),
+        P::JustifyContent => kw_in(it, JUSTIFY_CONTENT),
+        P::AlignItems => kw_in(it, ALIGN_ITEMS),
+        P::AlignSelf => kw_in(it, &[Kw::Auto]).or_else(|| kw_in(it, ALIGN_ITEMS)),
+        P::AlignContent => kw_in(it, ALIGN_CONTENT),
+        P::RowGap | P::ColumnGap => kw_in(it, &[Kw::Normal]).or_else(|| length(it, true, true)),
+        P::BorderCollapse => kw_in(it, &[Kw::Separate, Kw::Collapse]),
+        P::TableLayout => kw_in(it, &[Kw::Auto, Kw::Fixed]),
+        P::CaptionSide => kw_in(it, &[Kw::Top, Kw::Bottom]),
+        P::EmptyCells => kw_in(it, &[Kw::Show, Kw::Hide]),
+        P::PointerEvents => kw_in(it, &[Kw::Auto, Kw::None]),
+        P::FontFamily | P::TextDecorationLine | P::BorderSpacing | P::AspectRatio | P::Cursor => {
+            None
+        }
     }
+}
+
+/// An `<integer>` (a number token with the integer flag), clamped to `i32`.
+fn integer(it: &Item) -> Option<Value> {
+    match it {
+        Item::Token(Token::Number(n)) if n.is_integer => Some(Value::Int(
+            n.value.clamp(i32::MIN as f64, i32::MAX as f64) as i32,
+        )),
+        _ => None,
+    }
+}
+
+/// `first baseline` / `last baseline` (two identifiers) for the alignment properties.
+fn two_word_baseline(items: &[Item], s: usize, e: usize) -> Option<Value> {
+    let c = comps(items, s, e);
+    let [a, b] = c.as_slice() else {
+        return None;
+    };
+    if ident_kw(&items[*b]) != Some(Kw::Baseline) {
+        return None;
+    }
+    match ident_kw(&items[*a])? {
+        Kw::First => Some(Value::Kw(Kw::Baseline)),
+        Kw::Last => Some(Value::Kw(Kw::LastBaseline)),
+        _ => None,
+    }
+}
+
+/// `border-spacing`: one or two non-negative lengths (no percentages).
+fn border_spacing(items: &[Item], s: usize, e: usize) -> Option<Value> {
+    let c = comps(items, s, e);
+    let len = |k: usize| match length(&items[k], false, true)? {
+        Value::Len(v, u) => Some((v, u)),
+        _ => None,
+    };
+    match c.as_slice() {
+        [a] => {
+            let (v, u) = len(*a)?;
+            Some(Value::Pair(v, u, v, u))
+        }
+        [a, b] => {
+            let (v1, u1) = len(*a)?;
+            let (v2, u2) = len(*b)?;
+            Some(Value::Pair(v1, u1, v2, u2))
+        }
+        _ => None,
+    }
+}
+
+/// `aspect-ratio: auto || <ratio>`, `<ratio> = <number [0,inf]> [ / <number [0,inf]> ]?`.
+fn aspect_ratio(items: &[Item], s: usize, e: usize) -> Option<Value> {
+    let c = comps(items, s, e);
+    let num = |k: usize| match items.get(k)? {
+        Item::Token(Token::Number(n)) if n.value >= 0.0 => Some(clampf(n.value)),
+        _ => None,
+    };
+    let mut auto = false;
+    let mut ratio: Option<(f32, f32)> = None;
+    let mut i = 0;
+    while let Some(&k) = c.get(i) {
+        if ident_kw(&items[k]) == Some(Kw::Auto) && !auto {
+            auto = true;
+            i += 1;
+            continue;
+        }
+        if ratio.is_some() {
+            return None;
+        }
+        let w = num(k)?;
+        i += 1;
+        let h = if matches!(
+            c.get(i).map(|&k| &items[k]),
+            Some(Item::Token(Token::Delim('/')))
+        ) {
+            let h = num(*c.get(i + 1)?)?;
+            i += 2;
+            h
+        } else {
+            1.0
+        };
+        ratio = Some((w, h));
+    }
+    match ratio {
+        Some((w, h)) => Some(Value::Ratio(w, h, auto)),
+        None if auto => Some(Value::Kw(Kw::Auto)),
+        None => None,
+    }
+}
+
+/// `cursor: [ <url> [<x> <y>]? , ]* <keyword>`: images are skipped, the keyword is kept.
+fn cursor(items: &[Item], s: usize, e: usize) -> Option<Value> {
+    let c = comps(items, s, e);
+    let (&last, rest) = c.split_last()?;
+    // Everything before the keyword must be `<url> <number>{0,2} ,` groups.
+    let mut want_image = true;
+    let mut numbers = 0;
+    for &k in rest {
+        match &items[k] {
+            Item::Token(Token::Url(_)) if want_image => {
+                want_image = false;
+                numbers = 0;
+            }
+            Item::Block {
+                kind: BlockKind::Function(n),
+                ..
+            } if want_image
+                && (n.eq_ignore_ascii_case("url") || n.eq_ignore_ascii_case("image-set")) =>
+            {
+                want_image = false;
+                numbers = 0;
+            }
+            Item::Token(Token::Number(_)) if !want_image && numbers < 2 => numbers += 1,
+            Item::Token(Token::Comma) if !want_image && numbers != 1 => want_image = true,
+            _ => return None,
+        }
+    }
+    if !want_image {
+        return None;
+    }
+    kw_in(&items[last], CURSOR)
 }
 
 fn deco_flag(k: Kw) -> Option<u8> {
@@ -702,6 +954,7 @@ pub(crate) fn parse_shorthand(
             let c = comps(items, s, e);
             let mut flags = 0u8;
             let mut none = false;
+            let mut color = None;
             for k in c {
                 let it = &items[k];
                 match ident_kw(it) {
@@ -710,16 +963,68 @@ pub(crate) fn parse_shorthand(
                         flags |= deco_flag(kw).unwrap_or(0)
                     }
                     Some(Kw::Solid | Kw::Double | Kw::Dotted | Kw::Dashed | Kw::Wavy) => {}
-                    _ => {
-                        if color_value(items, k).is_none() && length(it, true, false).is_none() {
-                            return false;
+                    _ => match color_value(items, k) {
+                        Some(v) if color.is_none() => color = Some(v),
+                        Some(_) => return false,
+                        None => {
+                            if length(it, true, false).is_none() {
+                                return false;
+                            }
                         }
-                    }
+                    },
                 }
             }
             out.push((P::TextDecorationLine, Value::Deco(flags)));
+            out.push((P::TextDecorationColor, color.unwrap_or(init)));
             true
         }
+        Sh::Overflow | Sh::Gap => {
+            let c = comps(items, s, e);
+            let (a, b) = match c.as_slice() {
+                [a] => (*a, *a),
+                [a, b] => (*a, *b),
+                _ => return false,
+            };
+            let (Some(&la), Some(&lb)) = (longs.first(), longs.get(1)) else {
+                return false;
+            };
+            let (Some(va), Some(vb)) = (
+                longhand_component(la, items, a, &items[a]),
+                longhand_component(lb, items, b, &items[b]),
+            ) else {
+                return false;
+            };
+            out.push((la, va));
+            out.push((lb, vb));
+            true
+        }
+        Sh::FlexFlow => {
+            let c = comps(items, s, e);
+            if c.is_empty() || c.len() > 2 {
+                return false;
+            }
+            let (mut dir, mut wrap) = (None, None);
+            for k in c {
+                let it = &items[k];
+                if dir.is_none() {
+                    if let Some(v) = kw_in(it, FLEX_DIRECTION) {
+                        dir = Some(v);
+                        continue;
+                    }
+                }
+                if wrap.is_none() {
+                    if let Some(v) = kw_in(it, FLEX_WRAP) {
+                        wrap = Some(v);
+                        continue;
+                    }
+                }
+                return false;
+            }
+            out.push((P::FlexDirection, dir.unwrap_or(init)));
+            out.push((P::FlexWrap, wrap.unwrap_or(init)));
+            true
+        }
+        Sh::Flex => flex_shorthand(items, s, e, out),
         Sh::ListStyle => {
             let c = comps(items, s, e);
             let mut ty = None;
@@ -745,6 +1050,64 @@ pub(crate) fn parse_shorthand(
             true
         }
     }
+}
+
+/// `flex: none | [ <'flex-grow'> <'flex-shrink'>? || <'flex-basis'> ]` (CSS Flexbox 1 §7.2):
+/// omitted factors are 1, an omitted basis is 0; `auto` is `1 1 auto`.
+fn flex_shorthand(items: &[Item], s: usize, e: usize, out: &mut Vec<(PropId, Value)>) -> bool {
+    use PropId as P;
+    let c = comps(items, s, e);
+    if let [k] = c.as_slice() {
+        if ident_kw(&items[*k]) == Some(Kw::None) {
+            out.push((P::FlexGrow, Value::Num(0.0)));
+            out.push((P::FlexShrink, Value::Num(0.0)));
+            out.push((P::FlexBasis, Value::Kw(Kw::Auto)));
+            return true;
+        }
+    }
+    if c.is_empty() || c.len() > 3 {
+        return false;
+    }
+    let (mut grow, mut shrink, mut basis) = (None::<f32>, None::<f32>, None::<Value>);
+    // Index of the component that set `grow` (shrink must follow it directly).
+    let mut grow_at = usize::MAX;
+    for (i, &k) in c.iter().enumerate() {
+        let it = &items[k];
+        if let Item::Token(Token::Number(n)) = it {
+            if n.value < 0.0 {
+                return false;
+            }
+            if grow.is_none() {
+                grow = Some(clampf(n.value));
+                grow_at = i;
+                continue;
+            }
+            if shrink.is_none() && grow_at + 1 == i {
+                shrink = Some(clampf(n.value));
+                continue;
+            }
+            // A unitless zero after two flex factors is the basis.
+            if basis.is_none() && n.value == 0.0 {
+                basis = Some(Value::Len(0.0, crate::values::Unit::Px));
+                continue;
+            }
+            return false;
+        }
+        if basis.is_some() {
+            return false;
+        }
+        match longhand_component(P::FlexBasis, items, k, it) {
+            Some(v) => basis = Some(v),
+            None => return false,
+        }
+    }
+    out.push((P::FlexGrow, Value::Num(grow.unwrap_or(1.0))));
+    out.push((P::FlexShrink, Value::Num(shrink.unwrap_or(1.0))));
+    out.push((
+        P::FlexBasis,
+        basis.unwrap_or(Value::Len(0.0, crate::values::Unit::Px)),
+    ));
+    true
 }
 
 #[cfg(test)]

@@ -11,6 +11,10 @@
 #   color   <color>
 #   family  font family list
 #   deco    text-decoration-line keywords
+#   int     an <integer> or keywords
+#   num     a <number> (a percentage becomes a number) or keywords
+#   pair    one or two non-negative lengths (`border-spacing`)
+#   ratio   `auto || <ratio>` (`aspect-ratio`)
 # The order of longhands is the order of `PropId` and the order the cascade computes them in.
 
 longhand display              no   kw
@@ -64,7 +68,34 @@ longhand overflow-wrap        yes  kw
 longhand line-break           yes  kw
 longhand list-style-type      yes  kw
 longhand visibility           yes  kw
-longhand overflow             no   kw
+longhand overflow-x           no   kw
+longhand overflow-y           no   kw
+
+# Phase 3 (phase-3 design §6.1, §8, §9; WP-L0)
+longhand z-index              no   int
+longhand opacity              no   num
+longhand vertical-align       no   len
+longhand text-decoration-color no  color
+longhand flex-direction       no   kw
+longhand flex-wrap            no   kw
+longhand flex-grow            no   num
+longhand flex-shrink          no   num
+longhand flex-basis           no   len
+longhand justify-content      no   kw
+longhand align-items          no   kw
+longhand align-self           no   kw
+longhand align-content        no   kw
+longhand order                no   int
+longhand row-gap              no   len
+longhand column-gap           no   len
+longhand border-collapse      yes  kw
+longhand border-spacing       yes  pair
+longhand table-layout         no   kw
+longhand caption-side         yes  kw
+longhand empty-cells          yes  kw
+longhand aspect-ratio         no   ratio
+longhand cursor               yes  kw
+longhand pointer-events       yes  kw
 
 shorthand margin        margin-top margin-right margin-bottom margin-left
 shorthand padding       padding-top padding-right padding-bottom padding-left
@@ -79,7 +110,13 @@ shorthand border-left   border-left-width border-left-style border-left-color
 shorthand border        border-top-width border-right-width border-bottom-width border-left-width border-top-style border-right-style border-bottom-style border-left-style border-top-color border-right-color border-bottom-color border-left-color
 shorthand font          font-style font-weight font-size line-height font-family
 shorthand background    background-color
-shorthand text-decoration text-decoration-line
+shorthand text-decoration text-decoration-line text-decoration-color
+shorthand overflow      overflow-x overflow-y
+shorthand flex-flow     flex-direction flex-wrap
+shorthand flex          flex-grow flex-shrink flex-basis
+shorthand gap           row-gap column-gap
 shorthand list-style    list-style-type
 
 alias word-wrap overflow-wrap
+alias grid-row-gap row-gap
+alias grid-column-gap column-gap

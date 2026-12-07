@@ -65,9 +65,12 @@ pub use fragment::{Decoration, Fragment, FragmentKind, FragmentTree};
 pub use geom::{Edges, MAX_COORD, PX, Point, Rect};
 pub use replaced::{NoReplaced, ReplacedContent, ReplacedSource};
 pub use style::{
-    BorderStyle, BoxSizing, Clear, DecorationLines, Display, Float, FontQuery, LayoutStyle, Length,
-    LineBreakStrictness, LineHeight, ListStyleType, Overflow, OverflowWrap, Position, Rgba,
-    StyleId, StyleSource, TextAlign, Visibility, WhiteSpace, WordBreak,
+    AlignContent, AlignItems, AspectRatio, BorderCollapse, BorderStyle, BoxSizing, CaptionSide,
+    Clear, DecorationLines, Display, DisplayInside, EmptyCells, FLEX_FACTOR_SCALE, FlexBasis,
+    FlexDirection, FlexWrap, Float, FontQuery, JustifyContent, LayoutStyle, Length,
+    LineBreakStrictness, LineHeight, ListStyleType, Overflow, OverflowAxis, OverflowWrap, Position,
+    Rgba, StyleId, StyleSource, TableLayout, TextAlign, VerticalAlign, Visibility, WhiteSpace,
+    WordBreak,
 };
 pub use text::{
     BreakKind, FontId, FontMetrics, GlyphRun, LineBreakOptions, LineBreaker, MAX_GLYPHS_PER_RUN,

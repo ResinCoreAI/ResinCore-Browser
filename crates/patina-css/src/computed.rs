@@ -339,6 +339,359 @@ pub enum Overflow {
     Auto,
 }
 
+// ------------------------------------------------------------------------------------------
+// Phase 3 (phase-3 design §6.1, §8, §9; WP-L0). Every type below is new; the phase-2 fields
+// above keep their meaning.
+
+/// The inner (or internal, or box) display type that [`Display`] drops: what kind of
+/// formatting context a box establishes for its contents (CSS Display 3 §2).
+///
+/// [`ComputedStyle::display`] keeps the phase-2 reduction (outer type only), so a
+/// `display: flex` element has `display == Block` and `display_inside == Flex`, and
+/// `inline-table` has `display == InlineBlock` and `display_inside == Table`.
+/// Blockified internal table boxes (floated, absolutely positioned, root, flex/grid items)
+/// become `Flow`, as CSS 2.1 §9.7 and CSS Display 3 §2.7 say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum DisplayInside {
+    /// `block`, `inline`, `inline-block`, `list-item`, `none`, `ruby*`, `run-in`.
+    #[default]
+    Flow,
+    /// `flow-root`.
+    FlowRoot,
+    /// `flex`, `inline-flex`.
+    Flex,
+    /// `grid`, `inline-grid` (laid out as `Flow` in phase 3).
+    Grid,
+    /// `table`, `inline-table`.
+    Table,
+    /// `table-row-group`.
+    TableRowGroup,
+    /// `table-header-group`.
+    TableHeaderGroup,
+    /// `table-footer-group`.
+    TableFooterGroup,
+    /// `table-row`.
+    TableRow,
+    /// `table-cell`.
+    TableCell,
+    /// `table-column-group`.
+    TableColumnGroup,
+    /// `table-column`.
+    TableColumn,
+    /// `table-caption`.
+    TableCaption,
+    /// `contents` (`display` is `Block`, as in phase 2).
+    Contents,
+}
+
+impl DisplayInside {
+    /// `true` for the internal table display types (row groups, rows, cells, columns,
+    /// column groups, captions).
+    pub const fn is_internal_table(self) -> bool {
+        matches!(
+            self,
+            DisplayInside::TableRowGroup
+                | DisplayInside::TableHeaderGroup
+                | DisplayInside::TableFooterGroup
+                | DisplayInside::TableRow
+                | DisplayInside::TableCell
+                | DisplayInside::TableColumnGroup
+                | DisplayInside::TableColumn
+                | DisplayInside::TableCaption
+        )
+    }
+}
+
+/// `vertical-align`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum VerticalAlign {
+    /// `baseline`.
+    #[default]
+    Baseline,
+    /// `sub`.
+    Sub,
+    /// `super`.
+    Super,
+    /// `text-top`.
+    TextTop,
+    /// `text-bottom`.
+    TextBottom,
+    /// `middle`.
+    Middle,
+    /// `top`.
+    Top,
+    /// `bottom`.
+    Bottom,
+    /// A length (`Px`, 1/64 px) or a percentage of the element's own `line-height`
+    /// (`Percent`, 1/64 %; layout resolves it). Never `Auto`.
+    Length(Length),
+}
+
+/// `flex-direction`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum FlexDirection {
+    /// `row`.
+    #[default]
+    Row,
+    /// `row-reverse`.
+    RowReverse,
+    /// `column`.
+    Column,
+    /// `column-reverse`.
+    ColumnReverse,
+}
+
+/// `flex-wrap`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum FlexWrap {
+    /// `nowrap`.
+    #[default]
+    Nowrap,
+    /// `wrap`.
+    Wrap,
+    /// `wrap-reverse`.
+    WrapReverse,
+}
+
+/// `flex-basis`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum FlexBasis {
+    /// `auto`.
+    #[default]
+    Auto,
+    /// `content`.
+    Content,
+    /// `min-content`.
+    MinContent,
+    /// `max-content`.
+    MaxContent,
+    /// `fit-content`.
+    FitContent,
+    /// A non-negative length or percentage (never `Length::Auto`).
+    Length(Length),
+}
+
+/// `justify-content` (CSS Box Alignment 3 values that apply to flex containers; `safe` and
+/// `unsafe` are not supported, so declarations using them are dropped).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum JustifyContent {
+    /// `normal` (behaves as `flex-start` in flex containers).
+    #[default]
+    Normal,
+    /// `flex-start`.
+    FlexStart,
+    /// `flex-end`.
+    FlexEnd,
+    /// `center`.
+    Center,
+    /// `space-between`.
+    SpaceBetween,
+    /// `space-around`.
+    SpaceAround,
+    /// `space-evenly`.
+    SpaceEvenly,
+    /// `stretch` (behaves as `flex-start` in flex containers).
+    Stretch,
+    /// `start`.
+    Start,
+    /// `end`.
+    End,
+    /// `left`.
+    Left,
+    /// `right`.
+    Right,
+}
+
+/// `align-items`, and `align-self` other than `auto` (CSS Box Alignment 3; no `safe`/`unsafe`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum AlignItems {
+    /// `normal` (behaves as `stretch` for flex items).
+    #[default]
+    Normal,
+    /// `stretch`.
+    Stretch,
+    /// `flex-start`.
+    FlexStart,
+    /// `flex-end`.
+    FlexEnd,
+    /// `center`.
+    Center,
+    /// `baseline` / `first baseline`.
+    Baseline,
+    /// `last baseline`.
+    LastBaseline,
+    /// `start`.
+    Start,
+    /// `end`.
+    End,
+    /// `self-start`.
+    SelfStart,
+    /// `self-end`.
+    SelfEnd,
+}
+
+/// `align-content` (CSS Box Alignment 3 values that apply to flex containers; no
+/// `safe`/`unsafe`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum AlignContent {
+    /// `normal` (behaves as `stretch` in flex containers).
+    #[default]
+    Normal,
+    /// `flex-start`.
+    FlexStart,
+    /// `flex-end`.
+    FlexEnd,
+    /// `center`.
+    Center,
+    /// `space-between`.
+    SpaceBetween,
+    /// `space-around`.
+    SpaceAround,
+    /// `space-evenly`.
+    SpaceEvenly,
+    /// `stretch`.
+    Stretch,
+    /// `start`.
+    Start,
+    /// `end`.
+    End,
+    /// `baseline` / `first baseline`.
+    Baseline,
+    /// `last baseline`.
+    LastBaseline,
+}
+
+/// `border-collapse`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum BorderCollapse {
+    /// `separate`.
+    #[default]
+    Separate,
+    /// `collapse`.
+    Collapse,
+}
+
+/// `table-layout`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum TableLayout {
+    /// `auto`.
+    #[default]
+    Auto,
+    /// `fixed`.
+    Fixed,
+}
+
+/// `caption-side`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum CaptionSide {
+    /// `top`.
+    #[default]
+    Top,
+    /// `bottom`.
+    Bottom,
+}
+
+/// `empty-cells`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum EmptyCells {
+    /// `show`.
+    #[default]
+    Show,
+    /// `hide`.
+    Hide,
+}
+
+/// `aspect-ratio`.
+///
+/// The ratio is kept as two positive integers in 1/1024 units (`16 / 9` is
+/// `(16384, 9216)`), so equal ratios written differently (`2/1`, `4/2`) compare unequal but
+/// give the same used ratio. A degenerate ratio (`0`, or a side that overflows) is `None`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AspectRatio {
+    /// `auto` was given (alone or with a ratio): a replaced element uses its natural ratio
+    /// when it has one.
+    pub auto: bool,
+    /// The preferred ratio (width, height), if any.
+    pub ratio: Option<(u32, u32)>,
+}
+
+impl AspectRatio {
+    /// The initial value, `auto`.
+    pub const AUTO: AspectRatio = AspectRatio {
+        auto: true,
+        ratio: None,
+    };
+    /// Scale of the stored ratio sides.
+    pub const SCALE: u32 = 1024;
+}
+
+impl Default for AspectRatio {
+    fn default() -> Self {
+        Self::AUTO
+    }
+}
+
+/// `cursor` (the keyword; `url()` images are skipped, the fallback keyword is kept).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[allow(missing_docs)]
+pub enum Cursor {
+    #[default]
+    Auto,
+    Default,
+    None,
+    ContextMenu,
+    Help,
+    Pointer,
+    Progress,
+    Wait,
+    Cell,
+    Crosshair,
+    Text,
+    VerticalText,
+    Alias,
+    Copy,
+    Move,
+    NoDrop,
+    NotAllowed,
+    Grab,
+    Grabbing,
+    AllScroll,
+    ColResize,
+    RowResize,
+    NResize,
+    EResize,
+    SResize,
+    WResize,
+    NeResize,
+    NwResize,
+    SeResize,
+    SwResize,
+    EwResize,
+    NsResize,
+    NeswResize,
+    NwseResize,
+    ZoomIn,
+    ZoomOut,
+}
+
+/// `pointer-events` (the SVG-only values are not accepted).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum PointerEvents {
+    /// `auto`.
+    #[default]
+    Auto,
+    /// `none`: hit testing skips the element (its descendants may still be hit).
+    None,
+}
+
+/// Scale of the fixed-point numbers in [`ComputedStyle`] (`flex-grow`, `flex-shrink`):
+/// `1024` is 1.0.
+pub const NUMBER_SCALE: i32 = 1024;
+
+/// Largest stored `flex-grow` / `flex-shrink` (2^24 in [`NUMBER_SCALE`] units, i.e. 16384.0).
+/// Multiply factors with sizes in `i64`.
+pub const MAX_FLEX_FACTOR: i32 = 1 << 24;
+
 /// Computed values of every property in the phase-2 set.
 ///
 /// All lengths are fixed point (1/64 px) so equal inputs give equal styles on every OS;
@@ -412,8 +765,69 @@ pub struct ComputedStyle {
     pub list_style_type: ListStyleType,
     /// `visibility`.
     pub visibility: Visibility,
-    /// `overflow`.
+    /// `overflow` as one value: both axes when [`overflow_x`](Self::overflow_x) and
+    /// [`overflow_y`](Self::overflow_y) are equal, `Visible` when they differ (phase-2 layout
+    /// reads only this; per-axis layout reads the two phase-3 fields).
     pub overflow: Overflow,
+
+    // ---------------------------------------------------------------- phase 3 (WP-L0)
+    /// Inner display type (`flex`, `table`, internal table types, ...); see
+    /// [`DisplayInside`]. Not a property of its own: computed from `display`.
+    pub display_inside: DisplayInside,
+    /// `overflow-x` (after the CSS Overflow 3 fix-up: if one axis is `visible`/`clip` and the
+    /// other is not, `visible` becomes `auto` and `clip` becomes `hidden`).
+    pub overflow_x: Overflow,
+    /// `overflow-y` (same fix-up as `overflow_x`).
+    pub overflow_y: Overflow,
+    /// `z-index`: `None` is `auto`.
+    pub z_index: Option<i32>,
+    /// `opacity` as an alpha value: 255 = 1.0, 0 = 0.0. Any value below 1.0 is at most 254,
+    /// so `opacity < 255` means "creates a stacking context".
+    pub opacity: u8,
+    /// `vertical-align`.
+    pub vertical_align: VerticalAlign,
+    /// `text-decoration-color` (`currentcolor` resolved to this element's `color`).
+    pub text_decoration_color: Rgba,
+    /// `flex-direction`.
+    pub flex_direction: FlexDirection,
+    /// `flex-wrap`.
+    pub flex_wrap: FlexWrap,
+    /// `flex-grow` in [`NUMBER_SCALE`] units (`1024` = 1.0), `0..=MAX_FLEX_FACTOR`.
+    pub flex_grow: i32,
+    /// `flex-shrink` in [`NUMBER_SCALE`] units, `0..=MAX_FLEX_FACTOR` (initial `1024`).
+    pub flex_shrink: i32,
+    /// `flex-basis`.
+    pub flex_basis: FlexBasis,
+    /// `justify-content`.
+    pub justify_content: JustifyContent,
+    /// `align-items`.
+    pub align_items: AlignItems,
+    /// `align-self`: `None` is `auto` (use the parent's `align-items`).
+    pub align_self: Option<AlignItems>,
+    /// `align-content`.
+    pub align_content: AlignContent,
+    /// `order`.
+    pub order: i32,
+    /// `row-gap`: `Auto` is `normal` (0 in flex containers), else `Px` or `Percent`.
+    pub row_gap: Length,
+    /// `column-gap`: `Auto` is `normal` (0 in flex containers), else `Px` or `Percent`.
+    pub column_gap: Length,
+    /// `border-collapse`.
+    pub border_collapse: BorderCollapse,
+    /// `border-spacing` (horizontal, vertical) in 1/64 px, never negative.
+    pub border_spacing: (i32, i32),
+    /// `table-layout`.
+    pub table_layout: TableLayout,
+    /// `caption-side`.
+    pub caption_side: CaptionSide,
+    /// `empty-cells`.
+    pub empty_cells: EmptyCells,
+    /// `aspect-ratio`.
+    pub aspect_ratio: AspectRatio,
+    /// `cursor`.
+    pub cursor: Cursor,
+    /// `pointer-events`.
+    pub pointer_events: PointerEvents,
 }
 
 /// Initial `font-size` (`medium`) in 1/64 px.
@@ -466,6 +880,33 @@ impl ComputedStyle {
             list_style_type: ListStyleType::Disc,
             visibility: Visibility::Visible,
             overflow: Overflow::Visible,
+            display_inside: DisplayInside::Flow,
+            overflow_x: Overflow::Visible,
+            overflow_y: Overflow::Visible,
+            z_index: None,
+            opacity: 255,
+            vertical_align: VerticalAlign::Baseline,
+            text_decoration_color: Rgba::BLACK,
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Nowrap,
+            flex_grow: 0,
+            flex_shrink: NUMBER_SCALE,
+            flex_basis: FlexBasis::Auto,
+            justify_content: JustifyContent::Normal,
+            align_items: AlignItems::Normal,
+            align_self: None,
+            align_content: AlignContent::Normal,
+            order: 0,
+            row_gap: Length::Auto,
+            column_gap: Length::Auto,
+            border_collapse: BorderCollapse::Separate,
+            border_spacing: (0, 0),
+            table_layout: TableLayout::Auto,
+            caption_side: CaptionSide::Top,
+            empty_cells: EmptyCells::Show,
+            aspect_ratio: AspectRatio::AUTO,
+            cursor: Cursor::Auto,
+            pointer_events: PointerEvents::Auto,
         }
     }
 
@@ -475,6 +916,7 @@ impl ComputedStyle {
         let mut s = Self::initial_with_family(self.font_family.clone());
         s.inherit_from(self);
         s.display = display;
+        s.text_decoration_color = s.color;
         s
     }
 
@@ -494,6 +936,12 @@ impl ComputedStyle {
         self.line_break = parent.line_break;
         self.list_style_type = parent.list_style_type;
         self.visibility = parent.visibility;
+        self.border_collapse = parent.border_collapse;
+        self.border_spacing = parent.border_spacing;
+        self.caption_side = parent.caption_side;
+        self.empty_cells = parent.empty_cells;
+        self.cursor = parent.cursor;
+        self.pointer_events = parent.pointer_events;
     }
 
     /// Used line height in 1/64 px for a `normal` value of `normal_px`.

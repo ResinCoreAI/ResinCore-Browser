@@ -263,6 +263,164 @@ pub fn convert_style(cs: &ComputedStyle, family: u32) -> LayoutStyle {
         list_style_type,
         visibility,
         overflow,
+        ..phase3_fields(cs)
+    }
+}
+
+/// The phase-3 fields of [`LayoutStyle`] (WP-L0); the phase-2 fields come from
+/// [`convert_style`] and are unchanged. Values are clamped to layout's coordinate range.
+fn phase3_fields(cs: &ComputedStyle) -> LayoutStyle {
+    use crate::style::{
+        AlignContent as LAc, AlignItems as LAi, AspectRatio, BorderCollapse, CaptionSide,
+        DisplayInside as LDi, EmptyCells, FlexBasis as LFb, FlexDirection, FlexWrap,
+        JustifyContent as LJc, OverflowAxis, TableLayout, VerticalAlign as LVa,
+    };
+    let clamp_len = |l: css::Length| match length(l) {
+        Length::Px(v) => Length::Px(v.clamp(-MAX_COORD, MAX_COORD)),
+        l => l,
+    };
+    let display_inside = match cs.display_inside {
+        css::DisplayInside::Flow => LDi::Flow,
+        css::DisplayInside::FlowRoot => LDi::FlowRoot,
+        css::DisplayInside::Flex => LDi::Flex,
+        css::DisplayInside::Grid => LDi::Grid,
+        css::DisplayInside::Table => LDi::Table,
+        css::DisplayInside::TableRowGroup => LDi::TableRowGroup,
+        css::DisplayInside::TableHeaderGroup => LDi::TableHeaderGroup,
+        css::DisplayInside::TableFooterGroup => LDi::TableFooterGroup,
+        css::DisplayInside::TableRow => LDi::TableRow,
+        css::DisplayInside::TableCell => LDi::TableCell,
+        css::DisplayInside::TableColumnGroup => LDi::TableColumnGroup,
+        css::DisplayInside::TableColumn => LDi::TableColumn,
+        css::DisplayInside::TableCaption => LDi::TableCaption,
+        css::DisplayInside::Contents => LDi::Contents,
+    };
+    let axis = |o: css::Overflow| match o {
+        css::Overflow::Visible => OverflowAxis::Visible,
+        css::Overflow::Hidden => OverflowAxis::Hidden,
+        css::Overflow::Clip => OverflowAxis::Clip,
+        css::Overflow::Scroll => OverflowAxis::Scroll,
+        css::Overflow::Auto => OverflowAxis::Auto,
+    };
+    let vertical_align = match cs.vertical_align {
+        css::VerticalAlign::Baseline => LVa::Baseline,
+        css::VerticalAlign::Sub => LVa::Sub,
+        css::VerticalAlign::Super => LVa::Super,
+        css::VerticalAlign::TextTop => LVa::TextTop,
+        css::VerticalAlign::TextBottom => LVa::TextBottom,
+        css::VerticalAlign::Middle => LVa::Middle,
+        css::VerticalAlign::Top => LVa::Top,
+        css::VerticalAlign::Bottom => LVa::Bottom,
+        css::VerticalAlign::Length(l) => match clamp_len(l) {
+            Length::Auto => LVa::Baseline,
+            l => LVa::Length(l),
+        },
+    };
+    let align_items = |a: css::AlignItems| match a {
+        css::AlignItems::Normal => LAi::Normal,
+        css::AlignItems::Stretch => LAi::Stretch,
+        css::AlignItems::FlexStart => LAi::FlexStart,
+        css::AlignItems::FlexEnd => LAi::FlexEnd,
+        css::AlignItems::Center => LAi::Center,
+        css::AlignItems::Baseline => LAi::Baseline,
+        css::AlignItems::LastBaseline => LAi::LastBaseline,
+        css::AlignItems::Start => LAi::Start,
+        css::AlignItems::End => LAi::End,
+        css::AlignItems::SelfStart => LAi::SelfStart,
+        css::AlignItems::SelfEnd => LAi::SelfEnd,
+    };
+    let factor = |f: i32| f.clamp(0, css::MAX_FLEX_FACTOR);
+    LayoutStyle {
+        display_inside,
+        sticky: cs.position == css::Position::Sticky,
+        overflow_x: axis(cs.overflow_x),
+        overflow_y: axis(cs.overflow_y),
+        z_index: cs.z_index,
+        opacity: cs.opacity,
+        vertical_align,
+        text_decoration_color: rgba(cs.text_decoration_color),
+        flex_direction: match cs.flex_direction {
+            css::FlexDirection::Row => FlexDirection::Row,
+            css::FlexDirection::RowReverse => FlexDirection::RowReverse,
+            css::FlexDirection::Column => FlexDirection::Column,
+            css::FlexDirection::ColumnReverse => FlexDirection::ColumnReverse,
+        },
+        flex_wrap: match cs.flex_wrap {
+            css::FlexWrap::Nowrap => FlexWrap::Nowrap,
+            css::FlexWrap::Wrap => FlexWrap::Wrap,
+            css::FlexWrap::WrapReverse => FlexWrap::WrapReverse,
+        },
+        flex_grow: factor(cs.flex_grow),
+        flex_shrink: factor(cs.flex_shrink),
+        flex_basis: match cs.flex_basis {
+            css::FlexBasis::Auto => LFb::Auto,
+            css::FlexBasis::Content => LFb::Content,
+            css::FlexBasis::MinContent => LFb::MinContent,
+            css::FlexBasis::MaxContent => LFb::MaxContent,
+            css::FlexBasis::FitContent => LFb::FitContent,
+            css::FlexBasis::Length(l) => match clamp_len(l) {
+                Length::Auto => LFb::Auto,
+                l => LFb::Length(l),
+            },
+        },
+        justify_content: match cs.justify_content {
+            css::JustifyContent::Normal => LJc::Normal,
+            css::JustifyContent::FlexStart => LJc::FlexStart,
+            css::JustifyContent::FlexEnd => LJc::FlexEnd,
+            css::JustifyContent::Center => LJc::Center,
+            css::JustifyContent::SpaceBetween => LJc::SpaceBetween,
+            css::JustifyContent::SpaceAround => LJc::SpaceAround,
+            css::JustifyContent::SpaceEvenly => LJc::SpaceEvenly,
+            css::JustifyContent::Stretch => LJc::Stretch,
+            css::JustifyContent::Start => LJc::Start,
+            css::JustifyContent::End => LJc::End,
+            css::JustifyContent::Left => LJc::Left,
+            css::JustifyContent::Right => LJc::Right,
+        },
+        align_items: align_items(cs.align_items),
+        align_self: cs.align_self.map(align_items),
+        align_content: match cs.align_content {
+            css::AlignContent::Normal => LAc::Normal,
+            css::AlignContent::FlexStart => LAc::FlexStart,
+            css::AlignContent::FlexEnd => LAc::FlexEnd,
+            css::AlignContent::Center => LAc::Center,
+            css::AlignContent::SpaceBetween => LAc::SpaceBetween,
+            css::AlignContent::SpaceAround => LAc::SpaceAround,
+            css::AlignContent::SpaceEvenly => LAc::SpaceEvenly,
+            css::AlignContent::Stretch => LAc::Stretch,
+            css::AlignContent::Start => LAc::Start,
+            css::AlignContent::End => LAc::End,
+            css::AlignContent::Baseline => LAc::Baseline,
+            css::AlignContent::LastBaseline => LAc::LastBaseline,
+        },
+        order: cs.order,
+        row_gap: clamp_len(cs.row_gap),
+        column_gap: clamp_len(cs.column_gap),
+        border_collapse: match cs.border_collapse {
+            css::BorderCollapse::Separate => BorderCollapse::Separate,
+            css::BorderCollapse::Collapse => BorderCollapse::Collapse,
+        },
+        border_spacing: [
+            cs.border_spacing.0.clamp(0, MAX_COORD),
+            cs.border_spacing.1.clamp(0, MAX_COORD),
+        ],
+        table_layout: match cs.table_layout {
+            css::TableLayout::Auto => TableLayout::Auto,
+            css::TableLayout::Fixed => TableLayout::Fixed,
+        },
+        caption_side: match cs.caption_side {
+            css::CaptionSide::Top => CaptionSide::Top,
+            css::CaptionSide::Bottom => CaptionSide::Bottom,
+        },
+        empty_cells: match cs.empty_cells {
+            css::EmptyCells::Show => EmptyCells::Show,
+            css::EmptyCells::Hide => EmptyCells::Hide,
+        },
+        aspect_ratio: AspectRatio {
+            auto: cs.aspect_ratio.auto,
+            ratio: cs.aspect_ratio.ratio,
+        },
+        ..LayoutStyle::default()
     }
 }
 
