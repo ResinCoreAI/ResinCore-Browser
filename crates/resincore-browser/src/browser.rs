@@ -33,6 +33,7 @@ use crate::event::{
     UiInput, UpdateStatus,
 };
 use crate::history::SessionHistory;
+use crate::lifecycle::{FREEZE_AFTER_MS, MAX_COOKIE_SITES, MemoryPolicy, MemoryReport, Pressure};
 use crate::memory::{SharedMemory, TilePools};
 pub(crate) use crate::profile::Profile;
 use crate::profile::Visited;
@@ -84,6 +85,11 @@ pub trait Environment {
     /// Wall-clock time (Unix ms) at [`Environment::now`], for history, downloads and the
     /// update interval. `None` (the default) reads the system clock whenever it is needed.
     fn wall_clock_ms(&self) -> Option<i64> {
+        None
+    }
+    /// Physical memory of the machine (bytes), for the thresholds and the renderer cap of
+    /// design §16.4. `None` (the default): not known, the 8 GB policy with 12 renderers.
+    fn physical_memory(&self) -> Option<u64> {
         None
     }
 }
@@ -225,6 +231,8 @@ pub struct DownloadInfo {
 struct Download {
     /// Key of this run (`NetPurpose::Download`).
     key: u64,
+    /// The tab that started it, which is not discarded while it runs (design §16.2).
+    tab: Option<TabId>,
     info: DownloadInfo,
     record: DownloadRecord,
     file: Option<DownloadFile>,
@@ -270,6 +278,10 @@ struct Tab {
     content_size: (u32, u32),
     form_state: Vec<u8>,
     find: (u32, u32),
+    /// Lifecycle of the tab's renderer (design §16.1), as last sent.
+    lifecycle: Lifecycle,
+    /// When the tab was last shown (made active, or hidden): the oldest is discarded first.
+    shown_at: Monotonic,
 }
 
 impl Tab {
@@ -288,6 +300,8 @@ impl Tab {
             content_size: (0, 0),
             form_state: Vec::new(),
             find: (0, 0),
+            lifecycle: Lifecycle::Background,
+            shown_at: Monotonic(0),
         }
     }
 
@@ -329,6 +343,8 @@ pub struct TabInfo {
     pub renderer: Option<RendererId>,
     /// Root scroll offset of the page (px).
     pub scroll: (i32, i32),
+    /// Lifecycle of the tab's renderer (design §16.1); `None` without a renderer.
+    pub lifecycle: Option<Lifecycle>,
 }
 
 /// The browser side of one renderer channel.
@@ -348,6 +364,9 @@ struct Channel {
     doc_url: String,
     /// Site the renderer is locked to (design §13.2; see `renderer_site`).
     site: String,
+    /// The renderer process group it lives in (design §16.5): its own site, or the group of
+    /// the cookie-less site whose process it shares.
+    group: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -370,6 +389,8 @@ struct NetRequest {
     meta: Option<ResponseMeta>,
     bytes: Vec<u8>,
     too_large: bool,
+    /// `FromNet::SiteCookies` of a document, until its response names the site.
+    cookies: Option<bool>,
 }
 
 /// Which field has the keyboard.
@@ -454,6 +475,16 @@ pub struct Browser {
     star: Option<bool>,
     star_url: String,
     star_dirty: bool,
+    /// Thresholds and renderer cap (design §16.4).
+    policy: MemoryPolicy,
+    /// The last memory report.
+    memory: Option<MemoryReport>,
+    /// Whether each site seen has cookies (design §16.5); bounded by `MAX_COOKIE_SITES`.
+    cookie_sites: BTreeMap<String, bool>,
+    /// Tabs discarded for memory or the renderer cap.
+    discards: u64,
+    /// Renderer processes started past the cap (a site with cookies, nothing to discard).
+    over_cap: u64,
 }
 
 impl std::fmt::Debug for Browser {
@@ -681,6 +712,11 @@ impl Browser {
             star: None,
             star_url: String::new(),
             star_dirty: true,
+            policy: MemoryPolicy::for_ram(env.physical_memory()),
+            memory: None,
+            cookie_sites: BTreeMap::new(),
+            discards: 0,
+            over_cap: 0,
         };
         b.restore_stub();
         b.refresh_page();
@@ -834,6 +870,7 @@ impl Browser {
             ShellEvent::Command(c) => self.command(c),
             ShellEvent::RendererGone(id) => self.renderer_gone(id),
             ShellEvent::NetRestarted => self.net_restarted(),
+            ShellEvent::Memory(report) => self.on_memory(report),
         }
         self.after_event();
         std::mem::take(&mut self.out)
@@ -966,6 +1003,7 @@ impl Browser {
                 can_forward: t.history.can_forward(),
                 renderer: t.renderer,
                 scroll: t.scroll,
+                lifecycle: t.renderer.map(|_| t.lifecycle),
             })
             .collect()
     }
@@ -1118,6 +1156,7 @@ impl Browser {
     /// site by `pools`, and their tiles live in that process's shared section. Without this
     /// call (the harness, `--single-process`) tiles stay in process memory.
     pub fn use_process_tiles(&mut self, pools: TilePools) {
+        pools.set_process_cap(self.policy.renderer_cap);
         self.pools = Some(pools);
     }
 
@@ -1153,13 +1192,13 @@ impl Browser {
     }
 
     fn spawn(&mut self, ti: usize, site: &str) -> Option<RendererId> {
-        let tab = self.tabs.get(ti)?;
-        let tab_id = tab.id;
+        let tab_id = self.tabs.get(ti)?.id;
+        let group = self.place(ti, site);
         let id = RendererId(self.next_renderer);
         self.next_renderer = self.next_renderer.wrapping_add(1).max(1);
         let memory = match &self.pools {
             None => SharedMemory::new(),
-            Some(p) => p.attach(id, site).ok()?,
+            Some(p) => p.attach(id, &group).ok()?,
         };
         self.channels.insert(
             id,
@@ -1174,6 +1213,7 @@ impl Browser {
                 stale_navs: Vec::new(),
                 doc_url: String::new(),
                 site: site.to_owned(),
+                group,
             },
         );
         let (w, h) = self.viewport();
@@ -1208,6 +1248,7 @@ impl Browser {
         if let Some(t) = self.tabs.get_mut(ti) {
             t.renderer = Some(id);
             t.tiles.clear();
+            t.lifecycle = lifecycle;
         }
         Some(id)
     }
@@ -1399,7 +1440,7 @@ impl Browser {
                     Disposition::Download => {
                         let doc = self.channels.get(&id).map_or("", |c| c.doc_url.as_str());
                         let site = origin_of(doc);
-                        self.start_download(&target, method, body, site);
+                        self.start_download(&target, method, body, site, Some(tab_id));
                     }
                 }
             }
@@ -1555,6 +1596,7 @@ impl Browser {
                 meta: None,
                 bytes: Vec::new(),
                 too_large: false,
+                cookies: None,
             },
         );
         req
@@ -1658,6 +1700,7 @@ impl Browser {
                     return;
                 };
                 let purpose = r.purpose;
+                let r_cookies = r.cookies;
                 let (mime, charset) = content_type(headers.as_slice());
                 let final_url = Url::parse(url.as_str()).ok().map(|u| u.as_str().to_owned());
                 let meta = ResponseMeta {
@@ -1672,6 +1715,9 @@ impl Browser {
                 self.bodies.insert(body, req);
                 match purpose {
                     NetPurpose::Document { tab } => {
+                        if let (Some(u), Some(c)) = (&final_url, r_cookies) {
+                            self.note_cookies(&renderer_site(u), c);
+                        }
                         let Some(ti) = self.tab_index(tab) else {
                             return self.drop_net_request(req, true);
                         };
@@ -1827,6 +1873,13 @@ impl Browser {
                 self.net_sandbox = Some(level);
                 self.page_dirty = true;
             }
+            FromNet::SiteCookies { req, has_cookies } => {
+                if let Some(r) = self.net.get_mut(&req)
+                    && matches!(r.purpose, NetPurpose::Document { .. })
+                {
+                    r.cookies = Some(has_cookies);
+                }
+            }
         }
     }
 
@@ -1837,7 +1890,7 @@ impl Browser {
     }
 
     /// A new download of `url` (not requested yet); `None` if too many are running.
-    fn new_download(&mut self, url: &str) -> Option<u64> {
+    fn new_download(&mut self, url: &str, tab: Option<TabId>) -> Option<u64> {
         let running = self
             .downloads
             .iter()
@@ -1859,6 +1912,7 @@ impl Browser {
         };
         let mut d = Download {
             key,
+            tab,
             info: DownloadInfo {
                 id: 0,
                 url: url.to_owned(),
@@ -1901,8 +1955,9 @@ impl Browser {
         method: NetMethod,
         body: Option<Vec<u8>>,
         site: BoundedString<512>,
+        tab: Option<TabId>,
     ) {
-        let Some(key) = self.new_download(url) else {
+        let Some(key) = self.new_download(url, tab) else {
             return;
         };
         let req = self.new_net_request(NetPurpose::Download(key));
@@ -1951,7 +2006,8 @@ impl Browser {
             self.set_title();
             self.redraw_chrome();
         }
-        let Some(key) = self.new_download(meta.url.as_str()) else {
+        let tab = self.tabs.get(ti).map(|t| t.id);
+        let Some(key) = self.new_download(meta.url.as_str(), tab) else {
             return self.drop_net_request(req, true);
         };
         if let Some(r) = self.net.get_mut(&req) {
@@ -2128,9 +2184,12 @@ impl Browser {
         }
         // One renderer per site (design §13.2): a document of another site gets a new one.
         let site = renderer_site(meta.url.as_str());
-        let current = self.tabs[ti]
-            .renderer
-            .filter(|r| self.channels.get(r).is_some_and(|c| c.site == site));
+        let current = self.tabs[ti].renderer.filter(|r| {
+            self.channels.get(r).is_some_and(|c| {
+                // A site that has cookies now leaves a shared process (design §16.5).
+                c.site == site && (self.cookie_less(&site) || !self.group_is_shared(&c.group))
+            })
+        });
         let rid = match current {
             Some(r) => r,
             None => {
@@ -2162,6 +2221,295 @@ impl Browser {
             p.renderer_body = Some(body);
         }
         self.send_renderer(rid, ToRenderer::Navigate { nav, meta, body });
+    }
+
+    // ---- Lifecycle and memory pressure (design §16) ----------------------------------
+
+    /// The thresholds and renderer cap in use.
+    pub fn memory_policy(&self) -> MemoryPolicy {
+        self.policy
+    }
+
+    /// Use `policy` from now on (the embedder, or a test, knows better than the environment).
+    pub fn set_memory_policy(&mut self, policy: MemoryPolicy) {
+        self.policy = policy;
+        if let Some(p) = &self.pools {
+            p.set_process_cap(policy.renderer_cap);
+        }
+    }
+
+    /// The last memory report the runtime sent.
+    pub fn memory_report(&self) -> Option<&MemoryReport> {
+        self.memory.as_ref()
+    }
+
+    /// Tabs discarded so far for memory or the renderer cap.
+    pub fn discarded_tabs(&self) -> u64 {
+        self.discards
+    }
+
+    /// Renderer processes started past the cap so far (a site with cookies, or one not known
+    /// yet, when no process could be freed; design §16.5).
+    pub fn renderer_cap_exceeded(&self) -> u64 {
+        self.over_cap
+    }
+
+    /// Renderer process groups in use (the renderer processes, design §16.5).
+    pub fn renderer_groups(&self) -> usize {
+        self.group_count()
+    }
+
+    /// Whether `site` is known to have no cookies (`FromNet::SiteCookies`).
+    pub fn site_without_cookies(&self, site: &str) -> bool {
+        self.cookie_less(site)
+    }
+
+    /// Change tab `ti`'s lifecycle (design §16.1): the renderer is told, and a frozen tab's
+    /// tiles go back to it (they are stale by the time the tab shows again).
+    fn set_tab_lifecycle(&mut self, ti: usize, state: Lifecycle) {
+        let Some(t) = self.tabs.get_mut(ti) else {
+            return;
+        };
+        let Some(rid) = t.renderer else {
+            t.lifecycle = state;
+            return;
+        };
+        if t.lifecycle == state {
+            return;
+        }
+        t.lifecycle = state;
+        let released: Vec<TileId> = if state == Lifecycle::Frozen {
+            std::mem::take(&mut t.tiles).into_values().collect()
+        } else {
+            Vec::new()
+        };
+        self.send_renderer(rid, ToRenderer::SetLifecycle(state));
+        for part in released.chunks(MAX_TILES) {
+            if let Some(v) = BoundedVec::new(part.to_vec()) {
+                self.send_renderer(rid, ToRenderer::TilesReleased(v));
+            }
+        }
+    }
+
+    /// Whether background tab `ti` may be frozen now.
+    fn freezable(&self, ti: usize) -> bool {
+        self.tabs.get(ti).is_some_and(|t| {
+            ti != self.active
+                && t.renderer.is_some()
+                && t.lifecycle == Lifecycle::Background
+                && t.loading.is_none()
+        })
+    }
+
+    /// Freeze the tabs that have been in the background for [`FREEZE_AFTER_MS`].
+    fn freeze_idle(&mut self) {
+        let now = self.now.0;
+        for ti in 0..self.tabs.len() {
+            if self.freezable(ti) && now.saturating_sub(self.tabs[ti].shown_at.0) >= FREEZE_AFTER_MS
+            {
+                self.set_tab_lifecycle(ti, Lifecycle::Frozen);
+            }
+        }
+    }
+
+    /// The runtime measured every process (design §16.4).
+    fn on_memory(&mut self, report: MemoryReport) {
+        let pressure = self.policy.pressure(report.total());
+        self.memory = Some(report);
+        if pressure >= Pressure::Moderate {
+            for ti in 0..self.tabs.len() {
+                if self.freezable(ti) {
+                    self.set_tab_lifecycle(ti, Lifecycle::Frozen);
+                }
+            }
+        }
+        if pressure == Pressure::Critical {
+            // One per report: the next report decides again with the memory given back.
+            if let Some(ti) = self.oldest_discardable() {
+                self.discard(ti);
+            }
+        }
+    }
+
+    /// Whether tab `ti` may be discarded (design §16.2).
+    fn discardable(&self, ti: usize) -> bool {
+        let Some(t) = self.tabs.get(ti) else {
+            return false;
+        };
+        ti != self.active
+            && !t.pinned
+            && t.form_state.is_empty()
+            && t.loading.is_none()
+            && t.content == TabContent::Page
+            && t.renderer.is_some()
+            && !self
+                .downloads
+                .iter()
+                .any(|d| d.tab == Some(t.id) && d.info.state == DownloadState::InProgress)
+    }
+
+    /// The discardable tab hidden longest.
+    fn oldest_discardable(&self) -> Option<usize> {
+        (0..self.tabs.len())
+            .filter(|&ti| self.discardable(ti))
+            .min_by_key(|&ti| self.tabs[ti].shown_at)
+    }
+
+    /// Discard tab `ti` (design §16.1): its renderer channel closes (the process ends with its
+    /// last channel); its address, title and session history stay, and it loads again when
+    /// shown.
+    fn discard(&mut self, ti: usize) {
+        let Some(rid) = self.tabs.get(ti).and_then(|t| t.renderer) else {
+            return;
+        };
+        self.close_renderer(rid);
+        let t = &mut self.tabs[ti];
+        t.content = TabContent::Discarded;
+        t.scroll = (0, 0);
+        t.content_size = (0, 0);
+        t.find = (0, 0);
+        t.lifecycle = Lifecycle::Background;
+        self.discards = self.discards.saturating_add(1);
+    }
+
+    /// Note whether `site` has cookies; once it has, it keeps that mark.
+    fn note_cookies(&mut self, site: &str, has: bool) {
+        let full = self.cookie_sites.len() >= MAX_COOKIE_SITES;
+        match self.cookie_sites.get_mut(site) {
+            Some(v) => *v |= has,
+            // Beyond the table the site counts as having cookies (never shared).
+            None if full => {}
+            None => {
+                self.cookie_sites.insert(site.to_owned(), has);
+            }
+        }
+    }
+
+    fn cookie_less(&self, site: &str) -> bool {
+        self.cookie_sites.get(site) == Some(&false)
+    }
+
+    fn group_count(&self) -> usize {
+        let mut groups: Vec<&str> = self.channels.values().map(|c| c.group.as_str()).collect();
+        groups.sort_unstable();
+        groups.dedup();
+        groups.len()
+    }
+
+    /// Whether process group `group` holds more than one site.
+    fn group_is_shared(&self, group: &str) -> bool {
+        let mut sites = self
+            .channels
+            .values()
+            .filter(|c| c.group == group)
+            .map(|c| c.site.as_str());
+        let first = sites.next();
+        sites.any(|s| Some(s) != first)
+    }
+
+    /// The group a new channel of `site` joins without starting a process: one already
+    /// showing the site — unless the site has (or may have) cookies and the group is shared.
+    fn joinable_group(&self, site: &str) -> Option<String> {
+        self.channels
+            .values()
+            .filter(|c| c.site == site)
+            .map(|c| c.group.as_str())
+            .find(|g| self.cookie_less(site) || !self.group_is_shared(g))
+            .map(str::to_owned)
+    }
+
+    /// A group name for a new process of `site`, unused by any channel.
+    fn fresh_group(&self, site: &str) -> String {
+        let used = |g: &str| self.channels.values().any(|c| c.group == g);
+        if !used(site) {
+            return site.to_owned();
+        }
+        for n in 2..=self.channels.len().saturating_add(2) {
+            let g = format!("{site}#{n}");
+            if !used(&g) {
+                return g;
+            }
+        }
+        format!("{site}#{}", self.next_renderer)
+    }
+
+    /// The process group a new channel of tab `ti` showing `site` goes to (design §16.5):
+    /// the site's own; at the cap, first the oldest group whose tabs may all be discarded is
+    /// discarded, then a site without cookies shares the smallest group of sites without
+    /// cookies; otherwise the cap is exceeded (a site with cookies is never shared).
+    fn place(&mut self, ti: usize, site: &str) -> String {
+        if let Some(g) = self.joinable_group(site) {
+            return g;
+        }
+        if self.group_count() < self.policy.renderer_cap || self.discard_oldest_group(ti) {
+            return self.fresh_group(site);
+        }
+        if self.cookie_less(site) {
+            if let Some(g) = self.shareable_group() {
+                return g;
+            }
+        }
+        self.over_cap = self.over_cap.saturating_add(1);
+        self.fresh_group(site)
+    }
+
+    /// Discard every tab of the group whose most recently shown tab is the oldest, among the
+    /// groups whose tabs (other than `except`) may all be discarded. Returns whether one was.
+    fn discard_oldest_group(&mut self, except: usize) -> bool {
+        // group -> (all discardable, newest shown, tabs)
+        let mut groups: BTreeMap<&str, (bool, Monotonic, Vec<usize>)> = BTreeMap::new();
+        for (ti, t) in self.tabs.iter().enumerate() {
+            if ti == except {
+                continue;
+            }
+            let Some(c) = t.renderer.and_then(|r| self.channels.get(&r)) else {
+                continue;
+            };
+            let e = groups
+                .entry(c.group.as_str())
+                .or_insert((true, Monotonic(0), Vec::new()));
+            e.0 &= self.discardable(ti);
+            e.1 = e.1.max(t.shown_at);
+            e.2.push(ti);
+        }
+        // A group with a channel of no tab (closing) or of `except` is not freed by this.
+        let busy = |g: &str| {
+            self.channels.iter().any(|(r, c)| {
+                c.group == g
+                    && !self
+                        .tabs
+                        .iter()
+                        .enumerate()
+                        .any(|(ti, t)| ti != except && t.renderer == Some(*r))
+            })
+        };
+        let victim = groups
+            .iter()
+            .filter(|(g, (all, _, _))| *all && !busy(g))
+            .min_by_key(|(_, (_, newest, _))| *newest)
+            .map(|(_, (_, _, tabs))| tabs.clone());
+        let Some(tabs) = victim else {
+            return false;
+        };
+        for ti in tabs {
+            self.discard(ti);
+        }
+        true
+    }
+
+    /// The group with the fewest channels among those whose sites all have no cookies.
+    fn shareable_group(&self) -> Option<String> {
+        let mut groups: BTreeMap<&str, (bool, usize)> = BTreeMap::new();
+        for c in self.channels.values() {
+            let e = groups.entry(c.group.as_str()).or_insert((true, 0));
+            e.0 &= self.cookie_less(&c.site);
+            e.1 += 1;
+        }
+        groups
+            .into_iter()
+            .filter(|(_, (ok, _))| *ok)
+            .min_by_key(|(_, (_, n))| *n)
+            .map(|(g, _)| g.to_owned())
     }
 
     // ---- Navigation ------------------------------------------------------------------
@@ -2219,9 +2567,14 @@ impl Browser {
         }
         // A tab without a renderer gets one now, for the site asked for, so it starts while
         // the request runs; `start_document` switches it if the response is of another site.
+        // At the renderer cap a new site waits for its response, which says whether it has
+        // cookies (design §16.5).
         if self.tabs[ti].renderer.is_none() {
             let site = renderer_site(u.as_str());
-            self.spawn(ti, &site);
+            if self.joinable_group(&site).is_some() || self.group_count() < self.policy.renderer_cap
+            {
+                self.spawn(ti, &site);
+            }
         }
         let req = self.new_net_request(NetPurpose::Document {
             tab: self.tabs[ti].id,
@@ -2366,6 +2719,8 @@ impl Browser {
         tab.url = url.to_owned();
         tab.title = title.to_owned();
         tab.find = (0, 0);
+        // A new document has no edited fields (design §16.2).
+        tab.form_state.clear();
         let leaving_page = content != TabContent::Page;
         tab.content = content;
         if leaving_page && !tab.tiles.is_empty() {
@@ -2481,7 +2836,9 @@ impl Browser {
         }
         self.next_tab = id.0.wrapping_add(1).max(1);
         self.session_dirty = true;
-        self.tabs.push(Tab::new(id));
+        let mut tab = Tab::new(id);
+        tab.shown_at = self.now;
+        self.tabs.push(tab);
         let ti = self.tabs.len() - 1;
         if activate {
             self.activate(ti);
@@ -2500,13 +2857,13 @@ impl Browser {
         }
         let old = self.active;
         if old != ti {
-            if let Some(r) = self.tabs.get(old).and_then(|t| t.renderer) {
-                self.send_renderer(r, ToRenderer::SetLifecycle(Lifecycle::Background));
+            if let Some(t) = self.tabs.get_mut(old) {
+                t.shown_at = self.now;
             }
-            if let Some(r) = self.tabs[ti].renderer {
-                self.send_renderer(r, ToRenderer::SetLifecycle(Lifecycle::Active));
-            }
+            self.set_tab_lifecycle(old, Lifecycle::Background);
+            self.set_tab_lifecycle(ti, Lifecycle::Active);
         }
+        self.tabs[ti].shown_at = self.now;
         self.active = ti;
         self.prompt = None;
         self.drag = None;
@@ -2652,6 +3009,7 @@ impl Browser {
 
     fn tick(&mut self, t: Monotonic) {
         self.now = t;
+        self.freeze_idle();
         let frame = t.0 / 50;
         if self
             .tabs

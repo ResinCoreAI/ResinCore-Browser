@@ -197,6 +197,8 @@ enum Outcome {
         body: Vec<u8>,
         orb_blocked: bool,
         progress: Vec<(u64, Option<u64>)>,
+        /// `SiteCookies` before the response (documents only).
+        site_cookies: Option<bool>,
     },
     Failed(NetError),
 }
@@ -227,6 +229,7 @@ fn wait_all(svc: &NetService, ids: &[ReqId]) -> HashMap<ReqId, Outcome> {
     let mut bodies: HashMap<u32, ReqId> = HashMap::new();
     let mut partial: HashMap<ReqId, Outcome> = HashMap::new();
     let mut done: HashMap<ReqId, Outcome> = HashMap::new();
+    let mut cookies: HashMap<ReqId, bool> = HashMap::new();
     while done.len() < ids.len() {
         let ev = svc
             .events()
@@ -242,6 +245,7 @@ fn wait_all(svc: &NetService, ids: &[ReqId]) -> HashMap<ReqId, Outcome> {
                 orb_blocked,
             } => {
                 bodies.insert(body.0, req);
+                let site_cookies = cookies.remove(&req);
                 partial.insert(
                     req,
                     Outcome::Ok {
@@ -255,6 +259,7 @@ fn wait_all(svc: &NetService, ids: &[ReqId]) -> HashMap<ReqId, Outcome> {
                         body: Vec::new(),
                         orb_blocked,
                         progress: Vec::new(),
+                        site_cookies,
                     },
                 );
             }
@@ -288,6 +293,16 @@ fn wait_all(svc: &NetService, ids: &[ReqId]) -> HashMap<ReqId, Outcome> {
             }
             // Sent by the network process's role after its lockdown, never by the service.
             FromNet::SandboxStatus(_) => panic!("the service reported a sandbox level"),
+            FromNet::SiteCookies { req, has_cookies } => {
+                assert!(
+                    !partial.contains_key(&req) && !done.contains_key(&req),
+                    "cookie state after the response of {req:?}"
+                );
+                assert!(
+                    cookies.insert(req, has_cookies).is_none(),
+                    "twice for {req:?}"
+                );
+            }
         }
     }
     done
@@ -331,9 +346,16 @@ fn cookies_round_trip_and_set_cookie_is_filtered() {
         &server.url("127.0.0.1", "/set"),
         Destination::Document,
     );
-    let Outcome::Ok { headers, .. } = &set else {
+    let Outcome::Ok {
+        headers,
+        site_cookies,
+        ..
+    } = &set
+    else {
         panic!()
     };
+    // The site has cookies once this response stored them (design §16.5).
+    assert_eq!(*site_cookies, Some(true));
     assert!(
         !headers
             .iter()
@@ -374,6 +396,27 @@ fn cookies_round_trip_and_set_cookie_is_filtered() {
         Destination::Document,
     );
     assert_eq!(echo.body(), b"");
+    assert!(matches!(
+        echo,
+        Outcome::Ok {
+            site_cookies: Some(false),
+            ..
+        }
+    ));
+    // Only documents are reported.
+    let image = get(
+        &svc,
+        5,
+        &server.url("127.0.0.1", "/echo"),
+        Destination::Image,
+    );
+    assert!(matches!(
+        image,
+        Outcome::Ok {
+            site_cookies: None,
+            ..
+        }
+    ));
 }
 
 #[test]

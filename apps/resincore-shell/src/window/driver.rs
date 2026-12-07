@@ -168,6 +168,10 @@ impl Environment for ShellEnv {
     fn now(&self) -> Monotonic {
         Monotonic(0)
     }
+
+    fn physical_memory(&self) -> Option<u64> {
+        resincore_browser::physical_memory()
+    }
 }
 
 /// The build id renderers in this process answer `Hello` with: the version, padded. (A

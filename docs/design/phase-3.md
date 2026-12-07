@@ -436,6 +436,75 @@ SF: แท็บ (เปิด/ปิด/ย้ายด้วยการลา
 
 ตาม [ARCHITECTURE §8.3–§8.4](../ARCHITECTURE.md#83-กลไกบังคับ-budget): `active → background → frozen → discarded` · discard ไม่ทำกับแท็บ pinned, มีฟอร์มที่กรอกค้าง, กำลัง download · memory pressure: browser รวมแรมทุก process แล้วส่ง `SetLifecycle`/สัญญาณทิ้ง cache · เกณฑ์ 20 แท็บ (static-10 ×2) รวม < 250 MB
 
+รายละเอียดของ **WP-LC** (เติม 2026-12-07 ก่อนเริ่มตาม §20.4) อยู่ใน §16.1–§16.7 · WP-BN เขียนส่วนของตัวเองแยก
+
+### 16.1 สถานะของแท็บ
+
+สถานะอยู่ใน `Browser` ต่อแท็บ (`Tab::lifecycle` + เวลาที่ถูกซ่อนล่าสุด) และส่งถึง renderer ด้วย `ToRenderer::SetLifecycle` ที่มีอยู่แล้ว (protocol ไม่เปลี่ยน) · discarded ใช้ `TabContent::Discarded` ของ session restore (WP-SF) ซ้ำ
+
+| สถานะ | เข้าเมื่อ | Browser ทำ | Renderer ทำ |
+|---|---|---|---|
+| active | แท็บถูกเลือก | ส่ง `SetLifecycle(Active)` · ขอ frame | วาด tile, ขอรูปที่ถูกทิ้งไปตอน frozen ใหม่ |
+| background | แท็บอื่นถูกเลือก (ทันที) | ส่ง `SetLifecycle(Background)` · จำเวลาที่ซ่อน | ไม่วาด tile (มีแล้วจาก WP-BR) |
+| frozen | background นาน ≥ `FREEZE_AFTER_MS` (5 นาที, วัดด้วย `Tick`) **หรือ** memory pressure ≥ moderate (ทุกแท็บ background ทันที) | ส่ง `SetLifecycle(Frozen)` · คืน tile ที่ถืออยู่ด้วย `TilesReleased` และลืมตารางของแท็บ | **ทิ้ง cache** (นี่คือ "สัญญาณทิ้ง cache" — ไม่มี message ใหม่): shaping cache, glyph cache ของ rasterizer, รูปที่ decode แล้ว (เก็บขนาด natural ไว้ layout ไม่ขยับ, กลับเป็น `Pending` เพื่อขอใหม่เมื่อ thaw), ตาราง tile ที่ส่งไปแล้ว · ไม่ขอ resource ใหม่และไม่ส่ง frame จนกว่าจะ active/background |
+| discarded | memory pressure ระดับ critical หรือถึงเพดาน renderer (§16.5) และแท็บผ่านกฎ §16.2 | ปิด channel ของ renderer (`Shutdown` + `CloseRenderer`; process จบเมื่อ channel สุดท้ายปิด) · `TabContent::Discarded` · เก็บ URL, title, session history (ตำแหน่ง scroll และฟอร์มไม่เก็บ — journal ยังไม่เก็บ ตาม §24 SF) | — |
+
+กลับจาก frozen: แท็บที่ถูกเลือกได้ `SetLifecycle(Active)` (ขอรูปใหม่ แล้ววาด) · กลับจาก discarded: เลือกแท็บแล้ว reload จาก history (ทางเดียวกับแท็บที่กู้จาก journal) · แท็บที่ไม่มี renderer (new tab, `about:blank`, หน้า `resincore://`, error, crash) ไม่มีสถานะให้เปลี่ยน
+
+### 16.2 กฎห้าม discard
+
+แท็บถูก discard ได้เมื่อ **ทุกข้อ** จริง: ไม่ใช่แท็บ active · ไม่ pin · ไม่มีฟอร์มที่กรอกค้าง — `form_state` ว่าง (browser ได้ `FormState` เมื่อผู้ใช้แก้ control เท่านั้น และ journal ยังไม่เก็บฟอร์ม จึงถือว่ากู้ไม่ได้; ล้างเมื่อ commit เอกสารใหม่) · ไม่มี download ที่ยังวิ่งอยู่ซึ่งเริ่มจากแท็บนั้น (`Download::tab`) · ไม่มี navigation ค้าง · แสดง `TabContent::Page` และมี renderer · ลำดับ: แท็บที่ถูกซ่อนนานที่สุดก่อน (เวลาที่ถูกซ่อนล่าสุดน้อยที่สุด) · เสียง/upload ยังไม่มีในเฟส 3
+
+### 16.3 การวัดแรม
+
+`resincore-platform::memory` (ส่วน OS อยู่ใน `ffi` ตาม ADR 0011 C.3):
+
+| OS | แรมของ process (`private_bytes`) | แรมของเครื่อง (`physical_memory`) |
+|---|---|---|
+| Windows | `K32GetProcessMemoryInfo` + `PROCESS_MEMORY_COUNTERS_EX2::PrivateWorkingSetSize` (ตรง ADR 0012) · Windows ที่ไม่รู้จัก EX2 → `PROCESS_MEMORY_COUNTERS_EX::PrivateUsage` | `GlobalMemoryStatusEx` |
+| Linux | `/proc/<pid>/statm`: (resident − shared) × page size (ไม่ต้อง `unsafe`; page size จาก `sysconf` ใน `ffi`) | `/proc/meminfo` `MemTotal` |
+| macOS | `proc_pid_rusage(RUSAGE_INFO_V2)::ri_phys_footprint` (ตรง ADR 0012 · `task_info` ของ process อื่นต้องมี task port จาก `task_for_pid` ซึ่งต้องมี entitlement จึงไม่ใช้) | `sysctlbyname("hw.memsize")` |
+
+feature ใหม่ของ `windows-sys`: `Win32_System_ProcessStatus`, `Win32_System_SystemInformation` (บันทึกใน ADR 0020)
+
+ตัววัดทั้งสามไม่นับ page ของ section ที่แชร์ (tile) จึงบวก tile เองครั้งเดียว: slot ที่ถูกจองใน `TilePools` × `TILE_BYTES` (ADR 0012: shared memory ที่เราสร้างนับครั้งเดียว) · slot ที่ grant ให้ channel แล้วอยู่กับ channel จนปิด — freeze คืน tile ให้ renderer (`TilesReleased`) แต่ไม่คืน slot ให้ section จึงไม่ลดตัวเลข tile (ต้องมี message ถอน grant — เปิดไว้ใน §24 LC)
+
+Runtime วัดทุก `MEMORY_SAMPLE_INTERVAL` (10 วินาที) ใน `Runtime::poll` แล้วส่ง `ShellEvent::Memory(MemoryReport)` (event ใหม่ของ `resincore-browser`, ไม่ใช่ IPC): แรมของ browser process, network process, แต่ละ renderer process (พร้อม channel ที่อยู่ในนั้น) และ tile · แหล่งตัวเลขเป็น trait `MemorySource` (ของจริง = `resincore-platform`, test ใช้ของปลอม) · `InProcessRuntime` วัดเมื่อขอด้วย `memory_source` เท่านั้น (`resincore open --single-process` ขอ; test เดิมไม่ได้ event ใหม่) และรายงานเฉพาะ browser process · หน้าต่างตื่นทุก 10 วินาทีเมื่อ idle เพื่อส่ง `Tick` (ขับทั้งการวัดและตัวจับเวลา freeze)
+
+### 16.4 เกณฑ์ (`MemoryPolicy`, ผูกกับแรมของเครื่อง)
+
+`Environment::physical_memory()` (method ใหม่ default `None`) → `MemoryPolicy::for_ram`:
+
+- เพดาน renderer process = clamp(RAM GiB × 3 / 2, 4, 32) → 4 GB = 6, **8 GB = 12** (ARCHITECTURE §3.3), 16 GB = 24 · ไม่รู้แรม = 12
+- moderate = RAM / 8 (อย่างน้อย 256 MiB) · critical = RAM / 4 (อย่างน้อย 512 MiB) → 8 GB: 1 GiB / 2 GiB
+- ทุก `Memory` report: รวม < moderate → ไม่ทำอะไร (มีแค่ freeze ตามเวลา) · ≥ moderate → freeze ทุกแท็บ background · ≥ critical → freeze ทุกแท็บ background แล้ว discard แท็บที่ผ่าน §16.2 และถูกซ่อนนานที่สุด **1 แท็บต่อ report** (report ถัดไปตัดสินใหม่จากตัวเลขหลัง discard จึงไม่ discard เกินจำเป็น)
+
+### 16.5 เพดาน renderer (บังคับจริง)
+
+`Browser` นับ **กลุ่ม process**: `Channel::group` (ปกติ = site ของมัน · ถ้าแชร์ = กลุ่มของ host) · จำนวน renderer process = จำนวนกลุ่มที่ต่างกัน (ทั้ง in-process และ process จริง: `TilePools::attach` ใช้ชื่อกลุ่มแทน site) · channel ใหม่ที่ต้องการกลุ่มใหม่เมื่อมีกลุ่มเท่าเพดานแล้ว:
+
+1. **discard ก่อน:** เลือกกลุ่มที่ทุกแท็บในกลุ่มผ่าน §16.2 และแท็บที่ใช้ล่าสุดในกลุ่มเก่าที่สุด → discard ทุกแท็บของกลุ่มนั้น (process จบ)
+2. **แล้วจึงแชร์:** ถ้า site ใหม่รู้แล้วว่าไม่มี cookie → เข้ากลุ่มที่ทุก site ในกลุ่มไม่มี cookie (กลุ่มที่มี channel น้อยที่สุด) · Hello ยัง lock channel กับ site ของมันเอง
+3. ไม่ได้ทั้งสองข้อ (site มี cookie หรือยังไม่รู้, และไม่มีกลุ่มที่ discard ได้): ได้ process ใหม่ **เกินเพดาน** และนับไว้ใน `Browser::renderer_cap_exceeded` — site ที่ login ไม่ถูกแชร์ ([ARCHITECTURE §3.3](../ARCHITECTURE.md#33-นโยบายจำนวน-renderer-และ-site-isolation))
+
+สถานะ cookie: message ใหม่แบบ additive `FromNet::SiteCookies { req, has_cookies }` (id 7) ที่ network process ส่งก่อน `Response` ของ request ชนิด `Document`: jar มี cookie ที่จะส่งไปกับ URL สุดท้าย (หลังรับ `Set-Cookie` ของ response นี้แล้ว) หรือไม่ · browser จำต่อ site (`true` ติดถาวรจนปิด browser, ตารางไม่เกิน 1,024 site — เกินแล้ว site ใหม่ถือว่ามี cookie) · ไม่มี message (FakeNet, network รุ่นเก่า) = ไม่รู้ = ถือว่ามี cookie · การ spawn ล่วงหน้าตอน `navigate` (ก่อนได้ response) ทำเฉพาะเมื่อยังไม่ถึงเพดาน มิฉะนั้นรอ `start_document` ที่รู้สถานะ cookie แล้ว · site ที่แชร์อยู่แล้วกลายเป็นมี cookie → เอกสารถัดไปของมันได้กลุ่มใหม่ · `ProcessRuntime` เก็บ renderer สำรองเฉพาะเมื่อจำนวน process < เพดาน (`TilePools::process_cap`)
+
+### 16.6 WP-LC
+
+| WP | ชื่อ | ไฟล์ที่เป็นเจ้าของ | รอ | ขนาด |
+|---|---|---|---|---|
+| **LC** | Tab lifecycle + memory pressure | `resincore-platform/src/{memory.rs,ffi/**}` (วัดแรม), `resincore-browser/src/lifecycle.rs` (ใหม่: `MemoryPolicy`, `MemoryReport`, `MemorySource`, การเลือกแท็บ/กลุ่ม), ส่วน lifecycle + เพดานใน `browser.rs` (`activate`, `spawn`, `tick`, handler ของ `Memory`/`SiteCookies`), `runtime/{process.rs,in_process.rs}` (การวัด), `memory.rs` (กลุ่ม + เพดานใน `TilePools`), การทิ้ง cache ใน `resincore-render/src/host.rs` (+ `ImageState::drop_decoded` ใน `images.rs`), `FromNet::SiteCookies` ใน `resincore-ipc/src/net.rs` + `resincore-net/src/service.rs`, ตัวตื่น 10 วินาทีใน `apps/resincore-shell/src/window/mod.rs`, `apps/resincore-shell/tests/memory.rs` | wave B merge | M |
+
+### 16.7 Acceptance ของ WP-LC
+
+| ต้องผ่าน |
+|---|
+| unit/harness test ต่อกฎ (ใช้ `MemoryReport` ปลอม): สลับแท็บ → `Background`/`Active` · background ≥ 5 นาที → `Frozen` + tile ถูกคืน · moderate → ทุกแท็บ background `Frozen` · critical → discard แท็บที่ซ่อนนานที่สุด 1 แท็บต่อ report · ไม่ discard แท็บ active / pinned / มี `form_state` / มี download วิ่ง / กำลังโหลด · แท็บ discarded กลับมาโหลดใหม่เมื่อเลือก · เพดานจาก RAM (4/8/16 GB, ไม่รู้) · ถึงเพดาน → discard กลุ่มที่เก่าที่สุดก่อน → แชร์เฉพาะ site ไม่มี cookie → site มี cookie ไม่ถูกแชร์ (เกินเพดาน) · `TilePools` ไม่สร้างตัวสำรองเมื่อถึงเพดาน |
+| renderer: `Frozen` ทิ้ง shaping/glyph cache และรูป (`decoded_bytes` = 0), ไม่วาดและไม่ขอ resource; กลับ `Active` ขอรูปใหม่แล้ววาดได้ภาพเดิม |
+| network: `SiteCookies` ส่งก่อน `Response` ของเอกสารเท่านั้น, ถูกต้องทั้ง site ที่มีและไม่มี cookie; codec round-trip + fuzz corpus |
+| platform: วัดแรมของตัวเองและของ process ลูกได้ค่า > 0 บน 3 OS (CI), แรมของเครื่อง > 0; pid ที่ตายแล้วคืน error ไม่ panic |
+| เป้า (process จริงบน CI 3 OS, `apps/resincore-shell/tests/memory.rs`, พิมพ์ตัวเลขใน log): `mem.blank_total` < 50 MB (browser + network + renderer ที่แสดงเอกสารเปล่า + ตัวสำรอง) · `mem.static10_tab_mean` < 30 MB (ส่วนของ renderer ต่อแท็บ: แรมของ renderer process ที่เพิ่มขึ้นต่อแท็บ + tile ของแท็บ) · `mem.tabs20_total` < 250 MB (static-10 ×2 = 20 แท็บ, หลัง freeze) — หน้ามาจาก loopback server ในไฟล์ test (`file:` ถูก network process บล็อก) จึงเป็น site เดียว = renderer process เดียว; บรรทัด `mem.tabs20_one_site_each` ประมาณกรณี process ละหน้า · ตัวเลขทางการเป็นของ R1 + release build (WP-BN เติม `benches/budgets.toml`) |
+
 ## 17. การวัดและ gate
 
 เพิ่มใน `benches/budgets.toml` และ `xtask bench` (ค่า R1 คือเป้า, CI ใช้ 2× สำหรับ wall-clock แบบเดียวกับเฟส 2):
@@ -634,3 +703,4 @@ Wave B: **MP** multi-process (§13), **SB** sandbox (§14), **SH** หน้า�
 | SF | merge แล้ว (history + เติมคำใน address bar, bookmark, download (แถบล่าง + หน้า), session journal กู้แท็บหลัง crash, หน้า error 4 แบบ, เช็กอัปเดตวันละครั้ง + แถบอัปเดต, `resincore://sandbox` ผ่าน `FromRenderer::SandboxStatus`, `Profile::open` บน resincore-store) | `3450c97` | GitHub CI ผ่าน 3 OS (run 47826156130); ไม่มี search engine (ข้อความที่ไม่ใช่ URL ยังถามเปิดเป็น https); **หน้าต่างยังใช้ `Profile::ephemeral()` และไม่ทำ `ShellEffect::System`** (เช็กอัปเดต, restart, เปิดโฟลเดอร์); network process รายงานระดับ sandbox ไม่ได้ (ไม่มี message ใน `FromNet`); journal ไม่เก็บ scroll/ฟอร์ม และถูกอ่านทั้งไฟล์ก่อนเฟรมแรก (ขัด §10 ที่ให้อ่าน stub 4 KiB); test `pipe::tests::transport_works_with_channels_and_reports_close` ล้มแบบสุ่มครั้งหนึ่งบน Linux |
 | SI | merge แล้ว (renderer + network รันใต้ sandbox จริงครบวงบน CI 3 OS: โหลดหน้าผ่าน `ProcessRuntime` และผ่าน `resincore open` จริงโดยไม่มี `--no-sandbox`; ล้มแบบปิด: sandbox ล้ม = หน้า error ในแท็บ ไม่ถอยไป in-process (ถอยเฉพาะหา exe ไม่เจอ); selftest รับเป้า probe จาก parent; บันทึก syscall ที่ seccomp ปฏิเสธได้) | `5d9bc58` | GitHub CI ผ่าน 3 OS (run 47835075677); แก้บั๊ก network process ไม่ได้รับไดเรกทอรี profile (Landlock/Seatbelt บังคับ cache ไว้ในหน่วยความจำ); seccomp ปฏิเสธ renderer/network จริง 0 ครั้ง; **win32k lockdown ยังเปิดอยู่** — renderer จริงทำงานได้; ระดับ: renderer Windows `Full` / Linux runner `Reduced("user namespace")` / macOS `Full`, network Windows `Reduced("restricted token")` / Linux `Full` / macOS `Full`; โหลดหน้าแรกในลูกที่มี sandbox 132–1110 ms (debug); ความล้มเหลวที่ไม่ใช่ sandbox (pipe/shm ชั่วคราว) ก็ถูกนับเป็น sandbox และหยุดลูกทั้งหมดจน restart; เส้นทาง SIGSYS ของ aarch64 ยังไม่เคยรัน |
 | SW | ทำแล้วบน branch `wp-sw` ยังไม่ merge (หน้าต่างใช้ profile จริง; `ShellEffect::System` — เช็กอัปเดต + ติดตั้งรอ restart, restart หลังปิดลูกและปิด profile, เปิดโฟลเดอร์; network process รายงานระดับ sandbox ด้วย `FromNet::SandboxStatus` (id 6, additive); ก่อนเฟรมแรกอ่านแค่ session stub ≤ 4 KiB; error ของ pipe/shm ลองใหม่ ≤ 3 ครั้งแล้วเป็น `ChildFailure::Setup` ไม่ใช่ sandbox failure; usage + เก็บกวาด `headless.rs`) | — | ผ่านในเครื่อง Windows: `cargo test -p resincore-shell` (รวม `tests/window.rs` ที่เปิดหน้าต่างจริงและลูกที่มี sandbox), `resincore-browser`, `resincore-ipc`, `resincore-net`, `resincore-store`, clippy ทั้ง workspace, fmt, fuzz compile — **ยังไม่มี GitHub CI** (Linux/macOS ยังไม่เคยรัน); profile เปิดหลังสร้าง event loop (ไม่มีจอ = ไม่แตะ profile) — download ไป `dirs::downloads_dir()` เว้นแต่ให้ `--profile` (อยู่ใน `<profile>/Downloads`); เปิด profile ไม่ได้ = ephemeral + แจ้ง ไม่แตะไฟล์; **debug build ไม่เช็กอัปเดตเลย** (ตอบ `Failed`) เพื่อไม่ให้ test/CI ติดตั้ง release ทับ binary ที่กำลังทดสอบ — การติดตั้งจริงยังไม่เคยรัน; อัปเดตถูกดาวน์โหลดและติดตั้งเองเมื่อพบ (`Available` → `Staged`) ตาม §15 — เจ้าของยืนยัน; เปิดโฟลเดอร์ใช้ `explorer`/`open`/`xdg-open` ผ่าน `std::process::Command` แทน `ShellExecuteW` (ไม่เพิ่ม `unsafe` หรือ feature ของ `windows-sys`); ก่อนเฟรมแรก event ที่เปลี่ยนแท็บได้ (ไม่ใช่ resize/tick/pointer move/focus/key up) อ่าน journal ก่อนเพื่อไม่ทำของหาย; journal เก่าที่ไม่มี stub: เฟรมแรกเป็นแท็บใหม่ แล้วแท็บจาก journal ตามมา; `Setup` ล้ม: แท็บนั้น crash / request ล้ม ไม่ถอยไป in-process และไม่หยุดลูกอื่น (คำถามเปิดใน handoff §4 ข้อ 3 — เจ้าของยืนยัน); `prepare_spawn` หรือ spawn ที่ล้มยังนับเป็น sandbox failure (fail closed) |
+| LC | ทำแล้วบน branch `claude/wp-lc-7a7184` ยังไม่ merge (§16: active/background/frozen/discarded ผ่าน `SetLifecycle`; freeze หลัง 5 นาทีหรือ moderate; discard 1 แท็บ/report ที่ critical ตามกฎ §16.2; เพดาน renderer จาก RAM บังคับด้วยกลุ่ม process: discard กลุ่มเก่าสุด → แชร์เฉพาะ site ไม่มี cookie (`FromNet::SiteCookies`) → เกินเพดาน; renderer ทิ้ง shaping/glyph cache + รูปที่ decode เมื่อ frozen; วัดแรมจริง 3 OS ใน `resincore-platform::memory`; หน้าต่างตื่นทุก 10 วินาที) | ดู `git log` ของ branch | CI debug (test process เป็น browser) blank / static10 ต่อแท็บ / 20 แท็บ: Windows 10.2 / 9.8 / 163.2 MB · Linux 10.4 / 9.5 / 163.9 MB · **macOS 121.7 / 12.5 / 324.3 MB เกินเป้า** — `phys_footprint` ของ process debug เปล่าราว 30–40 MB ต่อ process (browser 40 MB, renderer 32 MB) จึง assert เป้าเฉพาะ Windows/Linux และให้ macOS ตัดสินด้วย release build บน R1 (WP-BN); ประมาณ process ละหน้า: 169 / 173 / 616 MB; **freeze ไม่ลดตัวเลข**: allocator ไม่คืน heap ให้ OS และ slot tile ที่ grant แล้วอยู่กับ channel จนปิด (section 48 MiB ต่อ process เต็มที่ราว 10 แท็บ 1024×768 — แท็บที่ 11+ ของ site เดียวไม่ได้ tile ซึ่งเป็นข้อจำกัดเดิมของ §13.2) — ต้องมี message ถอน grant; แก้ bug เดิม: host ไม่ตั้ง base URL ของรูป (รูป relative ไม่เคยโหลด) |

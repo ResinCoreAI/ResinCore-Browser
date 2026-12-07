@@ -211,7 +211,7 @@ impl ProcessPlan {
 /// first request.
 fn make_backend(plan: Option<ProcessPlan>) -> Backend {
     let Some(plan) = plan else {
-        return Backend::in_process(InProcessRuntime::new());
+        return Backend::in_process(sampled_in_process());
     };
     match plan.backend() {
         Ok(backend) => backend,
@@ -220,9 +220,17 @@ fn make_backend(plan: Option<ProcessPlan>) -> Backend {
                 "resincore: cannot use child processes ({e}); pages and the network run in \
                  this process instead (as with --single-process)"
             );
-            Backend::in_process(InProcessRuntime::new())
+            Backend::in_process(sampled_in_process())
         }
     }
+}
+
+/// The in-process runtime of `open`, measuring this process's memory (design §16.3).
+fn sampled_in_process() -> InProcessRuntime {
+    InProcessRuntime::new().memory_source(
+        Box::new(resincore_browser::OsMemory),
+        resincore_browser::MEMORY_SAMPLE_INTERVAL,
+    )
 }
 
 /// `file:` URL text for an absolute path: Windows (`C:\x`, `\\?\C:\x`, `\\?\UNC\host\share`)

@@ -7,8 +7,11 @@
 //!   (no default search engine: text that is not a URL asks whether to open `https://<text>`),
 //!   loading through the browser side of the renderer contract (`Navigate` / `BodyChunk` /
 //!   `BodyEnd` for documents, `ResourceData` for the renderer's `RequestResource`), tiles
-//!   granted, received, composited and released (design §4.4), lifecycle hooks (§16), and
-//!   validation of everything a renderer sends (a bad message stops the renderer).
+//!   granted, received, composited and released (design §4.4), and validation of everything
+//!   a renderer sends (a bad message stops the renderer).
+//! - Tab lifecycle and memory pressure (design §16): tabs go background → frozen →
+//!   discarded by time and by the [`MemoryReport`]s the runtime sends, under a
+//!   [`MemoryPolicy`] tied to the machine's memory, which also caps the renderer processes.
 //! - Shell features (design §15): history with address-bar suggestions, bookmarks (the star),
 //!   downloads (bottom bar, `resincore://downloads`), the session journal restored at start,
 //!   error pages (network, certificate, crash, HTTPS-first), the update bar (the check itself
@@ -34,6 +37,7 @@ mod chrome;
 mod event;
 mod harness;
 mod history;
+mod lifecycle;
 mod link;
 mod memory;
 mod net;
@@ -56,6 +60,11 @@ pub use event::{
 };
 pub use harness::{BrowserHarness, MAX_PUMP_ROUNDS, RendererFactory, px};
 pub use history::{HistoryEntry, SessionHistory};
+pub use lifecycle::{
+    FREEZE_AFTER_MS, MAX_COOKIE_SITES, MAX_RENDERER_CAP, MEMORY_SAMPLE_INTERVAL,
+    MIN_RENDERER_PROCESSES, MemoryPolicy, MemoryReport, MemorySampler, MemorySource, OsMemory,
+    Pressure, RendererProcessMemory, physical_memory,
+};
 pub use link::{InProcessRenderer, RendererLink};
 pub use memory::{ChildMemory, ChildTiles, TilePools};
 pub use memory::{MAX_BLOB_BYTES, MAX_TILE_REGIONS, SharedMemory};

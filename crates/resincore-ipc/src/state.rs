@@ -741,6 +741,20 @@ impl NetChannelState {
             }
             // A report about the process, not about a request: shown, never trusted.
             FromNet::SandboxStatus(_) => Ok(()),
+            FromNet::SiteCookies { req, .. } => {
+                let Some(f) = self.fetches.get(req) else {
+                    return Err(BadMessage::NotOwned("request"));
+                };
+                if f.destination != Destination::Document {
+                    return Err(BadMessage::WrongState(
+                        "cookie state of a non-document fetch",
+                    ));
+                }
+                if f.body.is_some() {
+                    return Err(BadMessage::WrongState("cookie state after the response"));
+                }
+                Ok(())
+            }
         }
     }
 

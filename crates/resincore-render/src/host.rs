@@ -75,6 +75,16 @@ impl Page {
         self.host.lifecycle
     }
 
+    /// Drop what a frozen page can build again (phase-3 design §16.1): the shaping cache, the
+    /// rasterizer's glyph cache and the decoded images (asked for again by the next
+    /// [`Page::pending_resources`]). The document, styles and layout stay, so the page shows
+    /// the same once it is drawn again.
+    pub fn drop_caches(&mut self) {
+        self.shapes.clear();
+        self.raster.clear_glyph_cache();
+        self.images.drop_decoded();
+    }
+
     /// The root scroll offset (CSS px) the host keeps.
     pub fn root_scroll(&self) -> i32 {
         self.host.scroll_y
@@ -136,6 +146,8 @@ pub struct HostStats {
     pub frames: u64,
     /// Tiles drawn.
     pub tiles_drawn: u64,
+    /// Times the page was frozen and its caches dropped.
+    pub freezes: u64,
 }
 
 /// What a host-chosen request id stands for.
@@ -358,15 +370,7 @@ impl RendererHost {
                 self.input(&event, &mut out);
             }
             ToRenderer::ScrollTo(p) => self.scroll_to(p.y.div_euclid(64)),
-            ToRenderer::SetLifecycle(state) => {
-                self.lifecycle = state;
-                if let Some(p) = self.page.as_mut() {
-                    p.set_lifecycle(state);
-                }
-                if state == Lifecycle::Active {
-                    self.frame_owed = true;
-                }
-            }
+            ToRenderer::SetLifecycle(state) => self.set_lifecycle(state, &mut out),
             ToRenderer::Find { text, options } => {
                 if let Some(p) = self.page.as_mut() {
                     let outputs = p.find(text.as_str(), options);
@@ -462,6 +466,33 @@ impl RendererHost {
         Some(req)
     }
 
+    /// `SetLifecycle` (design §16.1). Freezing drops the page's caches and forgets the tiles
+    /// shown (the browser releases them); thawing asks again for the images dropped then.
+    fn set_lifecycle(&mut self, state: Lifecycle, out: &mut Vec<FromRenderer>) {
+        let was = self.lifecycle;
+        self.lifecycle = state;
+        if let Some(p) = self.page.as_mut() {
+            p.set_lifecycle(state);
+        }
+        if state == Lifecycle::Frozen && was != Lifecycle::Frozen {
+            if let Some(p) = self.page.as_mut() {
+                p.drop_caches();
+            }
+            self.shown.clear();
+            self.invalidate();
+            self.stats.freezes += 1;
+        }
+        if was == Lifecycle::Frozen && state != Lifecycle::Frozen {
+            if let Some(p) = self.page.as_mut() {
+                let outputs = p.pending_resources();
+                self.outputs(outputs, out);
+            }
+        }
+        if state == Lifecycle::Active {
+            self.frame_owed = true;
+        }
+    }
+
     /// Lay the page out and commit once every style sheet has arrived or failed.
     fn commit_if_ready(&mut self, out: &mut Vec<FromRenderer>) {
         let ready = self
@@ -487,6 +518,8 @@ impl RendererHost {
         };
         let mut page = Page::from_document_with(doc, self.viewport, &opts);
         page.set_lifecycle(self.lifecycle);
+        // Relative `<img src>` resolves against the document's final URL.
+        page.set_image_base_url(l.meta.url.as_str());
         self.page = Some(page);
         self.url = Url::parse(l.meta.url.as_str()).ok();
         self.invalidate();
@@ -1244,6 +1277,101 @@ mod tests {
         assert!(out.is_empty());
         let out = host.handle(ToRenderer::SetLifecycle(Lifecycle::Active), &mem);
         assert!(matches!(out.as_slice(), [FromRenderer::Frame { .. }]));
+    }
+
+    /// A 2×2 GIF: red, green / blue, white.
+    fn gif_2x2() -> Vec<u8> {
+        let mut g = b"GIF89a".to_vec();
+        g.extend_from_slice(&[2, 0, 2, 0, 0x81, 0, 0]);
+        g.extend_from_slice(&[255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]);
+        g.extend_from_slice(&[0x2C, 0, 0, 0, 0, 2, 0, 2, 0, 0, 2]);
+        // LZW (min code 2) of indices 0 1 2 3: clear(4) 0 1 2 3 end(5), 3-bit codes.
+        let (mut acc, mut n, mut bytes) = (0u32, 0, Vec::new());
+        for c in [4u32, 0, 1, 2, 3, 5] {
+            acc |= c << n;
+            n += 3;
+            while n >= 8 {
+                bytes.push(acc as u8);
+                acc >>= 8;
+                n -= 8;
+            }
+        }
+        if n > 0 {
+            bytes.push(acc as u8);
+        }
+        g.push(bytes.len() as u8);
+        g.extend_from_slice(&bytes);
+        g.extend_from_slice(&[0, 0x3B]);
+        g
+    }
+
+    fn image_data(req: ReqId) -> ToRenderer {
+        ToRenderer::ResourceData {
+            req,
+            meta: meta("https://a.test/i.gif"),
+            bytes: Bytes::Inline(BoundedVec::new(gif_2x2()).unwrap_or_default()),
+        }
+    }
+
+    #[test]
+    fn freezing_drops_caches_and_thawing_asks_for_images_again() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let html = "<body style=margin:0><img src=i.gif width=40 height=40><p>Text ไทย";
+        let out = navigate(&mut host, &mem, "https://a.test/", html);
+        let Some(FromRenderer::RequestResource { req, .. }) = out
+            .iter()
+            .find(|m| matches!(m, FromRenderer::RequestResource { .. }))
+        else {
+            panic!("{out:?}");
+        };
+        let out = host.handle(image_data(*req), &mem);
+        assert!(
+            matches!(out.as_slice(), [FromRenderer::Frame { .. }]),
+            "{out:?}"
+        );
+        let page = host.page().expect("page");
+        assert!(page.images().decoded_bytes() > 0);
+        let height = page.content_height();
+
+        host.handle(ToRenderer::SetLifecycle(Lifecycle::Background), &mem);
+        let out = host.handle(ToRenderer::SetLifecycle(Lifecycle::Frozen), &mem);
+        assert!(out.is_empty(), "{out:?}");
+        let page = host.page().expect("page");
+        assert_eq!(page.images().decoded_bytes(), 0);
+        assert_eq!(page.content_height(), height, "layout keeps the image size");
+        assert_eq!(page.lifecycle(), Some(Lifecycle::Frozen));
+        assert_eq!(host.stats().freezes, 1);
+        // Frozen: nothing is drawn.
+        let out = host.handle(
+            ToRenderer::Resize {
+                width: 320,
+                height: 200,
+                scale_64: 64,
+            },
+            &mem,
+        );
+        assert!(out.is_empty(), "{out:?}");
+        // Freezing again changes nothing.
+        host.handle(ToRenderer::SetLifecycle(Lifecycle::Frozen), &mem);
+        assert_eq!(host.stats().freezes, 1);
+
+        let out = host.handle(ToRenderer::SetLifecycle(Lifecycle::Active), &mem);
+        let Some(FromRenderer::RequestResource { req, url, .. }) = out.first() else {
+            panic!("{out:?}");
+        };
+        assert_eq!(url.as_str(), "https://a.test/i.gif");
+        assert!(
+            matches!(out.get(1), Some(FromRenderer::Frame { .. })),
+            "{out:?}"
+        );
+        let out = host.handle(image_data(*req), &mem);
+        assert!(
+            matches!(out.as_slice(), [FromRenderer::Frame { .. }]),
+            "{out:?}"
+        );
+        assert!(host.page().expect("page").images().decoded_bytes() > 0);
     }
 
     #[test]
