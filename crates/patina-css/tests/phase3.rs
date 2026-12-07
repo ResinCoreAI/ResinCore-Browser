@@ -1057,3 +1057,124 @@ fn form_control_sheet_is_opt_in() {
     let (d, s) = style_opts(html, "input { border-width: 0 }", on);
     assert_eq!(get(&d, &s, "i").border_width.top, 0);
 }
+
+// Phase-2 properties that phase-3 layout relies on (§6.1, §6.3): position (incl. `fixed` and
+// `sticky`), the offsets, `visibility` (incl. `collapse`), `font-family`, `min-width: auto` and
+// the `inline-block` display.
+
+#[test]
+fn position() {
+    use patina_css::Position as P;
+    check(
+        "position",
+        |s| s.position,
+        P::Static,
+        &[
+            ("relative", P::Relative),
+            ("absolute", P::Absolute),
+            ("fixed", P::Fixed),
+            ("sticky", P::Sticky),
+            ("static", P::Static),
+        ],
+        &["-webkit-sticky", "center", "1px", "absolute fixed"],
+        false,
+    );
+}
+
+#[test]
+fn offsets() {
+    type Side = (&'static str, fn(&ComputedStyle) -> Length);
+    let sides: [Side; 4] = [
+        ("top", |s| s.inset.top),
+        ("right", |s| s.inset.right),
+        ("bottom", |s| s.inset.bottom),
+        ("left", |s| s.inset.left),
+    ];
+    for (prop, field) in sides {
+        check(
+            prop,
+            field,
+            Length::Auto,
+            &[
+                ("5px", Length::Px(5 * PX)),
+                ("-2px", Length::Px(-2 * PX)),
+                ("50%", Length::Percent(50 * 64)),
+                ("0", Length::ZERO),
+                ("auto", Length::Auto),
+            ],
+            &["none", "5", "1px 2px"],
+            false,
+        );
+    }
+}
+
+#[test]
+fn visibility() {
+    use patina_css::Visibility as V;
+    check(
+        "visibility",
+        |s| s.visibility,
+        V::Visible,
+        &[
+            ("hidden", V::Hidden),
+            ("collapse", V::Collapse),
+            ("visible", V::Visible),
+        ],
+        &["none", "0", "hidden collapse"],
+        true,
+    );
+}
+
+#[test]
+fn font_family() {
+    let fam = |c: &ComputedStyle| c.font_family.to_vec();
+    let (_, init) = pc("", "");
+    let initial = fam(&init);
+    let (_, c) = pc("", "font-family: \"Foo  Bar\", Baz Qux, monospace");
+    assert_eq!(
+        fam(&c),
+        vec![
+            FontFamily::Named("Foo  Bar".into()),
+            FontFamily::Named("Baz Qux".into()),
+            FontFamily::Monospace
+        ]
+    );
+    let (_, c) = pc("", "font-family: SERIF");
+    assert_eq!(fam(&c), vec![FontFamily::Serif]);
+    // Invalid lists are dropped.
+    for bad in ["1px", "serif,", ", serif", "a, 2"] {
+        let (_, c) = pc("", &format!("font-family: cursive; font-family: {bad}"));
+        assert_eq!(
+            fam(&c),
+            vec![FontFamily::Cursive],
+            "`{bad}` must be invalid"
+        );
+    }
+    // Inherited.
+    let (p, c) = pc("font-family: fantasy", "");
+    assert_eq!(fam(&p), vec![FontFamily::Fantasy]);
+    assert_eq!(fam(&c), vec![FontFamily::Fantasy]);
+    let (_, c) = pc("font-family: fantasy", "font-family: inherit");
+    assert_eq!(fam(&c), vec![FontFamily::Fantasy]);
+    let (_, c) = pc("font-family: fantasy", "font-family: unset");
+    assert_eq!(fam(&c), vec![FontFamily::Fantasy]);
+    let (_, c) = pc("font-family: fantasy", "font-family: initial");
+    assert_eq!(fam(&c), initial);
+}
+
+#[test]
+fn min_width_auto_and_inline_block() {
+    check(
+        "min-width",
+        |s| s.min_width,
+        Length::Auto,
+        &[("10px", Length::Px(10 * PX)), ("auto", Length::Auto)],
+        &["none", "-1px"],
+        false,
+    );
+    let (_, c) = pc("", "display: inline-block");
+    assert_eq!(
+        (c.display, c.display_inside),
+        (Display::InlineBlock, DisplayInside::Flow)
+    );
+}
