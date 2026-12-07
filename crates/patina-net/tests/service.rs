@@ -286,6 +286,8 @@ fn wait_all(svc: &NetService, ids: &[ReqId]) -> HashMap<ReqId, Outcome> {
                     "two results for {req:?}"
                 );
             }
+            // Sent by the network process's role after its lockdown, never by the service.
+            FromNet::SandboxStatus(_) => panic!("the service reported a sandbox level"),
         }
     }
     done

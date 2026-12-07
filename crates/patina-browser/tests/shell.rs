@@ -11,7 +11,7 @@ use patina_browser::{
     Typed, UPDATE_INTERVAL_MS, UpdateStatus, classify,
 };
 use patina_ipc::codec::BoundedString;
-use patina_ipc::net::NetError;
+use patina_ipc::net::{FromNet, NetError};
 use patina_ipc::renderer::{FromRenderer, SandboxReport};
 use patina_ipc::types::{Disposition, Modifiers, NamedKey, NavMethod, RendererId};
 use patina_render::PxRect;
@@ -442,6 +442,19 @@ fn session_comes_back_after_a_crash() {
     assert_eq!(before.len(), 4);
 
     let mut h = on_profile(&n, dir.path());
+    // Before the first frame only the session stub is read (design §10): the selected tab's
+    // address and title, not loaded.
+    let stub = h.browser().tabs();
+    assert_eq!(stub.len(), 1, "{stub:?}");
+    assert_eq!(
+        (stub[0].url.as_str(), &stub[0].content),
+        ("https://c.test/", &TabContent::Discarded)
+    );
+    assert_eq!(stub[0].title, "Gamma");
+    assert_eq!(h.renderer_count(), 0);
+    // The first frame, then the journal: every tab comes back.
+    let _ = h.frame();
+    h.tick(1);
     let after = h.browser().tabs();
     let urls = |v: &[TabInfo]| -> Vec<(u32, String, bool)> {
         v.iter()
@@ -450,12 +463,10 @@ fn session_comes_back_after_a_crash() {
     };
     assert_eq!(urls(&after), urls(&before));
     assert_eq!(h.browser().active_tab(), active_before);
-    // Nothing loads before the first frame; inactive tabs stay discarded.
-    assert_eq!(h.renderer_count(), 0);
+    // Inactive tabs stay discarded.
     assert_eq!(after[0].content, TabContent::Discarded);
     assert_eq!(after[3].content, TabContent::NewTab);
     assert!(after[0].can_back, "history came back");
-    start(&mut h);
     let t = active(&h);
     assert_eq!(
         (t.url.as_str(), &t.content),
@@ -485,10 +496,54 @@ fn session_comes_back_after_a_crash() {
     let gone = h.browser().tabs()[2].id;
     h.command(Command::CloseTab(gone));
     drop(h);
-    let h = on_profile(&n, dir.path());
+    let mut h = on_profile(&n, dir.path());
+    start(&mut h);
     let ids: Vec<u32> = h.browser().tabs().iter().map(|t| t.id.0).collect();
     assert_eq!(ids.len(), 3);
     assert!(!ids.contains(&gone.0));
+}
+
+/// The first frame reads the session stub only (design §10); an event that could change the
+/// tabs before it reads the journal first, so nothing done then is lost. A profile with a
+/// journal and no stub (written before the stub existed) comes back after the first frame.
+#[test]
+fn session_stub_then_journal() {
+    let dir = TempDir::new("stub");
+    let n = net();
+    {
+        let mut h = on_profile(&n, dir.path());
+        go(&mut h, "alpha.test");
+        h.command(Command::OpenInNewTab("beta.test".into()));
+    }
+    let stub = patina_store::profile::Profile::new(dir.path(), Default::default())
+        .session_stub()
+        .expect("read the stub")
+        .expect("a stub");
+    assert_eq!(stub.tab_count, 2);
+    assert_eq!(stub.selected_url, "https://beta.test/");
+    assert_eq!(stub.selected_title, "Beta page");
+
+    // A navigation before the first frame acts on the restored session.
+    let mut h = on_profile(&n, dir.path());
+    assert_eq!(h.browser().tabs().len(), 1);
+    go(&mut h, "c.test");
+    let tabs = h.browser().tabs();
+    assert_eq!(tabs.len(), 2, "{tabs:?}");
+    assert_eq!(tabs[0].url, "https://alpha.test/");
+    assert_eq!(active(&h).url, "https://c.test/");
+    drop(h);
+
+    // No stub: a new tab first, then the journal's tabs.
+    std::fs::remove_file(dir.path().join(patina_store::profile::SESSION_STUB_FILE))
+        .expect("remove the stub");
+    let mut h = on_profile(&n, dir.path());
+    let first = h.browser().tabs();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].content, TabContent::NewTab);
+    start(&mut h);
+    let urls: Vec<String> = h.browser().tabs().iter().map(|t| t.url.clone()).collect();
+    assert_eq!(urls, ["https://alpha.test/", "https://c.test/"]);
+    assert_eq!(active(&h).content, TabContent::Page);
 }
 
 #[test]
@@ -700,7 +755,13 @@ fn sandbox_page_lists_each_process() {
     assert_eq!(active(&h).content, TabContent::Shell(ShellPage::Sandbox));
     let lines = page_texts(&h);
     assert_eq!(lines[0], "Sandbox");
-    assert!(lines.iter().any(|l| l == "Network process: not reported"));
+    // The harness's network runs in this process.
+    assert!(
+        lines
+            .iter()
+            .any(|l| l == "Network process: none (runs inside the browser process)"),
+        "{lines:?}"
+    );
     assert!(
         lines.contains(&format!("Renderer for {site}: none")),
         "{lines:?}"
@@ -719,6 +780,40 @@ fn sandbox_page_lists_each_process() {
         FromRenderer::SandboxStatus(SandboxReport::Reduced(BoundedString::truncated("win32k"))),
     ));
     assert!(page_texts(&h).contains(&format!("Renderer for {site}: reduced (win32k)")));
+    assert_screen(&mut h);
+}
+
+/// The network process's report (WP-SW): shown once it arrives, forgotten when the process
+/// restarts (the new one reports its own).
+#[test]
+fn sandbox_page_shows_the_network_process() {
+    let n = net();
+    let mut h = harness(&n);
+    h.command(Command::OpenInNewTab("patina://sandbox".into()));
+    h.event(ShellEvent::Net(FromNet::SandboxStatus(
+        SandboxReport::Reduced(BoundedString::truncated("restricted token")),
+    )));
+    assert_eq!(
+        h.browser().net_sandbox_report(),
+        Some(&SandboxReport::Reduced(BoundedString::truncated(
+            "restricted token"
+        )))
+    );
+    let lines = page_texts(&h);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l == "Network process: reduced (restricted token)"),
+        "{lines:?}"
+    );
+    assert_screen(&mut h);
+    h.event(ShellEvent::NetRestarted);
+    assert_eq!(h.browser().net_sandbox_report(), None);
+    assert!(
+        page_texts(&h)
+            .iter()
+            .any(|l| l == "Network process: none (runs inside the browser process)")
+    );
     assert_screen(&mut h);
 }
 

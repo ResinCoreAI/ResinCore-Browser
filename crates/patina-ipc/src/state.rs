@@ -739,6 +739,8 @@ impl NetChannelState {
                 f.received = *received;
                 Ok(())
             }
+            // A report about the process, not about a request: shown, never trusted.
+            FromNet::SandboxStatus(_) => Ok(()),
         }
     }
 

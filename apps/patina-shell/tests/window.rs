@@ -211,7 +211,14 @@ fn open_presents_first_frame_and_exits() {
     for args in [
         // Default mode: child processes, none started before the first frame.
         &["open", "--exit-after-first-frame", "--profile", p, page][..],
-        &["open", "--exit-after-first-frame", "--single-process", page][..],
+        &[
+            "open",
+            "--exit-after-first-frame",
+            "--single-process",
+            "--profile",
+            p,
+            page,
+        ][..],
         // No page: the new tab's address bar.
         &["open", "--exit-after-first-frame", "--profile", p][..],
         // A URL nobody serves: the first frame does not wait for the network.

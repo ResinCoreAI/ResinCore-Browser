@@ -7,17 +7,21 @@
 //! - [`driver`]: the browser, its `ShellRuntime` (renderers and network) and the clipboard,
 //!   without winit; it collects what the window must do.
 //! - [`damage`]: `Redraw` rectangles → the regions composited and presented.
+//! - [`system`]: update checks and opening folders (`ShellEffect::System`).
 //! - This file: the winit application. The runtime's threads wake the event loop through an
 //!   `EventLoopProxy`; the loading animation gets clock ticks only while a tab loads.
 //!
 //! The first frame is presented before any renderer or network thread or child process
-//! starts: the address from the command line is opened right after it. When the window closes,
-//! the runtime is stopped (child processes are killed and waited for) before the event loop
-//! returns.
+//! starts, and before the session journal is read (only its stub is, design §10): the address
+//! from the command line is opened right after it, or else a clock tick lets the browser start
+//! its deferred work (the rest of the session, the restored tab, the update check). When the
+//! window closes, the runtime is stopped (child processes are killed and waited for) before
+//! the event loop returns; [`Closed::restart`] then says whether to start the browser again.
 
 mod damage;
 mod driver;
 mod input;
+mod system;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,7 +36,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
-pub(crate) use driver::Backend;
+pub(crate) use driver::{Backend, Setup};
+pub(crate) use system::RealSystem;
 
 use crate::dump::{EXIT_GENERAL, Failure};
 use crate::open::EXIT_NO_DISPLAY;
@@ -54,20 +59,27 @@ pub(crate) struct Options {
     pub(crate) exit_after_load: bool,
 }
 
+/// How the window closed.
+#[derive(Debug, Default)]
+pub(crate) struct Closed {
+    /// The user asked to restart into a staged update.
+    pub(crate) restart: bool,
+}
+
 /// The event that wakes the loop: the runtime has messages.
 #[derive(Clone, Copy, Debug)]
 struct Wake;
 
-/// Open the browser window and run until it closes. `backend` makes the runtime once the
-/// event loop exists (no display: exit code 9 and no runtime at all).
-pub(crate) fn run(opts: Options, backend: impl FnOnce() -> Backend) -> Result<(), Failure> {
+/// Open the browser window and run until it closes. `setup` makes the runtime and opens the
+/// profile once the event loop exists (no display: exit code 9, no runtime and no profile).
+pub(crate) fn run(opts: Options, setup: impl FnOnce() -> Setup) -> Result<Closed, Failure> {
     let event_loop = EventLoop::<Wake>::with_user_event().build().map_err(|e| {
         Failure::new(
             EXIT_NO_DISPLAY,
             format!("cannot open a window (no display?): {e}"),
         )
     })?;
-    let mut driver = driver::Driver::new(backend(), driver::window_clipboard());
+    let mut driver = driver::Driver::new(setup(), driver::window_clipboard());
     let proxy = event_loop.create_proxy();
     let wake_pending = Arc::new(AtomicBool::new(false));
     let pending = wake_pending.clone();
@@ -94,9 +106,10 @@ pub(crate) fn run(opts: Options, backend: impl FnOnce() -> Backend) -> Result<()
     event_loop
         .run_app(&mut app)
         .map_err(|e| Failure::new(EXIT_GENERAL, format!("window event loop: {e}")))?;
+    let restart = app.driver.restart_requested();
     match app.failure {
         Some(f) => Err(f),
-        None => Ok(()),
+        None => Ok(Closed { restart }),
     }
 }
 
@@ -199,11 +212,15 @@ impl App {
             event_loop.exit();
             return;
         }
-        // Renderers and the network start only now (design §13: after the first frame).
+        // Renderers and the network start only now (design §13: after the first frame), and
+        // the session journal is read (design §10).
         if let Some(address) = self.opts.address.take() {
             self.driver
                 .event(ShellEvent::Command(Command::Navigate(address)));
             self.navigated = true;
+        } else {
+            let now = Monotonic(self.now_ms());
+            self.send(ShellEvent::Tick(now));
         }
         self.apply_ops(event_loop);
     }

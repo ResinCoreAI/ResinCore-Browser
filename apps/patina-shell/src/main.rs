@@ -3,7 +3,8 @@
 //! The browser (`open`), the phase-2 single-page window (`view`) and a command-line front end:
 //!
 //! ```text
-//! resincore open [--exit-after-first-frame] [--single-process] [<url|path>]
+//! resincore open [--exit-after-first-frame] [--single-process] [--no-sandbox]
+//!                [--profile <dir>] [<url|path>]
 //!                                          open the browser
 //! resincore view [--exit-after-first-frame] [<url|path>]
 //!                                          open the single-page window of phase 2
@@ -51,8 +52,12 @@ const USAGE: &str = "\
 ResinCore Browser
 
 usage:
-  resincore open [--exit-after-first-frame] [--single-process] [<url|path>]
-      open the browser (1280x800); --single-process runs pages in this process
+  resincore open [--exit-after-first-frame] [--single-process] [--no-sandbox]
+                 [--profile <dir>] [<url|path>]
+      open the browser (1280x800); --single-process runs pages and the network in this
+      process; --no-sandbox runs the child processes without a sandbox (debugging only);
+      --profile keeps history, bookmarks, the session and cookies in <dir> instead of the
+      user's profile
   resincore view [--exit-after-first-frame] [<url|path>]
       open the single-page window of phase 2
   resincore render <url|path> --png <file> [--width <n>] [--height <n> | --full]

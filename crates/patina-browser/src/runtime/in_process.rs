@@ -425,7 +425,9 @@ impl InFlight {
                 self.requests.remove(req);
                 self.bodies.retain(|_, r| *r != *req);
             }
-            FromNet::BodyChunk { .. } | FromNet::DownloadProgress { .. } => {}
+            FromNet::BodyChunk { .. }
+            | FromNet::DownloadProgress { .. }
+            | FromNet::SandboxStatus(_) => {}
         }
     }
 }

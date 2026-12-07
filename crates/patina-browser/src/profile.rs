@@ -5,7 +5,9 @@
 //! the `MAX_MEMORY_*` caps here.
 //!
 //! History and bookmarks are opened on first use, which comes after the first frame (design
-//! §10); settings, the session journal and the download list are opened by `open`.
+//! §10); settings, the download list and the session stub (≤ 4 KiB: the number of tabs and the
+//! selected tab's address and title) are read by `open`; the session journal itself by
+//! [`Profile::load_session`], which the browser calls after the first frame.
 //! Persistence errors never stop the browser: a failed write is counted
 //! ([`Profile::write_errors`]) and the browser goes on.
 
@@ -16,7 +18,7 @@ use patina_store::StoreError;
 use patina_store::bookmarks::{BookmarkKind, BookmarkStore, ROOT};
 use patina_store::downloads::{DownloadRecord, DownloadStore};
 use patina_store::history::HistoryStore;
-use patina_store::session::{SessionStore, TabSnapshot};
+use patina_store::session::{SessionStore, SessionStub, TabSnapshot};
 use patina_store::settings::{SettingValue, SettingsStore};
 
 /// Most URLs an ephemeral profile's history keeps (the least recently visited go first).
@@ -70,7 +72,9 @@ struct Disk {
     dir: PathBuf,
     files: patina_store::profile::Profile,
     settings: Option<SettingsStore>,
-    session: Option<SessionStore>,
+    /// The session stub as `open` found it.
+    stub: Option<SessionStub>,
+    session: Lazy<SessionStore>,
     downloads: Option<DownloadStore>,
     history: Lazy<HistoryStore>,
     bookmarks: Lazy<BookmarkStore>,
@@ -155,7 +159,8 @@ impl Profile {
         std::fs::create_dir_all(dir)?;
         let files = patina_store::profile::Profile::new(dir, patina_store::LogOptions::default());
         let (settings, _) = files.settings()?;
-        let (session, _) = files.session()?;
+        // A missing, short or damaged stub is no stub: the journal still has everything.
+        let stub = files.session_stub().ok().flatten();
         let (mut downloads, _) = files.downloads()?;
         let _ = downloads.mark_interrupted(patina_store::now_ms());
         let name = dir.file_name().map_or_else(
@@ -168,7 +173,8 @@ impl Profile {
                 dir: dir.to_path_buf(),
                 files,
                 settings: Some(settings),
-                session: Some(session),
+                stub,
+                session: Lazy::NotOpened,
                 downloads: Some(downloads),
                 history: Lazy::NotOpened,
                 bookmarks: Lazy::NotOpened,
@@ -509,22 +515,67 @@ impl Profile {
 
     // ---- Session journal -----------------------------------------------------------
 
-    /// Whether this profile keeps a session journal (only profiles on disk do).
-    pub fn has_session(&self) -> bool {
-        self.disk.as_ref().is_some_and(|d| d.session.is_some())
+    /// The session stub `open` read (design §10: what the first frame may show of the last
+    /// session), if the profile is on disk and had one.
+    pub fn session_stub(&self) -> Option<&SessionStub> {
+        self.disk.as_ref().and_then(|d| d.stub.as_ref())
     }
 
-    /// The journaled tabs in strip order and the selected tab's id.
-    pub fn session(&self) -> (Vec<TabSnapshot>, Option<u64>) {
-        match self.disk.as_ref().and_then(|d| d.session.as_ref()) {
-            Some(s) => (s.tabs(), s.selected()),
-            None => (Vec::new(), None),
+    /// Open the session journal (once; after the first frame). Returns whether it is open
+    /// now; a journal that cannot be opened is left alone and the session is not kept.
+    pub fn load_session(&mut self) -> bool {
+        let Some(d) = self.disk.as_mut() else {
+            return false;
+        };
+        if matches!(d.session, Lazy::NotOpened) {
+            d.session = match d.files.session() {
+                Ok((s, _)) => Lazy::Open(s),
+                Err(_) => Lazy::Failed,
+            };
         }
+        matches!(d.session, Lazy::Open(_))
+    }
+
+    /// The open session journal.
+    fn journal(&mut self) -> Option<&mut SessionStore> {
+        match self.disk.as_mut().map(|d| &mut d.session) {
+            Some(Lazy::Open(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// Whether this profile keeps a session journal and it is open (only profiles on disk do,
+    /// after [`Profile::load_session`]).
+    pub fn has_session(&self) -> bool {
+        self.disk
+            .as_ref()
+            .is_some_and(|d| matches!(d.session, Lazy::Open(_)))
+    }
+
+    /// The journaled tabs in strip order and the selected tab's id (nothing before
+    /// [`Profile::load_session`]).
+    pub fn session(&self) -> (Vec<TabSnapshot>, Option<u64>) {
+        match self.disk.as_ref().map(|d| &d.session) {
+            Some(Lazy::Open(s)) => (s.tabs(), s.selected()),
+            _ => (Vec::new(), None),
+        }
+    }
+
+    /// Write the session stub (atomically; a failed write is counted).
+    pub(crate) fn write_session_stub(&mut self, stub: &SessionStub) {
+        let r = match self.disk.as_mut() {
+            Some(d) => d
+                .files
+                .write_session_stub(stub)
+                .map(|()| d.stub = Some(stub.clone())),
+            None => return,
+        };
+        self.note(r);
     }
 
     /// Journal a tab (new or changed).
     pub(crate) fn put_session_tab(&mut self, tab: &TabSnapshot) {
-        let r = match self.disk.as_mut().and_then(|d| d.session.as_mut()) {
+        let r = match self.journal() {
             Some(s) => s.put_tab(tab),
             None => return,
         };
@@ -533,7 +584,7 @@ impl Profile {
 
     /// Remove a closed tab from the journal.
     pub(crate) fn remove_session_tab(&mut self, id: u64) {
-        let r = match self.disk.as_mut().and_then(|d| d.session.as_mut()) {
+        let r = match self.journal() {
             Some(s) => s.remove_tab(id),
             None => return,
         };
@@ -542,7 +593,7 @@ impl Profile {
 
     /// Journal the selected tab.
     pub(crate) fn set_session_selected(&mut self, id: Option<u64>) {
-        let r = match self.disk.as_mut().and_then(|d| d.session.as_mut()) {
+        let r = match self.journal() {
             Some(s) => s.set_selected(id),
             None => return,
         };

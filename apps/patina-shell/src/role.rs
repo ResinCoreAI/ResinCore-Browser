@@ -515,15 +515,21 @@ fn net(opts: &Options) -> ExitCode {
         },
         None => (Box::new(patina_net::MemoryStore::new()), None),
     };
-    if let Err(code) = lock_down(Role::Network, opts.no_sandbox) {
-        return code;
-    }
+    let level = match lock_down(Role::Network, opts.no_sandbox) {
+        Ok(level) => level,
+        Err(code) => return code,
+    };
     let svc = patina_net::NetService::new(patina_net::NetConfig::default(), store, cache);
     let mut reader = match pipe.try_clone() {
         Ok(p) => PipeReader::new(p, 0),
         Err(e) => return setup_error("channel", e),
     };
     let mut writer = PipeWriter::new(pipe);
+    // The level this process reached, for `patina://sandbox`: the first message it sends.
+    let status = FromNet::SandboxStatus(sandbox_report(level));
+    if writer.send_message(NET_ROUTE, &status).is_err() {
+        return ExitCode::SUCCESS;
+    }
     let (tx, rx) = mpsc::sync_channel::<NetCommand>(MAX_NET_QUEUE);
     let spawned = std::thread::Builder::new()
         .name("patina-net-read".into())

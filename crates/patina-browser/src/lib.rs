@@ -65,4 +65,4 @@ pub use profile::{
     BookmarkItem, DOWNLOADS_SUBDIR, MAX_MEMORY_BOOKMARKS, MAX_MEMORY_DOWNLOADS, MAX_MEMORY_HISTORY,
     Profile, Visited,
 };
-pub use runtime::{ChildFailure, InProcessRuntime, ProcessRuntime, Runtime};
+pub use runtime::{ChildFailure, InProcessRuntime, ProcessRuntime, Runtime, SETUP_ATTEMPTS};

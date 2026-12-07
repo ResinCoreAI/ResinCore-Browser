@@ -20,7 +20,7 @@ use patina_net::download::{DownloadFile, parse_content_disposition, suggested_fi
 use patina_render::PxRect;
 use patina_render::host::TILE_SIDE;
 use patina_store::downloads::{DownloadRecord, DownloadState};
-use patina_store::session::{MAX_ENTRIES_PER_TAB, SessionEntry, TabSnapshot};
+use patina_store::session::{MAX_ENTRIES_PER_TAB, SessionEntry, SessionStub, TabSnapshot};
 use patina_url::Url;
 
 use crate::address::{AddressBar, EditKey, Typed, classify};
@@ -433,6 +433,9 @@ pub struct Browser {
     prompt_note: &'static str,
     /// Sandbox level each renderer site reported.
     sandbox: BTreeMap<String, SandboxReport>,
+    /// Sandbox level the network process reported (`None` until it does, and again after it
+    /// restarts).
+    net_sandbox: Option<SandboxReport>,
     /// The browser page shown in the content area (`None`: the renderer's tiles).
     page: Option<PageView>,
     page_dirty: bool,
@@ -440,6 +443,11 @@ pub struct Browser {
     /// The tab and content `page` was built for.
     page_for: Option<(TabId, TabContent)>,
     session_dirty: bool,
+    /// The session journal was read (after the first frame, or by the first event that could
+    /// change the tabs); before that the tabs are the session stub's.
+    session_loaded: bool,
+    /// The session stub as last written (or as the profile had it).
+    stub_written: Option<SessionStub>,
     journaled: BTreeMap<u64, TabSnapshot>,
     journaled_selected: Option<u64>,
     star: Option<bool>,
@@ -659,23 +667,79 @@ impl Browser {
             suggest_text: String::new(),
             prompt_note: PROMPT_NOT_URL,
             sandbox: BTreeMap::new(),
+            net_sandbox: None,
             page: None,
             page_dirty: true,
             page_channels: 0,
             page_for: None,
             session_dirty: false,
+            session_loaded: false,
+            stub_written: None,
             journaled: BTreeMap::new(),
             journaled_selected: None,
             star: None,
             star_url: String::new(),
             star_dirty: true,
         };
-        if !b.restore_session() {
-            b.open_tab(None, true);
-        }
+        b.restore_stub();
         b.refresh_page();
         b.out.clear();
         b
+    }
+
+    /// Before the first frame (design §10): one tab with the selected tab of the session stub
+    /// (≤ 4 KiB: its address and title, not loaded), or one new tab. The rest of the session
+    /// comes back with the journal ([`Browser::load_session`]).
+    fn restore_stub(&mut self) {
+        let stub = self.profile.session_stub().cloned();
+        self.open_tab(None, true);
+        let Some(stub) = stub else {
+            return;
+        };
+        if stub.tab_count > 0 && !stub.selected_url.is_empty() {
+            let t = &mut self.tabs[0];
+            t.history.push(&stub.selected_url, &stub.selected_title);
+            t.history.go_to(0, &stub.selected_url, &stub.selected_title);
+            t.url = stub.selected_url.clone();
+            t.title = stub.selected_title.clone();
+            t.content = TabContent::Discarded;
+            self.activate_restored(0);
+            self.set_title();
+        }
+        self.stub_written = Some(stub);
+    }
+
+    /// Whether `ev` may be handled with the tabs of the session stub: before the first frame,
+    /// only events that change nothing the journal would hold.
+    fn stub_suffices(&self, ev: &ShellEvent) -> bool {
+        !self.frame_shown
+            && matches!(
+                ev,
+                ShellEvent::Resize(_)
+                    | ShellEvent::Tick(_)
+                    | ShellEvent::Input(
+                        UiInput::PointerMove { .. }
+                            | UiInput::KeyUp { .. }
+                            | UiInput::FocusIn
+                            | UiInput::FocusOut
+                    )
+            )
+    }
+
+    /// Read the session journal and bring back its tabs in place of the stub's (once). An
+    /// empty or unreadable journal keeps the tabs there are; they are journaled from now on.
+    fn load_session(&mut self) {
+        self.session_loaded = true;
+        if !self.profile.load_session() {
+            return;
+        }
+        if self.restore_session() {
+            self.star_dirty = true;
+            self.set_title();
+            self.redraw_all();
+        } else {
+            self.session_dirty = true;
+        }
     }
 
     /// Bring back the tabs of the session journal (design §10). Returns whether any came back.
@@ -756,6 +820,9 @@ impl Browser {
 
     /// Handle one event; returns what the outside world must do, in order.
     pub fn handle(&mut self, ev: ShellEvent) -> Vec<ShellEffect> {
+        if !self.session_loaded && !self.stub_suffices(&ev) {
+            self.load_session();
+        }
         match ev {
             ShellEvent::Resize(s) => self.resize(s),
             ShellEvent::Input(i) => self.input(i),
@@ -861,6 +928,11 @@ impl Browser {
     /// The sandbox level each renderer site reported.
     pub fn sandbox_reports(&self) -> &BTreeMap<String, SandboxReport> {
         &self.sandbox
+    }
+
+    /// The sandbox level the network process reported, if it has since it last started.
+    pub fn net_sandbox_report(&self) -> Option<&SandboxReport> {
+        self.net_sandbox.as_ref()
     }
 
     /// Window size.
@@ -1187,6 +1259,10 @@ impl Browser {
     /// The network service was restarted (design §13.1): every request in flight fails with
     /// an error the user can retry.
     fn net_restarted(&mut self) {
+        // The new process reports its own level.
+        if self.net_sandbox.take().is_some() {
+            self.page_dirty = true;
+        }
         let reqs: Vec<ReqId> = self.net.keys().copied().collect();
         for req in reqs {
             self.net_message(FromNet::Failed {
@@ -1745,6 +1821,10 @@ impl Browser {
                     d.info.total = total.or(d.info.total);
                     self.page_dirty = true;
                 }
+            }
+            FromNet::SandboxStatus(level) => {
+                self.net_sandbox = Some(level);
+                self.page_dirty = true;
             }
         }
     }
@@ -3356,6 +3436,26 @@ impl Browser {
             self.profile.set_session_selected(selected);
             self.journaled_selected = selected;
         }
+        let stub = self.stub();
+        if self.stub_written.as_ref() != Some(&stub) {
+            self.profile.write_session_stub(&stub);
+            self.stub_written = Some(stub);
+        }
+    }
+
+    /// The session stub of the tabs now: their number and the active tab's address and title.
+    fn stub(&self) -> SessionStub {
+        let (selected_url, selected_title) = match self.tabs.get(self.active) {
+            Some(t) if !t.url.is_empty() && t.content != TabContent::NewTab => {
+                (t.url.clone(), t.title.clone())
+            }
+            _ => (String::new(), String::new()),
+        };
+        SessionStub {
+            tab_count: u32::try_from(self.tabs.len()).unwrap_or(u32::MAX),
+            selected_url,
+            selected_title,
+        }
     }
 
     fn mark_history_changed(&mut self) {
@@ -3536,9 +3636,10 @@ impl Browser {
                     LineStyle::Text,
                     "Browser process: not sandboxed (it hands out what the others may use)",
                 ));
+                let net = sandbox_text(self.net_sandbox.as_ref(), in_process);
                 lines.push(PageLine::new(
                     LineStyle::Text,
-                    "Network process: not reported",
+                    &format!("Network process: {net}"),
                 ));
                 let mut sites: Vec<&str> =
                     self.channels.values().map(|c| c.site.as_str()).collect();

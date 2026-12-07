@@ -11,8 +11,14 @@
 //! command line, turns a path into a `file:` URL and picks the runtime ([`make_backend`]):
 //! renderers and the network in child processes of this executable (`ProcessRuntime`,
 //! design §13), or with `--single-process` on threads of this process (`InProcessRuntime`).
-//! The network process keeps cookies, HSTS entries and its cache in `<profile>/network`; the
-//! profile is `--profile <dir>` or the user's (`patina_platform::dirs::profile_dir`).
+//! The profile is `--profile <dir>` or the user's (`patina_platform::dirs::profile_dir`): the
+//! browser keeps its history, bookmarks, downloads, session and settings there
+//! (`patina_browser::Profile::open`, opened once the event loop exists), and the network
+//! process its cookies, HSTS entries and cache in `<profile>/network`. A profile that cannot be
+//! opened is left as it is and the browser runs on an ephemeral one, saying so. Downloads go to
+//! the user's downloads folder, or with `--profile` to the profile's own `Downloads`. When the
+//! user restarts into a staged update, the window closes and [`run`] starts this executable
+//! again with the same options (the session brings the tabs back).
 //!
 //! `view` keeps the phase-2 single-page window (phase-2 design §9) for tests and comparison.
 //! Only this module and `window/` use `winit` (design §3 rule 2). Everything of `view` that can
@@ -32,7 +38,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use patina_browser::{InProcessRuntime, ProcessRuntime, TilePools};
+use patina_browser::{InProcessRuntime, ProcessRuntime, Profile, TilePools};
 use patina_gfx::present::Presenter;
 use patina_gfx::{Canvas, DisplayList, Item, Rgba};
 use patina_ipc::types::BuildId;
@@ -262,6 +268,15 @@ fn initial_address(target: &str) -> String {
 /// at the top of `main`.
 pub fn run(args: &[String], started: Instant) -> Result<(), Failure> {
     let args = parse_args(args, false)?;
+    // Taken now: an update renames the running file, and a restart must start the new one.
+    let exe = std::env::current_exe().ok();
+    let profile_dir = args
+        .profile
+        .clone()
+        .or_else(patina_platform::dirs::profile_dir);
+    if profile_dir.is_none() {
+        eprintln!("resincore: no profile directory; nothing of this session is kept");
+    }
     let plan = if args.single_process {
         None
     } else {
@@ -271,14 +286,7 @@ pub fn run(args: &[String], started: Instant) -> Result<(), Failure> {
                  (debugging only)"
             );
         }
-        let profile = args
-            .profile
-            .clone()
-            .or_else(patina_platform::dirs::profile_dir);
-        if profile.is_none() {
-            eprintln!("resincore: no profile directory; cookies and the cache stay in memory");
-        }
-        Some(ProcessPlan::start(profile, args.no_sandbox))
+        Some(ProcessPlan::start(profile_dir.clone(), args.no_sandbox))
     };
     let opts = window::Options {
         started,
@@ -286,7 +294,85 @@ pub fn run(args: &[String], started: Instant) -> Result<(), Failure> {
         exit_after_first_frame: args.exit_after_first_frame,
         exit_after_load: args.exit_after_load,
     };
-    window::run(opts, move || make_backend(plan))
+    let chosen = args.profile.is_some();
+    let system_exe = exe.clone();
+    let closed = window::run(opts, move || window::Setup {
+        backend: make_backend(plan),
+        profile: open_profile(profile_dir.as_deref(), chosen),
+        system: Box::new(window::RealSystem::new(system_exe)),
+    })?;
+    if closed.restart {
+        restart(exe.as_deref(), &args)?;
+    }
+    Ok(())
+}
+
+/// The browser's profile in `dir` (`None`: there is no profile directory). `chosen`: the
+/// directory came from `--profile` (downloads then stay inside it, so tests write nothing to
+/// the user's folders). A profile that cannot be opened is not touched: the browser runs on
+/// an ephemeral one.
+fn open_profile(dir: Option<&Path>, chosen: bool) -> Profile {
+    let Some(dir) = dir else {
+        return Profile::ephemeral();
+    };
+    match Profile::open(dir) {
+        Ok(mut profile) => {
+            if !chosen && let Some(downloads) = patina_platform::dirs::downloads_dir() {
+                profile.set_downloads_dir(downloads);
+            }
+            profile
+        }
+        Err(e) => {
+            eprintln!(
+                "resincore: cannot open the profile in {} ({e}); it is left as it is, and \
+                 nothing of this session is kept",
+                dir.display()
+            );
+            Profile::ephemeral()
+        }
+    }
+}
+
+/// The arguments `open` is started with again after an update: the same options, no page
+/// (the session journal brings the tabs back).
+fn restart_args(args: &Args) -> Vec<std::ffi::OsString> {
+    let mut v: Vec<std::ffi::OsString> = vec!["open".into()];
+    if args.single_process {
+        v.push("--single-process".into());
+    }
+    if args.no_sandbox {
+        v.push("--no-sandbox".into());
+    }
+    if let Some(dir) = &args.profile {
+        v.push("--profile".into());
+        v.push(dir.clone().into_os_string());
+    }
+    v
+}
+
+/// Start `exe` again (after the window closed, its children were stopped and the profile was
+/// closed). The new process runs on its own; this one exits.
+fn restart(exe: Option<&Path>, args: &Args) -> Result<(), Failure> {
+    let Some(exe) = exe else {
+        return Err(Failure::new(
+            EXIT_GENERAL,
+            "cannot restart: the executable's path is unknown; start ResinCore Browser again"
+                .to_owned(),
+        ));
+    };
+    match std::process::Command::new(exe)
+        .args(restart_args(args))
+        .spawn()
+    {
+        Ok(_) => Ok(()),
+        Err(e) => Err(Failure::new(
+            EXIT_GENERAL,
+            format!(
+                "cannot restart {} ({e}); start ResinCore Browser again",
+                exe.display()
+            ),
+        )),
+    }
 }
 
 /// Run `resincore view` with the arguments after `view`: the phase-2 single-page window.
@@ -1223,6 +1309,42 @@ mod tests {
             assert_eq!(e.code, EXIT_USAGE, "{flag}");
         }
         assert_eq!(network_dir(Path::new("p")), Path::new("p").join("network"));
+    }
+
+    /// A restart after an update starts `open` again with the same options and no page (the
+    /// session brings the tabs back).
+    #[test]
+    fn restart_keeps_the_options() {
+        let to_strings = |v: Vec<std::ffi::OsString>| -> Vec<String> {
+            v.into_iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+        let a = parse_args(&["https://a.test/".into()], false).expect("ok");
+        assert_eq!(to_strings(restart_args(&a)), ["open"]);
+        let flags: Vec<String> = ["--single-process", "--no-sandbox", "--profile", "p", "x"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let a = parse_args(&flags, false).expect("ok");
+        assert_eq!(
+            to_strings(restart_args(&a)),
+            ["open", "--single-process", "--no-sandbox", "--profile", "p"]
+        );
+    }
+
+    /// A profile directory that cannot be a profile (here: a file) leaves the file as it is
+    /// and gives an ephemeral profile.
+    #[test]
+    fn a_broken_profile_is_left_alone() {
+        let file =
+            std::env::temp_dir().join(format!("resincore-not-a-profile-{}", std::process::id()));
+        std::fs::write(&file, b"keep me").expect("write");
+        let p = open_profile(Some(&file), true);
+        assert!(p.is_ephemeral());
+        assert_eq!(std::fs::read(&file).expect("read"), b"keep me");
+        let _ = std::fs::remove_file(&file);
+        assert!(open_profile(None, false).is_ephemeral());
     }
 
     /// Command-line paths become `file:` URLs the address bar opens.

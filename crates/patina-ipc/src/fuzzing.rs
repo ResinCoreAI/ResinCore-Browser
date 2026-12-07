@@ -443,6 +443,9 @@ pub fn sample_from_net() -> Vec<FromNet> {
             received: 20,
             total: None,
         },
+        FromNet::SandboxStatus(SandboxReport::Full),
+        FromNet::SandboxStatus(SandboxReport::Reduced(s("restricted token"))),
+        FromNet::SandboxStatus(SandboxReport::None),
     ];
     for error in [
         NetError::Dns,

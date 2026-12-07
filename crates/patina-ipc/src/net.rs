@@ -1,7 +1,7 @@
 //! The browser ↔ network contract (phase-3 design §4.5).
 
 use crate::codec::{BoundedString, BoundedVec, wire_enum};
-use crate::renderer::{Bytes, IpcUrl, MAX_FORM_BODY};
+use crate::renderer::{Bytes, IpcUrl, MAX_FORM_BODY, SandboxReport};
 use crate::types::{BodyId, ReqId};
 
 /// Most request or response headers carried.
@@ -162,6 +162,11 @@ pub enum FromNet {
         /// Total size if known.
         total: Option<u64>,
     },
+    /// The sandbox level the network process reached, sent once after its lockdown and before
+    /// anything else (for `patina://sandbox`; design §14.1). A claim of the process, shown,
+    /// never trusted. Added after wave B's first release of the protocol (WP-SW): a browser
+    /// that does not know it is a different build and fails the handshake anyway.
+    SandboxStatus(SandboxReport),
 }
 
 /// Largest shared-memory body chunk the browser accepts from the network process (bytes).
@@ -229,6 +234,7 @@ wire_enum!(FromNet: u16 {
     3 => BodyEnd { body },
     4 => Failed { req, error },
     5 => DownloadProgress { req, received, total },
+    6 => SandboxStatus(level),
 });
 
 impl ToNet {
@@ -238,7 +244,7 @@ impl ToNet {
 
 impl FromNet {
     /// Highest message id; ids run from 1 to this.
-    pub const MAX_ID: u16 = 5;
+    pub const MAX_ID: u16 = 6;
 }
 
 crate::transport::impl_message!(ToNet, crate::transport::Interface::Net);

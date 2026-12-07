@@ -1,7 +1,9 @@
 //! The browser core and its runtime, driven the way the window needs, without the window:
 //! events go into [`Browser::handle`], renderer and network effects to the [`ShellRuntime`],
-//! the clipboard is used here, and what only the window can do (title, cursor, IME area,
-//! redraw, exit) is collected as [`WindowOps`] for the winit side. Damage is kept until the next
+//! the clipboard is used here, system requests (update check, open a folder) go to the
+//! [`SystemHost`] and their answers come back through [`Driver::poll`], and what only the
+//! window can do (title, cursor, IME area, redraw, exit, restart) is collected as
+//! [`WindowOps`] for the winit side. Damage is kept until the next
 //! frame, which composites only those regions into a canvas kept between frames.
 //!
 //! With child processes ([`ProcessRuntime`]), the first effect that needs a child (a renderer
@@ -11,14 +13,19 @@
 //! at spawn or when a child's lockdown fails later) never falls back: web content must not
 //! run unsandboxed (phase-3 design §14, ARCHITECTURE §5). The tabs that needed the child show
 //! an error page saying the sandbox could not be applied ([`SANDBOX_FAILED`]), and stderr
-//! says why. Other later failures are the process runtime's (a crashed tab, a failed request).
+//! says why. A pipe or shared memory that could not be set up ([`ChildFailure::Setup`], after
+//! the runtime's own bounded retries) neither falls back nor stops the runtime: that child's
+//! tab crashes or its request fails, and the next one is tried again. Other later failures are
+//! the process runtime's (a crashed tab, a failed request).
 
 use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use patina_browser::{
     Browser, ChildFailure, Command, DamageRect, Environment, InProcessRuntime, Monotonic,
-    ProcessRuntime, Profile, Runtime, SharedMemory, ShellEffect, ShellEvent, TabContent, TilePools,
+    ProcessRuntime, Profile, Runtime, SharedMemory, ShellEffect, ShellEvent, SystemRequest,
+    TabContent, TilePools, UpdateStatus,
 };
 use patina_gfx::Canvas;
 use patina_gfx::present::PresentRect;
@@ -26,6 +33,7 @@ use patina_ipc::types::{BuildId, CursorKind, RendererId};
 use patina_platform::Clipboard;
 
 use super::damage::{Damage, present_rect};
+use super::system::{SystemHost, UpdateReport};
 
 /// Most events handled for one call of [`Driver::event`] or [`Driver::poll`] (the clipboard
 /// answer and polled messages add events; this stops a loop that never settles).
@@ -204,6 +212,16 @@ pub(crate) struct WindowOps {
     pub(crate) exit: bool,
 }
 
+/// What the browser starts on: the runtime, the profile and the system requests' host.
+pub(crate) struct Setup {
+    /// Renderers and the network.
+    pub(crate) backend: Backend,
+    /// History, bookmarks, downloads, the session and settings.
+    pub(crate) profile: Profile,
+    /// Update checks and folders.
+    pub(crate) system: Box<dyn SystemHost>,
+}
+
 /// The browser, its runtime and its clipboard (see the module docs).
 pub(crate) struct Driver {
     browser: Browser,
@@ -214,19 +232,33 @@ pub(crate) struct Driver {
     waker: Option<WakerSlot>,
     no_sandbox: bool,
     clipboard: Box<dyn Clipboard>,
+    system: Box<dyn SystemHost>,
+    /// Update states from the system host's thread, for [`Driver::poll`].
+    updates: Receiver<UpdateStatus>,
+    updates_tx: Sender<UpdateStatus>,
+    /// The user asked to restart into a staged update: the window closes, then `open` starts
+    /// the browser again.
+    restart: bool,
     damage: Damage,
     ops: WindowOps,
     screen: Canvas,
 }
 
 impl Driver {
-    /// A browser with one new tab, driving the runtime of `backend`, using `clipboard`.
-    pub(crate) fn new(backend: Backend, clipboard: Box<dyn Clipboard>) -> Driver {
+    /// A browser on `setup.profile` (its session stub's tab, or one new tab), driving the
+    /// runtime of `setup.backend`, using `clipboard`.
+    pub(crate) fn new(setup: Setup, clipboard: Box<dyn Clipboard>) -> Driver {
+        let Setup {
+            backend,
+            profile,
+            system,
+        } = setup;
         let env = ShellEnv {
             build: backend.build,
         };
-        let mut browser = Browser::new(Profile::ephemeral(), &env);
+        let mut browser = Browser::new(profile, &env);
         let untried = backend.pools.is_some();
+        let (tx, rx) = channel();
         if let Some(pools) = backend.pools {
             // Before the first navigation: channels take their tiles from the processes'
             // sections.
@@ -239,6 +271,10 @@ impl Driver {
             waker: None,
             no_sandbox: backend.no_sandbox,
             clipboard,
+            system,
+            updates: rx,
+            updates_tx: tx,
+            restart: false,
             damage: Damage::default(),
             ops: WindowOps::default(),
             screen: Canvas::default(),
@@ -258,6 +294,11 @@ impl Driver {
             runtime.set_waker(shared_waker(&slot));
         }
         self.waker = Some(slot);
+    }
+
+    /// Whether the user asked to restart into a staged update (the window then closes).
+    pub(crate) fn restart_requested(&self) -> bool {
+        self.restart
     }
 
     /// Stop the runtime (the window is closing): its child processes are killed and waited
@@ -326,6 +367,11 @@ impl Driver {
             if let Some(runtime) = self.runtime.as_mut() {
                 runtime.poll(&mut polled);
             }
+            polled.extend(
+                self.updates
+                    .try_iter()
+                    .map(|s| ShellEvent::Command(Command::UpdateResult(s))),
+            );
             // Refusals first: the `RendererGone` and failed requests among `polled` then find
             // nothing left to do.
             let refused = self.refuse(&mut queue);
@@ -408,6 +454,8 @@ impl Driver {
                 );
                 return;
             }
+            // Logged by the runtime; the next child is tried again.
+            Some(ChildFailure::Setup(_)) => return,
             Some(ChildFailure::Start(why)) => eprintln!(
                 "resincore: cannot start a child process ({why}); pages and the network run \
                  in this process instead (as with --single-process)"
@@ -470,8 +518,29 @@ impl Driver {
             | ShellEffect::ToRenderer(..)
             | ShellEffect::CloseRenderer(_)
             | ShellEffect::ToNet(_) => {}
-            // Update checks, restart and "open folder" are not wired to the window yet.
-            ShellEffect::System(_) => {}
+            ShellEffect::System(req) => self.system_request(req),
+        }
+    }
+
+    /// Carry out a request for the system (see the module docs).
+    fn system_request(&mut self, req: SystemRequest) {
+        match req {
+            SystemRequest::CheckForUpdate => {
+                let report = UpdateReport {
+                    tx: self.updates_tx.clone(),
+                    wake: self.waker.as_ref().map(shared_waker),
+                };
+                self.system.check_for_update(report);
+            }
+            SystemRequest::RestartToUpdate => {
+                self.restart = true;
+                self.ops.exit = true;
+            }
+            SystemRequest::OpenFolder(dir) => {
+                if let Err(e) = self.system.open_folder(&dir) {
+                    eprintln!("resincore: cannot open {}: {e}", dir.display());
+                }
+            }
         }
     }
 
@@ -542,9 +611,52 @@ mod tests {
         }
     }
 
+    /// System requests a test can look into: update checks answer with `answers`.
+    #[derive(Clone, Default)]
+    struct FakeSystem(Rc<RefCell<FakeSystemState>>);
+
+    #[derive(Default)]
+    struct FakeSystemState {
+        answers: Vec<UpdateStatus>,
+        checks: usize,
+        opened: Vec<PathBuf>,
+    }
+
+    impl SystemHost for FakeSystem {
+        fn check_for_update(&mut self, report: UpdateReport) {
+            let answers = {
+                let mut s = self.0.borrow_mut();
+                s.checks += 1;
+                s.answers.clone()
+            };
+            // As the real one does, from another thread.
+            std::thread::spawn(move || {
+                for a in answers {
+                    report.send(a);
+                }
+            })
+            .join()
+            .expect("report thread");
+        }
+
+        fn open_folder(&mut self, dir: &std::path::Path) -> std::io::Result<()> {
+            self.0.borrow_mut().opened.push(dir.to_path_buf());
+            Ok(())
+        }
+    }
+
+    /// `backend` on an ephemeral profile, with a fake system host.
+    fn setup(backend: Backend) -> Setup {
+        Setup {
+            backend,
+            profile: Profile::ephemeral(),
+            system: Box::new(FakeSystem::default()),
+        }
+    }
+
     fn driver(net: &FakeNet, clip: &SharedClipboard) -> Driver {
         let rt = InProcessRuntime::with_net(Box::new(net.clone()));
-        let mut d = Driver::new(Backend::in_process(rt), Box::new(clip.clone()));
+        let mut d = Driver::new(setup(Backend::in_process(rt)), Box::new(clip.clone()));
         d.event(ShellEvent::Resize(Size::new(640, 400)));
         d
     }
@@ -698,6 +810,103 @@ mod tests {
         assert_eq!(d.browser().tabs().len(), 2);
     }
 
+    /// The system requests (WP-SW): the update check after the first frame, its answers on the
+    /// update bar, its Restart button closing the window for a restart, and a folder opened.
+    #[test]
+    fn system_requests_reach_the_host() {
+        let sys = FakeSystem::default();
+        sys.0.borrow_mut().answers = vec![
+            UpdateStatus::Available("9.9.9".into()),
+            UpdateStatus::Staged("9.9.9".into()),
+        ];
+        let net = FakeNet::new();
+        let rt = InProcessRuntime::with_net(Box::new(net.clone()));
+        let mut d = Driver::new(
+            Setup {
+                backend: Backend::in_process(rt),
+                profile: Profile::ephemeral(),
+                system: Box::new(sys.clone()),
+            },
+            Box::new(SharedClipboard::default()),
+        );
+        d.event(ShellEvent::Resize(Size::new(640, 400)));
+        assert_eq!(sys.0.borrow().checks, 0, "no check before the first frame");
+        let _ = d.draw(true);
+        d.event(ShellEvent::Tick(Monotonic(1)));
+        assert_eq!(sys.0.borrow().checks, 1);
+        d.poll();
+        let restart = d
+            .browser()
+            .bar_item_rect("Restart")
+            .unwrap_or_else(|| panic!("no Restart in {:?}", d.browser().bars()));
+        assert!(!d.restart_requested());
+        d.event(ShellEvent::Input(InputEvent::PointerDown {
+            pos: patina_browser::px(restart.x + 2, restart.y + 2),
+            button: patina_ipc::types::MouseButton::Primary,
+            click_count: 1,
+            mods: Modifiers(0),
+        }));
+        d.event(ShellEvent::Input(InputEvent::PointerUp {
+            pos: patina_browser::px(restart.x + 2, restart.y + 2),
+            button: patina_ipc::types::MouseButton::Primary,
+            mods: Modifiers(0),
+        }));
+        assert!(d.restart_requested(), "Restart asks for a restart");
+        assert!(d.take_ops().exit, "and closes the window");
+        // A folder goes to the host.
+        let dir = std::env::temp_dir();
+        let mut queue = VecDeque::new();
+        d.carry_out(
+            ShellEffect::System(SystemRequest::OpenFolder(dir.clone())),
+            &mut queue,
+        );
+        assert_eq!(sys.0.borrow().opened, [dir]);
+        assert!(queue.is_empty());
+    }
+
+    /// The profile the window is given is the browser's: a stub written by one window brings
+    /// the tab back in the next (WP-SW: `open` no longer runs on an ephemeral profile).
+    #[test]
+    fn the_profile_is_kept() {
+        let dir = std::env::temp_dir().join(format!(
+            "resincore-driver-profile-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let net = FakeNet::new();
+        net.add_html("https://kept.test/", "<title>Kept</title><p>kept");
+        let make = || {
+            let rt = InProcessRuntime::with_net(Box::new(net.clone()));
+            let mut d = Driver::new(
+                Setup {
+                    backend: Backend::in_process(rt),
+                    profile: Profile::open(&dir).expect("profile"),
+                    system: Box::new(FakeSystem::default()),
+                },
+                Box::new(SharedClipboard::default()),
+            );
+            d.event(ShellEvent::Resize(Size::new(640, 400)));
+            d
+        };
+        let mut d = make();
+        let _ = d.draw(true);
+        d.event(ShellEvent::Command(Command::Navigate(
+            "https://kept.test/".into(),
+        )));
+        assert!(settle(&mut d, |d| d.load_state().as_deref() == Some("page")));
+        d.shutdown();
+        drop(d);
+        let d = make();
+        let tabs = d.browser().tabs();
+        assert_eq!(tabs.len(), 1);
+        assert_eq!(tabs[0].url, "https://kept.test/");
+        assert_eq!(tabs[0].content, TabContent::Discarded);
+        drop(d);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn build_id_is_stable() {
         let id = in_process_build_id();
@@ -710,7 +919,7 @@ mod tests {
     fn no_sandbox_marks_the_title() {
         let mut backend = Backend::in_process(InProcessRuntime::new());
         backend.no_sandbox = true;
-        let d = Driver::new(backend, Box::new(SharedClipboard::default()));
+        let d = Driver::new(setup(backend), Box::new(SharedClipboard::default()));
         assert_eq!(d.window_title("A"), format!("A{NO_SANDBOX_MARK}"));
         let net = FakeNet::new();
         let d = driver(&net, &SharedClipboard::default());
@@ -844,7 +1053,7 @@ mod tests {
             pools: Some(pools),
             no_sandbox: true,
         };
-        let mut d = Driver::new(backend, Box::new(SharedClipboard::default()));
+        let mut d = Driver::new(setup(backend), Box::new(SharedClipboard::default()));
         d.event(ShellEvent::Resize(Size::new(640, 400)));
         assert!(
             d.child_pids().is_empty(),
@@ -884,7 +1093,7 @@ mod tests {
             pools: Some(pools),
             no_sandbox: false,
         };
-        let mut d = Driver::new(backend, Box::new(SharedClipboard::default()));
+        let mut d = Driver::new(setup(backend), Box::new(SharedClipboard::default()));
         d.event(ShellEvent::Resize(Size::new(640, 400)));
         d.event(ShellEvent::Command(Command::Navigate(format!(
             "http://127.0.0.1:{port}/0000ff"
@@ -895,6 +1104,64 @@ mod tests {
         let pixel = d.draw(true).0.pixel(20, CHROME_H + 20);
         assert!(ok, "state {:?}, pixel {pixel:x?}", d.load_state());
         assert!(d.child_pids().is_empty(), "everything runs in this process");
+    }
+
+    /// A pipe that cannot be set up is tried again (WP-SW): a failure the retries absorb
+    /// loads the page; one that outlasts them fails only that load (not the sandbox error
+    /// page, no fallback into this process), and the next navigation starts children again.
+    #[test]
+    fn setup_failures_are_retried_not_fatal() {
+        let bin = built_binary();
+        let build = crate::role::build_id_of(&bin).expect("build id");
+        let make = |faults: usize| {
+            let pools = TilePools::new();
+            let runtime = ProcessRuntime::new(bin.clone(), pools.clone())
+                .no_sandbox(true)
+                .inject_setup_failures(faults);
+            let backend = Backend {
+                runtime: Box::new(runtime),
+                build,
+                pools: Some(pools),
+                no_sandbox: true,
+            };
+            let mut d = Driver::new(setup(backend), Box::new(SharedClipboard::default()));
+            d.event(ShellEvent::Resize(Size::new(640, 400)));
+            d
+        };
+        let port = serve();
+        // Absorbed by the retries.
+        let mut d = make(patina_browser::SETUP_ATTEMPTS - 1);
+        d.event(ShellEvent::Command(Command::Navigate(format!(
+            "http://127.0.0.1:{port}/00ff00"
+        ))));
+        let ok = settle(&mut d, |d| {
+            d.load_state().as_deref() == Some("page") && page_shows(d, 0xFF00_FF00)
+        });
+        assert!(ok, "retried: state {:?}", d.load_state());
+        d.shutdown();
+        // Outlasts them: the first child fails, the page does not show, nothing runs here.
+        let mut d = make(patina_browser::SETUP_ATTEMPTS);
+        d.event(ShellEvent::Command(Command::Navigate(format!(
+            "http://127.0.0.1:{port}/0000ff"
+        ))));
+        let ok = settle(&mut d, |d| d.load_state().is_some());
+        let state = d.load_state().unwrap_or_default();
+        assert!(ok, "no outcome");
+        assert_ne!(
+            state, "page",
+            "a child that was never set up showed the page"
+        );
+        assert!(!state.contains(SANDBOX_FAILED), "{state}");
+        // The next navigation starts children as usual.
+        d.event(ShellEvent::Command(Command::Navigate(format!(
+            "http://127.0.0.1:{port}/00ff00"
+        ))));
+        let ok = settle(&mut d, |d| {
+            d.load_state().as_deref() == Some("page") && page_shows(d, 0xFF00_FF00)
+        });
+        assert!(ok, "after the failure: state {:?}", d.load_state());
+        assert!(!d.child_pids().is_empty(), "children run, not this process");
+        d.shutdown();
     }
 
     /// Fail closed (design §14, ARCHITECTURE §5): a sandbox that cannot be applied, at spawn
@@ -931,7 +1198,7 @@ mod tests {
                 pools: Some(pools),
                 no_sandbox: false,
             };
-            let mut d = Driver::new(backend, Box::new(SharedClipboard::default()));
+            let mut d = Driver::new(setup(backend), Box::new(SharedClipboard::default()));
             d.event(ShellEvent::Resize(Size::new(640, 400)));
             d.event(ShellEvent::Command(Command::Navigate(format!(
                 "http://127.0.0.1:{port}/00ff00"

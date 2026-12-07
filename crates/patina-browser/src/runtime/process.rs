@@ -19,7 +19,11 @@
 //! browser sees the same [`Bytes::Shared`] regions as in process.
 //!
 //! The sandbox fails closed (design §14, ARCHITECTURE §5). A child that cannot be started
-//! because the executable is missing is a [`ChildFailure::Start`]; anything else that keeps a
+//! because the executable is missing is a [`ChildFailure::Start`]. A pipe or shared-memory
+//! section that cannot be made or handed over (an OS resource that is short for a moment) is
+//! tried again, at most [`SETUP_ATTEMPTS`] times; if it still fails, that one child is a
+//! [`ChildFailure::Setup`]: its tabs show the crash page and its requests fail, and the next
+//! child is tried again. No content runs for it, sandboxed or not. Anything else that keeps a
 //! child from running sandboxed (`prepare_spawn`, the confined spawn, or the child's own
 //! lockdown, which ends it with `patina_sandbox::LOCKDOWN_FAILED_EXIT`) is a
 //! [`ChildFailure::Sandbox`]. After a sandbox failure no child starts any more: new channels
@@ -71,6 +75,11 @@ const REAP: Duration = Duration::from_secs(5);
 const EXIT_WAIT: Duration = Duration::from_millis(500);
 /// Most extra environment variables given to children ([`ProcessRuntime::child_env`]).
 const MAX_CHILD_ENV: usize = 16;
+/// How many times a child whose pipe or shared memory could not be set up is tried.
+pub const SETUP_ATTEMPTS: usize = 3;
+/// Wait before each attempt after the first (the event loop waits too: kept short).
+const SETUP_BACKOFF: [Duration; SETUP_ATTEMPTS - 1] =
+    [Duration::from_millis(10), Duration::from_millis(40)];
 
 /// Why a child process could not run (see the module docs).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,9 +87,14 @@ pub enum ChildFailure {
     /// The executable is missing or is not a file: nothing to do with the sandbox. The
     /// browser may run its pages in its own process instead (as `--single-process`).
     Start(String),
+    /// The pipe or a shared-memory section could not be made or handed to the child, after
+    /// [`SETUP_ATTEMPTS`] tries: nothing to do with the sandbox, and nothing ran. Only the
+    /// child that needed it fails (its tabs crash, its requests fail); later children are
+    /// started as usual. Never a reason to run content in the browser's process.
+    Setup(String),
     /// Anything else: the sandbox could not be applied (`prepare_spawn`, the confined spawn,
-    /// or the child's lockdown failed), or the child could not be set up so that it would be.
-    /// No web content may run; the runtime starts no more children.
+    /// or the child's lockdown failed). No web content may run; the runtime starts no more
+    /// children.
     Sandbox(String),
 }
 
@@ -88,9 +102,18 @@ impl std::fmt::Display for ChildFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ChildFailure::Start(why) => write!(f, "cannot start a child process: {why}"),
+            ChildFailure::Setup(why) => write!(f, "cannot set up a child process: {why}"),
             ChildFailure::Sandbox(why) => write!(f, "the sandbox could not be applied: {why}"),
         }
     }
+}
+
+/// How one attempt to start a child failed.
+enum Attempt {
+    /// The pipe or a section could not be set up: try again.
+    Setup(String),
+    /// Anything else: final.
+    Failed(ChildFailure),
 }
 
 /// `status` as a log shows it (Windows status codes in hex).
@@ -151,6 +174,8 @@ pub struct ProcessRuntime {
     no_sandbox: bool,
     /// Extra environment variables of every child.
     child_env: Vec<(OsString, OsString)>,
+    /// Setup attempts still to fail on purpose ([`ProcessRuntime::inject_setup_failures`]).
+    setup_faults: usize,
     /// The last child that could not run, and why.
     failure: Option<ChildFailure>,
     /// A child could not be sandboxed: no child starts any more (fail closed).
@@ -205,6 +230,7 @@ impl ProcessRuntime {
             profile_dir: None,
             no_sandbox: false,
             child_env: Vec::new(),
+            setup_faults: 0,
             failure: None,
             sandbox_failed: false,
             refused: Vec::new(),
@@ -253,6 +279,14 @@ impl ProcessRuntime {
         self
     }
 
+    /// Tests: the next `n` attempts to set up a child's pipe fail as if the system were short of
+    /// pipes, so the retry and [`ChildFailure::Setup`] can be seen without starving the OS.
+    #[doc(hidden)]
+    pub fn inject_setup_failures(mut self, n: usize) -> ProcessRuntime {
+        self.setup_faults = n;
+        self
+    }
+
     /// The last child that could not run, and why.
     pub fn failure(&self) -> Option<&ChildFailure> {
         self.failure.as_ref()
@@ -279,14 +313,21 @@ impl ProcessRuntime {
 
     /// Note a child that could not run; a sandbox failure stops every later start.
     fn note_failure(&mut self, failure: ChildFailure) {
-        if let ChildFailure::Sandbox(why) = &failure {
-            if !self.sandbox_failed {
-                eprintln!(
-                    "resincore: the sandbox could not be applied ({why}); no child process \
-                     starts any more and no page is shown"
-                );
+        match &failure {
+            ChildFailure::Sandbox(why) => {
+                if !self.sandbox_failed {
+                    eprintln!(
+                        "resincore: the sandbox could not be applied ({why}); no child \
+                         process starts any more and no page is shown"
+                    );
+                }
+                self.sandbox_failed = true;
             }
-            self.sandbox_failed = true;
+            ChildFailure::Setup(why) => eprintln!(
+                "resincore: cannot set up a child process ({why}, {SETUP_ATTEMPTS} tries); \
+                 the next one is tried again"
+            ),
+            ChildFailure::Start(_) => {}
         }
         self.failure = Some(failure);
     }
@@ -373,43 +414,73 @@ impl ProcessRuntime {
     }
 
     /// Start a child of `role` with a channel pipe and the extra arguments; returns it with
-    /// the parent's end of the pipe. Only a missing executable is a
-    /// [`ChildFailure::Start`]; every other failure counts as the sandbox's (fail closed).
+    /// the parent's end of the pipe. A missing executable is a [`ChildFailure::Start`]; a pipe
+    /// or section that cannot be set up is tried again, up to [`SETUP_ATTEMPTS`] times, then is
+    /// a [`ChildFailure::Setup`]; every other failure counts as the sandbox's (fail closed).
     fn start_child(
-        &self,
+        &mut self,
         role: Role,
         shm: Option<&patina_platform::SharedMemory>,
     ) -> Result<(ChildProcess, PipeSender, PipeReceiver), ChildFailure> {
+        let mut last = String::new();
+        for attempt in 0..SETUP_ATTEMPTS {
+            if let Some(wait) = attempt.checked_sub(1).and_then(|i| SETUP_BACKOFF.get(i)) {
+                thread::sleep(*wait);
+            }
+            match self.try_start_child(role, shm) {
+                Ok(started) => return Ok(started),
+                Err(Attempt::Setup(why)) => last = why,
+                Err(Attempt::Failed(f)) => return Err(f),
+            }
+        }
+        Err(ChildFailure::Setup(last))
+    }
+
+    /// One attempt of [`ProcessRuntime::start_child`].
+    fn try_start_child(
+        &mut self,
+        role: Role,
+        shm: Option<&patina_platform::SharedMemory>,
+    ) -> Result<(ChildProcess, PipeSender, PipeReceiver), Attempt> {
         let (name, arg) = match role {
             Role::Renderer => ("renderer", "--type=renderer"),
             Role::Network => ("network", "--type=net"),
         };
         if self.sandbox_failed {
-            return Err(ChildFailure::Sandbox(format!(
+            return Err(Attempt::Failed(ChildFailure::Sandbox(format!(
                 "{name} process not started after an earlier sandbox failure"
-            )));
+            ))));
         }
         match std::fs::metadata(&self.exe) {
             Ok(m) if m.is_file() => {}
             Ok(_) => {
-                return Err(ChildFailure::Start(format!(
+                return Err(Attempt::Failed(ChildFailure::Start(format!(
                     "{} is not a file",
                     self.exe.display()
-                )));
+                ))));
             }
             Err(e) => {
-                return Err(ChildFailure::Start(format!("{}: {e}", self.exe.display())));
+                return Err(Attempt::Failed(ChildFailure::Start(format!(
+                    "{}: {e}",
+                    self.exe.display()
+                ))));
             }
         }
-        let refuse =
-            |what: &str, e: io::Error| ChildFailure::Sandbox(format!("{name} {what}: {e}"));
-        let ChannelPair { parent, child } = ChannelPair::new().map_err(|e| refuse("pipe", e))?;
+        let setup = |what: &str, e: io::Error| Attempt::Setup(format!("{name} {what}: {e}"));
+        let refuse = |what: &str, e: io::Error| {
+            Attempt::Failed(ChildFailure::Sandbox(format!("{name} {what}: {e}")))
+        };
+        if self.setup_faults > 0 {
+            self.setup_faults -= 1;
+            return Err(setup("pipe", io::Error::other("injected setup failure")));
+        }
+        let ChannelPair { parent, child } = ChannelPair::new().map_err(|e| setup("pipe", e))?;
         let mut cmd = Command::new(&self.exe);
         cmd.arg(arg);
-        let token = cmd.pass_pipe(child).map_err(|e| refuse("pipe", e))?;
+        let token = cmd.pass_pipe(child).map_err(|e| setup("pipe", e))?;
         cmd.arg(format!("--channel={token}"));
         if let Some(shm) = shm {
-            let token = cmd.pass_shm(shm).map_err(|e| refuse("tile section", e))?;
+            let token = cmd.pass_shm(shm).map_err(|e| setup("tile section", e))?;
             cmd.arg(format!("--shm={token}"));
         }
         if role == Role::Network {
@@ -443,7 +514,7 @@ impl ProcessRuntime {
         }
         let child = ChildProcess::spawn(cmd).map_err(|e| refuse("spawn", e))?;
         // On an error below, dropping `child` kills and reaps it.
-        let (sender, receiver) = self.connect(parent).map_err(|e| refuse("pipe", e))?;
+        let (sender, receiver) = self.connect(parent).map_err(|e| setup("pipe", e))?;
         Ok((child, sender, receiver))
     }
 
@@ -459,7 +530,7 @@ impl ProcessRuntime {
     fn start_renderer(&mut self, proc: u32) -> Result<(), ChildFailure> {
         let started = match self.pools.section(proc) {
             Ok(section) => self.start_child(Role::Renderer, Some(&section)),
-            Err(e) => Err(ChildFailure::Sandbox(format!("renderer tile section: {e}"))),
+            Err(e) => Err(ChildFailure::Setup(format!("renderer tile section: {e}"))),
         };
         let (child, sender, receiver) = match started {
             Ok(c) => c,
@@ -790,6 +861,13 @@ impl ProcessRuntime {
                     self.net_refused = true;
                     out.push(ShellEvent::NetRestarted);
                 }
+                Err(ChildFailure::Setup(_)) => {
+                    // Tried already (bounded): the requests in flight fail, and the next
+                    // request starts it again.
+                    self.net_lost = false;
+                    self.net_retry_at = None;
+                    out.push(ShellEvent::NetRestarted);
+                }
                 Err(ChildFailure::Start(_)) => {
                     self.net_retry_at = Some(Instant::now() + NET_RETRY);
                     self.wake_after(NET_RETRY);
@@ -817,7 +895,7 @@ impl ProcessRuntime {
                 }
                 r
             }
-            Err(e) => Err(ChildFailure::Sandbox(format!("spare renderer: {e}"))),
+            Err(e) => Err(ChildFailure::Setup(format!("spare renderer: {e}"))),
         };
         if started.is_err() {
             self.spare_retry_at = Some(Instant::now() + SPARE_RETRY);

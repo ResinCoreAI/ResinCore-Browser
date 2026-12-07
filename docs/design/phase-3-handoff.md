@@ -9,7 +9,7 @@
 | Wave A (P0, P0.1, IP, NE, PL, ST, L0, IM, BR, IX, FT, L1, L3, L2, L4, L2b) | branch `feat/phase-3` · PR #4 (draft, base `main`) | GitHub CI เขียวครบ 3 OS บน `9a28342` (run 47799398638); `86b9988` เพิ่มแค่เอกสาร |
 | Wave B (P1, SH, MP, SB, MW, SF, SI) | branch `feat/phase-3b` (แตกจาก `feat/phase-3`) · PR #5 (draft, base `main`) | แต่ละ WP เขียวบน branch ของตัวเอง; branch รวมเขียวถึง `f933997`; การ merge SI ทำให้ compile ไม่ผ่าน (run 47837241303 — `TabContent::Error` ขาด `kind`) แก้แล้วใน `dd813cf` — **ดูผล CI ของ PR #5 บน `dd813cf` ก่อนทำอะไรต่อ** |
 | Branch ของแต่ละ WP ใน wave B | `wp-mp`, `wp-sb`, `wp-sh`, `wp-mw`, `wp-sf`, `wp-si` บน origin | merge เข้า `feat/phase-3b` หมดแล้ว เก็บไว้อ้างอิง |
-| WP-SW | ไม่มี branch | ถูกหยุดก่อนเริ่มแก้โค้ด — ขอบเขตอยู่ใน §3 ข้อ 1 ข้างล่าง |
+| WP-SW | branch `wp-sw` (แตกจาก `feat/phase-3b` ที่ `98eda94`) | ทำครบ 6 ข้อของ §3.1 แล้ว — ดูแถว SW ใน [phase-3.md §24](phase-3.md#24-สถานะ-implementation-จริง) |
 
 ลำดับ merge: PR #4 ก่อน แล้ว PR #5 (เพราะ `feat/phase-3b` มี wave A อยู่ข้างใน diff ของ #5 จะเล็กลงเองเมื่อ #4 เข้า `main`)
 
@@ -23,7 +23,7 @@
 
 ## 3. งานที่เหลือของเฟส 3
 
-### 3.1 ปิด wave B (WP-SW — ยังไม่เริ่ม)
+### 3.1 ปิด wave B (WP-SW — ทำแล้วบน branch `wp-sw`, รอ CI และ merge เข้า `feat/phase-3b`)
 
 เป็นเจ้าของ `apps/patina-shell/src/**`, `crates/patina-browser/src/**`, การเพิ่ม message แบบ additive ใน `patina-ipc/src/net.rs`
 

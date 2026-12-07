@@ -11,7 +11,7 @@ use crate::event::{ShellEffect, ShellEvent};
 mod in_process;
 mod process;
 pub use in_process::InProcessRuntime;
-pub use process::{ChildFailure, ProcessRuntime};
+pub use process::{ChildFailure, ProcessRuntime, SETUP_ATTEMPTS};
 
 /// Where renderers and the network service run.
 pub trait Runtime {

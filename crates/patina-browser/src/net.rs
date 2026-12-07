@@ -288,6 +288,7 @@ mod tests {
                 FromNet::BodyEnd { .. } => "end".into(),
                 FromNet::Failed { error, .. } => format!("fail {error:?}"),
                 FromNet::DownloadProgress { .. } => "progress".into(),
+                FromNet::SandboxStatus(_) => "sandbox".into(),
             });
         }
         assert_eq!(

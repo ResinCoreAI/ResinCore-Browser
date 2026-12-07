@@ -1,7 +1,7 @@
 //! The CLI runs without a display (phase-2 design §3 rules 2 and 3): `--version`, `dump`,
 //! `render` and `fetch` with `DISPLAY` and `WAYLAND_DISPLAY` removed (on Linux that leaves
-//! `winit` nothing to connect to), and `winit` is used by `open.rs` alone. The real window is
-//! tested by hand and by the `#[ignore]` test at the end.
+//! `winit` nothing to connect to), and `winit` is used by `open.rs` and `window/` alone. The
+//! real window is tested in `window.rs` (on the CI machines with a desktop) and by hand.
 
 mod common;
 
@@ -206,32 +206,15 @@ fn winit_only_in_open() {
 #[test]
 fn open_without_display_exits_9() {
     let page = static10("en-article.html");
+    // A profile of its own all the same: nothing may touch the runner's.
+    let profile = temp("open-profile");
     let o = headless(&[
         "open",
         "--exit-after-first-frame",
+        "--profile",
+        profile.to_str().expect("path"),
         page.to_str().expect("path"),
     ]);
     assert_eq!(code(&o), 9, "stderr: {}", stderr(&o));
-}
-
-/// The real window (design §3 rule 3: needs a display, run by hand with
-/// `cargo test -p patina-shell --test headless -- --ignored`): it opens, presents the first
-/// frame and reports the time.
-#[test]
-#[ignore = "needs a display"]
-fn open_presents_first_frame() {
-    let page = static10("th-news.html");
-    let o = common::run(&[
-        "open",
-        "--exit-after-first-frame",
-        page.to_str().expect("path"),
-    ]);
-    assert_eq!(code(&o), 0, "stderr: {}", stderr(&o));
-    let err = stderr(&o);
-    let us: u64 = err
-        .lines()
-        .find_map(|l| l.strip_prefix("first_frame_us "))
-        .and_then(|v| v.trim().parse().ok())
-        .unwrap_or_else(|| panic!("no first_frame_us line in {err}"));
-    assert!(us > 0);
+    assert!(!profile.exists(), "a profile was opened without a window");
 }
