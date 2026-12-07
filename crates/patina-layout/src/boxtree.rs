@@ -157,6 +157,11 @@ pub(crate) struct Ifc {
     /// Absolute paragraph byte offsets.
     pub clusters: Vec<u32>,
     pub prefix: Vec<i32>,
+    /// Source of the paragraph text (addition, phase-3 hit testing): sorted segments
+    /// `(paragraph offset, DOM text node, byte offset in its data)`; paragraph offset `p` in a
+    /// segment starting at `s` maps to `dom + (p - s)`. White-space processing starts a new
+    /// segment wherever it drops characters. `None` = generated text (alt text, `<wbr>`).
+    pub dom: Vec<(u32, Option<NodeId>, u32)>,
     /// Generates at least one line box with content (CSS 2.1 §9.4.2), decided statically.
     pub has_lines: bool,
     /// The last character appended was a collapsible space (or the IFC is empty).
@@ -439,7 +444,7 @@ impl Builder<'_> {
                     .parent()
                     .and_then(|p| self.intern_style(p.id()))
                     .unwrap_or_else(|| self.container_style());
-                self.add_text(text, style)?;
+                self.add_text(text, style, Some(node.id()))?;
                 Ok(false)
             }
             NodeKind::Element => self.enter_element(node),
@@ -489,7 +494,7 @@ impl Builder<'_> {
             return Ok(false);
         }
         if is_html && name == atoms::WBR {
-            self.add_text("\u{200B}", style_idx)?;
+            self.add_text("\u{200B}", style_idx, None)?;
             self.push(EntryKind::Leaf, top.deco, top.cb, 0);
             return Ok(false);
         }
@@ -695,7 +700,7 @@ impl Builder<'_> {
             let px = |v: i32| v.clamp(0, MAX_COORD / PX) * PX;
             self.st.boxes[bx as usize].attr_size = (w.map(px), h.map(px));
             if let Some(alt) = node.attr(atoms::ALT).filter(|a| !a.is_empty()) {
-                self.add_text(alt, style_idx)?;
+                self.add_text(alt, style_idx, None)?;
             }
             return Ok(false);
         }
@@ -863,7 +868,8 @@ impl Builder<'_> {
     }
 
     /// Append text with white-space processing (CSS Text 3 §4.1).
-    fn add_text(&mut self, text: &str, style: u32) -> Result<(), LayoutError> {
+    /// `src` is the DOM text node `text` comes from (recorded in [`Ifc::dom`]).
+    fn add_text(&mut self, text: &str, style: u32, src: Option<NodeId>) -> Result<(), LayoutError> {
         let st = *self.st.style_at(style);
         let ws = st.white_space;
         let ci = self.top().container;
@@ -905,9 +911,25 @@ impl Builder<'_> {
                 });
             }
         };
-        let mut chars = text.chars().peekable();
-        while let Some(c) = chars.next() {
-            let newline = c == '\n' || (c == '\r' && chars.peek() != Some(&'\n'));
+        // Record where each pushed character came from: a new segment at the first character
+        // of this text and after every dropped character.
+        let mut first = true;
+        let mut note = |ifc: &mut Ifc, dom: usize| {
+            let at = ifc.text.len() as u32;
+            let dom = dom as u32;
+            let contiguous = !first
+                && ifc
+                    .dom
+                    .last()
+                    .is_some_and(|&(s, _, d)| d.wrapping_add(at.wrapping_sub(s)) == dom);
+            if !contiguous {
+                ifc.dom.push((at, src, dom));
+            }
+            first = false;
+        };
+        let mut chars = text.char_indices().peekable();
+        while let Some((di, c)) = chars.next() {
+            let newline = c == '\n' || (c == '\r' && chars.peek().map(|p| p.1) != Some('\n'));
             if c == '\r' && !newline {
                 continue; // CR LF: the LF does the work
             }
@@ -917,6 +939,7 @@ impl Builder<'_> {
                 }
                 close(ifc, start);
                 let at = ifc.text.len() as u32;
+                note(ifc, di);
                 ifc.text.push('\n');
                 ifc.items.push(Item {
                     kind: ItemKind::Break,
@@ -932,16 +955,31 @@ impl Builder<'_> {
             let space = matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}');
             if space && ws.collapses_spaces() {
                 if !ifc.last_space {
+                    note(ifc, di);
                     ifc.text.push(' ');
                     ifc.last_space = true;
                 }
                 continue;
             }
+            note(ifc, di);
             ifc.text.push(c);
             ifc.last_space = false;
         }
         close(ifc, start);
         Ok(())
+    }
+}
+
+impl Ifc {
+    /// The DOM text node and byte offset that paragraph offset `p` comes from (see
+    /// [`Ifc::dom`]); `None` for generated text.
+    pub(crate) fn source(&self, p: u32) -> Option<(NodeId, u32)> {
+        let i = self
+            .dom
+            .partition_point(|&(s, _, _)| s <= p)
+            .checked_sub(1)?;
+        let &(s, node, d) = self.dom.get(i)?;
+        Some((node?, d.saturating_add(p - s)))
     }
 }
 

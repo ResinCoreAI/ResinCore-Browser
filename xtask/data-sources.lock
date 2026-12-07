@@ -36,3 +36,6 @@ publicsuffix-52b56c3b/public_suffix_list.dat 52b56c3b80bff0fceb64cf36bd4686c793c
 #
 #
 # Phase 3, WP-IX: UAX #29 word break property and conformance test. WP-IX adds its lines here.
+# Hashes recorded trust-on-first-use over HTTPS on 2026-12-07.
+unicode-18.0.0/ucd/auxiliary/WordBreakProperty.txt 18.0.0 8dbfa17063e11084201f33c3e76d485d3b9166930c71db8e39ed1c9234171aec Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/auxiliary/WordBreakProperty.txt
+unicode-18.0.0/ucd/auxiliary/WordBreakTest.txt 18.0.0 3dd70c071781276067c680d87303f60434adce7b067bd063194af374edad86a5 Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/auxiliary/WordBreakTest.txt
