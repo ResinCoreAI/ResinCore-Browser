@@ -12,11 +12,12 @@ use patina_ipc::types::{
     BuildId, InputEvent, IpcPoint, Key, Modifiers, MouseButton, NamedKey, RendererId, WheelMode,
 };
 
-use crate::browser::{Browser, FakeEnvironment, Profile};
-use crate::event::{Command, Monotonic, ShellEffect, ShellEvent, Size};
+use crate::browser::{Browser, FakeEnvironment};
+use crate::event::{Command, Monotonic, ShellEffect, ShellEvent, Size, SystemRequest};
 use crate::link::{InProcessRenderer, RendererLink};
 use crate::memory::SharedMemory;
 use crate::net::NetLink;
+use crate::profile::Profile;
 
 /// Makes the link of a new renderer from its id, its channel's shared memory and the build id.
 pub type RendererFactory =
@@ -74,12 +75,30 @@ impl BrowserHarness {
         net: Box<dyn NetLink>,
         factory: RendererFactory,
     ) -> BrowserHarness {
+        BrowserHarness::build(size, net, factory, Profile::ephemeral())
+    }
+
+    /// Like [`BrowserHarness::new`], on `profile` (for example `Profile::open` of a test
+    /// directory). The monotonic clock starts at 0; the wall clock at the system time, moved
+    /// on only by [`BrowserHarness::tick`].
+    pub fn with_profile(size: Size, net: Box<dyn NetLink>, profile: Profile) -> BrowserHarness {
+        let factory: RendererFactory =
+            Box::new(|_, mem, build| Box::new(InProcessRenderer::new(build, mem)));
+        BrowserHarness::build(size, net, factory, profile)
+    }
+
+    fn build(
+        size: Size,
+        net: Box<dyn NetLink>,
+        factory: RendererFactory,
+        profile: Profile,
+    ) -> BrowserHarness {
         let env = FakeEnvironment {
             build: BuildId([0x5A; 32]),
             now: Monotonic(0),
         };
         let mut h = BrowserHarness {
-            browser: Browser::new(Profile::ephemeral(), &env),
+            browser: Browser::new(profile, &env),
             links: BTreeMap::new(),
             net,
             factory,
@@ -111,6 +130,17 @@ impl BrowserHarness {
     /// Effects meant for the window (redraw, cursor, title, clipboard, exit), oldest first.
     pub fn effects(&self) -> &[ShellEffect] {
         &self.effects
+    }
+
+    /// Requests for the embedder (update check, restart, open folder) so far, oldest first.
+    pub fn system_requests(&self) -> Vec<SystemRequest> {
+        self.effects
+            .iter()
+            .filter_map(|e| match e {
+                ShellEffect::System(r) => Some(r.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Forget the recorded window effects and renderer messages.

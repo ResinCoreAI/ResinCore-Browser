@@ -18,7 +18,8 @@
 use crate::codec::{BoundedString, BoundedVec};
 use crate::net::{Credentials, DataKind, Destination, FromNet, Header, NetError, NetMethod, ToNet};
 use crate::renderer::{
-    Bytes, FindOptions, FromRenderer, ResourceError, ResponseMeta, TileUpdate, ToRenderer,
+    Bytes, FindOptions, FromRenderer, ResourceError, ResponseMeta, SandboxReport, TileUpdate,
+    ToRenderer,
 };
 use crate::state::{NetChannelState, RendererChannelState};
 use crate::transport::{Frame, FrameRef, Interface, Message, decode_frame, encode_frame};
@@ -322,6 +323,9 @@ pub fn sample_from_renderer() -> Vec<FromRenderer> {
         })),
         FromRenderer::ImeCaret(None),
         FromRenderer::FormState(bv(vec![1, 2, 3])),
+        FromRenderer::SandboxStatus(SandboxReport::Full),
+        FromRenderer::SandboxStatus(SandboxReport::Reduced(s("win32k"))),
+        FromRenderer::SandboxStatus(SandboxReport::None),
     ];
     for (i, kind) in [
         ResourceKind::Stylesheet,

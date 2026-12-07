@@ -27,10 +27,11 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use patina_browser::{ChildMemory, ChildTiles};
+use patina_ipc::codec::BoundedString;
 use patina_ipc::handshake::{HandshakeError, renderer_handshake};
 use patina_ipc::net::{FromNet, NetError, ToNet};
 use patina_ipc::pipe::{Incoming, MAX_BLOB_LEN, PipeReader, PipeWriter};
-use patina_ipc::renderer::{Bytes, FromRenderer, ToRenderer};
+use patina_ipc::renderer::{Bytes, FromRenderer, SandboxReport, ToRenderer};
 use patina_ipc::transport::{Channel, Frame, Transport, TransportError};
 use patina_ipc::types::{BuildId, ShmId};
 use patina_platform::{OsPipe, SharedMemory};
@@ -157,18 +158,28 @@ fn setup_error(what: &str, e: impl std::fmt::Display) -> ExitCode {
     ExitCode::from(EXIT_CHILD_SETUP)
 }
 
-/// Lock down for `role`; `Err` with the exit code if the process must stop.
-fn lock_down(role: Role, no_sandbox: bool) -> Result<(), ExitCode> {
+/// Lock down for `role` and return the level reached; `Err` with the exit code if the
+/// process must stop.
+fn lock_down(role: Role, no_sandbox: bool) -> Result<SandboxLevel, ExitCode> {
     match patina_sandbox::lockdown(role) {
-        Ok(_) => Ok(()),
+        Ok(level) => Ok(level),
         Err(e) if no_sandbox => {
             eprintln!("resincore: warning: running without a sandbox ({e})");
-            Ok(())
+            Ok(SandboxLevel::None)
         }
         Err(e) => {
             eprintln!("resincore: {e}");
             Err(ExitCode::from(EXIT_SANDBOX))
         }
+    }
+}
+
+/// The IPC form of a sandbox level (for the browser's `patina://sandbox`).
+fn sandbox_report(level: SandboxLevel) -> SandboxReport {
+    match level {
+        SandboxLevel::Full => SandboxReport::Full,
+        SandboxLevel::Reduced(what) => SandboxReport::Reduced(BoundedString::truncated(what)),
+        SandboxLevel::None => SandboxReport::None,
     }
 }
 
@@ -243,8 +254,15 @@ fn renderer(opts: &Options) -> ExitCode {
     }
     drop(channel);
     // Before the first byte of web content (design §14).
-    if let Err(code) = lock_down(Role::Renderer, opts.no_sandbox) {
-        return code;
+    let level = match lock_down(Role::Renderer, opts.no_sandbox) {
+        Ok(level) => level,
+        Err(code) => return code,
+    };
+    // The level this process reached, for `patina://sandbox` (later channels of this process
+    // share it: the browser keys it by site).
+    let status = FromRenderer::SandboxStatus(sandbox_report(level));
+    if writer.send_message(route, &status).is_err() {
+        return ExitCode::SUCCESS;
     }
 
     let mut hosts: BTreeMap<u32, (RendererHost, ChildMemory)> = BTreeMap::new();

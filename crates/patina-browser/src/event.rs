@@ -111,6 +111,42 @@ pub enum Command {
     ClipboardText(String),
     /// Close the browser.
     Quit,
+    /// Bookmark the active tab's page, or remove its bookmarks (the star in the address bar,
+    /// Ctrl+D).
+    ToggleBookmark,
+    /// The answer to [`SystemRequest::CheckForUpdate`] (or a later state of the update the
+    /// updater found): drives the update bar.
+    UpdateResult(UpdateStatus),
+    /// Hide the update bar until the next result.
+    DismissUpdateBar,
+    /// Hide the download bar until the next download starts.
+    DismissDownloadBar,
+}
+
+/// What the updater (outside the browser core) found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateStatus {
+    /// The running version is the newest.
+    UpToDate,
+    /// A newer version exists (its version text); it is being downloaded and checked.
+    Available(String),
+    /// A newer version is installed next to the running one: a restart finishes the update.
+    Staged(String),
+    /// The check failed (no network, bad signature, ...): nothing is shown.
+    Failed,
+}
+
+/// Something only the embedder can do outside the browser core and its renderers. A window
+/// that cannot do it yet ignores it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SystemRequest {
+    /// Check for an update (at most once per 24 h, after the first frame); answer with
+    /// [`Command::UpdateResult`].
+    CheckForUpdate,
+    /// The user asked to restart into the staged update.
+    RestartToUpdate,
+    /// Show this folder in the system's file manager (a download's folder).
+    OpenFolder(std::path::PathBuf),
 }
 
 /// Everything the browser core reacts to.
@@ -170,4 +206,6 @@ pub enum ShellEffect {
     ToNet(ToNet),
     /// The last tab closed or `Quit`: close the window.
     Exit,
+    /// A request for the embedder (update check, restart, open a folder).
+    System(SystemRequest),
 }

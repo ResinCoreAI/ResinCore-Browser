@@ -158,7 +158,7 @@ pub enum Typed {
 }
 
 /// Schemes the address bar opens as typed.
-const SCHEMES: &[&str] = &["http", "https", "file", "about", "data"];
+const SCHEMES: &[&str] = &["http", "https", "file", "about", "data", "patina"];
 
 /// `true` for text that names a host, optionally with a port and path: `example.com`,
 /// `localhost:8000/x`, `127.0.0.1`, `[::1]:80`.

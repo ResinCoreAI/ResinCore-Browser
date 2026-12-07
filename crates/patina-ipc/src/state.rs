@@ -447,7 +447,8 @@ impl RendererChannelState {
             }
             FromRenderer::CursorChanged(_)
             | FromRenderer::ImeCaret(_)
-            | FromRenderer::FormState(_) => Ok(()),
+            | FromRenderer::FormState(_)
+            | FromRenderer::SandboxStatus(_) => Ok(()),
         }
     }
 
