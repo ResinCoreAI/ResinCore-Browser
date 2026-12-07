@@ -1,0 +1,15 @@
+[package]
+name = "patina-browser"
+description = "Headless browser shell core: tabs, navigation, chrome, input routing, compositing (phase-3 design §5)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -13,7 +13,7 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | รู้ว่าตอนนี้ทำอะไร ต่อไปทำอะไร และ "เสร็จ" วัดอย่างไร | [ROADMAP.md](ROADMAP.md) |
 | รู้ว่า browser จะมีฟีเจอร์อะไร เมื่อไร | [FEATURES.md](FEATURES.md) |
 | รู้ว่าอะไรอาจทำให้โปรเจกต์พลาด และรับมืออย่างไร | [RISKS.md](RISKS.md) |
-| เขียนโค้ดของเฟสปัจจุบัน | [design/phase-2.md](design/phase-2.md) (เฟส 1: [design/phase-1.md](design/phase-1.md), เฟส 0: [design/phase-0.md](design/phase-0.md), [design/auto-update.md](design/auto-update.md)) |
+| เขียนโค้ดของเฟสปัจจุบัน | [design/phase-3.md](design/phase-3.md) (เฟส 2: [design/phase-2.md](design/phase-2.md), เฟส 1: [design/phase-1.md](design/phase-1.md), เฟส 0: [design/phase-0.md](design/phase-0.md), [design/auto-update.md](design/auto-update.md)) |
 | รู้ว่าทำไมตัดสินใจแบบนี้ | [decisions/](decisions/) |
 
 ## เป้าหมายที่ห้ามละเมิด
@@ -36,6 +36,7 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | [auto-update.md](design/auto-update.md) | `patina-update`: GitHub Releases, manifest ลงนาม ed25519, การติดตั้งและ rollback | ใช้งาน (มีคำถามเปิดใน §10) |
 | [phase-1.md](design/phase-1.md) | Text Browser: atom/arena, Encoding Standard, HTML tokenizer + tree builder, arena DOM, `patina dump`, gzip/deflate, connection pool, UTS #46, work package | ใช้งาน |
 | [phase-2.md](design/phase-2.md) | First Pixels: CSS, font + shaping ไทย, ตัดคำไทย + UAX #14, layout block/inline, display list, rasterizer, หน้าต่าง `winit`, PatinaScript front-end, work package | ใช้งาน |
+| [phase-3.md](design/phase-3.md) | Usable: สัญญา browser ↔ renderer, shell core แบบ headless, layout รอบสอง (flex/table/position/overflow), รูปภาพ, การโต้ตอบ + ฟอร์ม, storage, cookie/cache/HSTS, IPC, multi-process, sandbox, work package | ใช้งาน (wave B/C ระดับ interface) |
 
 ## Architecture Decision Records (`decisions/`)
 
@@ -62,6 +63,9 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | [0017](decisions/0017-fonts.md) | ฟอนต์ที่ฝังใน binary และฟอนต์อ้างอิงของ reftest | Proposed |
 | [0018](decisions/0018-thai-dictionary.md) | ที่มาของ dictionary ตัดคำไทยและชุดทดสอบ | Accepted |
 | [0019](decisions/0019-phase-2-test-data.md) | ข้อมูลทดสอบของเฟส 2 และ reftest | Proposed |
+| [0020](decisions/0020-phase-3-dependencies.md) | Dependency ภายนอกของเฟส 3 | Proposed |
+| [0021](decisions/0021-browser-renderer-contract.md) | สัญญา browser ↔ renderer และ shell core แบบ headless | Accepted |
+| [0022](decisions/0022-phase-3-test-data.md) | ข้อมูลทดสอบของเฟส 3 | Proposed |
 
 ADR ที่เป็น **Proposed** รอการยืนยันจากเจ้าของโปรเจกต์ เพราะเปลี่ยนจากร่างแรกของแผนหรือเป็นการตีความ non-negotiable
 

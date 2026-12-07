@@ -15,6 +15,7 @@ mod encoding;
 mod entities;
 mod idna;
 mod linebreak;
+mod psl;
 mod thaidict;
 mod width;
 
@@ -46,6 +47,7 @@ const GENERATORS: &[(&str, GenFn)] = &[
     ("css-ua", css_ua::generate),
     ("linebreak", linebreak::generate),
     ("thaidict", thaidict::generate),
+    ("psl", psl::generate),
 ];
 
 /// Entry point for `cargo xtask gen`.

@@ -105,8 +105,32 @@ impl Rasterizer {
                         clip = prev;
                     }
                 }
+                // Phase-3 placeholder (design §20.1): a scroll container clips but does not
+                // shift yet; WP-L1 adds the offset.
+                Item::PushScroll { clip: rect, .. } => {
+                    if clips.len() < MAX_CLIP_DEPTH {
+                        clips.push(clip);
+                        clip = clip.intersect(&round_rect(rect));
+                    } else {
+                        ignored_pushes += 1;
+                    }
+                }
+                Item::PopScroll => {
+                    if ignored_pushes > 0 {
+                        ignored_pushes -= 1;
+                    } else if let Some(prev) = clips.pop() {
+                        clip = prev;
+                    }
+                }
+                // Phase-3 placeholders: groups draw their content directly (WP-L1 adds
+                // opacity) and images draw nothing until WP-IM adds an image source.
+                Item::PushStackingContext { .. }
+                | Item::PopStackingContext
+                | Item::Image { .. } => {}
                 _ if clip.is_empty() || ignored_pushes > 0 => {}
-                Item::FillRect { rect, color } => fill_rect(target, rect, *color, clip),
+                Item::FillRect { rect, color }
+                | Item::SelectionHighlight { rect, color }
+                | Item::Caret { rect, color } => fill_rect(target, rect, *color, clip),
                 Item::Border {
                     rect,
                     widths,

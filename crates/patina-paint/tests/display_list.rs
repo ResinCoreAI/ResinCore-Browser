@@ -72,6 +72,7 @@ fn boxes_text_borders_and_clips() {
             Item::Glyphs { .. } => "glyphs",
             Item::PushClip { .. } => "push",
             Item::PopClip => "pop",
+            other => panic!("unexpected item {other:?}"),
         })
         .collect();
     assert_eq!(
@@ -454,4 +455,71 @@ fn byte_format_round_trips_and_rejects_garbage() {
         DisplayList::decode(&bad_tag, &limits),
         Err(DecodeError::BadTag(42))
     );
+}
+
+#[test]
+fn phase3_items_round_trip_and_validate_groups() {
+    let r = |x: i32| Rect {
+        x,
+        y: 0,
+        width: 64,
+        height: 64,
+    };
+    let list = DisplayList {
+        items: vec![
+            Item::PushStackingContext { opacity: 128 },
+            Item::PushScroll {
+                clip: r(0),
+                offset: [0, 640],
+            },
+            Item::SelectionHighlight {
+                rect: r(1),
+                color: Rgba::BLACK,
+            },
+            Item::Caret {
+                rect: r(2),
+                color: Rgba::BLACK,
+            },
+            Item::Image {
+                image: 7,
+                dest: r(3),
+            },
+            Item::PopScroll,
+            Item::PopStackingContext,
+        ],
+        glyphs: vec![],
+        bounds: r(0),
+    };
+    assert_eq!(list.validate(), Ok(()));
+    let mut bytes = Vec::new();
+    list.encode(&mut bytes);
+    assert_eq!(
+        DisplayList::decode(&bytes, &PaintLimits::default()),
+        Ok(list.clone())
+    );
+
+    // A scroll container closed by the wrong pop.
+    let mut bad = list.clone();
+    bad.items.swap(5, 6);
+    assert!(matches!(
+        bad.validate(),
+        Err(ValidateError::UnbalancedGroup { .. })
+    ));
+    // A clip pop cannot close a scroll container.
+    let mut bad = list.clone();
+    bad.items[5] = Item::PopClip;
+    assert!(matches!(
+        bad.validate(),
+        Err(ValidateError::UnbalancedPopClip { .. })
+    ));
+    // Negative scroll offsets are rejected.
+    let mut bad = list;
+    bad.items[1] = Item::PushScroll {
+        clip: r(0),
+        offset: [-1, 0],
+    };
+    assert!(matches!(
+        bad.validate(),
+        Err(ValidateError::NegativeScroll { .. })
+    ));
 }

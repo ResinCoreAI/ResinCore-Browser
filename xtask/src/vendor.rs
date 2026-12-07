@@ -16,6 +16,12 @@ pub const VENDORED: &[&str] = &[
     "crates/patina-text/data/fonts",
     "crates/patina-css/tests/data/css-parsing-tests",
     "crates/patina-script/tests/data/test262",
+    // Phase 3 (design §19, ADR 0022). Empty until their work package vendors files.
+    "crates/patina-layout/tests/data/wpt-position",
+    "crates/patina-layout/tests/data/wpt-flexbox",
+    "crates/patina-layout/tests/data/wpt-tables",
+    "crates/patina-text/data/test-fonts",
+    "crates/patina-image/tests/data/images",
 ];
 
 const MANIFEST: &str = "MANIFEST.sha256";

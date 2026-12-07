@@ -145,9 +145,9 @@ Renderer → Browser (`FromRenderer`):
 
 พิกัดเป็น fixed-point 1/64 CSS px (`i32`) เหมือน layout · `Modifiers` = bitset (shift, ctrl, alt, meta)
 
-`PointerMove { pos, buttons, mods }` · `PointerDown { pos, button, click_count, mods }` · `PointerUp { pos, button, mods }` · `Wheel { pos, delta_x, delta_y, mode: Pixel|Line, mods }` · `KeyDown { key: Key, code: KeyCode, repeat, mods }` · `KeyUp { key, code, mods }` · `Text(String ≤ 256)` · `FocusIn` / `FocusOut`
+`PointerMove { pos, buttons, mods }` · `PointerDown { pos, button, click_count, mods }` · `PointerUp { pos, button, mods }` · `Wheel { pos, delta_x, delta_y, mode: Pixel|Line, mods }` · `KeyDown { key: Key, repeat, mods }` · `KeyUp { key, mods }` · `Text(String ≤ 256)` · `FocusIn` / `FocusOut`
 
-`Key` เป็น enum ปิด (ตัวอักษร = `Character(String ≤ 16)`, ปุ่มพิเศษเป็น variant) ไม่ส่ง keycode ดิบของ OS · `click_count` นับโดย shell (double/triple click)
+`Key` เป็น enum ปิด (ตัวอักษร = `Character(String ≤ 16)`, ปุ่มพิเศษเป็น `Named(NamedKey)`) ไม่ส่ง keycode ดิบของ OS และไม่ส่งตำแหน่งปุ่มทางกายภาพในเฟส 3 · `click_count` นับโดย shell (double/triple click)
 
 ### 4.3 Resource loading
 
@@ -444,10 +444,10 @@ Build id = SHA-256 ของไฟล์ executable ที่ process กำล�
 1. ADR: **0020** dependency ของเฟส 3 (`windows-sys`, `libc`, `png`, `zune-jpeg`, `image-webp` — version, license, transitive, ขนาด) · **0021** สัญญา browser ↔ renderer และ shell core แบบ headless (§4–§5) · **0022** ข้อมูลทดสอบของเฟส 3 · แก้ ADR 0011 ข้อ C.2 ว่า `patina-ipc` เป็น forbid
 2. Crate เปล่าที่ compile ได้: `patina-ipc`, `patina-platform`, `patina-image`, `patina-store`, `patina-browser` (+ `patina-sandbox` แบบ stub) พร้อม lint, สมาชิก workspace
 3. ใน `patina-ipc`: type ของ §4.1–§4.2 (message, `InputEvent`, `Key`, `Modifiers`, `TileId`, `ReqId`, `BodyId`, `NavId`) แบบที่ compile ได้ + `Encode`/`Decode` trait (ยังไม่ต้องครบทุก type) เพื่อให้ wave A เขียนตามได้
-4. ไฟล์ที่ชนกันง่ายแก้โดยผู้ประสานเท่านั้น: `.github/workflows/ci.yml` (fuzz matrix ของ §18, job `sandbox-probe`, `cargo check` ของ target Linux/macOS สำหรับ crate ที่แตะ OS, binary gate 12 MiB), `benches/budgets.toml` (key ของ §17 แบบ placeholder + `binary.size`), `xtask/src/main.rs` (`MAX_BINARY_BYTES`), `deny.toml`, `fuzz/Cargo.toml` (stub ทุก target)
+4. ไฟล์ที่ชนกันง่ายแก้โดยผู้ประสานเท่านั้น: `.github/workflows/ci.yml` (fuzz matrix ของ §18, job `sandbox-probe`, `cargo check` ของ target Linux/macOS สำหรับ crate ที่แตะ OS, binary gate 12 MiB), `benches/budgets.toml` (`binary.size`; key อื่นของ §17 เพิ่มโดย WP ที่วัดมัน เพราะ budget ที่ไม่มีผลวัดทำให้ `bench` ล้ม), `xtask/src/main.rs` (`MAX_BINARY_BYTES`), `deny.toml`, `fuzz/Cargo.toml` (stub ทุก target)
 5. Stub ใน crate ที่มีอยู่ เพื่อไม่ให้สอง WP แก้ไฟล์กลางเดียวกัน:
    - `patina-render/src/page.rs`: signature ของ method ใหม่ทั้งหมด (`hit_test`, `handle_input -> Vec<PageOutput>`, `selection_text`, `find`, `resource_arrived`, `set_lifecycle`, `ime_*`) ที่ส่งต่อไป module ของแต่ละ WP (`hit.rs`, `selection.rs`, `find.rs`, `forms.rs`, `edit.rs`, `images.rs`, `host.rs`) ซึ่ง P0 สร้างเป็น stub ที่คืนค่าว่าง · enum `PageOutput` (navigation request, cursor, title, IME caret, ...)
-   - `patina-paint::Item`: variant ใหม่ `Image`, `PushStackingContext`/`PopStackingContext`, `PushScroll`/`PopScroll`, `SelectionHighlight`, `Caret`, `Control` — `patina-gfx` วาดเป็น no-op จนกว่า WP เจ้าของจะทำ
+   - `patina-paint::Item`: variant ใหม่ `Image`, `PushStackingContext`/`PopStackingContext`, `PushScroll`/`PopScroll`, `SelectionHighlight`, `Caret` พร้อม encode/decode/validate — `patina-gfx` วาดแบบชั่วคราว (scroll = clip ไม่เลื่อน, stacking/รูป = ไม่ทำอะไร) จนกว่า WP เจ้าของจะทำ · control ของฟอร์มวาดด้วย item เดิม (`FillRect`/`Border`/`Glyphs`)
    - `patina-layout`: trait `ReplacedSource` + `ReplacedContent` (§6.3), ไฟล์ module เปล่าของ L1–L4
    - บรรทัด `mod` ใน `lib.rs` ของ crate ที่มีอยู่ที่ WP จะเพิ่ม module (`patina-net`, `patina-url`, `patina-encoding`, `patina-text`)
    - dispatch `xtask gen psl` (stub), ไดเรกทอรี vendor ใหม่ใน `xtask/src/vendor.rs` + `.gitattributes` + รายการใน `data-sources.lock` ของ §19
@@ -537,4 +537,4 @@ Wave B: **MP** multi-process (§13), **SB** sandbox (§14), **SH** shell + winit
 | ส่วน | สถานะ | Commit | หมายเหตุ |
 |---|---|---|---|
 | เอกสารนี้ | ร่างแรก + แก้ตาม review (L0/FT, tile grant, browser ↔ network, stub ของ P0) | — | |
-| P0 | ยังไม่เริ่ม | — | |
+| P0 | เสร็จ (ADR 0020–0022, crate เปล่า 6 ตัว, type ของ `patina-ipc`, stub ใน render/paint/layout/net/url/encoding/text, CI + xtask cross-target check, gate 12 MiB) | ดู `git log` ของ `feat/phase-3` | `cargo xtask ci` + clippy 1.100 ผ่านในเครื่อง; job `sandbox-probe` และ cross-target บน CI ยังไม่เคยรัน |

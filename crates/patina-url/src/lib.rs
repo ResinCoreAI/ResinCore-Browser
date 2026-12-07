@@ -60,7 +60,9 @@ use std::str::FromStr;
 mod host;
 mod idna;
 mod parser;
+// Public Suffix List and sites (phase-3 design §11.1, WP-NE). P0: empty.
 mod percent_encoding;
+mod psl;
 mod punycode;
 
 /// A parsed, serialized URL record.

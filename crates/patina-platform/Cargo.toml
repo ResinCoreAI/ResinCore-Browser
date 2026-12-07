@@ -1,0 +1,22 @@
+[package]
+name = "patina-platform"
+description = "OS services the engine needs: shared memory, pipes, processes, profile dirs, clipboard (phase-3 design §12.5)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+# ADR 0011 C.2: OS FFI lives here, only in modules named `ffi` or `shm` that carry
+# `#[allow(unsafe_code)]`; everything else matches the workspace lints.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

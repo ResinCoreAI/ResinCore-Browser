@@ -24,6 +24,13 @@ mod content;
 pub mod http1;
 pub mod mime;
 mod pool;
+// Phase 3 (design §11, WP-NE). P0: empty modules.
+mod cache;
+mod cookie;
+mod download;
+mod hsts;
+mod orb;
+mod service;
 
 use std::fmt;
 use std::io::{self, BufRead, Write};

@@ -26,11 +26,16 @@
 //! `<img>` is a box (design §1).
 
 mod fonts;
+pub mod host;
+pub mod images;
+pub mod interact;
+mod output;
 mod page;
 pub mod sheets;
 mod ui;
 
 pub use fonts::{FontGlyphs, embedded_fonts};
+pub use output::{HitResult, PageOutput};
 pub use page::{
     CANVAS_BACKGROUND, DEFAULT_VIEWPORT, LoadOptions, MAX_SIDE, Page, PageStats, PxRect, Viewport,
 };

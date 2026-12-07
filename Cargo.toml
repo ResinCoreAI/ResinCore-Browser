@@ -19,6 +19,12 @@ members = [
     "crates/patina-url",
     "crates/patina-net",
     "crates/patina-update",
+    "crates/patina-ipc",
+    "crates/patina-platform",
+    "crates/patina-sandbox",
+    "crates/patina-image",
+    "crates/patina-store",
+    "crates/patina-browser",
     "apps/patina-shell",
     "xtask",
 ]
@@ -52,6 +58,12 @@ patina-paint = { path = "crates/patina-paint" }
 patina-gfx = { path = "crates/patina-gfx" }
 patina-render = { path = "crates/patina-render" }
 patina-script = { path = "crates/patina-script" }
+patina-ipc = { path = "crates/patina-ipc" }
+patina-platform = { path = "crates/patina-platform" }
+patina-sandbox = { path = "crates/patina-sandbox" }
+patina-image = { path = "crates/patina-image" }
+patina-store = { path = "crates/patina-store" }
+patina-browser = { path = "crates/patina-browser" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

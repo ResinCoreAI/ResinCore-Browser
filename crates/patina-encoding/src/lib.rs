@@ -16,6 +16,8 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 
 mod decoder;
+// Encoders for form submission (phase-3 design §9.2, WP-IX). P0: empty.
+mod encoder;
 #[rustfmt::skip]
 mod generated;
 mod sniff;

@@ -44,18 +44,26 @@
 pub mod adapters;
 mod boxtree;
 pub mod fixtures;
+mod flex;
 mod flow;
 mod fragment;
 mod geom;
+mod incremental;
 mod inline;
 mod measure;
+mod overflow;
+mod positioned;
+mod replaced;
+mod stacking;
 mod style;
+mod table;
 mod text;
 
 use patina_dom::Document;
 
 pub use fragment::{Decoration, Fragment, FragmentKind, FragmentTree};
 pub use geom::{Edges, MAX_COORD, PX, Point, Rect};
+pub use replaced::{NoReplaced, ReplacedContent, ReplacedSource};
 pub use style::{
     BorderStyle, BoxSizing, Clear, DecorationLines, Display, Float, FontQuery, LayoutStyle, Length,
     LineBreakStrictness, LineHeight, ListStyleType, Overflow, OverflowWrap, Position, Rgba,

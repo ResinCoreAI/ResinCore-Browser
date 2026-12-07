@@ -29,3 +29,9 @@ unicode-18.0.0/ucd/auxiliary/LineBreakTest.txt 18.0.0 fd9ff9eca411080085b41471bb
 unicode-18.0.0/ucd/auxiliary/GraphemeBreakTest.txt 18.0.0 b0cf047ee94485bbdc846de2b902f5f8a815f6b674f9d04223cddadd91c9df31 Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/auxiliary/GraphemeBreakTest.txt
 # ICU 79.1 Thai word list; license header verified 2026-12-07 (ADR 0018, "Verified").
 icu-79.1/thaidict.txt 79.1 3166abde40c0f44ab91c28f5ce96d7d1472cb7882e1c0bda0a72f8f69dba4274 Unicode-3.0 https://raw.githubusercontent.com/unicode-org/icu/release-79.1/icu4c/source/data/brkitr/dictionaries/thaidict.txt
+#
+# Phase 3, WP-NE: Public Suffix List (pinned commit of publicsuffix/list). WP-NE adds its line here.
+#
+#
+#
+# Phase 3, WP-IX: UAX #29 word break property and conformance test. WP-IX adds its lines here.

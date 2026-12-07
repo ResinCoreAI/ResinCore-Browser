@@ -94,8 +94,8 @@ fn req<'a>(args: &'a [String], name: &str) -> Result<&'a str> {
     opt(args, name).ok_or_else(|| format!("missing {name}"))
 }
 
-/// Release binary size budget (phase-2 design §12: `binary.size` < 9 MB).
-const MAX_BINARY_BYTES: u64 = 9 * 1024 * 1024;
+/// Release binary size budget (phase-3 design §17: `binary.size` < 12 MB, measured on Linux).
+const MAX_BINARY_BYTES: u64 = 12 * 1024 * 1024;
 
 fn ci() -> Result<()> {
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".into());
@@ -148,6 +148,7 @@ fn ci() -> Result<()> {
             "warnings",
         ],
     )?;
+    os_edge_check(&cargo, &root)?;
     run("tests", &["test", "--workspace"])?;
     run(
         "parser stack limits (release)",
@@ -235,6 +236,56 @@ all checks passed in {:.0} s{}",
             " (cargo-deny skipped)"
         }
     );
+    Ok(())
+}
+
+/// Phase-3 design §3 rule 2: the crates that call the OS are written on one OS and must build
+/// for the others. Checks them with clippy for Linux and macOS (and Windows when run
+/// elsewhere); fails with the `rustup` command when a target's standard library is missing.
+fn os_edge_check(cargo: &str, root: &Path) -> Result<()> {
+    let targets = [
+        "x86_64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+    ];
+    let installed = Command::new("rustup")
+        .args(["target", "list", "--installed"])
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("os-edge check: rustup: {e}"))?;
+    let installed = String::from_utf8_lossy(&installed.stdout);
+    for t in targets {
+        if !installed.lines().any(|l| l.trim() == t) {
+            return Err(format!(
+                "os-edge check: target {t} is not installed; run `rustup target add {t}`"
+            ));
+        }
+        println!(
+            "
+=== OS-edge crates for {t}"
+        );
+        let status = Command::new(cargo)
+            .args([
+                "clippy",
+                "-p",
+                "patina-platform",
+                "-p",
+                "patina-sandbox",
+                "-p",
+                "patina-ipc",
+                "--target",
+                t,
+                "--",
+                "-D",
+                "warnings",
+            ])
+            .current_dir(root)
+            .status()
+            .map_err(|e| format!("os-edge check {t}: {e}"))?;
+        if !status.success() {
+            return Err(format!("os-edge check for {t} failed ({status})"));
+        }
+    }
     Ok(())
 }
 

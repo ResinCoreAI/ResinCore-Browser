@@ -949,6 +949,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "patina-browser"
+version = "0.1.0"
+
+[[package]]
 name = "patina-common"
 version = "0.1.0"
 dependencies = [
@@ -1012,11 +1016,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "patina-image"
+version = "0.1.0"
+
+[[package]]
 name = "patina-inflate"
 version = "0.1.0"
 dependencies = [
  "patina-testutil",
 ]
+
+[[package]]
+name = "patina-ipc"
+version = "0.1.0"
 
 [[package]]
 name = "patina-layout"
@@ -1053,6 +1065,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "patina-platform"
+version = "0.1.0"
+
+[[package]]
 name = "patina-render"
 version = "0.1.0"
 dependencies = [
@@ -1062,11 +1078,16 @@ dependencies = [
  "patina-gfx",
  "patina-html",
  "patina-inflate",
+ "patina-ipc",
  "patina-layout",
  "patina-paint",
  "patina-testutil",
  "patina-text",
 ]
+
+[[package]]
+name = "patina-sandbox"
+version = "0.1.0"
 
 [[package]]
 name = "patina-script"
@@ -1092,6 +1113,10 @@ dependencies = [
  "patina-url",
  "winit",
 ]
+
+[[package]]
+name = "patina-store"
+version = "0.1.0"
 
 [[package]]
 name = "patina-testutil"
