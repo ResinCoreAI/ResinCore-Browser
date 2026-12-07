@@ -241,21 +241,34 @@ fn open_presents_first_frame_and_exits() {
 /// the network process, then the browser closes its window and every child is gone.
 #[test]
 fn open_loads_in_child_processes_and_leaves_none_behind() {
+    // A failed lockdown is a warning here: the sandboxed run is the next test.
+    load_in_children("load", &["--no-sandbox"]);
+}
+
+/// The same as the user gets it, without `--no-sandbox`: both children run sandboxed (a
+/// sandbox that cannot be applied would show an error page instead, and say so on stderr).
+#[test]
+fn open_loads_in_sandboxed_child_processes_and_leaves_none_behind() {
+    let err = load_in_children("sandboxed", &[]);
+    assert!(
+        !err.contains("sandbox could not be applied") && !err.contains("without a sandbox"),
+        "{err}"
+    );
+}
+
+/// `open --exit-after-load` of a loopback page with `flags`, in child processes; checks that
+/// every child is gone afterwards and returns the browser's stderr.
+fn load_in_children(tag: &str, flags: &[&str]) -> String {
     let _serial = serial();
     assert!(pid_alive(std::process::id()), "the process check works");
-    let profile = TempProfile::new("load");
+    let profile = TempProfile::new(tag);
     let port = serve();
     let url = format!("http://127.0.0.1:{port}/00ff00");
     let started = Instant::now();
-    // A failed lockdown is a warning here: the sandbox has its own tests.
-    let (code, err) = run_window(&[
-        "open",
-        "--exit-after-load",
-        "--no-sandbox",
-        "--profile",
-        profile.arg(),
-        url.as_str(),
-    ]);
+    let mut args = vec!["open", "--exit-after-load"];
+    args.extend_from_slice(flags);
+    args.extend_from_slice(&["--profile", profile.arg(), url.as_str()]);
+    let (code, err) = run_window(&args);
     assert_eq!(code, 0, "{err}");
     assert!(err.lines().any(|l| l == "loaded page"), "{err}");
     let pids: Vec<u32> = err
@@ -280,10 +293,16 @@ fn open_loads_in_child_processes_and_leaves_none_behind() {
         "no network directory in {}",
         profile.0.display()
     );
+    let key = if flags.is_empty() {
+        "window.load_in_sandboxed_children_ms"
+    } else {
+        "window.load_in_children_ms"
+    };
     report(&format!(
-        "window.load_in_children_ms {} (start, load, close)",
+        "{key} {} (start, load, close)",
         started.elapsed().as_millis()
     ));
+    err
 }
 
 #[test]
