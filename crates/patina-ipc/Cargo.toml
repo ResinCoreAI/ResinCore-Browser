@@ -11,5 +11,9 @@ publish.workspace = true
 
 [dependencies]
 
+[dev-dependencies]
+# Counting allocator for the zero-allocation frame test only.
+patina-testutil.workspace = true
+
 [lints]
 workspace = true

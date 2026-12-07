@@ -1,7 +1,7 @@
 //! The browser ↔ renderer contract (phase-3 design §4.1). Fixed in P0: wave A codes against
 //! these types; wave B only changes the transport.
 
-use crate::codec::{BoundedString, BoundedVec};
+use crate::codec::{BoundedString, BoundedVec, wire_enum, wire_struct};
 use crate::types::{
     BodyId, BuildId, CursorKind, Disposition, EditCommand, InputEvent, IpcPoint, IpcRect,
     Lifecycle, NavId, NavMethod, RendererId, ReqId, ResourceKind, ShmId, TileId,
@@ -243,3 +243,93 @@ pub enum FromRenderer {
     /// Form state for the session journal (never includes password fields).
     FormState(BoundedVec<u8, MAX_FORM_STATE>),
 }
+
+// ---- Wire form (design §12.1). The `u16` tag of a message is its frame message id. ----
+
+wire_struct!(ResponseMeta {
+    status,
+    url,
+    mime,
+    charset
+});
+
+wire_enum!(Bytes: u8 {
+    0 => Inline(v),
+    1 => Shared { shm, len },
+});
+
+impl Bytes {
+    /// Number of bytes carried (inline length or the shared region's used length).
+    pub fn len(&self) -> u64 {
+        match self {
+            Bytes::Inline(v) => v.as_slice().len() as u64,
+            Bytes::Shared { len, .. } => u64::from(*len),
+        }
+    }
+
+    /// Whether no bytes are carried.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+wire_enum!(ResourceError: u8 {
+    0 => Network,
+    1 => Blocked,
+    2 => TooLarge,
+    3 => Cancelled,
+});
+
+wire_struct!(FindOptions {
+    backwards,
+    match_case
+});
+
+wire_struct!(TileUpdate { tile, x, y });
+
+wire_enum!(ToRenderer: u16 {
+    1 => Hello { build, renderer, site },
+    2 => GrantTiles(tiles),
+    3 => TilesReleased(tiles),
+    4 => Navigate { nav, meta, body },
+    5 => BodyChunk { body, bytes },
+    6 => BodyEnd { body },
+    7 => ResourceData { req, meta, bytes },
+    8 => ResourceFailed { req, error },
+    9 => Resize { width, height, scale_64 },
+    10 => Input(event),
+    11 => ScrollTo(offset),
+    12 => SetLifecycle(state),
+    13 => Find { text, options },
+    14 => Edit(command),
+    15 => ImeSetComposition { text, cursor },
+    16 => ImeCommit(text),
+    17 => Shutdown,
+});
+
+wire_enum!(FromRenderer: u16 {
+    1 => Ready { build },
+    2 => DidCommitNavigation { nav, url, title },
+    3 => TitleChanged(title),
+    4 => Frame { tiles, damage, content, scroll },
+    5 => RequestNavigation { url, method, body, disposition, user_gesture },
+    6 => RequestResource { req, url, kind },
+    7 => CursorChanged(cursor),
+    8 => SelectionText(bytes),
+    9 => FindResult { matches, current },
+    10 => ImeCaret(rect),
+    11 => FormState(state),
+});
+
+impl ToRenderer {
+    /// Highest message id; ids run from 1 to this.
+    pub const MAX_ID: u16 = 17;
+}
+
+impl FromRenderer {
+    /// Highest message id; ids run from 1 to this.
+    pub const MAX_ID: u16 = 11;
+}
+
+crate::transport::impl_message!(ToRenderer, crate::transport::Interface::Renderer);
+crate::transport::impl_message!(FromRenderer, crate::transport::Interface::Renderer);

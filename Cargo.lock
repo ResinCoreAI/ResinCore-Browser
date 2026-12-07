@@ -941,6 +941,7 @@ dependencies = [
  "patina-gfx",
  "patina-html",
  "patina-inflate",
+ "patina-ipc",
  "patina-layout",
  "patina-render",
  "patina-testutil",
@@ -1040,6 +1041,9 @@ dependencies = [
 [[package]]
 name = "patina-ipc"
 version = "0.1.0"
+dependencies = [
+ "patina-testutil",
+]
 
 [[package]]
 name = "patina-layout"

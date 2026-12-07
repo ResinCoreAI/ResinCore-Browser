@@ -1,9 +1,11 @@
-//! Fuzz target `ipc_renderer` (phase-3 design §18). P0 stub: WP-IP replaces the body with the
-//! real target and its invariants.
+//! Fuzz target `ipc_renderer` (phase-3 design §18): browser ↔ renderer frames and payloads
+//! through the decoders and `RendererChannelState::accept`/`note_sent` in every order. The body
+//! lives in `patina_ipc::fuzzing::fuzz_renderer` (input format and invariants documented
+//! there), so the crate's tests run the same code over a corpus.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    let _ = data;
+    patina_ipc::fuzzing::fuzz_renderer(data);
 });
