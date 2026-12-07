@@ -401,8 +401,13 @@ impl Page {
             self.canvas_background(),
         );
         let list = self.display_list(scroll_y, viewport.y);
-        self.raster
-            .raster(&list, &FontGlyphs(&self.fonts), canvas, area.to_units());
+        self.raster.raster_with_images(
+            &list,
+            &FontGlyphs(&self.fonts),
+            &self.images,
+            canvas,
+            area.to_units(),
+        );
     }
 
     /// Move a painted viewport from scroll offset `from` to `to` (px): the rows that stay

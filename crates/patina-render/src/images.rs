@@ -14,6 +14,14 @@ use crate::page::Page;
 #[derive(Debug, Default)]
 pub struct ImageState {}
 
+impl patina_gfx::ImageSource for ImageState {
+    /// P0 stub: no bitmaps yet.
+    fn image(&self, image: u32) -> Option<patina_gfx::ImagePixels<'_>> {
+        let _ = image;
+        None
+    }
+}
+
 impl Page {
     /// Requests for every subresource the page still needs (images in phase 3; style sheets
     /// move here when the shell's loader moves behind the browser). P0 stub: none.

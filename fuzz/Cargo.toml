@@ -24,6 +24,10 @@ patina-layout = { path = "../crates/patina-layout" }
 patina-paint = { path = "../crates/patina-paint" }
 patina-gfx = { path = "../crates/patina-gfx" }
 patina-script = { path = "../crates/patina-script" }
+patina-ipc = { path = "../crates/patina-ipc" }
+patina-image = { path = "../crates/patina-image" }
+patina-store = { path = "../crates/patina-store" }
+patina-render = { path = "../crates/patina-render" }
 # Reference decoder for the `inflate_diff` differential target only (ADR 0011 build/test tool,
 # ADR 0013); never a dependency of any shipped crate.
 miniz_oxide = "0.8"

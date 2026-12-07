@@ -20,6 +20,7 @@
 mod canvas;
 mod coverage;
 mod glyph;
+mod image;
 mod path;
 mod png;
 pub mod present;
@@ -27,6 +28,7 @@ mod raster;
 
 pub use canvas::{Canvas, CanvasError, MAX_CANVAS_SIDE, pack, premultiply, unpack};
 pub use glyph::{GlyphSource, MAX_GLYPH_CACHE_BYTES, NoGlyphs, OutlineSink, SUBPIXEL_STEPS};
+pub use image::{ImagePixels, ImageSource, NoImages};
 pub use path::{Path, fill_path};
 pub use png::{crc32, encode_png};
 pub use raster::{MAX_CLIP_DEPTH, MAX_RASTER_ITEMS, Rasterizer, raster};

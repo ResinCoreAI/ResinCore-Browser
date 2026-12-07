@@ -61,6 +61,10 @@ patina-script = { path = "crates/patina-script" }
 patina-ipc = { path = "crates/patina-ipc" }
 patina-platform = { path = "crates/patina-platform" }
 patina-sandbox = { path = "crates/patina-sandbox" }
+# OS-edge dependencies of patina-platform / patina-sandbox (ADR 0020): the versions already in
+# the tree through winit/softbuffer, so no third copy is added. Crates pick features themselves.
+windows-sys = { version = "0.61", default-features = false }
+libc = { version = "0.2.191", default-features = false }
 patina-image = { path = "crates/patina-image" }
 patina-store = { path = "crates/patina-store" }
 patina-browser = { path = "crates/patina-browser" }

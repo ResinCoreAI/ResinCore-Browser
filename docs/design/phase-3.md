@@ -463,13 +463,13 @@ Build id = SHA-256 ของไฟล์ executable ที่ process กำล�
 | **L2** | Flexbox | `patina-layout/src/flex/**`, WPT css-flexbox | L0 (+ FT สำหรับ reftest ที่ใช้ Ahem) | L |
 | **L3** | ตาราง | `patina-layout/src/table/**`, WPT css-tables | L0 | M |
 | **L4** | Incremental layout | `patina-layout/src/incremental.rs`, dirty bit ใน `boxtree.rs`, shaping cache | L2, L3 | M |
-| **IM** | `patina-image` + การวาดรูป | `crates/patina-image/**`, `patina-render/src/images.rs`, การวาด `Item::Image` ใน `patina-gfx`, fuzz `image_*`, ADR 0020 ส่วน codec | P0 | M |
-| **IX** | การโต้ตอบ + ฟอร์ม | `patina-render/src/{hit,selection,find,forms,edit}.rs`, pseudo-class state ใน `patina-css/src/selector.rs`, encoder ใน `patina-encoding`, word boundary แบบ UAX #29 ใน `patina-text/src/segment/word.rs`, การวาด `Item::{SelectionHighlight,Caret,Control}` | P0 (ขนาด control ผ่าน `ReplacedSource`; UA style ของ control มาจาก L0) | L |
+| **IM** | `patina-image` + การวาดรูป | `crates/patina-image/**`, `patina-render/src/images.rs` (`ImageState` เป็น `patina_gfx::ImageSource`), arm `Item::Image` ใน `patina-gfx/src/raster.rs` + `patina-gfx/src/image.rs`, fuzz `image_*`, ADR 0020 ส่วน codec | P0 | M |
+| **IX** | การโต้ตอบ + ฟอร์ม | `patina-render/src/interact/**` (`hit`, `input`, `selection`, `find`, `forms`, `edit`), pseudo-class state ใน `patina-css/src/selector.rs`, encoder ใน `patina-encoding/src/encoder.rs`, word boundary แบบ UAX #29 ใน `patina-text/src/segment/word.rs` · ไม่แตะ `patina-gfx` (P0 วาด `SelectionHighlight`/`Caret` แล้ว; control วาดด้วย item เดิม) | P0 (ขนาด control ผ่าน `ReplacedSource`; UA style ของ control มาจาก L0) | L |
 | **ST** | `patina-store` | `crates/patina-store/**`, fuzz `store_records` | P0 | M |
 | **NE** | เครือข่ายรอบสอง | `patina-net/src/{cookie,cache,hsts,orb,download,service}.rs` (`NetService`, `NetStore` ของ §4.5), PSL ใน `patina-url` + `xtask/src/gen/psl.rs`, fuzz `cookie_parse`/`cache_headers`/`hsts_header` | P0 | L |
 | **IP** | `patina-ipc` ครบ | `crates/patina-ipc/**` (codec ทุก message, state machine, `Loopback`), fuzz `ipc_*`, bench `ipc.*` | P0 | M |
 | **PL** | `patina-platform` | `crates/patina-platform/**` (Windows จริง; Linux/macOS ผ่าน `cargo check`) | P0 | M |
-| **BR** | Shell core แบบ headless | `crates/patina-browser/**`, ฝั่ง renderer ของสัญญาใน `patina-render/src/host.rs`, การย้าย `Resources` ของ shell ไปหลัง browser, `NetStore` บน `patina-store` (เมื่อ ST และ NE merge) | P0, IP (ใช้ type ของ P0 ไปก่อน) | L |
+| **BR** | Shell core แบบ headless | `crates/patina-browser/**`, ฝั่ง renderer ของสัญญาใน `patina-render/src/host.rs`, การย้าย `Resources` ของ shell ไปหลัง browser, `NetStore` บน `patina-store` (เมื่อ ST และ NE merge) | P0, IP (ระหว่างรอ: ต่อ renderer ผ่าน trait ของ BR เองแบบส่ง message ตรง; สาย `Loopback` + codec ต่อเมื่อ IP merge) | L |
 
 เริ่มพร้อมกันได้ทันทีหลัง P0: L0, IM, IX, ST, NE, IP, PL, BR · L1, FT, L2, L3 เริ่มเมื่อ L0 merge · L4 หลัง L1–L3 · ผู้ประสาน merge ทีละ WP ตามรูปแบบเฟส 2 · `<img>` ต่อกันผ่าน `ReplacedSource` จึงไม่ต้องรอกัน
 

@@ -7,6 +7,7 @@ use crate::coverage::{self, IRect, Line, Lines, SUB_BITS, Scratch, div_round};
 use crate::glyph::{
     self, GlyphCache, GlyphKey, GlyphMask, GlyphSource, MAX_GLYPH_CACHE_BYTES, mask_box, place,
 };
+use crate::image::{ImageSource, NoImages};
 
 /// Deepest clip nesting the rasterizer tracks. Content inside a deeper `PushClip` is not
 /// drawn (clipped content never escapes); the push still pairs with its `PopClip`.
@@ -74,6 +75,19 @@ impl Rasterizer {
         target: &mut Canvas,
         viewport: Rect,
     ) {
+        self.raster_with_images(list, glyphs, &NoImages, target, viewport);
+    }
+
+    /// Like [`Rasterizer::raster`], and `Item::Image` draws the bitmap `images` gives for its
+    /// id (missing bitmaps draw nothing).
+    pub fn raster_with_images(
+        &mut self,
+        list: &DisplayList,
+        glyphs: &dyn GlyphSource,
+        images: &dyn ImageSource,
+        target: &mut Canvas,
+        viewport: Rect,
+    ) {
         let (w, rows) = usable(target);
         let canvas_box = IRect {
             x0: 0,
@@ -122,11 +136,13 @@ impl Rasterizer {
                         clip = prev;
                     }
                 }
-                // Phase-3 placeholders: groups draw their content directly (WP-L1 adds
-                // opacity) and images draw nothing until WP-IM adds an image source.
-                Item::PushStackingContext { .. }
-                | Item::PopStackingContext
-                | Item::Image { .. } => {}
+                // Phase-3 placeholder: groups draw their content directly (WP-L1 adds
+                // opacity).
+                Item::PushStackingContext { .. } | Item::PopStackingContext => {}
+                // Phase-3 placeholder: WP-IM scales `images.image(*image)` into `dest`.
+                Item::Image { image, .. } => {
+                    let _ = images.image(*image);
+                }
                 _ if clip.is_empty() || ignored_pushes > 0 => {}
                 Item::FillRect { rect, color }
                 | Item::SelectionHighlight { rect, color }
