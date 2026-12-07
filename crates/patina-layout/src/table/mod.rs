@@ -35,9 +35,13 @@
 //!
 //! # Known gaps
 //!
-//! - `visibility: collapse` on rows and columns is treated as `hidden`.
+//! - `visibility: collapse` removes rows and columns from the grid, but cells spanning into a
+//!   collapsed track are only clipped, not re-laid out at the smaller size.
 //! - `border-style: hidden` is `none` in layout's style, so it does not win conflicts.
-//! - Percentage heights inside cells resolve as `auto`.
+//! - Percentage heights inside cells resolve against the cell's own fixed `height`; in a
+//!   cell whose height comes from the row they resolve as `auto`.
+//! - In the collapsing model, cell backgrounds at the table edge are not inset by the widest
+//!   border on that edge of the column or row.
 //! - Table-internal boxes outside a table (an orphan `display: table-cell`) are laid out as
 //!   blocks: no anonymous table is generated around them.
 //! - Only `solid` borders are drawn (paint limit), so the `inset`/`outset` borders of the
@@ -363,6 +367,8 @@ pub(crate) struct Run {
     prep: Prep,
     col_x: Vec<i32>,
     col_w: Vec<i32>,
+    /// Columns with `visibility: collapse` (width 0, no spacing).
+    col_collapsed: Vec<bool>,
     /// Table border-box width.
     width: i32,
     /// The fragment created for each cell / caption / phantom pushed so far.
@@ -419,19 +425,40 @@ pub(crate) fn layout(e: &mut Engine<'_>, fi: usize) -> bool {
     } else {
         columns::distribute(&prep.cols, avail_cols)
     };
+    let mut col_w = col_w;
     let cols_sum = clamp(col_w.iter().map(|&x| i64::from(x)).sum());
     used = used.max(add(add(cols_sum, spacing), layout_pb));
+    // `visibility: collapse` columns (CSS Tables 3 §3.6): laid out as usual, then removed
+    // with their spacing; the table gets narrower by as much.
+    let col_collapsed: Vec<bool> = (0..col_w.len())
+        .map(|c| {
+            prep.model
+                .columns
+                .get(c)
+                .is_some_and(|col| collapsed_part(st, col.bx) || collapsed_part(st, col.group))
+        })
+        .collect();
+    for (w, &gone) in col_w.iter_mut().zip(&col_collapsed) {
+        if gone {
+            used = sub(used, add(*w, prep.hsp));
+            *w = 0;
+        }
+    }
+    used = used.max(layout_pb);
     let mut col_x = Vec::with_capacity(col_w.len());
     let mut x = prep.hsp;
-    for &w in &col_w {
+    for (&w, &gone) in col_w.iter().zip(&col_collapsed) {
         col_x.push(x);
-        x = add(add(x, w), prep.hsp);
+        if !gone {
+            x = add(add(x, w), prep.hsp);
+        }
     }
     let run = Run {
         frag: f.frag,
         prep,
         col_x,
         col_w,
+        col_collapsed,
         width: used,
         cell_frag: Vec::new(),
         caption_frag: Vec::new(),
@@ -544,8 +571,30 @@ fn cell_box_width(run: &Run, col: u32, span: u32) -> i32 {
         .iter()
         .map(|&x| i64::from(x))
         .sum();
-    let gaps = i64::from(run.prep.hsp) * (b.saturating_sub(a).saturating_sub(1)) as i64;
+    let visible = (a..b)
+        .filter(|&c| !run.col_collapsed.get(c).copied().unwrap_or(false))
+        .count();
+    let gaps = i64::from(run.prep.hsp) * visible.saturating_sub(1) as i64;
     clamp(w + gaps)
+}
+
+/// `visibility: collapse` on a row, row group or column box.
+fn collapsed_part(st: &State, bx: u32) -> bool {
+    st.bx(bx)
+        .is_some_and(|b| st.style_at(b.style).visibility == Visibility::Collapse)
+}
+
+/// The columns `col..col + span` of a cell: (all collapsed, some collapsed).
+fn collapsed_cols(run: &Run, col: u32, span: u32) -> (bool, bool) {
+    let a = (col as usize).min(run.col_collapsed.len());
+    let b = (col as usize)
+        .saturating_add(span as usize)
+        .min(run.col_collapsed.len());
+    let flags = run.col_collapsed.get(a..b).unwrap_or(&[]);
+    (
+        !flags.is_empty() && flags.iter().all(|&g| g),
+        flags.iter().any(|&g| g),
+    )
 }
 
 fn grid_width(run: &Run) -> i32 {
@@ -1027,11 +1076,36 @@ fn finish(e: &mut Engine<'_>, fi: usize, run: &Run) {
         }
         grid_h = spec_h;
     }
+    // `visibility: collapse` rows (CSS Tables 3 §3.6): sized as usual, then removed with
+    // their spacing; the table gets shorter by as much. A collapsed row sits at the bottom
+    // of the row above it, so cells spanning into it end there.
+    let row_collapsed: Vec<bool> = m
+        .rows
+        .iter()
+        .map(|r| {
+            collapsed_part(st, r.bx)
+                || m.groups
+                    .get(r.group as usize)
+                    .is_some_and(|g| collapsed_part(st, g.bx))
+        })
+        .collect();
+    for (h, &gone) in row_h.iter_mut().zip(&row_collapsed) {
+        if gone {
+            grid_h = sub(grid_h, add(*h, vsp)).max(0);
+            *h = 0;
+        }
+    }
     let mut row_y = Vec::with_capacity(nrows);
     let mut y = vsp;
-    for &h in &row_h {
-        row_y.push(y);
-        y = add(add(y, h), vsp);
+    let mut last_bottom = vsp;
+    for (&h, &gone) in row_h.iter().zip(&row_collapsed) {
+        if gone {
+            row_y.push(last_bottom);
+        } else {
+            row_y.push(y);
+            last_bottom = add(y, h);
+            y = add(last_bottom, vsp);
+        }
     }
 
     // The table box proper.
@@ -1070,6 +1144,9 @@ fn finish(e: &mut Engine<'_>, fi: usize, run: &Run) {
     };
     let hide_empty = s.empty_cells == EmptyCells::Hide && !p.collapsed();
     let mut prev_bottom = vsp;
+    // Positioned rows and row groups with absolutely positioned descendants: (box, fragment,
+    // width, height).
+    let mut abs_parts: Vec<(u32, u32, i32, i32)> = Vec::new();
     for g in &m.groups {
         let (gy0, gy1) = if g.end_row > g.first_row {
             (
@@ -1094,6 +1171,9 @@ fn finish(e: &mut Engine<'_>, fi: usize, run: &Run) {
             fr.rel = rel;
         }
         e.attach(inner, gf);
+        if e.abs_by_cb.contains_key(&g.bx) {
+            abs_parts.push((g.bx, gf, sub(x1, x0), sub(gy1, gy0)));
+        }
         for r in g.first_row..g.end_row {
             let Some(row) = m.rows.get(r as usize) else {
                 continue;
@@ -1106,6 +1186,9 @@ fn finish(e: &mut Engine<'_>, fi: usize, run: &Run) {
                 fr.rel = rel;
             }
             e.attach(gf, rf);
+            if e.abs_by_cb.contains_key(&row.bx) {
+                abs_parts.push((row.bx, rf, sub(x1, x0), rh));
+            }
             for ci in row.first_cell..row.end_cell {
                 let ci = ci as usize;
                 let (Some(c), Some(d)) = (m.cells.get(ci), done.get(ci).copied()) else {
@@ -1113,6 +1196,23 @@ fn finish(e: &mut Engine<'_>, fi: usize, run: &Run) {
                 };
                 if d.frag == NONE {
                     continue;
+                }
+                // Cells in collapsed columns are not rendered; cells spanning into a
+                // collapsed column or row are clipped to what is left of them.
+                let (all_cols, some_cols) = collapsed_cols(run, c.col, c.colspan);
+                if all_cols {
+                    continue;
+                }
+                let end_row = (c.row as usize)
+                    .saturating_add(c.rowspan as usize)
+                    .min(nrows);
+                let some_rows = row_collapsed
+                    .get((c.row as usize + 1).min(end_row)..end_row)
+                    .is_some_and(|rs| rs.iter().any(|&g| g));
+                if some_cols || some_rows {
+                    if let Some(fr) = e.frags.get_mut(d.frag as usize) {
+                        fr.clip = true;
+                    }
                 }
                 let cx = sub(run.col_x.get(c.col as usize).copied().unwrap_or(0), x0);
                 let w_bb = cell_box_width(run, c.col, c.colspan);
@@ -1285,6 +1385,24 @@ fn finish(e: &mut Engine<'_>, fi: usize, run: &Run) {
         fr.pending = Margin::default();
         fr.first_baseline = first_baseline;
         fr.last_baseline = first_baseline;
+    }
+    // A positioned row or row group is the containing block of the absolutely positioned
+    // boxes inside its cells but has no frame of its own: give it one that only runs
+    // `Phase::Abs` over its padding box (the row's rectangle), above the table's frame.
+    for (bx, frag, w, h) in abs_parts {
+        let mut pf = frame(
+            bx,
+            frag,
+            w,
+            w,
+            Edges::ZERO,
+            Edges::ZERO,
+            Edges::ZERO,
+            Phase::Abs,
+        );
+        pf.own_bfc = false;
+        pf.content_h = h.max(0);
+        e.frames.push(pf);
     }
 }
 

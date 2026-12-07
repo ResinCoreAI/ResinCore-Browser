@@ -283,7 +283,9 @@ pub(crate) fn build(st: &State, table: u32) -> Model {
             b.add_group(src);
         }
     }
-    let ncols = b.m.ncols.max(b.m.columns.len() as u32).min(MAX_COLS);
+    // The grid has as many columns as the cells occupy: `<col>`s past them make none (as
+    // in browsers).
+    let ncols = b.m.ncols.min(MAX_COLS);
     b.m.ncols = ncols;
     b.m
 }
