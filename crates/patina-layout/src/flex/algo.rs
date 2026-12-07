@@ -84,14 +84,14 @@ pub(crate) fn resolve(items: &[Flexible], avail: i32) -> Vec<i32> {
             if grow {
                 for (k, it) in items.iter().enumerate() {
                     if !frozen[k] {
-                        let share = i128::from(remaining) * i128::from(factor(it)) / i128::from(sum);
+                        let share =
+                            i128::from(remaining) * i128::from(factor(it)) / i128::from(sum);
                         target[k] = clamp(i64::from(it.base).saturating_add(share as i64));
                     }
                 }
             } else {
-                let scaled = |it: &Flexible| -> i128 {
-                    i128::from(factor(it)) * i128::from(it.base.max(0))
-                };
+                let scaled =
+                    |it: &Flexible| -> i128 { i128::from(factor(it)) * i128::from(it.base.max(0)) };
                 let total: i128 = items
                     .iter()
                     .enumerate()

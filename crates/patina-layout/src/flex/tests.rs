@@ -52,3 +52,106 @@ fn row_grow_and_stretch() {
     assert_eq!(rect(&b, "a"), (0, 0, 100, 50));
     assert_eq!(rect(&b, "b"), (100, 0, 200, 20));
 }
+
+#[test]
+fn shrink_respects_automatic_minimum() {
+    // 100px + 300px into 260px: shrinking by flex-basis × flex-shrink would give 65 + 195,
+    // but `b` cannot go below its min-content width (a 25-character word: 200px), so it is
+    // frozen there and `a` takes the rest.
+    let b = lay(
+        r#"<body style="margin:0"><div style="display:flex;width:260px">
+        <div id=a style="flex:0 1 100px"></div><div id=b style="flex:0 1 300px">aaaaaaaaaaaaaaaaaaaaaaaaa</div></div>"#,
+    );
+    assert_eq!(rect(&b, "b"), (60, 0, 200, 16));
+    assert_eq!(rect(&b, "a"), (0, 0, 60, 16));
+}
+
+#[test]
+fn column_justify_and_align() {
+    let b = lay(
+        r#"<body style="margin:0"><div id=c style="display:flex;flex-direction:column;
+        height:100px;width:100px;justify-content:space-between;align-items:center">
+        <div id=a style="width:20px;height:10px"></div><div id=b style="width:40px;height:10px"></div></div>"#,
+    );
+    assert_eq!(rect(&b, "a"), (40, 0, 20, 10));
+    assert_eq!(rect(&b, "b"), (30, 90, 40, 10));
+}
+
+#[test]
+fn wrap_lines_gap_and_order() {
+    let b = lay(
+        r#"<body style="margin:0"><div style="display:flex;flex-wrap:wrap;width:100px;gap:5px 10px">
+        <div id=a style="width:60px;height:10px"></div>
+        <div id=b style="width:30px;height:20px"></div>
+        <div id=c style="width:60px;height:10px;order:-1"></div></div>"#,
+    );
+    // Order: c, a, b. c and a do not fit in one line (60+10+60 > 100).
+    assert_eq!(rect(&b, "c"), (0, 0, 60, 10));
+    assert_eq!(rect(&b, "a"), (0, 15, 60, 10));
+    // b joins a's line; the line is 20px tall and b is not stretched (height set).
+    assert_eq!(rect(&b, "b"), (70, 15, 30, 20));
+}
+
+#[test]
+fn row_reverse_and_auto_margins() {
+    let b = lay(
+        r#"<body style="margin:0"><div style="display:flex;flex-direction:row-reverse;width:100px;height:40px">
+        <div id=a style="width:10px;height:10px"></div>
+        <div id=b style="width:10px;height:10px;margin:auto"></div></div>"#,
+    );
+    assert_eq!(rect(&b, "a"), (90, 0, 10, 10));
+    // b takes the free space on both sides in both axes.
+    assert_eq!(rect(&b, "b"), (40, 15, 10, 10));
+}
+
+#[test]
+fn baseline_alignment() {
+    let b = lay(
+        r#"<body style="margin:0"><div style="display:flex;align-items:baseline">
+        <div id=a style="padding-top:20px">x</div><div id=b>y</div></div>"#,
+    );
+    // Baselines at 20 + 12 and 12: b moves down by 20.
+    assert_eq!(rect(&b, "a").1, 0);
+    assert_eq!(rect(&b, "b").1, 20);
+}
+
+#[test]
+fn static_position_of_absolute_child() {
+    let b = lay(
+        r#"<body style="margin:0"><div style="display:flex;position:relative;padding:5px;width:100px">
+        <div style="width:30px;height:10px"></div><div id=p style="position:absolute;width:5px;height:5px"></div></div>"#,
+    );
+    // Not a flex item: its static position is the content-box start, ignoring the item.
+    let (x, y, _, _) = rect(&b, "p");
+    assert_eq!((x, y), (5, 5));
+}
+
+#[test]
+fn intrinsic_width_of_floated_row() {
+    let b = lay(
+        r#"<body style="margin:0"><div id=c style="float:left;display:flex;column-gap:4px">
+        <div style="width:30px;height:5px"></div><div style="width:20px;height:5px;margin-left:-10px"></div></div>"#,
+    );
+    assert_eq!(rect(&b, "c").2, 30 + 4 + 20 - 10);
+}
+
+#[test]
+fn deep_nesting_does_not_overflow_the_stack() {
+    // 3,000 nested flex containers (limited by the box-tree depth limit, laid out flat below
+    // it) and 3,000 nested stretched rows: no recursion over depth, bounded relayout.
+    let mut html = String::from("<body style='margin:0'>");
+    for i in 0..3000 {
+        let dir = if i % 2 == 0 { "row" } else { "column" };
+        html.push_str(&format!("<div style='display:flex;flex-direction:{dir}'>"));
+    }
+    html.push('x');
+    let b = lay(&html);
+    assert!(b.is_empty());
+    let mut html =
+        String::from("<body style='margin:0'><div id=top style='display:flex;height:50px'>");
+    for _ in 0..3000 {
+        html.push_str("<div style='display:flex;flex:1'>");
+    }
+    let b = lay(&html);
+    assert_eq!(rect(&b, "top").3, 50);
+}

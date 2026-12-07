@@ -13,6 +13,7 @@ mod atoms;
 mod dom;
 mod dump;
 mod enc;
+mod flex;
 mod idna;
 mod inflate;
 mod ipc;
@@ -95,6 +96,11 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "ipc",
         about: "IPC frame encode/decode allocations and throughput, loopback round trip (M3, §17)",
         run: ipc::run,
+    },
+    Scenario {
+        name: "flex",
+        about: "first layout of the committed flex test page at 1280x800 (§17)",
+        run: flex::run,
     },
 ];
 

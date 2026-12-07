@@ -53,8 +53,8 @@ use crate::flow::{AbsEntry, Engine, Frame, IKind, Phase, Waiting};
 use crate::geom::{Edges, MAX_COORD, Margin, add, sub};
 use crate::measure::{clamp_height, clamp_width, content_from_spec, edges, intrinsic};
 use crate::style::{
-    AlignContent, AlignItems, DisplayInside, FlexBasis, FlexDirection, FlexWrap,
-    JustifyContent, LayoutStyle, Length, OverflowAxis,
+    AlignContent, AlignItems, DisplayInside, FlexBasis, FlexDirection, FlexWrap, JustifyContent,
+    LayoutStyle, Length, OverflowAxis,
 };
 use algo::{Distribute, Flexible};
 
@@ -318,7 +318,8 @@ fn dependencies(st: &State) -> (Vec<bool>, Vec<u32>) {
             || pct(s.min_height)
             || pct(s.max_height)
             || matches!(s.flex_basis, FlexBasis::Length(Length::Percent(_)))
-            || matches!(s.display_inside, DisplayInside::Flex | DisplayInside::Table)
+            || s.display_inside == DisplayInside::Table
+            || (s.display_inside == DisplayInside::Flex && flex_reads_height(st, i as u32))
             || matches!(b.placement, Placement::Absolute | Placement::Fixed);
         let mut sz = 1u32;
         let mut visit = |c: u32| {
@@ -347,6 +348,57 @@ fn dependencies(st: &State) -> (Vec<bool>, Vec<u32>) {
         size[i] = sz;
     }
     (dep, size)
+}
+
+/// Whether the layout of flex container `b` can change when it is given a definite height
+/// at least as tall as its content (what stretching does). A column container lays out its
+/// items the same unless free space is distributed (growing items, auto margins in the main
+/// axis, `justify-content` other than start, reversal, wrapping); a row container unless an
+/// item is aligned within the line other than at its start (stretched, centred, at the end)
+/// or lines are wrapped. Percentages of the items are covered by the caller's walk.
+fn flex_reads_height(st: &State, b: u32) -> bool {
+    let s = st.style(b);
+    if s.flex_wrap != FlexWrap::Nowrap {
+        return true;
+    }
+    let column = matches!(
+        s.flex_direction,
+        FlexDirection::Column | FlexDirection::ColumnReverse
+    );
+    if column
+        && (s.flex_direction == FlexDirection::ColumnReverse
+            || !matches!(
+                s.justify_content,
+                JustifyContent::Normal
+                    | JustifyContent::FlexStart
+                    | JustifyContent::Start
+                    | JustifyContent::Stretch
+                    | JustifyContent::Left
+            ))
+    {
+        return true;
+    }
+    let mut reads = false;
+    intrinsic::for_each_item(st, b, |k| {
+        let ks = st.style(k);
+        reads |= if column {
+            ks.flex_grow > 0
+                || ks.margin[0].is_auto()
+                || ks.margin[2].is_auto()
+                // May shrink below its content when the height given is short.
+                || (ks.flex_shrink > 0 && scroll_container(ks))
+        } else {
+            !matches!(
+                ks.align_self.unwrap_or(s.align_items),
+                AlignItems::FlexStart
+                    | AlignItems::Start
+                    | AlignItems::SelfStart
+                    | AlignItems::Baseline
+            ) || ks.margin[0].is_auto()
+                || ks.margin[2].is_auto()
+        };
+    });
+    reads
 }
 
 fn collect(engine: &mut Engine<'_>, c: &mut Container) {
@@ -586,11 +638,9 @@ fn column_widths(c: &mut Container) {
         let it = &c.items[i];
         let w = match definite_cross(c, it) {
             Some(w) => w,
-            None if stretches(c, it) && !c.wrap => clamp_cross(
-                c,
-                it,
-                sub(sub(c.inner_w, cross_margins(c, it)), it.pb_h()),
-            ),
+            None if stretches(c, it) && !c.wrap => {
+                clamp_cross(c, it, sub(sub(c.inner_w, cross_margins(c, it)), it.pb_h()))
+            }
             None => -1, // fit-content, below
         };
         let it = &mut c.items[i];
@@ -619,7 +669,10 @@ fn column_main(engine: &mut Engine<'_>, c: &mut Container) {
     for it in &mut c.items {
         let st = it.style;
         let pb = it.pb_v();
-        let spec = |l: Length| l.resolve_opt(c.spec_h).map(|v| content_from_spec(&st, v, pb));
+        let spec = |l: Length| {
+            l.resolve_opt(c.spec_h)
+                .map(|v| content_from_spec(&st, v, pb))
+        };
         let content = it.content_h;
         it.base = match st.flex_basis {
             FlexBasis::Length(l) => spec(l).unwrap_or(content),
@@ -678,11 +731,7 @@ fn column_main(engine: &mut Engine<'_>, c: &mut Container) {
         let stretch = stretches(c, &c.items[i]);
         let it = &c.items[i];
         let w = if stretch {
-            clamp_cross(
-                c,
-                it,
-                sub(sub(line.cross, cross_margins(c, it)), it.pb_h()),
-            )
+            clamp_cross(c, it, sub(sub(line.cross, cross_margins(c, it)), it.pb_h()))
         } else {
             it.laid_w
         };
@@ -704,7 +753,13 @@ fn column_main(engine: &mut Engine<'_>, c: &mut Container) {
 
 fn line_hypo_outer(c: &Container, l: &Line) -> i32 {
     let mut sum = 0i32;
-    for (k, it) in c.items.get(l.start..l.end).unwrap_or(&[]).iter().enumerate() {
+    for (k, it) in c
+        .items
+        .get(l.start..l.end)
+        .unwrap_or(&[])
+        .iter()
+        .enumerate()
+    {
         if k > 0 {
             sum = add(sum, c.main_gap);
         }
@@ -1251,7 +1306,11 @@ fn cross_offset(c: &Container, l: &Line, i: usize, free: i32) -> i32 {
 /// The first (or last) baseline of the container, from its first (last) line: the shared
 /// baseline of its baseline-aligned items, else the baseline of its first (last) item.
 fn container_baseline(c: &Container, last: bool) -> Option<i32> {
-    let l = if last { c.lines.last() } else { c.lines.first() }?;
+    let l = if last {
+        c.lines.last()
+    } else {
+        c.lines.first()
+    }?;
     let items = c.items.get(l.start..l.end)?;
     if c.row {
         if let Some(it) = items.iter().find(|it| baseline_kind(c, it) == Some(false)) {

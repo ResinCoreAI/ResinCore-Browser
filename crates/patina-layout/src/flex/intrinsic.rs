@@ -43,7 +43,10 @@ pub(crate) fn is_item(st: &State, c: u32) -> bool {
             ItemKind::Text { .. } | ItemKind::Break => ifc
                 .text
                 .get(it.start as usize..it.end as usize)
-                .is_some_and(|t| t.chars().all(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}'))),
+                .is_some_and(|t| {
+                    t.chars()
+                        .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}'))
+                }),
             _ => false,
         });
         return ifc.has_lines && !only_space;

@@ -218,9 +218,15 @@ pub(crate) enum Phase {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Waiting {
     None,
-    Block { y: i32, ct: bool, m_top: Margin },
+    Block {
+        y: i32,
+        ct: bool,
+        m_top: Margin,
+    },
     Indep,
-    Abs { entry: usize },
+    Abs {
+        entry: usize,
+    },
     /// A flex item of the container in this frame (`flex`, WP-L2).
     Flex,
 }
