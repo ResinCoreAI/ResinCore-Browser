@@ -15,11 +15,13 @@ mod dump;
 mod enc;
 mod flex;
 mod idna;
+mod image;
 mod incremental;
 mod inflate;
-mod ipc;
+pub mod ipc;
 mod layout;
 mod static10;
+mod store;
 mod style;
 mod text;
 mod tok;
@@ -95,7 +97,7 @@ pub const SCENARIOS: &[Scenario] = &[
     },
     Scenario {
         name: "ipc",
-        about: "IPC frame encode/decode allocations and throughput, loopback round trip (M3, §17)",
+        about: "IPC frame encode/decode allocations and throughput, loopback and cross-process round trips (§17)",
         run: ipc::run,
     },
     Scenario {
@@ -107,6 +109,16 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "incremental",
         about: "incremental layout after one text edit in each static-10 page (§6.2, WP-L4)",
         run: incremental::run,
+    },
+    Scenario {
+        name: "image",
+        about: "decode time per megapixel of the committed bench images, JPEG/PNG/WebP (§17)",
+        run: image::run,
+    },
+    Scenario {
+        name: "store",
+        about: "opening a 10,000-URL history: clean, half superseded, damaged (§17)",
+        run: store::run,
     },
 ];
 

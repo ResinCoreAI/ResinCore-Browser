@@ -716,15 +716,17 @@ fn ifc_eq(new: &State, a: &Ifc, old: &State, b: &Ifc, d: i64) -> bool {
             return false;
         }
     }
-    a.spans.iter().zip(&b.spans).all(|(x, y)| {
-        x.start == y.start
-            && x.end == y.end
-            && x.font == y.font
-            && x.metrics == y.metrics
-            && x.g0 == y.g0
-            && x.g1 == y.g1
-            && x.p0 == y.p0
-    })
+    // Shared spans (reused by `prepare_text`) are equal without looking.
+    std::sync::Arc::ptr_eq(&a.spans, &b.spans)
+        || a.spans.iter().zip(b.spans.iter()).all(|(x, y)| {
+            x.start == y.start
+                && x.end == y.end
+                && x.font == y.font
+                && x.metrics == y.metrics
+                && x.g0 == y.g0
+                && x.g1 == y.g1
+                && x.p0 == y.p0
+        })
 }
 
 // ------------------------------------------------------------------ the pass

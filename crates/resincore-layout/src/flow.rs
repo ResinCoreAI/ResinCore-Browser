@@ -21,6 +21,7 @@ use crate::style::{
 use crate::text::{FontId, GlyphRun};
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Most steps of one collapsed-top-margin walk (pathological inputs only).
 const MARGIN_WALK_STEPS: usize = 4096;
@@ -33,7 +34,7 @@ pub(crate) enum IKind {
         style: u32,
     },
     Text {
-        run: GlyphRun,
+        run: Arc<GlyphRun>,
         font: FontId,
         size: i32,
         color: crate::style::Rgba,
@@ -41,7 +42,7 @@ pub(crate) enum IKind {
     },
     Marker {
         kind: ListStyleType,
-        run: GlyphRun,
+        run: Arc<GlyphRun>,
         font: FontId,
         size: i32,
         color: crate::style::Rgba,

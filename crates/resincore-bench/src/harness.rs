@@ -108,27 +108,40 @@ impl<'a> Ctx<'a> {
         &mut self,
         mut f: impl FnMut() -> Result<T, String>,
     ) -> Result<Measured<T>, String> {
+        self.measure_prepared(|| Ok(()), |()| f())
+    }
+
+    /// Like [`Ctx::measure`], with `setup` run before every run, outside the time and the
+    /// allocation counts; its result is handed to `f` (e.g. a file restored to its damaged
+    /// state before each open).
+    pub fn measure_prepared<S, T: PartialEq>(
+        &mut self,
+        mut setup: impl FnMut() -> Result<S, String>,
+        mut f: impl FnMut(S) -> Result<T, String>,
+    ) -> Result<Measured<T>, String> {
         for _ in 0..self.warmup {
-            std::hint::black_box(f()?);
+            let s = setup()?;
+            std::hint::black_box(f(s)?);
         }
         let mut times = Vec::with_capacity(self.runs as usize);
         let mut last: Option<(T, Usage)> = None;
         let mut usage_stable = true;
         let mut output_stable = true;
         for _ in 0..self.runs {
+            let s = setup()?;
             let (result, usage, elapsed) = match self.alloc {
                 Some(alloc) => {
                     alloc.reset();
                     let before = alloc.snapshot();
                     let start = Instant::now();
-                    let result = f();
+                    let result = f(s);
                     let elapsed = start.elapsed();
                     let usage = alloc.snapshot().since(&before);
                     (result, usage, elapsed)
                 }
                 None => {
                     let start = Instant::now();
-                    let result = f();
+                    let result = f(s);
                     (result, Usage::default(), start.elapsed())
                 }
             };

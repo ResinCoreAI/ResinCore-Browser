@@ -221,17 +221,18 @@ pub fn decode(
     limits: &Limits,
 ) -> Result<Bitmap, ImageError> {
     let format = Format::sniff(bytes).ok_or(ImageError::UnknownFormat)?;
-    let mut bitmap = match format {
-        Format::Png => png_codec::decode(bytes, limits)?,
+    // `premultiplied`: nothing left to premultiply — GIF pixels are produced premultiplied
+    // (alpha is 0 or 255), and JPEG and WebP without alpha are opaque.
+    let (mut bitmap, premultiplied) = match format {
+        Format::Png => (png_codec::decode(bytes, limits)?, false),
         Format::Jpeg => {
             let b = jpeg_codec::decode(bytes, limits)?;
-            exif::apply(exif::jpeg_orientation(bytes), b)
+            (exif::apply(exif::jpeg_orientation(bytes), b), true)
         }
         Format::WebP => webp_codec::decode(bytes, limits)?,
-        Format::Gif => gif::decode(bytes, limits)?,
+        Format::Gif => (gif::decode(bytes, limits)?, true),
     };
-    if !matches!(format, Format::Gif) {
-        // GIF pixels are produced premultiplied already (alpha is 0 or 255).
+    if !premultiplied {
         premultiply_in_place(&mut bitmap.rgba);
     }
     if let Some((tw, th)) = target {

@@ -29,6 +29,15 @@ const DESIGN_KEYS: &[&str] = &[
     "idna.ascii_fast_path_allocs",
     "dump.total_1m_ms",
     "dump.peak_live_bytes",
+    // phase 3 (phase-3 design §17)
+    "ipc.frame_alloc",
+    "ipc.roundtrip_loopback_us",
+    "ipc.roundtrip_us",
+    "layout.flex_static_ms",
+    "layout.incremental_text_ms",
+    "layout.incremental_boxes",
+    "image.decode_mpx_ms",
+    "store.open_10k_history_ms",
 ];
 
 #[test]

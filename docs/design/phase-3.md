@@ -515,7 +515,7 @@ Runtime วัดทุก `MEMORY_SAMPLE_INTERVAL` (10 วินาที) ใ�
 | `layout.incremental_boxes` | det | ≤ 64 | box ที่ layout ซ้ำในกรณีเดียวกัน |
 | `layout.flex_static_ms` | wall | < 30 ms | หน้าทดสอบ flex ที่ commit ไว้ |
 | `image.decode_mpx_ms` | wall | < 15 ms/Mpx | JPEG/PNG/WebP เฉลี่ย |
-| `ipc.roundtrip_us` | wall | < 50 µs | loopback; wave B วัดข้าม process |
+| `ipc.roundtrip_us` | wall | < 50 µs | ข้าม process ผ่าน OS pipe (WP-BN, §20.8); แบบ loopback ใน thread เดียวคือ `ipc.roundtrip_loopback_us` |
 | `ipc.frame_alloc` | det | 0 | encode/decode message ขนาดคงที่ไม่ allocate |
 | `store.open_10k_history_ms` | wall | < 20 ms | หลังเฟรมแรก |
 | `startup.first_frame_cold_ms` / `_warm_ms` | wall | < 300 / < 100 | process ลูก spawn หลังเฟรมแรก (wave B) |
@@ -624,6 +624,53 @@ Wave B: **MP** multi-process (§13), **SB** sandbox (§14), **SH** หน้า�
 | SH | unit test ตารางแปลง event (key, mouse, wheel, IME preedit/commit, resize, DPI) → `ShellEvent`; damage → present เฉพาะส่วน; `cargo check` 3 OS · **คนตรวจ:** เปิดหน้าต่างจริง, พิมพ์ไทยผ่าน IME บน 3 OS, copy/paste กับแอปอื่น |
 | SF | harness: history + เติมคำใน address bar, bookmark, download (แถบ + หน้า), ฆ่า browser แล้วเปิดใหม่ได้แท็บครบจาก journal, หน้า error 4 แบบ, แถบอัปเดตจาก `resincore-update` แบบ fake |
 
+### 20.8 Wave C: WP-BN (benchmark ปิดเฟส)
+
+ทดสอบด้วย GitHub CI แบบเดียวกับ wave B (§20.6) · ตัวเลขเวลาทั้งหมดในหัวข้อนี้มาจาก release build บนเครื่องพัฒนา Windows ที่มีงานอื่นแย่ง CPU — **ไม่ใช่ R1** · การเทียบก่อน/หลังรัน binary เก่า (`bd623db`) กับใหม่สลับกันในช่วงเวลาเดียวกัน
+
+| WP | ชื่อ | ไฟล์ที่เป็นเจ้าของ | รอ | ขนาด |
+|---|---|---|---|---|
+| **BN** | Benchmark ปิดเฟส | `crates/resincore-bench/**`, `xtask/src/{bench.rs,first_frame.rs}` + `bench-startup` ใน `xtask/src/main.rs`, `benches/**`, job `startup` ใน `.github/workflows/ci.yml`, การลดเวลาใน `resincore-layout/src/{boxtree.rs,lib.rs}` และ `resincore-image/src/{lib.rs,webp_codec.rs}` | MW, SW | M |
+
+ไม่แตะส่วนของ LC: lifecycle ของแท็บ, การวัดแรมใน `resincore-platform`, เพดาน renderer ใน `browser.rs` / `runtime/process.rs`
+
+**การวัดที่เพิ่ม** (ทุก key ของ §17 ต้องถูกวัดหรือประกาศว่ายังวัดไม่ได้ ไม่งั้น `bench` ล้ม)
+
+1. `startup.first_frame_cold_ms` / `_warm_ms` (`xtask/src/first_frame.rs`): xtask จับเวลาก่อน spawn `resincore open --exit-after-first-frame --profile <dir> <หน้า>` จนบรรทัด `first_frame_us` มาถึงทาง stderr (thread อ่าน) — นับการสร้าง process และการโหลด binary ตาม ADR 0012 · profile ตาม ADR 0012: history 10,000, bookmark 500 (folder ละ 50), session 20 แท็บ + stub; วัดกับ profile ว่างไว้เทียบด้วย · รันแรกไม่นับ (antivirus สแกน exe ใหม่ — วัดได้ 2.6 s ถ้านับ) · cold = รันแรกที่นับ, warm = median ของที่เหลือ · cold จริง (หลัง reboot, binary ไม่อยู่ใน page cache) ทำได้บน R1 โดยคนเท่านั้น · `cargo xtask bench` วัด 10 รอบ; `--no-shell` / `--from` ประกาศว่าไม่มีค่า · job `startup` ของ CI รัน `bench-startup --first-frame --runs 10` (Linux ผ่าน `xvfb-run`): รายงาน และขึ้น `::warning::` เมื่อเกิน budget (2× เป้า R1) — ไม่ทำให้ CI ล้ม
+2. `ipc.roundtrip_us` ข้าม process (`scenarios/ipc.rs`): `resincore-bench` spawn ตัวเองเป็น `resincore-bench ipc-echo <pipe>` ผ่าน `resincore_platform::Command::pass_pipe` · ฝั่ง parent ใช้ `PipeSender` / `PipeReceiver` (thread แบบที่ browser ใช้) ฝั่งลูกใช้ `PipeReader` / `PipeWriter` บน main thread แบบ renderer · 1,000 รอบต่อรัน · ลูกตอบ `FindResult` ทุก frame จนได้ `Shutdown`; token ผิด = exit 3 · ค่าเดิมแบบ loopback ใน thread เดียวเปลี่ยนชื่อเป็น `ipc.roundtrip_loopback_us` (ข้อมูล ไม่มี budget)
+3. `image.decode_mpx_ms` (`scenarios/image.rs`): ไฟล์ที่ commit ไว้ใน `benches/data/images/` สร้างด้วย `gen_images.py` (Pillow, seed คงที่): `photo.jpg` 1600×1000 q85, `photo.webp` lossy q80, `graphic.png` 1200×800, `graphic.webp` lossless · รายงานรายไฟล์ (`image.decode_mpx_ms.<ไฟล์>`) และค่าเฉลี่ยที่มี budget
+4. `store.open_10k_history_ms` (`scenarios/store.rs`): history 10,000 URL ใน 3 สภาพ — `clean`, `garbage50` (ทุก URL ถูกเยี่ยม 2 ครั้ง ครึ่งหนึ่งของ record ถูกแทนที่), `damaged` (byte กลางไฟล์ถูกพลิก; เขียนไฟล์ใหม่ก่อนทุกรันนอกเวลาที่จับ ด้วย `Ctx::measure_prepared`) · ค่าที่มี budget = สภาพที่ช้าที่สุด
+5. `mem.blank_total`, `mem.static10_tab_mean`, `mem.tabs20_total`: `cargo xtask bench` รัน `apps/resincore-shell/tests/memory.rs` ของ WP-LC (§16.7: process ลูกจริง วัดด้วย API แรมต่อ process ของ `resincore-platform`) แบบ release แล้วอ่านบรรทัด `mem.*` ที่ test พิมพ์ (MB = 10^6 B) · ตัวเลขของ browser รวม test harness ด้วย และหน้ามาจาก loopback site เดียว (renderer process เดียว) — ตัวเลขทางการยังเป็นของ R1 · `--no-shell` (`cargo xtask ci`) ประกาศว่าไม่ได้วัด
+
+**การลดเวลา**
+
+1. `layout.incremental_text_ms`: `LayoutState::update` ยังสร้าง box tree ใหม่ทั้งต้นแล้ว diff (`Incr::rebuilt`) — การ diff และ property test เดิมไม่เปลี่ยน · เวลาส่วนใหญ่คือ shape + line break ของทุกย่อหน้าซ้ำ (cache ของ WP-L4 ยังต้อง hash ข้อความทุกย่อหน้า) จึงเปลี่ยนเป็น:
+   - `boxtree::build(..., prev: Option<&State>)`: IFC ที่ข้อความ, item และ style เท่ากับ IFC index เดียวกันของต้นเดิม (เทียบ style ข้ามต้นด้วย memo `StyleEq`) รับผล shape/break ของเดิมไปทั้งชุด · marker ของ list ก็เช่นกัน (ตามลำดับ box)
+   - array ที่ shape แล้วของ IFC เป็น `Arc<Vec<_>>` และ glyph run ใน fragment เป็น `Arc<GlyphRun>` (`FragmentKind::Text`/`Marker` เปลี่ยน type — public) — การรับของเดิมและการ emit fragment คือการเพิ่ม refcount ไม่ใช่ copy · `Arc::ptr_eq` ทำให้การเทียบตอน diff เร็วขึ้น
+   - `add_text` คัดลอกช่วงที่ไม่ใช่ whitespace ทีละช่วงแทนทีละตัวอักษร
+   - เงื่อนไข: font ของ `input.fonts` ต้อง shape เหมือนครั้งก่อน — จริงสำหรับ `Page` (font คงที่ต่อหน้า) · ระบุไว้ใน doc ของ `update`
+   - fragment tree ยังเท่ากับ layout ใหม่ทุก bit (property test) และ golden ไม่เปลี่ยน
+2. WebP: decode ที่ไม่มี alpha ลง RGB ตรงในต้น buffer RGBA แล้วขยายเป็น RGBA ในที่เดิม (วิ่งจากท้าย) ไม่ allocate buffer ที่สอง · `decode` ข้าม `premultiply_in_place` เมื่อภาพทึบ (JPEG, GIF, WebP ที่ไม่มี alpha) · เวลาที่เหลือของ lossy อยู่ใน `image-webp` 0.2.5 (รุ่นล่าสุด) — การ upsample แบบง่ายถูกปฏิเสธเพราะ pixel เปลี่ยน
+3. History open: ตัวเลข 23–32 ms ของ WP-ST มาจาก build ที่ไม่ใช่ release หรือเครื่องที่โหลดหนัก; scenario ใหม่ใน release ได้ต่ำกว่าเป้าทั้ง 3 สภาพโดยไม่ต้องแก้ `resincore-store`
+
+**ผล** (release, เครื่องพัฒนา ไม่ใช่ R1)
+
+| Key | ก่อน | หลัง | เป้า R1 / budget CI |
+|---|---|---|---|
+| `layout.incremental_text_ms` | 4.7 (เงียบ), 5.6–6.3 (A/B ช่วงโหลด) | 2.5–2.8 (A/B ช่วงโหลด, เร็วขึ้น ≈ 2.2×); `cargo xtask bench` ตอนเครื่องว่าง 2.00 (หน้าที่ช้าที่สุด en-reference; หน้าอื่น 0.7–1.7) | < 2 / 4 — **เท่าเป้าพอดี ต้องยืนยันบน R1** |
+| `layout.incremental_boxes` | 10 | 10 | ≤ 64 |
+| `ipc.roundtrip_us` (ข้าม process) | ไม่เคยวัดใน release | 18.8 µs (median 20.1) | < 50 / 100 |
+| `image.decode_mpx_ms` (เฉลี่ย) | ไม่มี scenario (WebP lossy ≈ 55) | 11.1 (jpg 6.2, webp lossy 24.4, png 4.7, webp lossless 9.0) | < 15 / 30 — WebP lossy ไฟล์เดียวยังเกิน 15 |
+| `store.open_10k_history_ms` (แย่สุด) | ไม่มี scenario (23–32) | 8.8 (clean 3.6, garbage50 7.3, damaged 8.8) | < 20 / 40 |
+| `startup.first_frame_cold_ms` / `_warm_ms` | ไม่เคยวัดใน release | 98–106 / 93–97 (85–93 จาก `main`); รันแรกหลัง build ใหม่ครั้งหนึ่งได้ 736 (antivirus) | < 300 / < 100 — warm เฉียดเป้า |
+| `mem.blank_total` / `mem.static10_tab_mean` / `mem.tabs20_total` | — (LC วัดใน debug) | 10.0 / 9.3 / 153.0 MB (release) | < 50 / < 30 / < 250 MB |
+
+**Acceptance**
+
+| WP | ต้องผ่าน |
+|---|---|
+| BN | ทุก key ของ §17 อยู่ใน `budgets.toml` และถูกวัดใน release โดย `cargo xtask bench`; `cargo xtask ci` ผ่าน (gate แบบ det ล้มได้, gate เวลาเตือนอย่างเดียว); test ของ scenario ใหม่ (`tests/ipc_process.rs`, `tests/scenarios.rs`) และ property test incremental + golden ผ่าน; CI 3 OS เขียว รวม first frame ใน job `startup` (Linux ผ่าน Xvfb) · **คนทำ:** รัน `cargo xtask bench` บน R1 (รวม cold หลัง reboot) แล้วบันทึกผลใน §24 |
+
 ## 21. งานค้างจากเฟส 2
 
 จาก [phase-2 §18.1](phase-2.md#181-สิ่งที่ยังขวางการปิดเฟส-2) (merge เข้า `main` แล้วแต่เฟส 2 ยังไม่ปิด):
@@ -704,3 +751,4 @@ Wave B: **MP** multi-process (§13), **SB** sandbox (§14), **SH** หน้า�
 | SI | merge แล้ว (renderer + network รันใต้ sandbox จริงครบวงบน CI 3 OS: โหลดหน้าผ่าน `ProcessRuntime` และผ่าน `resincore open` จริงโดยไม่มี `--no-sandbox`; ล้มแบบปิด: sandbox ล้ม = หน้า error ในแท็บ ไม่ถอยไป in-process (ถอยเฉพาะหา exe ไม่เจอ); selftest รับเป้า probe จาก parent; บันทึก syscall ที่ seccomp ปฏิเสธได้) | `5d9bc58` | GitHub CI ผ่าน 3 OS (run 47835075677); แก้บั๊ก network process ไม่ได้รับไดเรกทอรี profile (Landlock/Seatbelt บังคับ cache ไว้ในหน่วยความจำ); seccomp ปฏิเสธ renderer/network จริง 0 ครั้ง; **win32k lockdown ยังเปิดอยู่** — renderer จริงทำงานได้; ระดับ: renderer Windows `Full` / Linux runner `Reduced("user namespace")` / macOS `Full`, network Windows `Reduced("restricted token")` / Linux `Full` / macOS `Full`; โหลดหน้าแรกในลูกที่มี sandbox 132–1110 ms (debug); ความล้มเหลวที่ไม่ใช่ sandbox (pipe/shm ชั่วคราว) ก็ถูกนับเป็น sandbox และหยุดลูกทั้งหมดจน restart; เส้นทาง SIGSYS ของ aarch64 ยังไม่เคยรัน |
 | SW | ทำแล้วบน branch `wp-sw` ยังไม่ merge (หน้าต่างใช้ profile จริง; `ShellEffect::System` — เช็กอัปเดต + ติดตั้งรอ restart, restart หลังปิดลูกและปิด profile, เปิดโฟลเดอร์; network process รายงานระดับ sandbox ด้วย `FromNet::SandboxStatus` (id 6, additive); ก่อนเฟรมแรกอ่านแค่ session stub ≤ 4 KiB; error ของ pipe/shm ลองใหม่ ≤ 3 ครั้งแล้วเป็น `ChildFailure::Setup` ไม่ใช่ sandbox failure; usage + เก็บกวาด `headless.rs`) | — | ผ่านในเครื่อง Windows: `cargo test -p resincore-shell` (รวม `tests/window.rs` ที่เปิดหน้าต่างจริงและลูกที่มี sandbox), `resincore-browser`, `resincore-ipc`, `resincore-net`, `resincore-store`, clippy ทั้ง workspace, fmt, fuzz compile — **ยังไม่มี GitHub CI** (Linux/macOS ยังไม่เคยรัน); profile เปิดหลังสร้าง event loop (ไม่มีจอ = ไม่แตะ profile) — download ไป `dirs::downloads_dir()` เว้นแต่ให้ `--profile` (อยู่ใน `<profile>/Downloads`); เปิด profile ไม่ได้ = ephemeral + แจ้ง ไม่แตะไฟล์; **debug build ไม่เช็กอัปเดตเลย** (ตอบ `Failed`) เพื่อไม่ให้ test/CI ติดตั้ง release ทับ binary ที่กำลังทดสอบ — การติดตั้งจริงยังไม่เคยรัน; อัปเดตถูกดาวน์โหลดและติดตั้งเองเมื่อพบ (`Available` → `Staged`) ตาม §15 — เจ้าของยืนยัน; เปิดโฟลเดอร์ใช้ `explorer`/`open`/`xdg-open` ผ่าน `std::process::Command` แทน `ShellExecuteW` (ไม่เพิ่ม `unsafe` หรือ feature ของ `windows-sys`); ก่อนเฟรมแรก event ที่เปลี่ยนแท็บได้ (ไม่ใช่ resize/tick/pointer move/focus/key up) อ่าน journal ก่อนเพื่อไม่ทำของหาย; journal เก่าที่ไม่มี stub: เฟรมแรกเป็นแท็บใหม่ แล้วแท็บจาก journal ตามมา; `Setup` ล้ม: แท็บนั้น crash / request ล้ม ไม่ถอยไป in-process และไม่หยุดลูกอื่น (คำถามเปิดใน handoff §4 ข้อ 3 — เจ้าของยืนยัน); `prepare_spawn` หรือ spawn ที่ล้มยังนับเป็น sandbox failure (fail closed) |
 | LC | ทำแล้วบน branch `claude/wp-lc-7a7184` ยังไม่ merge (§16: active/background/frozen/discarded ผ่าน `SetLifecycle`; freeze หลัง 5 นาทีหรือ moderate; discard 1 แท็บ/report ที่ critical ตามกฎ §16.2; เพดาน renderer จาก RAM บังคับด้วยกลุ่ม process: discard กลุ่มเก่าสุด → แชร์เฉพาะ site ไม่มี cookie (`FromNet::SiteCookies`) → เกินเพดาน; renderer ทิ้ง shaping/glyph cache + รูปที่ decode เมื่อ frozen; วัดแรมจริง 3 OS ใน `resincore-platform::memory`; หน้าต่างตื่นทุก 10 วินาที) | ดู `git log` ของ branch | CI debug (test process เป็น browser) blank / static10 ต่อแท็บ / 20 แท็บ: Windows 10.2 / 9.8 / 163.2 MB · Linux 10.4 / 9.5 / 163.9 MB · **macOS 121.7 / 12.5 / 324.3 MB เกินเป้า** — `phys_footprint` ของ process debug เปล่าราว 30–40 MB ต่อ process (browser 40 MB, renderer 32 MB) จึง assert เป้าเฉพาะ Windows/Linux และให้ macOS ตัดสินด้วย release build บน R1 (WP-BN); ประมาณ process ละหน้า: 169 / 173 / 616 MB; **freeze ไม่ลดตัวเลข**: allocator ไม่คืน heap ให้ OS และ slot tile ที่ grant แล้วอยู่กับ channel จนปิด (section 48 MiB ต่อ process เต็มที่ราว 10 แท็บ 1024×768 — แท็บที่ 11+ ของ site เดียวไม่ได้ tile ซึ่งเป็นข้อจำกัดเดิมของ §13.2) — ต้องมี message ถอน grant; แก้ bug เดิม: host ไม่ตั้ง base URL ของรูป (รูป relative ไม่เคยโหลด) |
+| BN | ทำแล้วบน branch `claude/wp-bn-f11c7b` ยังไม่ merge (merge `main` ที่มี LC แล้ว; วัดทุก key ของ §17 ใน release: first frame ของ `open` + job `startup` ของ CI, `ipc.roundtrip_us` ข้าม process, scenario `image` และ `store`; IFC ที่ไม่เปลี่ยนรับ shape/break ของต้นเดิม + glyph run เป็น `Arc`; WebP ทึบไม่มี buffer ที่สองและไม่ premultiply) | — | รายละเอียดและตัวเลขใน §20.8; `layout.incremental_text_ms` 4.7 → 2.0 ms (เท่าเป้าพอดี), `ipc.roundtrip_us` 18.8 µs, `image.decode_mpx_ms` 11.1 (WebP lossy ไฟล์เดียว 24.4 ยังเกิน 15), `store.open_10k_history_ms` 8.8, first frame cold/warm ≈ 100/95 ms; `mem.*` จาก test ของ LC ใน release: 10.0 / 9.3 / 153.0 MB; `FragmentKind::Text`/`Marker` ถือ `Arc<GlyphRun>` (public type เปลี่ยน); **ยังไม่ได้รันบน R1 — ต้องเป็นคน** |
