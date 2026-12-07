@@ -456,17 +456,20 @@ pub(crate) fn layout(e: &mut Engine<'_>, fi: usize) -> bool {
     }
     let border_box = s.box_sizing == BoxSizing::BorderBox;
     let to_bb = |v: i32| if border_box { v } else { add(v, layout_pb) };
+    // A flex item takes the width flex layout gave it, already clamped (WP-L2).
+    let flex_item = crate::flex::is_sized_item(e, f.bx);
     let mut used = match s.width.resolve(f.cb_w) {
+        _ if flex_item => add(f.w, style_pb),
         Some(v) => to_bb(v),
         None => {
             let avail = add(f.w, style_pb);
             avail.min(max_bb)
         }
     };
-    if let Some(mx) = s.max_width.resolve_opt(Some(f.cb_w)) {
+    if let Some(mx) = s.max_width.resolve_opt(Some(f.cb_w)).filter(|_| !flex_item) {
         used = used.min(to_bb(mx));
     }
-    if let Some(mn) = s.min_width.resolve_opt(Some(f.cb_w)) {
+    if let Some(mn) = s.min_width.resolve_opt(Some(f.cb_w)).filter(|_| !flex_item) {
         used = used.max(to_bb(mn));
     }
     used = used.max(min_bb).clamp(0, MAX_COORD);
@@ -1114,12 +1117,17 @@ fn finish(e: &mut Engine<'_>, fi: usize, run: &Run) {
             v.max(0)
         }
     };
-    let spec_h = s
-        .height
-        .resolve_opt(f.cb_h)
-        .map(to_content)
-        .unwrap_or(0)
-        .max(s.min_height.resolve_opt(f.cb_h).map_or(0, to_content));
+    // A flex item laid out at a definite height (flexed or stretched) takes it (WP-L2).
+    let flex_h = f.spec_h.filter(|_| crate::flex::is_sized_item(e, f.bx));
+    let spec_h = match flex_h {
+        Some(h) => h,
+        None => s
+            .height
+            .resolve_opt(f.cb_h)
+            .map(to_content)
+            .unwrap_or(0)
+            .max(s.min_height.resolve_opt(f.cb_h).map_or(0, to_content)),
+    };
     if spec_h > grid_h {
         if nrows > 0 {
             let weights: Vec<i64> = row_h.iter().map(|&h| i64::from(h)).collect();

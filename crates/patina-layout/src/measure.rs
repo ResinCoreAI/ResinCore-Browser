@@ -192,6 +192,9 @@ pub(crate) fn outer(st: &State, cache: &mut [Option<(i32, i32)>], bx: u32) -> (i
 
 fn compute_content(st: &State, cache: &mut [Option<(i32, i32)>], b: u32) -> (i32, i32) {
     let Some(lb) = st.bx(b) else { return (0, 0) };
+    if let Some(v) = crate::flex::intrinsic_content(st, cache, b) {
+        return v; // a flex container (WP-L2)
+    }
     // Tables size from their columns (WP-L3); every descendant is already in `cache`.
     if crate::flow::route(st.style_at(lb.style)) == crate::flow::Route::Table {
         return crate::table::content_widths(st, cache, b);
