@@ -30,14 +30,20 @@ fn clamp32(v: i64) -> i32 {
     v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
-/// `l` resolved against `base` (1/64 px).
+/// Largest magnitude of a resolved length (1/64 px): far beyond any page, small enough that
+/// the products below stay inside `i64`.
+const MAX_LEN: i64 = 1 << 40;
+
+/// `l` resolved against `base` (1/64 px), bounded by [`MAX_LEN`].
 fn resolve(l: Length, base: i64) -> i64 {
-    match l {
-        Length::Px(v) => i64::from(v),
-        Length::Percent(p) => base * i64::from(p) / 6400,
-        Length::Calc(v, p) => i64::from(v) + base * i64::from(p) / 6400,
+    let pct = |p: i32| i128::from(base) * i128::from(p) / 6400;
+    let v = match l {
+        Length::Px(v) => i128::from(v),
+        Length::Percent(p) => pct(p),
+        Length::Calc(v, p) => i128::from(v) + pct(p),
         Length::Auto => 0,
-    }
+    };
+    v.clamp(-i128::from(MAX_LEN), i128::from(MAX_LEN)) as i64
 }
 
 /// Used corner radii of a `w` x `h` box: `[tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y]`.
@@ -78,7 +84,7 @@ fn stops(list: &[ColorStop], len: i64) -> Vec<(i32, Rgba)> {
     let len = len.max(1);
     let mut pos: Vec<Option<i64>> = list
         .iter()
-        .map(|s| s.pos.map(|p| resolve(p, len) * 65536 / len))
+        .map(|s| s.pos.map(|p| resolve(p, len).saturating_mul(65536) / len))
         .collect();
     if let Some(first) = pos.first_mut() {
         first.get_or_insert(0);
@@ -185,7 +191,7 @@ pub(crate) fn gradient(g: &Gradient, w: i32, h: i32, ox: i32, oy: i32) -> Option
                 cy.abs().max((h64 - cy).abs()),
             );
             // √2 in 1/65536.
-            let root2 = |v: i64| v * 92682 / 65536;
+            let root2 = |v: i64| v.saturating_mul(92682) / 65536;
             let (rx, ry) = match (size, circle) {
                 (RadialSize::ClosestSide, true) => {
                     let r = near_x.min(near_y);
@@ -256,6 +262,28 @@ pub(crate) fn shadow(s: &Shadow, bb: &Rect, r: &[i32; 8], pb: &Rect, pr: &[i32; 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn huge_radial_center_does_not_overflow() {
+        let stop = ColorStop {
+            color: resincore_css::Rgba::new(0, 0, 0, 255),
+            pos: Some(Length::Percent(i32::MAX)),
+        };
+        let g = Gradient::Radial {
+            circle: false,
+            size: RadialSize::FarthestCorner,
+            at: [Length::Percent(i32::MAX), Length::Calc(i32::MIN, i32::MIN)],
+            stops: vec![stop; 2].into(),
+            repeating: true,
+        };
+        assert!(gradient(&g, i32::MAX, i32::MAX, i32::MIN, i32::MAX).is_some());
+        let d = BoxDecor {
+            images: vec![Some(g)].into(),
+            shadows: Vec::new().into(),
+            radii: [[Length::Percent(i32::MAX), Length::Calc(i32::MAX, i32::MAX)]; 4],
+        };
+        assert!(radii(&d, i32::MAX, i32::MAX).iter().all(|&r| r >= 0));
+    }
 
     #[test]
     fn sine_table() {
