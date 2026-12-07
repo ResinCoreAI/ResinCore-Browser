@@ -91,6 +91,9 @@ pub(crate) struct LBox {
     /// Table spans (WP-L3): `colspan`/`rowspan` of `td`/`th` (`span` of `col`/`colgroup` in
     /// `.0`), as parsed by [`crate::table::spans`]; `(1, 1)` for every other box.
     pub span: (u16, u16),
+    /// HTML legacy alignment of a `<table>` by its ancestors (WP-L3), as computed by
+    /// [`crate::table::legacy_align`]; `0` for every other box.
+    pub legacy_align: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -349,6 +352,7 @@ impl Builder<'_> {
             collapse_through: false,
             attr_size: (None, None),
             span: (1, 1),
+            legacy_align: 0,
         });
         Ok(id)
     }
@@ -714,6 +718,7 @@ impl Builder<'_> {
         cb: u32,
     ) -> Result<bool, LayoutError> {
         self.st.boxes[bx as usize].span = crate::table::spans(node);
+        self.st.boxes[bx as usize].legacy_align = crate::table::legacy_align(node);
         let list_next = if node.is_html(atoms::OL) {
             node.attr(atoms::START).and_then(parse_int).unwrap_or(1)
         } else {

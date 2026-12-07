@@ -10,10 +10,10 @@
 //! Failures that are known are listed in [`SKIP`] with a reason each: either outside phase 3
 //! (not counted, ADR 0022 rule 3) or an in-scope failure. A listed test that passes fails the
 //! run (stale entry), and the pass rate over the in-scope tests must stay at or above
-//! [`MIN_PASS_PERCENT`]; [`TARGET_PERCENT`] is the design's acceptance level (§20.3, L3).
+//! [`TARGET_PERCENT`], the design's acceptance level (§20.3, L3).
 //!
-//! Pages are rendered with the embedded fonts plus the Ahem test font, and without
-//! presentational hints (`Page` does not turn them on).
+//! Pages are rendered with the embedded fonts plus the Ahem test font, and with `Page`'s
+//! defaults (presentational hints on).
 //!
 //! `PATINA_WPT_DUMP=<dir>` writes `name.png` / `name-ref.png` of every failing test there.
 
@@ -27,13 +27,8 @@ use patina_render::{LoadOptions, Page, ResourceLoader, Viewport};
 use patina_text::FontSet;
 use patina_text::font::test_fonts;
 
-/// The acceptance target (design §20.3, L3), over the in-scope tests. Printed, not asserted:
-/// see [`MIN_PASS_PERCENT`].
+/// The acceptance target (design §20.3, L3), over the in-scope tests.
 const TARGET_PERCENT: usize = 85;
-/// The floor this run asserts (a regression guard): what the branch reaches before WP-L1's
-/// paint order lands. Eight in-scope failures are layout-correct and wait only on negative
-/// `z-index` painting; with them the rate is above [`TARGET_PERCENT`].
-const MIN_PASS_PERCENT: usize = 76;
 
 /// Why a listed test does not pass.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -91,46 +86,6 @@ const SKIP: &[(&str, Known, &str)] = &[
     ),
     // --- In scope, waiting on another work package.
     (
-        "height-distribution/extra-height-given-to-all-row-groups-001.html",
-        Fail,
-        "needs negative z-index painting (WP-L1); the table geometry matches the red square",
-    ),
-    (
-        "height-distribution/extra-height-given-to-all-row-groups-002.html",
-        Fail,
-        "needs negative z-index painting (WP-L1); the table geometry matches the red square",
-    ),
-    (
-        "height-distribution/extra-height-given-to-all-row-groups-005.html",
-        Fail,
-        "needs negative z-index painting (WP-L1); the table geometry matches the red square",
-    ),
-    (
-        "height-distribution/percentage-sizing-of-table-cell-children-003.html",
-        Fail,
-        "needs negative z-index painting (WP-L1); the cell child covers the red square",
-    ),
-    (
-        "height-distribution/percentage-sizing-of-table-cell-children-004.html",
-        Fail,
-        "needs negative z-index painting (WP-L1); the cell child covers the red square",
-    ),
-    (
-        "height-distribution/percentage-sizing-of-table-cell-children-005.html",
-        Fail,
-        "needs negative z-index painting (WP-L1); the cell child covers the red square",
-    ),
-    (
-        "height-distribution/percentage-sizing-of-table-cell-children-006.html",
-        Fail,
-        "needs negative z-index painting (WP-L1); the cell child covers the red square",
-    ),
-    (
-        "table-has-box-sizing-border-box-002.html",
-        Fail,
-        "needs negative z-index painting (WP-L1); the table geometry matches the red square",
-    ),
-    (
         "height-distribution/percentage-sizing-of-table-cell-children-002.html",
         Fail,
         "scrollbars of `overflow: scroll` are not painted (WP-L1 overflow)",
@@ -139,21 +94,6 @@ const SKIP: &[(&str, Known, &str)] = &[
         "height-distribution/percentage-sizing-of-table-cell-replaced-children-001.html",
         Fail,
         "scrollbars of `overflow: scroll` are not painted (WP-L1 overflow)",
-    ),
-    (
-        "table-cell-overflow-auto.html",
-        Fail,
-        "scrollbars of `overflow-x: auto` are not painted (WP-L1 overflow)",
-    ),
-    (
-        "collapsed-border-paint-phase-001.html",
-        Fail,
-        "collapsed borders must paint below inline content (Appendix E phases, WP-L1)",
-    ),
-    (
-        "colspan-004.html",
-        Fail,
-        "uses cellspacing/cellpadding; Page does not turn presentational hints on yet",
     ),
     (
         "table-cell-width-0.html",
@@ -175,6 +115,12 @@ const SKIP: &[(&str, Known, &str)] = &[
         "collapsed-border-background-inset-spanning-and-missing-cells.html",
         Fail,
         "cell backgrounds at the table edge are not inset by the column's widest edge border",
+    ),
+    (
+        "height-distribution/percentage-sizing-of-table-cell-007.html",
+        Fail,
+        "a percentage height on a scroll container in an auto-height cell resolves as `auto` \
+         (content height) instead of against the cell's height",
     ),
     (
         "visibility-collapse-colspan-003.html",
@@ -429,7 +375,7 @@ fn wpt_css_tables() {
     let percent = passed * 100 / in_scope.max(1);
     println!(
         "wpt css-tables: {} selected, {out_of_phase} outside phase 3, {passed} of {in_scope} \
-         in-scope tests pass ({percent}%; target {TARGET_PERCENT}%, floor {MIN_PASS_PERCENT}%)",
+         in-scope tests pass ({percent}%; target {TARGET_PERCENT}%)",
         tests.len(),
     );
     for r in &report {
@@ -441,8 +387,8 @@ fn wpt_css_tables() {
         problems.join("\n")
     );
     assert!(
-        percent >= MIN_PASS_PERCENT,
-        "pass rate {percent}% is below {MIN_PASS_PERCENT}%"
+        percent >= TARGET_PERCENT,
+        "pass rate {percent}% is below {TARGET_PERCENT}%"
     );
 }
 

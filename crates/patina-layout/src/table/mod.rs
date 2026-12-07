@@ -59,8 +59,8 @@ use crate::flow::{Bfc, Engine, Frame, IKind, Phase, Waiting, relative_offset};
 use crate::geom::{Edges, MAX_COORD, Margin, add, clamp, sub};
 use crate::measure::{clamp_width, content_from_spec, edges, intrinsic};
 use crate::style::{
-    BorderCollapse, BoxSizing, DisplayInside, EmptyCells, LayoutStyle, Length, Position,
-    TableLayout, VerticalAlign, Visibility,
+    BorderCollapse, BoxSizing, DisplayInside, EmptyCells, Float, LayoutStyle, Length, Position,
+    TableLayout, TextAlign, VerticalAlign, Visibility,
 };
 
 use columns::{CellWidths, Col, Spec};
@@ -115,6 +115,62 @@ pub(crate) fn spans(node: NodeRef<'_>) -> (u16, u16) {
     } else {
         (1, 1)
     }
+}
+
+/// [`legacy_align`]: no aligning ancestor.
+pub(crate) const ALIGN_NONE: u8 = 0;
+/// [`legacy_align`]: centred by `<center>` or `align=center|middle`.
+pub(crate) const ALIGN_CENTER: u8 = 1;
+/// [`legacy_align`]: pushed right by `align=right`.
+pub(crate) const ALIGN_RIGHT: u8 = 2;
+
+/// HTML's "align descendants" (HTML rendering §15.3.3) for a `<table>`: the nearest ancestor
+/// that is `<center>`, or a `div`, `td`, `th`, `tr` or row group with an `align` attribute,
+/// decides. The walk stops at an enclosing `<table>` and after 256 ancestors, and a table
+/// with its own `align` attribute is left alone. [`finish`] applies it only while the
+/// table's inherited `text-align` agrees, so it is off without presentational hints and CSS
+/// can still override it.
+pub(crate) fn legacy_align(node: NodeRef<'_>) -> u8 {
+    if !node.is_html(atoms::TABLE) || node.attr(atoms::ALIGN).is_some() {
+        return ALIGN_NONE;
+    }
+    let mut cur = node.parent();
+    for _ in 0..256 {
+        let Some(n) = cur else { break };
+        if n.namespace() == Namespace::Html {
+            let name = n.name();
+            if name == atoms::TABLE {
+                break;
+            }
+            if name == atoms::CENTER {
+                return ALIGN_CENTER;
+            }
+            let aligner = [
+                atoms::DIV,
+                atoms::TD,
+                atoms::TH,
+                atoms::TR,
+                atoms::THEAD,
+                atoms::TBODY,
+                atoms::TFOOT,
+            ]
+            .contains(&name);
+            if let Some(a) = n.attr(atoms::ALIGN).filter(|_| aligner) {
+                let a = a.trim();
+                if a.eq_ignore_ascii_case("center") || a.eq_ignore_ascii_case("middle") {
+                    return ALIGN_CENTER;
+                }
+                if a.eq_ignore_ascii_case("right") {
+                    return ALIGN_RIGHT;
+                }
+                if a.eq_ignore_ascii_case("left") {
+                    return ALIGN_NONE;
+                }
+            }
+        }
+        cur = n.parent();
+    }
+    ALIGN_NONE
 }
 
 // ------------------------------------------------------------------ preparation
@@ -1354,9 +1410,23 @@ fn finish(e: &mut Engine<'_>, fi: usize, run: &Run) {
     if in_flow {
         let total = add(add(f.margin.left, old_bb), f.margin.right);
         let free = sub(total, width);
+        // HTML legacy alignment (`<center>`, `align`) of an over-constrained table.
+        let legacy = match st.bx(f.bx).map_or(ALIGN_NONE, |b| b.legacy_align) {
+            ALIGN_CENTER if s.text_align == TextAlign::Center => ALIGN_CENTER,
+            ALIGN_RIGHT if s.text_align == TextAlign::Right => ALIGN_RIGHT,
+            _ => ALIGN_NONE,
+        };
+        let legacy = if s.float == Float::None {
+            legacy
+        } else {
+            ALIGN_NONE
+        };
+        let spare = sub(sub(free, f.margin.left), style_e.margin.right).max(0);
         margin.left = match (style_e.auto_left, style_e.auto_right) {
             (true, true) => (free / 2).max(0),
             (true, false) => sub(free, style_e.margin.right).max(0),
+            (false, false) if legacy == ALIGN_CENTER => add(f.margin.left, spare / 2),
+            (false, false) if legacy == ALIGN_RIGHT => add(f.margin.left, spare),
             _ => f.margin.left,
         };
         margin.right = sub(free, margin.left);

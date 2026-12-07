@@ -436,6 +436,36 @@ fn presentational_hints_when_enabled() {
 }
 
 #[test]
+fn center_and_align_attributes_align_tables() {
+    // HTML "align descendants": `<center>` (UA `text-align: center`) centres a table with
+    // fixed margins; `align` on an ancestor `div` does with hints on.
+    let t = "<table id=t style=\"width:200px;border-spacing:0\"><tr><td>a</td></tr></table>";
+    let l = lay(&doc(&format!("<center><div>{t}</div></center>")));
+    assert_eq!(l.r("t")[0], 300.0);
+    let l = lay_with(&doc(&format!("<div align=center>{t}</div>")), 800, true);
+    assert_eq!(l.r("t")[0], 300.0);
+    let l = lay_with(&doc(&format!("<div align=right>{t}</div>")), 800, true);
+    assert_eq!(l.r("t")[0], 600.0);
+    // Off without hints, after CSS overrides `text-align`, and in a cell without `align`:
+    // the walk stops at the enclosing table (as the quirks-mode `table` rule does).
+    let l = lay_with(&doc(&format!("<div align=center>{t}</div>")), 800, false);
+    assert_eq!(l.r("t")[0], 0.0);
+    let l = lay(&doc(&format!(
+        "<center><div style=\"text-align:left\">{t}</div></center>"
+    )));
+    assert_eq!(l.r("t")[0], 0.0);
+    let l = lay(&doc(&format!(
+        "<center><table style=\"width:400px;border-spacing:0\"><tr><td style=\"padding:0\">{t}\
+         </td></tr></table></center>"
+    )));
+    assert_eq!(l.r("t")[0], 200.0);
+    let l = lay(&doc(&format!(
+        "<center><table style=\"width:400px;border-spacing:0\"><tr><td align=right style=\"padding:0;text-align:right\">{t}</td></tr></table></center>"
+    )));
+    assert_eq!(l.r("t")[0], 400.0);
+}
+
+#[test]
 fn deep_nesting_and_huge_tables_stay_bounded() {
     // 2,000 nested tables: no recursion over depth.
     let mut s = String::from(BODY);

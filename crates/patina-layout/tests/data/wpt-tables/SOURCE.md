@@ -60,4 +60,4 @@ and counts as a failure.
 
 Pages are rendered at 800 × 600 through `Page::from_document_with`, with the embedded fonts
 plus the Ahem test font (`patina_text::font::test_fonts::with_ahem`, which `fonts/ahem.css`
-names), and without presentational hints (`Page` has no switch for them yet).
+names), and with `Page`'s defaults, which turn presentational hints on.
