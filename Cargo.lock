@@ -960,6 +960,7 @@ dependencies = [
  "patina-platform",
  "patina-render",
  "patina-store",
+ "patina-testutil",
  "patina-url",
 ]
 
@@ -1097,6 +1098,7 @@ dependencies = [
  "patina-paint",
  "patina-testutil",
  "patina-text",
+ "patina-url",
 ]
 
 [[package]]
