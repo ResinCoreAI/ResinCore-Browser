@@ -49,6 +49,8 @@ package_windows() {
     -d "BinPath=$(cygpath -w "$dir/resincore.exe" 2>/dev/null || echo "$dir/resincore.exe")" \
     -d "IconPath=$(cygpath -w "$pkg/icon/resincore.ico" 2>/dev/null || echo "$pkg/icon/resincore.ico")" \
     -o "$(cygpath -w "$out/$base-windows-$short.msi" 2>/dev/null || echo "$out/$base-windows-$short.msi")"
+  # WiX writes its debug database next to the MSI; it is not a download.
+  rm -f "$out"/*.wixpdb
 }
 
 linux_tree() {
@@ -90,7 +92,8 @@ Description: ResinCore Browser
  A from-scratch web browser written in Rust, with its own HTML, CSS,
  layout, paint and text engine.
 EOF
-  dpkg-deb --root-owner-group --build "$deb" "$out/resincore-browser_${tilde_version}_${deb_arch}.deb"
+  # File names keep the "-beta.1" form: GitHub turns "~" in asset names into ".".
+  dpkg-deb --root-owner-group --build "$deb" "$out/resincore-browser_${version}_${deb_arch}.deb"
 
   # .rpm (binary built elsewhere; rpmbuild only packs files)
   local top="$work/rpm"
@@ -120,7 +123,7 @@ cp -a $top/tree/. %{buildroot}/
 %license /usr/share/doc/resincore-browser/LICENSE
 EOF
   rpmbuild -bb --target "$arch" --define "_topdir $top" "$top/SPECS/resincore-browser.spec"
-  find "$top/RPMS" -name '*.rpm' -exec cp {} "$out/" \;
+  find "$top/RPMS" -name '*.rpm' -exec cp {} "$out/resincore-browser-$version-1.$arch.rpm" \;
 
   # .AppImage
   local app="$work/ResinCore.AppDir"
