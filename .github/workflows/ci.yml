@@ -51,6 +51,8 @@ jobs:
       - name: vendored test data is byte-exact after checkout
         run: cargo xtask vendor-check
       - run: cargo test --workspace
+      - name: parser stack limits hold in the shipped (release) build
+        run: cargo test --release -p patina-script --test limits
 
   deny:
     name: cargo-deny (licenses, bans, sources, advisories)

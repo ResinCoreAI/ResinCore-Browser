@@ -5,12 +5,20 @@
 //!   must parse without overflowing;
 //! - at 100,000 levels, which must return an error and not crash.
 //!
-//! The stack is [`STACK`] bytes, which also holds in debug builds.
+//! The stack is [`STACK`] bytes. CI runs this file in release as well, because the 1 MiB
+//! figure is about the shipped build.
 
 use patina_script::{ErrorKind, ParseLimits, parse_module, parse_script};
 
-/// Stack of the parsing thread. Windows gives the main thread 1 MiB.
+/// Stack of the parsing thread. Windows gives the main thread 1 MiB, and an optimized build
+/// needs under 512 KiB at the deepest accepted nesting (measured with Rust 1.100).
+#[cfg(not(debug_assertions))]
 const STACK: usize = 1024 * 1024;
+
+/// Unoptimized frames are several times larger and vary by machine: about 800 KiB on a
+/// dev laptop, over 1 MiB on the Windows CI runner. Debug builds are never shipped.
+#[cfg(debug_assertions)]
+const STACK: usize = 4 * 1024 * 1024;
 
 /// (name, prefix, suffix, open, close, tail): source = prefix + open×n + tail + close×n + suffix.
 /// A `#` in `open` is replaced by the repetition index.

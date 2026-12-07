@@ -149,6 +149,17 @@ fn ci() -> Result<()> {
         ],
     )?;
     run("tests", &["test", "--workspace"])?;
+    run(
+        "parser stack limits (release)",
+        &[
+            "test",
+            "--release",
+            "-p",
+            "patina-script",
+            "--test",
+            "limits",
+        ],
+    )?;
     let has_deny = Command::new(&cargo)
         .args(["deny", "--version"])
         .stdout(Stdio::null())
