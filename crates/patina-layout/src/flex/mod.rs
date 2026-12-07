@@ -55,7 +55,7 @@ use crate::geom::{Edges, MAX_COORD, Margin, add, sub};
 use crate::measure::{clamp_height, clamp_width, content_from_spec, edges, intrinsic};
 use crate::style::{
     AlignContent, AlignItems, DisplayInside, FlexBasis, FlexDirection, FlexWrap, JustifyContent,
-    LayoutStyle, Length, OverflowAxis,
+    LayoutStyle, Length, OverflowAxis, Visibility,
 };
 use algo::{Distribute, Flexible};
 
@@ -114,6 +114,9 @@ struct Item {
     /// Margin-box position relative to the container's content box.
     x: i32,
     y: i32,
+    /// A `visibility: collapse` item after the first round of §9.4 step 9: a strut with zero
+    /// main size and this cross size, otherwise ignored.
+    strut: Option<i32>,
 }
 
 impl Item {
@@ -137,6 +140,10 @@ struct Line {
     desc: i32,
     last_asc: i32,
     last_desc: i32,
+    /// Column: widest outer cross size among the items aligned by their first (`col_base`)
+    /// or last (`col_last_base`) baseline, aligned together as one group.
+    col_base: i32,
+    col_last_base: i32,
     /// Physical offset of the line from the content-box cross start (top or left).
     pos: i32,
 }
@@ -336,6 +343,8 @@ fn dependencies(st: &State) -> (Vec<bool>, Vec<u32>) {
             || pct(s.max_height)
             || matches!(s.flex_basis, FlexBasis::Length(Length::Percent(_)))
             || s.display_inside == DisplayInside::Table
+            || (s.position == crate::style::Position::Relative
+                && (pct(s.inset[0]) || pct(s.inset[2])))
             || (s.display_inside == DisplayInside::Flex && flex_reads_height(st, i as u32))
             || matches!(b.placement, Placement::Absolute | Placement::Fixed);
         let mut sz = 1u32;
@@ -462,6 +471,7 @@ fn collect(engine: &mut Engine<'_>, c: &mut Container) {
                 relayout: false,
                 x: 0,
                 y: 0,
+                strut: None,
             });
         }
         k = next;
@@ -697,6 +707,10 @@ fn row_main_sizes(engine: &mut Engine<'_>, c: &mut Container) {
         } else {
             spec(s.min_width).unwrap_or(0)
         };
+        // A table is never narrower than its min-content width (CSS Tables 3 §3.9.3).
+        if s.display_inside == DisplayInside::Table {
+            it.min_main = it.min_main.max(lo);
+        }
         it.hypo = it.base.min(it.max_main).max(it.min_main).max(0);
     }
     break_lines(c, Some(c.inner_w));
@@ -725,6 +739,40 @@ fn row_cross(engine: &mut Engine<'_>, c: &mut Container) {
     for it in &mut c.items {
         it.cross = it.content_h;
     }
+    row_lines(engine, c);
+    if c
+        .items
+        .iter()
+        .any(|it| it.style.visibility == Visibility::Collapse)
+    {
+        collapse_items(engine, c);
+        row_lines(engine, c);
+    }
+    // Stretch.
+    for i in 0..c.items.len() {
+        let line = line_of(c, i);
+        let it = &c.items[i];
+        if !stretches(c, it) {
+            continue;
+        }
+        let target = clamp_cross(c, it, sub(sub(line.cross, cross_margins(c, it)), it.pb_v()));
+        let laid_spec = it.spec_h;
+        // A stretched size is definite (§9.8): lay the item out again whenever it was laid out
+        // without it and its content can see the difference.
+        let needs = laid_spec != Some(target);
+        let dep = reads_height(engine, it.bx, target < it.content_h);
+        let budget = needs && dep && may_relayout(engine, it.bx);
+        let it = &mut c.items[i];
+        it.cross = target;
+        if budget {
+            it.relayout = true;
+            it.spec_h = Some(target);
+        }
+    }
+}
+
+/// Row: line cross sizes, the container height and `align-content` (§9.4 steps 8, 9-15).
+fn row_lines(engine: &Engine<'_>, c: &mut Container) {
     lines_cross(c);
     let s = c.style;
     let pb_v = {
@@ -745,25 +793,34 @@ fn row_cross(engine: &mut Engine<'_>, c: &mut Container) {
         }
     }
     align_content(c);
-    // Stretch.
+}
+
+/// Row, §9.4 step 9: every `visibility: collapse` item becomes a strut with the cross size of
+/// its line (after `align-content`), and the lines are built and flexed again with the struts
+/// at zero main size. Items whose width changes are laid out again at it; their heights are
+/// those of the first layout until then.
+fn collapse_items(engine: &mut Engine<'_>, c: &mut Container) {
     for i in 0..c.items.len() {
-        let line = line_of(c, i);
+        if c.items[i].style.visibility == Visibility::Collapse {
+            let cross = line_of(c, i).cross;
+            let it = &mut c.items[i];
+            it.strut = Some(cross);
+            it.hypo = 0;
+            it.main = 0;
+        }
+    }
+    break_lines(c, Some(c.inner_w));
+    flex_lines(c);
+    for i in 0..c.items.len() {
         let it = &c.items[i];
-        if !stretches(c, it) {
+        if it.strut.is_some() || it.main == it.laid_w {
             continue;
         }
-        let target = clamp_cross(c, it, sub(sub(line.cross, cross_margins(c, it)), it.pb_v()));
-        let laid_spec = it.spec_h;
-        // A stretched size is definite (§9.8): lay the item out again whenever it was laid out
-        // without it and its content can see the difference.
-        let needs = laid_spec != Some(target);
-        let dep = reads_height(engine, it.bx, target < it.content_h);
-        let budget = needs && dep && may_relayout(engine, it.bx);
+        let budget = may_relayout(engine, it.bx);
         let it = &mut c.items[i];
-        it.cross = target;
         if budget {
             it.relayout = true;
-            it.spec_h = Some(target);
+            it.w = it.main;
         }
     }
 }
@@ -848,6 +905,13 @@ fn column_main(engine: &mut Engine<'_>, c: &mut Container) {
         } else {
             spec(st.min_height).unwrap_or(0)
         };
+        // A table is never shorter than its content (CSS Tables 3 §3.10.4), whatever its
+        // `min-height`. The laid-out height includes the table's own `height`, so it is only
+        // known to be the content's when it exceeds that `height`.
+        if st.display_inside == DisplayInside::Table && spec(st.height).is_none_or(|h| h < content)
+        {
+            it.min_main = it.min_main.max(content);
+        }
         it.hypo = it.base.min(it.max_main).max(it.min_main).max(0);
         it.cross = it.laid_w;
     }
@@ -928,9 +992,11 @@ fn line_hypo_outer(c: &Container, l: &Line) -> i32 {
     sum
 }
 
-/// Margins, border and padding of an item in the main axis.
+/// Margins, border and padding of an item in the main axis (none for a strut).
 fn main_extra(c: &Container, it: &Item) -> i32 {
-    if c.row {
+    if it.strut.is_some() {
+        0
+    } else if c.row {
         add(it.margin.horizontal(), it.pb_h())
     } else {
         add(it.margin.vertical(), it.pb_v())
@@ -986,17 +1052,29 @@ fn flex_lines(c: &mut Container) {
         let Some(items) = c.items.get(l.start..l.end) else {
             continue;
         };
-        let gaps = mul(c.main_gap, items.len().saturating_sub(1));
+        let real = items.iter().filter(|it| it.strut.is_none()).count();
+        let gaps = mul(c.main_gap, real.saturating_sub(1));
         let flex: Vec<Flexible> = items
             .iter()
-            .map(|it| Flexible {
-                base: it.base,
-                hypo: it.hypo,
-                min: it.min_main,
-                max: it.max_main,
-                extra: main_extra(c, it),
-                grow: it.style.flex_grow,
-                shrink: it.style.flex_shrink,
+            .map(|it| match it.strut {
+                Some(_) => Flexible {
+                    base: 0,
+                    hypo: 0,
+                    min: 0,
+                    max: 0,
+                    extra: 0,
+                    grow: 0,
+                    shrink: 0,
+                },
+                None => Flexible {
+                    base: it.base,
+                    hypo: it.hypo,
+                    min: it.min_main,
+                    max: it.max_main,
+                    extra: main_extra(c, it),
+                    grow: it.style.flex_grow,
+                    shrink: it.style.flex_shrink,
+                },
             })
             .collect();
         let sizes = algo::resolve(&flex, sub(c.inner_main, gaps));
@@ -1015,6 +1093,22 @@ fn mul(v: i32, n: usize) -> i32 {
 fn baseline_kind(c: &Container, it: &Item) -> Option<bool> {
     let cross_auto = it.auto[0] || it.auto[2];
     if !c.row || cross_auto {
+        return None;
+    }
+    match align_of(c, it) {
+        AlignItems::Baseline => Some(false),
+        AlignItems::LastBaseline => Some(true),
+        _ => None,
+    }
+}
+
+/// In a column, does item `it` align by its baseline (`Some(last)`)? Horizontal text has no
+/// baseline in the column's cross axis, so the items are aligned as a group by their
+/// synthesized baselines, the line-left (or line-right, for `last baseline`) margin edges:
+/// the group sits at the cross-start (cross-end) of the line, and each item at the group's
+/// left (right) edge (CSS Box Alignment 3 §9.3).
+fn column_baseline(c: &Container, it: &Item) -> Option<bool> {
+    if c.row || it.auto[1] || it.auto[3] {
         return None;
     }
     match align_of(c, it) {
@@ -1051,23 +1145,40 @@ fn outer_cross(c: &Container, it: &Item) -> i32 {
 fn lines_cross(c: &mut Container) {
     for li in 0..c.lines.len() {
         let mut l = c.lines[li];
-        let (mut max, mut asc, mut desc, mut lasc, mut ldesc) = (0, 0, 0, 0, 0);
+        // The distances are signed: a baseline below the item's cross-end edge makes the
+        // distance to that edge negative (§9.4 step 8).
+        let up = |acc: &mut Option<i32>, v: i32| *acc = Some(acc.map_or(v, |a| a.max(v)));
+        let mut max = 0;
+        let (mut asc, mut desc, mut lasc, mut ldesc) = (None, None, None, None);
+        l.col_base = 0;
+        l.col_last_base = 0;
         for it in c.items.get(l.start..l.end).unwrap_or(&[]) {
+            if let Some(strut) = it.strut {
+                max = i32::max(max, strut);
+                continue;
+            }
             let outer = outer_cross(c, it);
+            match column_baseline(c, it) {
+                Some(false) => l.col_base = l.col_base.max(outer),
+                Some(true) => l.col_last_base = l.col_last_base.max(outer),
+                None => {}
+            }
             match baseline_kind(c, it) {
                 Some(last) => {
                     let b = item_baseline(it, last);
                     if last {
-                        lasc = i32::max(lasc, b);
-                        ldesc = i32::max(ldesc, sub(outer, b));
+                        up(&mut lasc, b);
+                        up(&mut ldesc, sub(outer, b));
                     } else {
-                        asc = i32::max(asc, b);
-                        desc = i32::max(desc, sub(outer, b));
+                        up(&mut asc, b);
+                        up(&mut desc, sub(outer, b));
                     }
                 }
                 None => max = i32::max(max, outer),
             }
         }
+        let (asc, desc) = (asc.unwrap_or(0), desc.unwrap_or(0));
+        let (lasc, ldesc) = (lasc.unwrap_or(0), ldesc.unwrap_or(0));
         l.cross = max.max(add(asc, desc)).max(add(lasc, ldesc)).max(0);
         l.asc = asc;
         l.desc = desc;
@@ -1368,7 +1479,14 @@ fn place(engine: &mut Engine<'_>, c: &mut Container) {
     // Main axis.
     for li in 0..c.lines.len() {
         let l = c.lines[li];
-        let count = l.end.saturating_sub(l.start);
+        // Struts take no space and no gaps.
+        let count = c
+            .items
+            .get(l.start..l.end)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|it| it.strut.is_none())
+            .count();
         let mut used = mul(c.main_gap, count.saturating_sub(1));
         let mut autos = 0usize;
         for it in c.items.get(l.start..l.end).unwrap_or(&[]) {
@@ -1417,7 +1535,9 @@ fn place(engine: &mut Engine<'_>, c: &mut Container) {
             } else {
                 it.y = phys;
             }
-            pos = add(add(add(pos, outer), c.main_gap), between);
+            if it.strut.is_none() {
+                pos = add(add(add(pos, outer), c.main_gap), between);
+            }
         }
     }
     // Cross axis.
@@ -1507,7 +1627,19 @@ fn cross_offset(c: &Container, l: &Line, i: usize, free: i32) -> i32 {
             sub(l.asc, b)
         };
     }
-    let logical = match align_of(c, it) {
+    if let Some(last) = column_baseline(c, it) {
+        let outer = sub(l.cross, free);
+        let group = if last { l.col_last_base } else { l.col_base };
+        let at_end = last != c.wrap_rev;
+        let start = if at_end { sub(l.cross, group) } else { 0 };
+        return if last {
+            add(start, sub(group, outer))
+        } else {
+            start
+        };
+    }
+    let align = align_of(c, it);
+    let logical = match align {
         AlignItems::FlexEnd => free,
         AlignItems::Center => free / 2,
         AlignItems::Start | AlignItems::SelfStart => {
@@ -1527,7 +1659,7 @@ fn cross_offset(c: &Container, l: &Line, i: usize, free: i32) -> i32 {
         _ => 0,
     };
     // `wrap-reverse` swaps cross-start and cross-end; `start`/`end` above are physical.
-    match align_of(c, it) {
+    match align {
         AlignItems::Start | AlignItems::SelfStart | AlignItems::End | AlignItems::SelfEnd => {
             if c.wrap_rev {
                 sub(free, logical)
@@ -1554,8 +1686,9 @@ fn container_baseline(c: &Container, last: bool) -> Option<i32> {
             return Some(add(it.y, item_baseline(it, false)));
         }
     }
-    // The startmost item of a reversed line is its last one in order.
-    let pick = if last != c.main_rev {
+    // The startmost item of a `row-reverse` line is its last one in order; a
+    // `column-reverse` container takes its first item, as browsers do.
+    let pick = if last != (c.main_rev && c.row) {
         items.last()
     } else {
         items.first()

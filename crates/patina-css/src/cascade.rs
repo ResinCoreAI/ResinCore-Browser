@@ -1654,6 +1654,8 @@ fn finish(s: &mut ComputedStyle, parent: &ComputedStyle, is_root: bool) {
     let blockify = is_root
         || s.float != Float::None
         || matches!(s.position, Position::Absolute | Position::Fixed);
+    s.static_block_level = matches!(s.position, Position::Absolute | Position::Fixed)
+        && !matches!(s.display, Display::Inline | Display::InlineBlock);
     if blockify && matches!(s.display, Display::Inline | Display::InlineBlock) {
         s.display = Display::Block;
     }

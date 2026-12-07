@@ -214,3 +214,58 @@ fn deep_nesting_does_not_overflow_the_stack() {
     let b = lay(&html);
     assert_eq!(rect(&b, "top").3, 50);
 }
+
+#[test]
+fn zz_probe_dump() {
+    let Ok(path) = std::env::var("PATINA_PROBE") else { return };
+    let html = std::fs::read_to_string(path).expect("read");
+    let doc = patina_html::parse_str(&html, &patina_html::ParseOptions::default()).document;
+    let mut engine = patina_css::StyleEngine::new(patina_css::Viewport::from_px(800, 600));
+    let mut rest = html.as_str();
+    while let Some(a) = rest.find("<style") {
+        let s = &rest[a..];
+        let Some(b) = s.find('>') else { break };
+        let Some(e) = s.find("</style>") else { break };
+        let (sheet, _) = patina_css::parse_stylesheet(
+            &s[b + 1..e],
+            patina_css::Origin::Author,
+            &patina_css::CssLimits::default(),
+        );
+        engine.add_sheet(sheet);
+        rest = &s[e..];
+    }
+    let styles = engine.style_document(&doc);
+    let css = CssStyles::new(&styles);
+    let shaper = MonoShaper::default();
+    let input = LayoutInput {
+        doc: &doc,
+        styles: &css,
+        fonts: &shaper,
+        breaks: &SimpleBreaker,
+        viewport_width: 800 * PX,
+        viewport_height: 600 * PX,
+    };
+    let tree = layout(&input, &LayoutLimits::default()).expect("layout");
+    let mut depth = vec![0usize; tree.fragments.len()];
+    for (i, f) in tree.fragments.iter().enumerate() {
+        for c in f.children.clone() {
+            depth[c as usize] = depth[i] + 1;
+        }
+        let name = f.node.and_then(|n| doc.get(n)).map(|n| {
+            let id = n.attr(patina_common::atoms::ID).unwrap_or("");
+            format!("{:?}#{id}", n.kind())
+        });
+        let pad = "  ".repeat(depth[i]);
+        match &f.kind {
+            FragmentKind::Box { border_box: r, .. } => eprintln!(
+                "{pad}{i} box {:?} ({} {} {} {})",
+                name,
+                r.x as f32 / 64.0,
+                r.y as f32 / 64.0,
+                r.width as f32 / 64.0,
+                r.height as f32 / 64.0
+            ),
+            _ => eprintln!("{pad}{i} other {:?}", name),
+        }
+    }
+}

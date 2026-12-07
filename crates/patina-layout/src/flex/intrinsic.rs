@@ -151,8 +151,10 @@ pub(crate) fn intrinsic_content(
         }
         _ => None,
     };
+    // A `visibility: collapse` item is a strut of zero main size (§4.4).
     let flex: Vec<RowItem> = items
         .iter()
+        .filter(|&&c| st.style(c).visibility != crate::style::Visibility::Collapse)
         .map(|&c| row_item(st, cache, c, &s, line))
         .collect();
     let gaps = crate::geom::clamp(i64::from(gap) * flex.len().saturating_sub(1) as i64);
@@ -289,13 +291,23 @@ fn row_item(
         && !s.margin[0].is_auto()
         && !s.margin[2].is_auto();
     let is_box = st.bx(c).is_some_and(|b| b.kind != BoxKind::Replaced);
-    if let (true, true, Length::Auto, Some(r), Some(h)) =
-        (stretched, is_box, s.width, crate::measure::box_ratio(&s), line)
+    let pb_v = add(e.padding.vertical(), e.border.vertical());
+    let stretched_inner =
+        line.map(|h| (h - px(s.margin[0]) - px(s.margin[2]) - pb_v).max(0));
+    if let (true, true, Length::Auto, Some(r), Some(inner)) =
+        (stretched, is_box, s.width, crate::measure::box_ratio(&s), stretched_inner)
     {
-        let pb_v = add(e.padding.vertical(), e.border.vertical());
-        let inner = (h - px(s.margin[0]) - px(s.margin[2]) - pb_v).max(0);
         let t = crate::measure::ratio_convert(&s, r, inner, false, pb_v, pb);
         (lo, hi) = (lo.max(t), hi.max(t));
+    }
+    // A replaced item stretched to the line takes its width from that height through its
+    // aspect ratio (§9.2 step 3 E, as in layout).
+    if let (true, false, Length::Auto, Some(inner)) = (stretched, is_box, s.width, stretched_inner)
+    {
+        if let Some((_, Some((rw, rh)))) = crate::replaced::natural_and_ratio(st, c) {
+            let t = crate::geom::clamp(i64::from(inner) * i64::from(rw) / i64::from(rh.max(1)));
+            (lo, hi) = (t, t);
+        }
     }
     let spec = |l: Length| match l {
         Length::Px(v) => Some(content_from_spec(&s, v, pb)),

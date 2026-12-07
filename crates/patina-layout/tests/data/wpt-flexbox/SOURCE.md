@@ -31,6 +31,24 @@ markers dropped, `<x/>` of non-void elements expanded to `<x></x>`), since Patin
 parser; and a byte order mark is removed. The expected failures and the tests out of scope are
 listed, each with a reason, in `crates/patina-layout/tests/wpt-flexbox-skip.txt`.
 
+Images are loaded the way the browser loads them: the runner gives the page the base URL
+`http://wpt.test/<path of the test>`, reads `pending_resources()` and answers each request with
+the vendored file at that path through `resource_arrived` (`ImageState`); nothing is fetched.
+A test whose image is not vendored fails as "broken".
+
+## Scope (phase 3)
+
+Out of scope, by the feature the test or its reference uses (design §6.1, §1), as recorded by
+WP-L2b on 2026-12-07:
+
+| Feature | Tests | Failing then | Passing anyway |
+|---|---|---|---|
+| vertical `writing-mode`, `direction: rtl`, multi-column layout, `<iframe>`/`<object>`/`<video>`/`<embed>` | 130 | 92 | 38 |
+| SVG content | 9 | 8 | 1 |
+
+They stay vendored and are rendered (a crash still fails the run) but do not count in the pass
+rate; each has an `out-of-scope` line in the skip file.
+
 ## Licence
 
 `LICENSE.md` is the upstream licence file, copied unmodified (3-Clause BSD, "W3C Test Suite

@@ -570,7 +570,12 @@ impl Engine<'_> {
             None if replaced => self.replaced_width(bx, sub(avail, add(pb, e.margin.horizontal()))),
             // `width: fit-content` (CSS Sizing 3 §3.2; min-/max-content are lengths already,
             // `measure::resolve_size_keywords`).
-            None if s.size_keywords.width == Some(crate::style::SizeKeyword::FitContent) => {
+            // A table-internal box outside a table is laid out as a block (no anonymous table
+            // is generated, `table` module docs), but at the shrink-to-fit width the
+            // anonymous table around it would get (CSS 2.1 §17.2.1, §17.4).
+            None if s.size_keywords.width == Some(crate::style::SizeKeyword::FitContent)
+                || orphan_table_part(s) =>
+            {
                 let fit = self.shrink_to_fit(bx, sub(avail, add(pb, e.margin.horizontal())));
                 clamp_width(st.style(bx), fit, Some(cb_w), pb)
             }
@@ -1586,6 +1591,21 @@ fn note_dispatch(_slot: usize) {
         }
         d.set(v);
     });
+}
+
+/// Whether a block-level box with this style is a table-internal box (row group, row, cell,
+/// caption) — one that reaches block layout only outside a table.
+fn orphan_table_part(s: &LayoutStyle) -> bool {
+    use crate::style::DisplayInside as D;
+    matches!(
+        s.display_inside,
+        D::TableRowGroup
+            | D::TableHeaderGroup
+            | D::TableFooterGroup
+            | D::TableRow
+            | D::TableCell
+            | D::TableCaption
+    )
 }
 
 /// Content height of non-replaced box `bx` with content width `w` from its `aspect-ratio`, when

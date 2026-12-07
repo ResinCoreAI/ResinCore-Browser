@@ -767,6 +767,9 @@ pub struct LayoutStyle {
     pub aspect_ratio: AspectRatio,
     /// Intrinsic size keywords of the sizing properties (phase 3, WP-L2b).
     pub size_keywords: SizeKeywords,
+    /// An absolutely positioned box that was block-level before blockification: its static
+    /// position is that of a block box (phase 3, WP-L2b).
+    pub static_block_level: bool,
 }
 
 impl Default for LayoutStyle {
@@ -831,6 +834,7 @@ impl Default for LayoutStyle {
             empty_cells: EmptyCells::Show,
             aspect_ratio: AspectRatio::default(),
             size_keywords: SizeKeywords::default(),
+            static_block_level: false,
         }
     }
 }

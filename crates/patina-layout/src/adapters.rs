@@ -439,6 +439,7 @@ fn phase3_fields(cs: &ComputedStyle) -> LayoutStyle {
                 max_height: k(s.max_height),
             }
         },
+        static_block_level: cs.static_block_level,
         ..LayoutStyle::default()
     }
 }

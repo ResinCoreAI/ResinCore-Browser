@@ -357,9 +357,16 @@ pub(crate) fn ifc_intrinsic(st: &State, cache: &mut [Option<(i32, i32)>], ifc: &
                 line_trail = 0;
             }
             ItemKind::Float(bx) => {
+                // Floats sit side by side on the max-content line (a `clear` starts a new
+                // one), as in browsers.
                 let (lo, hi) = outer(st, cache, bx);
                 min = min.max(lo);
-                max = max.max(hi);
+                if st.style(bx).clear != crate::style::Clear::None {
+                    max = max.max(sub(line, line_trail));
+                    line = 0;
+                    line_trail = 0;
+                }
+                line = add(line, hi);
             }
             ItemKind::Abs(_) => {}
             ItemKind::Break => {

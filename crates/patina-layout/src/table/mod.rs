@@ -1117,8 +1117,34 @@ fn finish(e: &mut Engine<'_>, fi: usize, run: &Run) {
             v.max(0)
         }
     };
-    // A flex item laid out at a definite height (flexed or stretched) takes it (WP-L2).
-    let flex_h = f.spec_h.filter(|_| crate::flex::is_sized_item(e, f.bx));
+    // A flex item laid out at a definite height (flexed or stretched) takes it (WP-L2). The
+    // flex item is the table wrapper box: its captions take their part of that height.
+    let captions_h = m
+        .captions
+        .iter()
+        .zip(&run.caption_frag)
+        .map(|(&bx, &frag)| match e.indep.get(bx as usize) {
+            Some(ind) if ind.frag == frag && frag != NONE => ind.h,
+            _ => 0,
+        })
+        .fold(0, add);
+    // A height that is the table's own `height` or `flex-basis` (flex took it as the item's
+    // size unchanged) is the table box's alone.
+    let own_h = s.height.resolve_opt(f.cb_h).map(to_content);
+    let basis_h = match s.flex_basis {
+        crate::style::FlexBasis::Length(l) => l.resolve_opt(f.cb_h).map(to_content),
+        _ => None,
+    };
+    let flex_h = f
+        .spec_h
+        .filter(|_| crate::flex::is_sized_item(e, f.bx))
+        .map(|h| {
+            if Some(h) == own_h || Some(h) == basis_h {
+                h
+            } else {
+                sub(h, captions_h).max(0)
+            }
+        });
     let spec_h = match flex_h {
         Some(h) => h,
         None => s

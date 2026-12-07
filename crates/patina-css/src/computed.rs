@@ -861,6 +861,9 @@ pub struct ComputedStyle {
     /// Intrinsic size keywords of `width`, `height` and their min/max (the matching
     /// `Length` fields are `Auto`).
     pub size_keywords: SizeKeywords,
+    /// An absolutely positioned box whose `display` before blockification was block-level:
+    /// its static position is that of a block box (CSS 2.1 §10.3.7), not of an inline one.
+    pub static_block_level: bool,
 }
 
 /// Initial `font-size` (`medium`) in 1/64 px.
@@ -941,6 +944,7 @@ impl ComputedStyle {
             cursor: Cursor::Auto,
             pointer_events: PointerEvents::Auto,
             size_keywords: SizeKeywords::default(),
+            static_block_level: false,
         }
     }
 
