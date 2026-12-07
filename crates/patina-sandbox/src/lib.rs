@@ -118,10 +118,13 @@ fn fail(step: &'static str) -> impl FnOnce(io::Error) -> SandboxError {
 }
 
 /// Whether the Windows renderer gets win32k lockdown (`DisallowWin32kSystemCalls` from its
-/// first instruction), the spike of phase-3 design §14.2 option (a). When `false`, the
-/// renderer never asks for it and [`lockdown`] reports
+/// first instruction), the spike of phase-3 design §14.2 option (a): `resincore` delay-loads
+/// its UI libraries (`apps/patina-shell/build.rs`), and CI starts it that way inside the full
+/// renderer confinement (`apps/patina-shell/tests/sandbox.rs`). Renderer code must then never
+/// call into `user32`/`gdi32` (the first call would fail or end the process). When `false`,
+/// the renderer never asks for it and [`lockdown`] reports
 /// [`SandboxLevel::Reduced`]`("win32k")` (option (c)).
-pub const WIN32K_LOCKDOWN: bool = false;
+pub const WIN32K_LOCKDOWN: bool = true;
 
 /// Environment variable naming the directory the network process may read and write (the
 /// profile's cache). Set it with [`allow_network_dir`]; without it the network process gets
