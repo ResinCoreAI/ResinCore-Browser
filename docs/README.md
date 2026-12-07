@@ -37,6 +37,7 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | [phase-1.md](design/phase-1.md) | Text Browser: atom/arena, Encoding Standard, HTML tokenizer + tree builder, arena DOM, `resincore dump`, gzip/deflate, connection pool, UTS #46, work package | ใช้งาน |
 | [phase-2.md](design/phase-2.md) | First Pixels: CSS, font + shaping ไทย, ตัดคำไทย + UAX #14, layout block/inline, display list, rasterizer, หน้าต่าง `winit`, ResinCoreScript front-end, work package | ใช้งาน |
 | [phase-3.md](design/phase-3.md) | Usable: สัญญา browser ↔ renderer, shell core แบบ headless, layout รอบสอง (flex/table/position/overflow), รูปภาพ, การโต้ตอบ + ฟอร์ม, storage, cookie/cache/HSTS, IPC, multi-process, sandbox, work package | ใช้งาน (wave B/C ระดับ interface) |
+| [languages.md](design/languages.md) | รองรับทุกภาษา (ข้ามเฟส): นิยาม coverage, bidi, shaper ต่อ script, ตัดบรรทัด SA/CJK, font fallback + ชุดฟอนต์ลงนาม, encoding CJK, vertical text, emoji, IME, `lang`, milestone ML0–ML6 | **Proposed** (รอเจ้าของอนุมัติ, §22) |
 
 ## Architecture Decision Records (`decisions/`)
 
@@ -66,6 +67,7 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | [0020](decisions/0020-phase-3-dependencies.md) | Dependency ภายนอกของเฟส 3 | Proposed |
 | [0021](decisions/0021-browser-renderer-contract.md) | สัญญา browser ↔ renderer และ shell core แบบ headless | Accepted |
 | [0022](decisions/0022-phase-3-test-data.md) | ข้อมูลทดสอบของเฟส 3 | Proposed |
+| [0023](decisions/0023-text-engine-for-every-language.md) | Engine ข้อความสำหรับทุกภาษา: shaper ของเราเอง, ชุดฟอนต์ดาวน์โหลดที่ลงนาม | **Proposed** |
 
 ADR ที่เป็น **Proposed** รอการยืนยันจากเจ้าของโปรเจกต์ เพราะเปลี่ยนจากร่างแรกของแผนหรือเป็นการตีความ non-negotiable
 

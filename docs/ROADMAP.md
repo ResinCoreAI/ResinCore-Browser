@@ -24,7 +24,7 @@
 | 7 | Compatibility & Speed | media, service worker, ปรับความเร็ว JS | XL |
 | 8 | 1.0 | installer ลงนาม, ช่อง stable ที่มีคำมั่น, security review ภายนอก | L |
 
-งานคู่ขนานที่ไม่ผูกกับเฟสเดียว: **ResinCoreScript front-end** เริ่มในเฟส 2 (ดู M2.6), **ชุดทดสอบภาษาไทย** โตขึ้นทุกเฟส
+งานคู่ขนานที่ไม่ผูกกับเฟสเดียว: **ResinCoreScript front-end** เริ่มในเฟส 2 (ดู M2.6), **ชุดทดสอบภาษาไทย** โตขึ้นทุกเฟส · **ข้อเสนอ (รอเจ้าของอนุมัติ):** track ภาษา ML0–ML6 เริ่มในเฟส 4 — ดู [ข้อเสนอ: track ภาษา](#ข้อเสนอ-track-ภาษา-รอเจ้าของอนุมัติ)
 
 ---
 
@@ -213,7 +213,7 @@ Design doc: [design/phase-1.md](design/phase-1.md) · work package และ acc
 
 ## เฟส 5 — Modern Web
 
-- **M5.1 Layout สมัยใหม่:** CSS Grid, ตารางเต็มรูปแบบ, multi-column, transform/transition/animation (ทำที่ compositor), web font (WOFF/WOFF2), variable font — reftest ของ WPT ต่อ feature ≥ 85%
+- **M5.1 Layout สมัยใหม่:** CSS Grid, ตารางเต็มรูปแบบ, multi-column, transform/transition/animation (ทำที่ compositor), web font (WOFF/WOFF2), variable font — reftest ของ WPT ต่อ feature ≥ 85% · *ข้อเสนอ: CFF/CFF2 แบบ static ย้ายไป ML3 (track ภาษา) ซึ่งลงเฟส 5 เช่นกัน*
 - **M5.2 HTTP/2:** HPACK + multiplexing, I/O model ใหม่ (ทบทวน [ADR 0003](decisions/0003-blocking-networking-phase-0.md)), brotli, WebSocket — ผ่าน h2spec 100%; โหลดหน้าที่มี 100 resource เร็วกว่า HTTP/1.1 ≥ 30%; fuzz frame parser
 - **M5.3 GPU mode:** `wgpu` compositor ที่ init หลังเฟรมแรก, ตัดสินตำแหน่ง (thread/process) ด้วย ADR; cold start ไม่เปลี่ยน; scroll 4K ที่ 60 fps; lean mode ยังผ่านเป้า RAM เดิม
 - **M5.4 Devtools:** inspector (DOM + computed style), console, network panel, memory panel (`resincore://memory`) — เป็น process/แท็บแยก ไม่เพิ่มแรมเมื่อไม่เปิด
@@ -225,9 +225,9 @@ Design doc: [design/phase-1.md](design/phase-1.md) · work package และ acc
 
 - **M6.1 Storage:** IndexedDB, Cache API, quota, ล้างข้อมูลราย site
 - **M6.2 Accessibility:** accessibility tree + screen reader บน Windows/macOS/Linux; keyboard navigation ครบทั้ง shell
-- **M6.3 ไทยขั้นสูง:** `Intl` (th, ปฏิทินพุทธ, ตัวเลขไทย, collation), `Intl.Segmenter`, โมเดลสถิติสำหรับคำนอก dictionary (F1 ≥ 0.96), ลาว/เขมร/พม่า
+- **M6.3 ไทยขั้นสูง:** `Intl` (th, ปฏิทินพุทธ, ตัวเลขไทย, collation), `Intl.Segmenter`, โมเดลสถิติสำหรับคำนอก dictionary (F1 ≥ 0.96), ลาว/เขมร/พม่า · *ข้อเสนอ: ลาว/เขมร/พม่าย้ายไป ML4 ในเฟส 5*
 - **M6.4 ความเข้ากันได้:** Out-of-process iframe, form autofill + password manager (keychain ของ OS), print/PDF, incremental GC
-- **M6.5 Complex script อื่น:** Arabic/Hebrew (bidi เต็มรูปแบบ), Indic, CJK line breaking + vertical text
+- **M6.5 Complex script อื่น:** Arabic/Hebrew (bidi เต็มรูปแบบ), Indic, CJK line breaking + vertical text · *ข้อเสนอ: แทนด้วย track ภาษา — Arabic/Hebrew เฟส 4 (ML1), Indic + CJK แนวนอน เฟส 5 (ML2, ML3), เฟส 6 เหลือ vertical text (ML3v) และ long tail (ML6)*
 - **ปิดเฟส:** เว็บไทย 30 อันดับใช้งานได้ ≥ 90%; WPT รวม ≥ 70% ของ subset ที่เลือก; browser process ไม่ crash ใน soak test 72 ชั่วโมง
 
 ## เฟส 7 — Compatibility & Speed
@@ -244,6 +244,28 @@ Design doc: [design/phase-1.md](design/phase-1.md) · work package และ acc
 - Security review โดยบุคคลภายนอก + โปรแกรมรับรายงานช่องโหว่
 - เอกสารผู้ใช้ภาษาไทย/อังกฤษ, นโยบายความเป็นส่วนตัว
 - **ปิดเฟส:** non-negotiable ทั้ง 5 ข้อมีผลวัดบน R1 ที่ตีพิมพ์พร้อม release
+
+---
+
+## ข้อเสนอ: track ภาษา (รอเจ้าของอนุมัติ)
+
+> **สถานะ: Proposed** — ยังไม่ผูกมัดจนกว่าเจ้าของจะอนุมัติ · design: [design/languages.md](design/languages.md) (ลำดับ §19, work package และ acceptance §20, คำถามเปิด §22) · การตัดสินใจหลัก: [ADR 0023](decisions/0023-text-engine-for-every-language.md)
+> เมื่ออนุมัติ: milestone ด้านล่างถูกยกไปเป็นหัวข้อของเฟสที่มันลง และหมายเหตุ *ข้อเสนอ* ใน M5.1, M6.3, M6.5 ถูกแก้ตาม
+
+Track คู่ขนาน (แบบ M2.6) — ไม่ block การปิดเฟสที่มันลง เว้นแต่ระบุ · ทุก milestone ต้องไม่ทำให้ gate เดิมของหน้าไทย/ละตินถดถอย (startup, RAM, layout static-10)
+
+| Milestone | เฟส | ของที่รันได้เมื่อจบ | ขนาด |
+|---|---|---|---|
+| **ML0 พื้นฐาน** — ตาราง UCD, `Script` ครบทุก script, itemization, font fallback ทีละ cluster + coverage ทุก script, `lang` ใน style, hex box, `resincore://languages` | 4 | ทุก script ที่มีฟอนต์ในเครื่องแสดงได้โดยไม่มีสี่เหลี่ยม (L0) | M |
+| **ML1 Bidi + Arabic/Hebrew** — UAX #9, `direction`/`unicode-bidi`/`dir`, bidi ใน inline layout, caret/selection RTL, Arabic/Hebrew shaper, GPOS cursive, client ของชุดฟอนต์ลงนาม | 4 | หน้า Arabic/Persian/Urdu/Hebrew อ่าน เลือก แก้ไขได้ | L |
+| **ML2 Indic** — Indic shaper 9 script, USE, oracle สำหรับ test | 5 | หน้า Hindi/Bengali/Tamil/… ถูกต้อง | L |
+| **ML3 CJK** — encoding multi-byte 7 ตัว (แทน "เลื่อนไป M6.5" ใน M1.1), CFF/CFF2, Han fallback ตาม `lang`, tailoring การตัดบรรทัด, ruby แนวนอน | 5 | หน้า จีน/ญี่ปุ่น/เกาหลี รวมเว็บเก่าที่ไม่ใช่ UTF-8 | L |
+| **ML4 SEA dictionary scripts** — segmenter ไทยเป็น framework, ลาว/เขมร/พม่า (dictionary + shaper) | 5 | ตัดบรรทัดลาว/เขมร/พม่าตามคำ | M |
+| **ML5 Emoji** — COLR v0/v1, CBDT, sbix, เลือกฟอนต์ตาม presentation | 5 | emoji สีถูกต้องทุก OS | M |
+| **ML3v Vertical writing mode** — logical geometry ใน layout, `writing-mode`, `text-orientation`, `text-combine-upright` | 6 | ข้อความญี่ปุ่น/จีนแนวตั้ง | L |
+| **ML6 Long tail** — script USE ที่เหลือ, Mongolian, script ประวัติศาสตร์, hyphenation, special casing, counter style ต่อภาษา, ชุดฟอนต์ครบทุกกลุ่ม | 6–7 | ทุก script ที่มีฟอนต์ Noto ถึงระดับ L1 (`lang.scripts_l1`) | L |
+
+Acceptance รายข้อของแต่ละ milestone อยู่ใน [design/languages.md §20](design/languages.md#20-work-package) · ตัวชี้วัด coverage (`lang.scripts_l0`, `lang.scripts_l1`, `lang.population_l2_pct`) เป็นค่าขั้นต่ำที่ห้ามถดถอยตั้งแต่ ML0
 
 ---
 
