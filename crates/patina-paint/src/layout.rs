@@ -20,7 +20,7 @@ use patina_layout::{BorderStyle, FragmentKind, FragmentTree, Visibility};
 
 use crate::fragment::{
     BoxStyle, Decoration, DecorationMetrics, FragmentKindView, FragmentSource, FragmentView,
-    StyleSource, TextView,
+    LayerView, PaintView, StickyView, StyleSource, TextView,
 };
 use crate::types::{FontId, Point, Rect, Rgba, StyleId};
 
@@ -69,6 +69,32 @@ impl LayoutTree {
 
 fn rect(r: &patina_layout::Rect) -> Rect {
     Rect::new(r.x, r.y, r.width, r.height)
+}
+
+fn paint_view(p: &patina_layout::FragmentPaint) -> PaintView {
+    use patina_layout::PaintLayer as L;
+    PaintView {
+        layer: match p.layer {
+            L::Block => LayerView::Block,
+            L::Inline => LayerView::Inline,
+            L::Atomic => LayerView::Atomic,
+            L::Float => LayerView::Float,
+            L::Positioned => LayerView::Positioned,
+            L::Context => LayerView::Context,
+        },
+        z: p.z,
+        opacity: p.opacity,
+        order: p.order,
+        context: p.context,
+        fixed: p.fixed,
+        scroll: p.scroll.map(|s| [s.offset.0, s.offset.1]),
+        sticky: p.sticky.map(|s| StickyView {
+            insets: s.insets,
+            limit: rect(&s.limit),
+            scroller: s.scroller,
+        }),
+        image: p.replaced.as_ref().map(rect),
+    }
 }
 
 fn point(p: &patina_layout::Point) -> Point {
@@ -159,6 +185,7 @@ impl FragmentSource for LayoutTree {
             kind,
             children: f.children.clone(),
             clip: f.clip.as_ref().map(rect),
+            paint: paint_view(&f.paint),
         })
     }
 }

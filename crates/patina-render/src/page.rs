@@ -10,7 +10,7 @@ use patina_layout::adapters::{CssStyles, TextBreaker, TextShaper};
 use patina_layout::{
     FragmentKind, FragmentTree, LayoutInput, LayoutLimits, LayoutState, ListStyleType, PX, Shaper,
 };
-use patina_paint::{LayoutTree, build_display_list};
+use patina_paint::{LayoutTree, PaintLimits, PaintParams, build_display_list_params};
 use patina_text::{FontSet, Script};
 
 use crate::fonts::{FontGlyphs, embedded_fonts};
@@ -212,6 +212,11 @@ impl Page {
         let viewport = Viewport::new(viewport.width, viewport.height);
         let css_viewport = patina_css::Viewport::from_px(viewport.width, viewport.height);
         let mut engine = StyleEngine::new(css_viewport);
+        // Presentational attributes and the form-control UA rules (phase-3 design §6.1).
+        engine.set_options(patina_css::StyleOptions {
+            presentational_hints: true,
+            form_controls: true,
+        });
         let texts = sheets::collect(&doc, opts.loader);
         let viewport_dependent = texts.iter().any(|t| depends_on_viewport(t));
         let limits = CssLimits::default();
@@ -378,7 +383,24 @@ impl Page {
     pub fn display_list(&self, scroll_y: i32, top: i32) -> DisplayList {
         let shift = (i64::from(scroll_y) - i64::from(top)) * i64::from(PX);
         let shift = shift.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-        let list = build_display_list(&self.tree, &self.tree, shift);
+        let px = |v: u32| i32::try_from(i64::from(v) * i64::from(PX)).unwrap_or(i32::MAX);
+        let params = PaintParams {
+            shift,
+            scroll_y: scroll_y.clamp(0, i32::MAX / PX) * PX,
+            viewport: Some((px(self.viewport.width), px(self.viewport.height))),
+        };
+        // Paint order, scroll containers, fixed / sticky boxes and images (WP-L1).
+        let images = crate::replaced::FragmentImages {
+            tree: self.tree.tree(),
+            images: &self.images,
+        };
+        let list = build_display_list_params(
+            &self.tree,
+            &self.tree,
+            &images,
+            &params,
+            &PaintLimits::default(),
+        );
         // Selection, find highlights, form control contents and the caret (WP-IX).
         self.decorate_display_list(list, shift)
     }
@@ -403,6 +425,8 @@ impl Page {
         if area.width == 0 || area.height == 0 {
             return;
         }
+        // An image that arrived may resize its box (WP-L1).
+        self.sync_replaced();
         self.prepare_interaction();
         canvas.fill_rect_px(
             area.x,
@@ -437,7 +461,8 @@ impl Page {
         if dy == 0 {
             return;
         }
-        if dy.abs() >= vh || !rows_ok {
+        // Fixed and sticky boxes do not move with the page: repaint (WP-L1).
+        if dy.abs() >= vh || !rows_ok || self.has_viewport_anchored() {
             self.paint(to, viewport, canvas);
             return;
         }
@@ -517,7 +542,9 @@ pub(crate) fn build_layout(
     // Over the box limit: lay out an empty document instead (a few boxes; with the default
     // limits it cannot fail, and if it ever did the page is a blank tree).
     let empty;
-    let state = match LayoutState::new(&input, limits) {
+    // Form controls get their natural size (WP-IX); images join at paint (WP-L1).
+    let controls = crate::interact::ControlSource::new(doc, styles);
+    let state = match LayoutState::new_with_replaced(&input, &controls, limits) {
         Ok(s) => Some(s),
         Err(_) => {
             empty = patina_html::parse_str("", &ParseOptions::default()).document;
@@ -550,6 +577,7 @@ fn blank_tree(width: i32, height: i32) -> FragmentTree {
             children: 1..1,
             clip: None,
             node: None,
+            paint: patina_layout::FragmentPaint::default(),
         }],
         root: 0,
         content_height: height,
