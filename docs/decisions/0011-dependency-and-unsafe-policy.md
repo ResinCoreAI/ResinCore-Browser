@@ -15,7 +15,7 @@
 | ประเภท | ตัวอย่าง | crate ภายนอก |
 |---|---|---|
 | **Engine หลัก** (non-negotiable ข้อ 1) | URL, HTML, DOM, CSS, layout, text shaping/segmentation, paint, rasterizer, JS, HTTP protocol, IPC format | **ห้าม** — เขียนเอง (อนุญาตเฉพาะ `std`/`core`/`alloc`) |
-| **ข้อยกเว้นที่แผนระบุ** | `rustls` + `aws-lc-rs`, `webpki-roots`, `winit`, `wgpu`, `png`/`zune-jpeg`/`image-webp` | อนุญาต |
+| **ข้อยกเว้นที่แผนระบุ** | `rustls` + `aws-lc-rs` (เสนอให้แทนด้วย RustCrypto/dalek ใน [ADR 0023](0023-pure-rust-crypto.md)), `webpki-roots`, `winit`, `wgpu`, `png`/`zune-jpeg`/`image-webp` | อนุญาต |
 | **ขอบของ OS** | FFI (`windows-sys`, `libc`), การ present ของหน้าต่าง, keychain, accessibility bridge | อนุญาตผ่าน ADR ราย crate; ห่อไว้ใน `resincore-platform`/`resincore-sandbox` |
 | **Codec/ข้อมูล** | decompression ([ADR 0009](0009-compression-codecs.md)), ตาราง Unicode (สร้างเองจากไฟล์ข้อมูล), Public Suffix List, dictionary ไทย | ข้อมูล: สร้างด้วย `xtask`; codec: ADR |
 | **รูปแบบที่เชื่อถือได้นอก engine** | `serde_json` ([ADR 0005](0005-serde-json-scope.md)) | อนุญาตในขอบเขตที่ ADR ระบุ |

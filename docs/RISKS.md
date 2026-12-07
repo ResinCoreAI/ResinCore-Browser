@@ -87,7 +87,7 @@ Antivirus สแกน binary, เวลา present ของ compositor ขอ�
 
 ## 7. ช่องโหว่ sandbox/IPC/logic (L กลาง / I สูง)
 
-Rust กัน memory corruption ใน engine แต่ไม่กัน: bug ใน `unsafe` ของ FFI, การตั้งค่า sandbox ผิด, IPC ที่ validate ไม่ครบ, logic bug ของ same-origin policy, และ bug ใน dependency ที่มี `unsafe` (`aws-lc-rs`, `winit`, `wgpu`)
+Rust กัน memory corruption ใน engine แต่ไม่กัน: bug ใน `unsafe` ของ FFI, การตั้งค่า sandbox ผิด, IPC ที่ validate ไม่ครบ, logic bug ของ same-origin policy, และ bug ใน dependency ที่มี `unsafe` (`winit`, `wgpu`, และ crypto ของ RustCrypto/dalek ที่ใช้แทน `aws-lc-rs` ตั้งแต่ [ADR 0023](decisions/0023-pure-rust-crypto.md) — ส่วนใหญ่ไม่ผ่าน audit อิสระ)
 
 **รับมือ:**
 - `unsafe` จำกัดใน crate ที่ระบุ ([ADR 0011](decisions/0011-dependency-and-unsafe-policy.md)) + review แยก

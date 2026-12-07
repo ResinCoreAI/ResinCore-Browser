@@ -1,6 +1,6 @@
 # 0002 — TLS และ crypto: rustls + aws-lc-rs, root store จาก webpki-roots
 
-- **Status:** Accepted
+- **Status:** Accepted — ข้อ 1–2 (crypto provider และ crypto library) เสนอให้แทนด้วย [ADR 0023](0023-pure-rust-crypto.md) (Proposed); ข้อ 3–5 ยังใช้
 - **Date:** 2026-12-06
 - **Deciders:** ResinCore core team
 

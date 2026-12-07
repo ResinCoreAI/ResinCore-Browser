@@ -394,7 +394,7 @@ Crate: `resincore-net` · รายละเอียดเฟส 0 อยู่
 
 | เฟส | ขอบเขต |
 |---|---|
-| 0 | HTTP/1.1 บน `rustls` (provider `aws-lc-rs`), blocking `std::net`, 1 thread ต่อ request, `Content-Length` + chunked + redirect, ไม่มี connection reuse ([ADR 0002](decisions/0002-tls-rustls-aws-lc-rs.md), [ADR 0003](decisions/0003-blocking-networking-phase-0.md)) |
+| 0 | HTTP/1.1 บน `rustls` (provider `aws-lc-rs`; ตั้งแต่ [ADR 0023](decisions/0023-pure-rust-crypto.md) เป็น provider Rust ล้วนของเราบน RustCrypto), blocking `std::net`, 1 thread ต่อ request, `Content-Length` + chunked + redirect, ไม่มี connection reuse ([ADR 0002](decisions/0002-tls-rustls-aws-lc-rs.md), [ADR 0003](decisions/0003-blocking-networking-phase-0.md)) |
 | 1 | Keep-alive + connection pool, gzip/deflate ด้วย `resincore-inflate` ที่เขียนเอง ([ADR 0013](decisions/0013-inflate-in-house.md)), Encoding Standard ([design/phase-1.md](design/phase-1.md)) |
 | 3 | Network process, cookie store, HTTP cache (RFC 9111), HSTS, ORB, proxy ของระบบ, download |
 | 5 | HTTP/2 (HPACK + stream multiplexing เขียนเอง) — จุดทบทวน I/O model: event loop ของเราเองบน readiness API ของ OS (ผ่าน `mio` หรือ FFI ตรง) ไม่ใช่ async runtime เต็มรูปแบบ, brotli, WebSocket |
@@ -521,7 +521,7 @@ Crate ถูกสร้างเมื่อเฟสของมันเร�
 | `resincore-ext` | 5 | extension runtime | **ใหม่** |
 | `resincore-a11y` | 6 | accessibility tree + สะพานไป API ของ OS | **ใหม่** |
 
-กราฟ dependency ต้องเป็นชั้น (เฟส 1: `url`, `encoding`, `inflate` ยังไม่พึ่ง `common`; `html` พึ่ง `dom`; กราฟจริงอยู่ใน [design/phase-1.md §2](design/phase-1.md#2-crate-และกราฟ-dependency)): `common` ← `url`/`encoding` ← `net`/`html`/`dom`/`css`/`text` ← `layout` ← `paint` ← `gfx` ← `renderer` ← `shell` · ห้าม crate ชั้นล่างพึ่งชั้นบน · `resincore-update` พึ่งเฉพาะ `resincore-net`, `resincore-url`, `aws-lc-rs`, `serde_json`
+กราฟ dependency ต้องเป็นชั้น (เฟส 1: `url`, `encoding`, `inflate` ยังไม่พึ่ง `common`; `html` พึ่ง `dom`; กราฟจริงอยู่ใน [design/phase-1.md §2](design/phase-1.md#2-crate-และกราฟ-dependency)): `common` ← `url`/`encoding` ← `net`/`html`/`dom`/`css`/`text` ← `layout` ← `paint` ← `gfx` ← `renderer` ← `shell` · ห้าม crate ชั้นล่างพึ่งชั้นบน · `resincore-update` พึ่งเฉพาะ `resincore-net`, `resincore-url`, `ed25519-dalek`, `sha2`, `serde_json` ([ADR 0023](decisions/0023-pure-rust-crypto.md))
 
 ---
 

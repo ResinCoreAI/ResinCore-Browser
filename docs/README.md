@@ -45,7 +45,7 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | # | เรื่อง | Status |
 |---|---|---|
 | [0001](decisions/0001-workspace-layout.md) | Workspace layout: สร้าง crate เมื่อเฟสของมันเริ่ม | Accepted |
-| [0002](decisions/0002-tls-rustls-aws-lc-rs.md) | TLS และ crypto: rustls + aws-lc-rs, root store จาก webpki-roots | Accepted |
+| [0002](decisions/0002-tls-rustls-aws-lc-rs.md) | TLS และ crypto: rustls + aws-lc-rs, root store จาก webpki-roots | Accepted (ส่วน crypto provider เสนอให้แทนด้วย 0023) |
 | [0003](decisions/0003-blocking-networking-phase-0.md) | เครือข่ายเฟส 0: blocking `std::net`, ไม่มี async runtime | Accepted |
 | [0004](decisions/0004-auto-update-github-releases.md) | Auto-update ผ่าน GitHub Releases + manifest ลงนาม ed25519 | Accepted |
 | [0005](decisions/0005-serde-json-scope.md) | ขอบเขตการใช้ `serde_json` | Accepted |
@@ -66,6 +66,7 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | [0020](decisions/0020-phase-3-dependencies.md) | Dependency ภายนอกของเฟส 3 | Proposed |
 | [0021](decisions/0021-browser-renderer-contract.md) | สัญญา browser ↔ renderer และ shell core แบบ headless | Accepted |
 | [0022](decisions/0022-phase-3-test-data.md) | ข้อมูลทดสอบของเฟส 3 | Proposed |
+| [0023](decisions/0023-pure-rust-crypto.md) | Crypto แบบ Rust ล้วน: เลิกใช้ aws-lc-rs, provider ของ rustls บน RustCrypto | Proposed |
 
 ADR ที่เป็น **Proposed** รอการยืนยันจากเจ้าของโปรเจกต์ เพราะเปลี่ยนจากร่างแรกของแผนหรือเป็นการตีความ non-negotiable
 

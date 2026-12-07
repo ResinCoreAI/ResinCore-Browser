@@ -21,7 +21,7 @@
 ┌─ resincore-update (crate) ───────────────────────────────────────┐
 │ channel   เลือก release จาก GitHub API ตามช่อง                    │
 │ manifest  parse + ตรวจ schema                                   │
-│ verify    ed25519 (aws-lc-rs), SHA-256, กฎ version              │
+│ verify    ed25519 (ed25519-dalek), SHA-256 (sha2), กฎ version   │
 │ download  ผ่าน resincore-net ด้วย policy เข้มสุด                      │
 │ install   สลับ binary + rollback ต่อ OS                          │
 │ state     state file, กฎ 24 ชม.                                 │
@@ -30,7 +30,7 @@
 xtask: keygen, sign-manifest      .github/workflows/release.yml
 ```
 
-Dependency ของ `resincore-update`: `resincore-net`, `resincore-url`, `aws-lc-rs`, `serde`/`serde_json` เท่านั้น
+Dependency ของ `resincore-update`: `resincore-net`, `resincore-url`, `ed25519-dalek`, `sha2`, `serde`/`serde_json` เท่านั้น (เดิม `aws-lc-rs`; [ADR 0023](../decisions/0023-pure-rust-crypto.md))
 
 ## 3. CLI
 
@@ -133,12 +133,12 @@ Manifest:
 ลายเซ็น:
 
 - `resincore-update.json.sig` = base64 (มาตรฐาน, มี padding) ของลายเซ็น ed25519 ขนาด 64 byte บน **byte ของไฟล์ manifest ตามที่ดาวน์โหลดมา** — ไม่ canonicalize, ไม่ parse ก่อน
-- Client: ตัด whitespace ท้ายไฟล์ `.sig` → decode base64 → ต้องได้ 64 byte พอดี → ตรวจด้วย `aws-lc-rs` กับ public key แต่ละตัวใน list ที่ compile เข้า binary; ผ่านตัวใดตัวหนึ่ง = ผ่าน
+- Client: ตัด whitespace ท้ายไฟล์ `.sig` → decode base64 → ต้องได้ 64 byte พอดี → ตรวจด้วย `ed25519-dalek` (RFC 8032, ผลเท่ากับ `aws-lc-rs` เดิม) กับ public key แต่ละตัวใน list ที่ compile เข้า binary; ผ่านตัวใดตัวหนึ่ง = ผ่าน
 - **ลำดับสำคัญ:** ตรวจลายเซ็นบน byte ดิบ **ก่อน** ส่งเข้า JSON parser — parser ไม่เคยเห็น manifest ที่ไม่ได้ลงนาม
 - Public key: array ของ key ed25519 ดิบ 32 byte ในซอร์ส (`resincore-update`) พร้อม comment วันที่เริ่มใช้ของแต่ละ key
 - Private key: PKCS#8 เข้ารหัส base64 ใน GitHub Actions secret `RESINCORE_UPDATE_SIGNING_KEY` เท่านั้น — ไม่อยู่ใน repo, ไม่อยู่ในเครื่องนักพัฒนาหลังสร้างเสร็จ (`.gitignore` กัน `*.pk8`, `*.pk8.b64`, `/keys` ไว้แล้ว และ CI ตรวจซ้ำ)
 
-เครื่องมือ (`xtask`, ใช้ `aws-lc-rs`):
+เครื่องมือ (`xtask`, ใช้ `ed25519-dalek`; key PKCS#8 v2 รูปแบบเดียวกับที่ `aws-lc-rs` เขียน):
 
 - `cargo xtask keygen` → สร้างคู่ key, พิมพ์ public key ในรูปที่วางในซอร์สได้ และ private key (PKCS#8 base64) สำหรับใส่ใน secret
 - `cargo xtask sign-manifest <manifest> [--out <sig>]` → อ่าน key จาก environment `RESINCORE_UPDATE_SIGNING_KEY`, เขียน `.sig` และตรวจลายเซ็นที่เพิ่งสร้างกับ public key ที่ฝังในซอร์ส (กัน key ไม่ตรงคู่ก่อนปล่อย release)

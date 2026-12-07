@@ -31,7 +31,7 @@
 
 ## Build และใช้งาน
 
-ต้องมี Rust stable (1.85+) และ C compiler (สำหรับ `aws-lc-rs`; บน Windows ใช้ MSVC Build Tools)
+ต้องมี Rust stable (1.89+) เท่านั้น — ไม่ต้องมี C compiler, cmake หรือ nasm: ทั้ง workspace เป็น Rust ล้วน รวม TLS และ crypto ([ADR 0023](docs/decisions/0023-pure-rust-crypto.md); `cargo xtask c-free` ตรวจทุก target ของ release)
 
 ```sh
 cargo build --release
