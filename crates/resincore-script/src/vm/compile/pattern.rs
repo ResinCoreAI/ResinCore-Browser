@@ -40,7 +40,7 @@ impl Unit<'_> {
                 PMode::Assign => self.ident_write(target, name, src),
             },
             NodeKind::Member { .. } => {
-                if let Some(r) = self.member_ref(target) {
+                if let Some(r) = self.member_ref_store(target) {
                     self.member_put(&r, src);
                 }
             }
@@ -74,6 +74,18 @@ impl Unit<'_> {
 
     /// Evaluate the object (and key) of a member target.
     pub(super) fn member_ref(&mut self, target: NodeId) -> Option<MemberRefOut> {
+        self.member_ref_with(target, true)
+    }
+
+    /// A reference for a plain assignment target: the key is converted by the store, after
+    /// the right-hand side has run.
+    pub(super) fn member_ref_store(&mut self, target: NodeId) -> Option<MemberRefOut> {
+        self.member_ref_with(target, false)
+    }
+
+    /// `convert`: check the base and convert a computed key now (references that are read
+    /// before they are written: compound assignment, update, and so on).
+    fn member_ref_with(&mut self, target: NodeId, convert: bool) -> Option<MemberRefOut> {
         let NodeKind::Member {
             object,
             property,
@@ -108,6 +120,16 @@ impl Unit<'_> {
         if computed {
             let key = self.reg();
             self.expr(property, key);
+            if !convert {
+                return Some(MemberRefOut(MemberRef::Elem { obj, key }));
+            }
+            // GetValue/PutValue check the base before converting the key.
+            let scratch = self.reg();
+            self.emit(Op::Un {
+                op: UnOp::RequireObjectCoercible,
+                dst: scratch,
+                src: obj,
+            });
             self.emit(Op::Un {
                 op: UnOp::ToPropertyKey,
                 dst: key,

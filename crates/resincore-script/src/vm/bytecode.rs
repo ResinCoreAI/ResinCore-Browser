@@ -522,6 +522,8 @@ pub(crate) struct Code {
     /// Mapped `arguments`: environment slot of each parameter (`u32::MAX`: unmapped).
     /// Empty when the function's arguments object is unmapped.
     pub(crate) mapped_args: Box<[u32]>,
+    /// What a direct eval in this code may use (`compile::scope::EVAL_*`).
+    pub(crate) eval_ctx: u8,
     pub(crate) source: Option<(Rc<str>, u32, u32)>,
 }
 

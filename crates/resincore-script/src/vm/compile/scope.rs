@@ -182,8 +182,19 @@ enum Task {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
     Script,
-    Eval { strict: bool },
+    /// `ctx`: what the calling code allows inside a direct eval ([`EVAL_NEW_TARGET`] …).
+    Eval {
+        strict: bool,
+        ctx: u8,
+    },
 }
+
+/// `new.target` is allowed in the eval code.
+pub(crate) const EVAL_NEW_TARGET: u8 = 1;
+/// `super.x` is allowed.
+pub(crate) const EVAL_SUPER_PROP: u8 = 2;
+/// `super()` is allowed.
+pub(crate) const EVAL_SUPER_CALL: u8 = 4;
 
 struct Builder<'a> {
     ast: &'a Ast,
@@ -198,7 +209,7 @@ struct Builder<'a> {
 }
 
 pub(crate) fn analyze(ast: &Ast, mode: Mode) -> Analysis {
-    let strict = ast.is_strict() || matches!(mode, Mode::Eval { strict: true });
+    let strict = ast.is_strict() || matches!(mode, Mode::Eval { strict: true, .. });
     let kind = match mode {
         Mode::Script => SKind::Script,
         Mode::Eval { .. } => SKind::Eval { strict },

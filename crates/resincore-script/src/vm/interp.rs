@@ -1399,7 +1399,8 @@ impl Runtime {
             }
         }
         if o.is_nullish() {
-            let pk = self.to_property_key(k)?;
+            // The base is checked before the key is converted (no user code runs).
+            let pk = self.nullish_base_key(k);
             return self.get_v(o, pk);
         }
         let pk = self.to_property_key(k)?;
@@ -1422,11 +1423,21 @@ impl Runtime {
             }
         }
         if o.is_nullish() {
-            let pk = self.to_property_key(k)?;
+            let pk = self.nullish_base_key(k);
             return self.put_v(o, pk, v, strict);
         }
         let pk = self.to_property_key(k)?;
         self.put_v(o, pk, v, strict)
+    }
+
+    /// A key for the TypeError message of a nullish base, without running user code.
+    fn nullish_base_key(&mut self, k: Value) -> PropKey {
+        if k.is_object() {
+            let s = self.intern("[object]");
+            return PropKey::Str(s);
+        }
+        self.to_property_key(k)
+            .unwrap_or(PropKey::Str(self.names.empty))
     }
 
     fn set_home(&mut self, f: Value, home: ObjRef) {

@@ -11,7 +11,7 @@ use crate::vm::runtime::{JsResult, Runtime};
 use crate::vm::value::{Kind, ObjRef, Value};
 
 /// Nesting bound for stringify and the reviver walk.
-const MAX_DEPTH: usize = 1000;
+const MAX_DEPTH: usize = 256;
 
 pub(crate) fn init(rt: &mut Runtime) {
     let op = rt.intr.object_proto;

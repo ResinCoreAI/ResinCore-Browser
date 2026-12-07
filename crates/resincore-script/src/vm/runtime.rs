@@ -188,6 +188,8 @@ pub struct Runtime {
     pub(crate) collections: u64,
     /// An error from returning out of an entry frame (see `Runtime::run`).
     pub(crate) escaping: Option<Abrupt>,
+    /// Output of the test host's `print`.
+    pub(crate) printed: Vec<String>,
 }
 
 pub(crate) const MIN_GC_THRESHOLD: usize = 1 << 20;
@@ -249,6 +251,7 @@ impl Runtime {
             rng: seed,
             collections: 0,
             escaping: None,
+            printed: Vec::new(),
         };
         super::realm::init(&mut rt);
         rt.collect_garbage();

@@ -15,6 +15,7 @@ mod compile;
 mod eval;
 mod gc;
 mod heap;
+mod host;
 mod interp;
 mod numconv;
 mod object;

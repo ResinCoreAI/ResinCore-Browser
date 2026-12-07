@@ -65,6 +65,7 @@ enum Ctl {
 /// Per-function emission state.
 pub(crate) struct Fs {
     func: FuncId,
+    eval_ctx: u8,
     mapped_args: Vec<u32>,
     ops: Vec<Op>,
     consts: Vec<Value>,
@@ -94,6 +95,7 @@ impl Fs {
     fn new(func: FuncId, kind: CodeKind, strict: bool, scope: ScopeId) -> Fs {
         Fs {
             func,
+            eval_ctx: 0,
             mapped_args: Vec::new(),
             ops: Vec::new(),
             consts: Vec::new(),
@@ -143,7 +145,17 @@ pub(crate) struct Unit<'a> {
 /// Parse and compile `src`.
 pub(crate) fn compile(rt: &mut Runtime, src: &str, mode: Mode) -> Result<CodeRef, SyntaxError> {
     let limits = rt.limits.parse;
-    let ast = crate::parse_script(src, &limits)?;
+    let ast = match mode {
+        Mode::Script => crate::parse_script(src, &limits)?,
+        Mode::Eval { strict, ctx } => crate::parser::parse_eval(
+            src,
+            &limits,
+            strict,
+            ctx & scope::EVAL_NEW_TARGET != 0,
+            ctx & scope::EVAL_SUPER_PROP != 0,
+            ctx & scope::EVAL_SUPER_CALL != 0,
+        )?,
+    };
     compile_ast(rt, &ast, src, mode)
 }
 
@@ -169,6 +181,9 @@ pub(crate) fn compile_ast(
         depth: 0,
         derived: HashSet::new(),
     };
+    if let Mode::Eval { ctx, .. } = mode {
+        u.fs.eval_ctx = ctx;
+    }
     u.top_level(mode);
     if let Some(e) = u.err.take() {
         return Err(e);
@@ -770,6 +785,14 @@ impl Unit<'_> {
             .count();
         let has_rest = params.len() != nparams;
         let mut fs = Fs::new(fid, kind, strict, fscope);
+        fs.eval_ctx = match kind {
+            CodeKind::Arrow => self.fs.eval_ctx,
+            CodeKind::Normal => scope::EVAL_NEW_TARGET,
+            CodeKind::ClassDerived => {
+                scope::EVAL_NEW_TARGET | scope::EVAL_SUPER_PROP | scope::EVAL_SUPER_CALL
+            }
+            _ => scope::EVAL_NEW_TARGET | scope::EVAL_SUPER_PROP,
+        };
         fs.next_reg = nparams as u32;
         fs.max_reg = nparams as u32;
         let outer = std::mem::replace(&mut self.fs, fs);
@@ -805,6 +828,7 @@ impl Unit<'_> {
             strict: true,
             keeps_args: false,
             mapped_args: Box::new([]),
+            eval_ctx: 0,
             source: None,
         };
         self.rt.heap.alloc_code(code)
@@ -845,6 +869,7 @@ impl Unit<'_> {
             strict: fs.strict,
             keeps_args,
             mapped_args: std::mem::take(&mut fs.mapped_args).into_boxed_slice(),
+            eval_ctx: fs.eval_ctx,
             source: span.map(|(s, e)| (self.source.clone(), s, e)),
         };
         self.rt.heap.alloc_code(code)

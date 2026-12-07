@@ -16,12 +16,12 @@ impl Runtime {
         compile::compile(self, src, Mode::Script)
     }
 
-    fn compile_eval(&mut self, src: Value, strict: bool) -> JsResult<Option<CodeRef>> {
+    fn compile_eval(&mut self, src: Value, strict: bool, ctx: u8) -> JsResult<Option<CodeRef>> {
         let Some(s) = src.as_string() else {
             return Ok(None);
         };
         let text = self.rust_string(s);
-        match compile::compile(self, &text, Mode::Eval { strict }) {
+        match compile::compile(self, &text, Mode::Eval { strict, ctx }) {
             Ok(c) => Ok(Some(c)),
             Err(e) => Err(self.throw(ErrorType::Syntax, &e.message)),
         }
@@ -32,15 +32,17 @@ impl Runtime {
         let Some(caller) = self.frames.last() else {
             return Ok(src);
         };
-        let (strict, env, kind, this, nt, callee) = (
+        let (strict, env, kind, this, nt, callee, caller_code) = (
             caller.strict,
             caller.env,
             caller.kind,
             caller.this,
             caller.new_target,
             caller.callee,
+            caller.code,
         );
-        let Some(code) = self.compile_eval(src, strict)? else {
+        let ctx = self.heap.code(caller_code).map_or(0, |c| c.eval_ctx);
+        let Some(code) = self.compile_eval(src, strict, ctx)? else {
             return Ok(src);
         };
         let (this, nt) = if kind == CodeKind::Arrow {
@@ -60,7 +62,7 @@ impl Runtime {
 
     /// Indirect (global) eval.
     pub(crate) fn indirect_eval(&mut self, src: Value) -> JsResult<Value> {
-        let Some(code) = self.compile_eval(src, false)? else {
+        let Some(code) = self.compile_eval(src, false, 0)? else {
             return Ok(src);
         };
         let g = Value::object(self.intr.global);

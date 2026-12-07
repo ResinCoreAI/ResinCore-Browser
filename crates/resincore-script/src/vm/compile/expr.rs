@@ -896,6 +896,13 @@ impl Unit<'_> {
             strict: true,
             keeps_args: derived,
             mapped_args: Box::new([]),
+            eval_ctx: super::scope::EVAL_NEW_TARGET
+                | super::scope::EVAL_SUPER_PROP
+                | if derived {
+                    super::scope::EVAL_SUPER_CALL
+                } else {
+                    0
+                },
             source: None,
         };
         self.rt.heap.alloc_code(code)
@@ -1165,7 +1172,7 @@ impl Unit<'_> {
                 self.ident_write(target, name, v);
             }
             (None, NodeKind::Member { .. }) => {
-                let Some(r) = self.member_ref(target) else {
+                let Some(r) = self.member_ref_store(target) else {
                     return;
                 };
                 self.expr(value, v);
