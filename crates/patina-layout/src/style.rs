@@ -567,6 +567,35 @@ pub enum EmptyCells {
     Hide,
 }
 
+/// An intrinsic size keyword as the value of a sizing property (CSS Sizing 3 §3.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SizeKeyword {
+    /// `min-content`.
+    MinContent,
+    /// `max-content`.
+    MaxContent,
+    /// `fit-content`.
+    FitContent,
+}
+
+/// Sizing properties whose value is an intrinsic size keyword; the matching [`Length`] field
+/// of [`LayoutStyle`] is `Auto`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SizeKeywords {
+    /// `width`.
+    pub width: Option<SizeKeyword>,
+    /// `height`.
+    pub height: Option<SizeKeyword>,
+    /// `min-width`.
+    pub min_width: Option<SizeKeyword>,
+    /// `min-height`.
+    pub min_height: Option<SizeKeyword>,
+    /// `max-width`.
+    pub max_width: Option<SizeKeyword>,
+    /// `max-height`.
+    pub max_height: Option<SizeKeyword>,
+}
+
 /// `aspect-ratio`: the preferred ratio as two positive integers in 1/1024 units (`16 / 9` is
 /// `(16384, 9216)`), and whether `auto` was given (a replaced element then prefers its
 /// natural ratio). The initial value is `auto` with no ratio.
@@ -736,6 +765,8 @@ pub struct LayoutStyle {
     pub empty_cells: EmptyCells,
     /// `aspect-ratio`.
     pub aspect_ratio: AspectRatio,
+    /// Intrinsic size keywords of the sizing properties (phase 3, WP-L2b).
+    pub size_keywords: SizeKeywords,
 }
 
 impl Default for LayoutStyle {
@@ -799,6 +830,7 @@ impl Default for LayoutStyle {
             caption_side: CaptionSide::Top,
             empty_cells: EmptyCells::Show,
             aspect_ratio: AspectRatio::default(),
+            size_keywords: SizeKeywords::default(),
         }
     }
 }

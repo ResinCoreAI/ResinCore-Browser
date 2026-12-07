@@ -491,6 +491,79 @@ fn item_widths(engine: &mut Engine<'_>, bx: u32) -> (i32, i32) {
     intrinsic(st, engine.cache, bx)
 }
 
+/// What flex sizing needs of a replaced item whose content is known: its natural size in the
+/// main axis and its preferred aspect ratio as `(main, cross)` terms.
+#[derive(Clone, Copy, Debug)]
+struct ReplacedItem {
+    natural_main: Option<i32>,
+    ratio: Option<(u32, u32)>,
+}
+
+fn replaced_item(st: &State, c: &Container, bx: u32) -> Option<ReplacedItem> {
+    if st.bx(bx)?.kind != BoxKind::Replaced {
+        return None;
+    }
+    let (natural, ratio) = crate::replaced::natural_and_ratio(st, bx)?;
+    Some(ReplacedItem {
+        natural_main: natural.map(|(w, h)| if c.row { w } else { h }),
+        ratio: ratio.map(|(w, h)| if c.row { (w, h) } else { (h, w) }),
+    })
+}
+
+/// `v * a / b` (a size converted through a ratio), saturating.
+fn through(v: i32, (a, b): (u32, u32)) -> i32 {
+    if b == 0 {
+        return v;
+    }
+    crate::geom::clamp(i64::from(v) * i64::from(a) / i64::from(b))
+}
+
+/// Definite inner min / max cross sizes of an item.
+fn cross_limits(c: &Container, it: &Item) -> (i32, Option<i32>) {
+    let s = &it.style;
+    let (min, max, base, pb) = if c.row {
+        (s.min_height, s.max_height, c.spec_h, it.pb_v())
+    } else {
+        (s.min_width, s.max_width, Some(c.inner_w), it.pb_h())
+    };
+    let lo = min
+        .resolve_opt(base)
+        .map_or(0, |v| content_from_spec(s, v, pb));
+    let hi = max.resolve_opt(base).map(|v| content_from_spec(s, v, pb));
+    (lo, hi)
+}
+
+/// The main-axis content size of a replaced item (its min-content and max-content size are
+/// the same): its inner cross size `cross` converted through the aspect ratio when there is
+/// one and `cross` is known (§9.2 step 3 E), else its natural main size; with a ratio, kept
+/// within the item's min / max cross sizes converted through it (§4.5).
+fn replaced_main(c: &Container, it: &Item, r: &ReplacedItem, cross: Option<i32>) -> Option<i32> {
+    let mut v = match (r.ratio, cross) {
+        (Some(q), Some(x)) => through(x, q),
+        _ => r.natural_main?,
+    };
+    if let Some(q) = r.ratio {
+        let (lo, hi) = cross_limits(c, it);
+        if let Some(hi) = hi {
+            v = v.min(through(hi, q));
+        }
+        v = v.max(through(lo, q));
+    }
+    Some(v.max(0))
+}
+
+/// The inner cross size an item is known to have before its main size is resolved: its
+/// definite cross-size property, or the stretched size in a single-line container with a
+/// definite cross size (§9.8 1).
+fn known_cross(c: &Container, it: &Item) -> Option<i32> {
+    definite_cross(c, it).or_else(|| {
+        let line = if c.row { c.spec_h } else { Some(c.inner_w) };
+        let line = line.filter(|_| !c.wrap && stretches(c, it))?;
+        let pb = if c.row { it.pb_v() } else { it.pb_h() };
+        Some(clamp_cross(c, it, sub(sub(line, cross_margins(c, it)), pb)))
+    })
+}
+
 /// The `align-self` of an item, with `auto` and `normal` resolved (§8.3).
 fn align_of(c: &Container, it: &Item) -> AlignItems {
     match it.style.align_self.unwrap_or(c.style.align_items) {
@@ -552,7 +625,13 @@ fn row_main_sizes(engine: &mut Engine<'_>, c: &mut Container) {
     c.inner_main = c.inner_w;
     for i in 0..c.items.len() {
         let bx = c.items[i].bx;
-        let (lo, hi) = item_widths(engine, bx);
+        let (mut lo, mut hi) = item_widths(engine, bx);
+        if let Some(r) = replaced_item(engine.st, c, bx) {
+            let it = &c.items[i];
+            if let Some(v) = replaced_main(c, it, &r, known_cross(c, it)) {
+                (lo, hi) = (v, v);
+            }
+        }
         let it = &mut c.items[i];
         let s = it.style;
         let pb = it.pb_h();
@@ -691,14 +770,24 @@ fn column_main(engine: &mut Engine<'_>, c: &mut Container) {
     let pb_v = add(f.padding.vertical(), f.border.vertical());
     let cb_h = f.cb_h;
     let s = c.style;
-    for it in &mut c.items {
+    // Content heights; a replaced item's comes from its width through its aspect ratio.
+    let contents: Vec<i32> = c
+        .items
+        .iter()
+        .map(|it| {
+            replaced_item(engine.st, c, it.bx)
+                .and_then(|r| replaced_main(c, it, &r, Some(it.laid_w)))
+                .unwrap_or(it.content_h)
+        })
+        .collect();
+    for (k, it) in c.items.iter_mut().enumerate() {
         let st = it.style;
         let pb = it.pb_v();
         let spec = |l: Length| {
             l.resolve_opt(c.spec_h)
                 .map(|v| content_from_spec(&st, v, pb))
         };
-        let content = it.content_h;
+        let content = contents.get(k).copied().unwrap_or(it.content_h);
         it.base = match st.flex_basis {
             FlexBasis::Length(l) => spec(l).unwrap_or(content),
             FlexBasis::Auto => spec(st.height).unwrap_or(content),
@@ -755,8 +844,14 @@ fn column_main(engine: &mut Engine<'_>, c: &mut Container) {
         let line = line_of(c, i);
         let stretch = stretches(c, &c.items[i]);
         let it = &c.items[i];
+        // A replaced item with an automatic width takes it from its used height (§9.4 7).
+        let ratio_w = replaced_item(engine.st, c, it.bx)
+            .and_then(|r| r.ratio)
+            .filter(|_| definite_cross(c, it).is_none());
         let w = if stretch {
             clamp_cross(c, it, sub(sub(line.cross, cross_margins(c, it)), it.pb_h()))
+        } else if let Some((a, b)) = ratio_w {
+            clamp_cross(c, it, through(it.main, (b, a)))
         } else {
             it.laid_w
         };
@@ -1218,6 +1313,11 @@ fn place(engine: &mut Engine<'_>, c: &mut Container) {
             fr.h = bh;
             // Content that overflows the new height still counts for the document height.
             fr.bottom = fr.bottom.max(bh);
+        }
+        // The content box a replaced item draws its image into (WP-L1) follows the resize.
+        if let Some((r, _)) = engine.ext.replaced.get_mut(&it.frag) {
+            r.width = w.max(0);
+            r.height = h.max(0);
         }
         if c.row {
             it.cross = h;

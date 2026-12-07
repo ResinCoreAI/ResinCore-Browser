@@ -27,7 +27,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use patina_gfx::Canvas;
-use patina_render::{LoadOptions, Page, ResourceLoader, Viewport};
+use patina_ipc::renderer::ResourceError;
+use patina_render::{LoadOptions, Page, PageOutput, ResourceLoader, Viewport};
 use patina_text::FontSet;
 
 /// Lowest pass rate accepted, over the in-scope tests (with and without Ahem). The design asks
@@ -221,6 +222,32 @@ fn fuzzy(html: &str) -> (u8, usize) {
     out
 }
 
+/// The URL a vendored page is loaded at: the vendored tree is served at the root of this
+/// origin, so root-relative and relative `src` values resolve as on the WPT server.
+const ORIGIN: &str = "file:///wpt/";
+
+/// Answers the page's image requests from the vendored tree, as a host does through
+/// `Page::pending_resources` / `Page::resource_arrived` (WP-IM). A URL outside the tree (or a
+/// missing file) is a network error, so the page shows what it shows for a broken image.
+fn load_images(root: &Path, path: &Path, page: &mut Page) {
+    let Ok(rel) = path.strip_prefix(root) else {
+        return;
+    };
+    let rel = rel.to_string_lossy().replace('\\', "/");
+    page.set_image_base_url(&format!("{ORIGIN}{rel}"));
+    for out in page.pending_resources() {
+        let PageOutput::RequestResource { req, url, .. } = out else {
+            continue;
+        };
+        let bytes = url
+            .strip_prefix(ORIGIN)
+            .and_then(|p| resolve(root, root, &format!("/{p}")))
+            .and_then(|p| std::fs::read(p).ok());
+        let result = bytes.as_deref().ok_or(ResourceError::Network);
+        page.resource_arrived(req, result);
+    }
+}
+
 fn render(root: &Path, path: &Path, html: &str, fonts: &Arc<FontSet>) -> Canvas {
     let doc = patina_html::parse_str(html, &patina_html::ParseOptions::default()).document;
     let loader = Loader { root, page: path };
@@ -229,8 +256,10 @@ fn render(root: &Path, path: &Path, html: &str, fonts: &Arc<FontSet>) -> Canvas 
         fonts: Arc::clone(fonts),
         ..LoadOptions::default()
     };
-    Page::from_document_with(doc, Viewport::new(WIDTH, HEIGHT), &opts)
-        .render_viewport(0, WIDTH, HEIGHT)
+    let mut page = Page::from_document_with(doc, Viewport::new(WIDTH, HEIGHT), &opts);
+    load_images(root, path, &mut page);
+    // Painting lays the page out again with the natural sizes of the images that arrived.
+    page.render_viewport(0, WIDTH, HEIGHT)
 }
 
 /// HTML elements without an end tag.

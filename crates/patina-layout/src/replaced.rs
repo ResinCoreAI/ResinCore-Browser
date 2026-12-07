@@ -165,6 +165,15 @@ pub(crate) fn used_width(st: &State, bx: u32, avail: i32) -> Option<i32> {
     Some(w.max(0))
 }
 
+/// Natural size (1/64 px, either side may be missing) and preferred aspect ratio of replaced
+/// box `bx`, when its content is known (flex sizing of replaced items, WP-L2). `None` for a
+/// box whose content the source did not describe (it keeps its phase-2 layout).
+pub(crate) fn natural_and_ratio(st: &State, bx: u32) -> Option<(Option<(i32, i32)>, Option<(u32, u32)>)> {
+    let f = facts(st, bx, 0)?;
+    let c = f.content?;
+    Some((c.intrinsic, f.ratio))
+}
+
 /// Used content height of replaced box `bx` whose CSS `height` is `auto` and whose content
 /// width is `w`; `None` keeps the phase-2 height (the alt text).
 pub(crate) fn used_height(st: &State, bx: u32, w: i32) -> Option<i32> {

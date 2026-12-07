@@ -568,6 +568,12 @@ impl Engine<'_> {
         let w = match spec {
             Some(w) => clamp_width(s, w, Some(cb_w), pb),
             None if replaced => self.replaced_width(bx, sub(avail, add(pb, e.margin.horizontal()))),
+            // `width: fit-content` (CSS Sizing 3 §3.2; min-/max-content are lengths already,
+            // `measure::resolve_size_keywords`).
+            None if s.size_keywords.width == Some(crate::style::SizeKeyword::FitContent) => {
+                let fit = self.shrink_to_fit(bx, sub(avail, add(pb, e.margin.horizontal())));
+                clamp_width(st.style(bx), fit, Some(cb_w), pb)
+            }
             None => {
                 let ml = if e.auto_left { 0 } else { e.margin.left };
                 let mr = if e.auto_right { 0 } else { e.margin.right };

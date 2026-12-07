@@ -329,3 +329,70 @@ pub(crate) fn ifc_intrinsic(st: &State, cache: &mut [Option<(i32, i32)>], ifc: &
     max = max.max(sub(line, line_trail));
     (min.max(0), max.max(min).max(0))
 }
+
+/// `min-content` / `max-content` values of `width`, `min-width` and `max-width` (CSS Sizing 3
+/// §3.2) become lengths: a box's intrinsic widths do not depend on the available width, so
+/// the keyword names one length for every layout. Each such box gets a style of its own (made
+/// once, kept in `made` and updated in place when the intrinsic widths change); its
+/// `size_keywords` stay, so the values can be computed again. Boxes are visited children
+/// first (a child has a larger index than its parent), so an intrinsic width that depends on
+/// a descendant's keyword sees the resolved length. `fit-content` depends on the available
+/// width and is resolved by layout (`flow`, `flex`).
+pub(crate) fn resolve_size_keywords(
+    st: &mut State,
+    cache: &mut [Option<(i32, i32)>],
+    made: &mut std::collections::HashMap<u32, u32>,
+) {
+    use crate::style::SizeKeyword as K;
+    let fixed = |k: Option<K>| matches!(k, Some(K::MinContent | K::MaxContent));
+    for i in (0..st.boxes.len()).rev() {
+        let Some(b) = st.boxes.get(i) else { continue };
+        let style = b.style;
+        let s = *st.style_at(style);
+        let k = s.size_keywords;
+        if !(fixed(k.width) || fixed(k.min_width) || fixed(k.max_width)) {
+            continue;
+        }
+        let bx = i as u32;
+        let (lo, hi) = intrinsic(st, cache, bx);
+        let e = edges(&s, 0);
+        let pb = match s.box_sizing {
+            BoxSizing::ContentBox => 0,
+            BoxSizing::BorderBox => add(e.padding.horizontal(), e.border.horizontal()),
+        };
+        let len = |kw: Option<K>, cur: Length| match kw {
+            Some(K::MinContent) => Length::Px(add(lo, pb)),
+            Some(K::MaxContent) => Length::Px(add(hi, pb)),
+            _ => cur,
+        };
+        let mut ns = s;
+        ns.width = len(k.width, s.width);
+        ns.min_width = len(k.min_width, s.min_width);
+        ns.max_width = len(k.max_width, s.max_width);
+        let idx = match made.get(&bx).copied() {
+            Some(idx) if (idx as usize) < st.styles.len() => {
+                st.styles[idx as usize] = ns;
+                idx
+            }
+            _ => {
+                let idx = st.styles.len() as u32;
+                let id = st
+                    .style_ids
+                    .get(style as usize)
+                    .copied()
+                    .unwrap_or(crate::style::StyleId::ANONYMOUS);
+                let font = st.font_of(style);
+                st.styles.push(ns);
+                st.style_ids.push(id);
+                if st.style_font.len() == idx as usize {
+                    st.style_font.push(font);
+                }
+                made.insert(bx, idx);
+                idx
+            }
+        };
+        if let Some(b) = st.boxes.get_mut(i) {
+            b.style = idx;
+        }
+    }
+}

@@ -844,12 +844,30 @@ fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId) {
         P::Left => dst.inset.left = src.inset.left,
         P::Float => dst.float = src.float,
         P::Clear => dst.clear = src.clear,
-        P::Width => dst.width = src.width,
-        P::Height => dst.height = src.height,
-        P::MinWidth => dst.min_width = src.min_width,
-        P::MinHeight => dst.min_height = src.min_height,
-        P::MaxWidth => dst.max_width = src.max_width,
-        P::MaxHeight => dst.max_height = src.max_height,
+        P::Width => {
+            dst.width = src.width;
+            dst.size_keywords.width = src.size_keywords.width;
+        }
+        P::Height => {
+            dst.height = src.height;
+            dst.size_keywords.height = src.size_keywords.height;
+        }
+        P::MinWidth => {
+            dst.min_width = src.min_width;
+            dst.size_keywords.min_width = src.size_keywords.min_width;
+        }
+        P::MinHeight => {
+            dst.min_height = src.min_height;
+            dst.size_keywords.min_height = src.size_keywords.min_height;
+        }
+        P::MaxWidth => {
+            dst.max_width = src.max_width;
+            dst.size_keywords.max_width = src.size_keywords.max_width;
+        }
+        P::MaxHeight => {
+            dst.max_height = src.max_height;
+            dst.size_keywords.max_height = src.size_keywords.max_height;
+        }
         P::MarginTop => dst.margin.top = src.margin.top,
         P::MarginRight => dst.margin.right = src.margin.right,
         P::MarginBottom => dst.margin.bottom = src.margin.bottom,
@@ -1014,13 +1032,20 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
         }
         P::Width | P::Height | P::MinWidth | P::MinHeight | P::MaxWidth | P::MaxHeight => {
             if let Some(l) = box_len(v, em, ctx) {
+                let kw = match v {
+                    Value::Kw(Kw::MinContent) => Some(SizeKeyword::MinContent),
+                    Value::Kw(Kw::MaxContent) => Some(SizeKeyword::MaxContent),
+                    Value::Kw(Kw::FitContent) => Some(SizeKeyword::FitContent),
+                    _ => None,
+                };
+                let k = &mut s.size_keywords;
                 match p {
-                    P::Width => s.width = l,
-                    P::Height => s.height = l,
-                    P::MinWidth => s.min_width = l,
-                    P::MinHeight => s.min_height = l,
-                    P::MaxWidth => s.max_width = l,
-                    _ => s.max_height = l,
+                    P::Width => (s.width, k.width) = (l, kw),
+                    P::Height => (s.height, k.height) = (l, kw),
+                    P::MinWidth => (s.min_width, k.min_width) = (l, kw),
+                    P::MinHeight => (s.min_height, k.min_height) = (l, kw),
+                    P::MaxWidth => (s.max_width, k.max_width) = (l, kw),
+                    _ => (s.max_height, k.max_height) = (l, kw),
                 }
             }
         }
