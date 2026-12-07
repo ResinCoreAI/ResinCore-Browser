@@ -487,6 +487,15 @@ pub(crate) fn parse_longhand(
         | P::GridColumnEnd => {
             return valid_grid(p, items, s, e).then(|| Value::Tokens(data.push_items(items, s, e)));
         }
+        P::BackgroundImage
+        | P::BoxShadow
+        | P::BorderTopLeftRadius
+        | P::BorderTopRightRadius
+        | P::BorderBottomRightRadius
+        | P::BorderBottomLeftRadius => {
+            return valid_decor(p, items, s, e)
+                .then(|| Value::Tokens(data.push_items(items, s, e)));
+        }
         P::AlignItems | P::AlignSelf | P::AlignContent | P::JustifyItems | P::JustifySelf => {
             if let Some(v) = two_word_baseline(items, s, e) {
                 return Some(v);
@@ -509,6 +518,32 @@ fn grid_len_check(items: &[Item], k: usize) -> Option<crate::values::Length> {
     match length_token(items.get(k)?, true, false)? {
         Value::Len(v, _) => Some(Length::Px(if v < 0.0 { -1 } else { 0 })),
         _ => None,
+    }
+}
+
+/// Type check of a color inside a decoration value.
+fn color_check(items: &[Item], k: usize) -> Option<Rgba> {
+    color::parse_one(items, k).map(|_| Rgba::TRANSPARENT)
+}
+
+/// `true` if `s..e` is a valid value of decoration longhand `p` (see [`crate::decor`]).
+fn valid_decor(p: PropId, items: &[Item], s: usize, e: usize) -> bool {
+    use crate::decor;
+    use PropId as P;
+    match p {
+        P::BackgroundImage => {
+            decor::parse_images(items, s, e, false, &grid_len_check, &color_check).is_some()
+        }
+        P::BoxShadow => decor::parse_shadows(
+            items,
+            s,
+            e,
+            &grid_len_check,
+            &color_check,
+            Rgba::TRANSPARENT,
+        )
+        .is_some(),
+        _ => decor::parse_radius(items, s, e, &grid_len_check).is_some(),
     }
 }
 
@@ -592,6 +627,13 @@ fn longhand_component(
         P::TextAlign => kw_in(it, TEXT_ALIGN),
         P::TextIndent => length(data, items, k, true, false),
         P::WhiteSpace => kw_in(it, WHITE_SPACE),
+        P::TextTransform => kw_in(
+            it,
+            &[Kw::None, Kw::Uppercase, Kw::Lowercase, Kw::Capitalize],
+        ),
+        P::LetterSpacing => {
+            kw_in(it, &[Kw::Normal]).or_else(|| length(data, items, k, false, false))
+        }
         P::WordBreak => kw_in(it, WORD_BREAK),
         P::OverflowWrap => kw_in(it, OVERFLOW_WRAP),
         P::LineBreak => kw_in(it, LINE_BREAK),
@@ -647,7 +689,13 @@ fn longhand_component(
         | P::GridRowStart
         | P::GridRowEnd
         | P::GridColumnStart
-        | P::GridColumnEnd => None,
+        | P::GridColumnEnd
+        | P::BackgroundImage
+        | P::BoxShadow
+        | P::BorderTopLeftRadius
+        | P::BorderTopRightRadius
+        | P::BorderBottomRightRadius
+        | P::BorderBottomLeftRadius => None,
     }
 }
 
@@ -950,7 +998,13 @@ pub(crate) fn parse_shorthand(
         | Sh::BorderWidth
         | Sh::BorderStyle
         | Sh::BorderColor => box_values(data, items, s, e, longs, out),
-        Sh::BorderTop | Sh::BorderRight | Sh::BorderBottom | Sh::BorderLeft | Sh::Border => {
+        Sh::BorderTop
+        | Sh::BorderRight
+        | Sh::BorderBottom
+        | Sh::BorderLeft
+        | Sh::Border
+        | Sh::BorderInline
+        | Sh::BorderBlock => {
             let Some(parts) = border_parts(data, items, s, e) else {
                 return false;
             };
@@ -1046,6 +1100,32 @@ pub(crate) fn parse_shorthand(
                 P::BackgroundColor,
                 color.unwrap_or(Value::Color(Rgba::TRANSPARENT)),
             ));
+            // The layers' images (other layer components are skipped when computed).
+            if crate::decor::parse_images(items, s, e, true, &grid_len_check, &color_check)
+                .is_none()
+            {
+                return false;
+            }
+            out.push((
+                P::BackgroundImage,
+                Value::Tokens(data.push_items(items, s, e)),
+            ));
+            true
+        }
+        Sh::BorderRadius => {
+            let Some(corners) = crate::decor::radius_shorthand(items, s, e) else {
+                return false;
+            };
+            for (&p, (h, v)) in longs.iter().zip(corners) {
+                let a = (h, syntax::next_sibling(items, h));
+                let b = (v, syntax::next_sibling(items, v));
+                if crate::decor::parse_radius(items, a.0, a.1, &grid_len_check).is_none()
+                    || crate::decor::parse_radius(items, b.0, b.1, &grid_len_check).is_none()
+                {
+                    return false;
+                }
+                out.push((p, Value::Tokens(data.push_pair(items, a, b))));
+            }
             true
         }
         Sh::TextDecoration => {
@@ -1076,7 +1156,14 @@ pub(crate) fn parse_shorthand(
             out.push((P::TextDecorationColor, color.unwrap_or(init)));
             true
         }
-        Sh::Overflow | Sh::Gap => {
+        Sh::Overflow
+        | Sh::Gap
+        | Sh::MarginInline
+        | Sh::MarginBlock
+        | Sh::PaddingInline
+        | Sh::PaddingBlock
+        | Sh::InsetInline
+        | Sh::InsetBlock => {
             let c = comps(items, s, e);
             let (a, b) = match c.as_slice() {
                 [a] => (*a, *a),

@@ -38,6 +38,7 @@ fn boxes_text_borders_and_clips() {
         border_colors: [RED, BLUE, RED, Rgba::TRANSPARENT],
         border_solid: [true, true, true, false],
         visible: true,
+        decor: None,
     });
     let mut b = FixtureBuilder::new();
     let root = b.add_box(None, page, Rect::from_px(0, 0, 800, 600), None);

@@ -38,7 +38,7 @@ use crate::geom::{MAX_COORD, PX};
 use crate::style::{
     BorderStyle, BoxSizing, Clear, DecorationLines, Display, Float, FontQuery, LayoutStyle, Length,
     LineBreakStrictness, LineHeight, ListStyleType, Overflow, OverflowWrap, Position, Rgba,
-    StyleId, StyleSource, TextAlign, Visibility, WhiteSpace, WordBreak,
+    StyleId, StyleSource, TextAlign, TextTransform, Visibility, WhiteSpace, WordBreak,
 };
 use crate::text::{
     BreakKind, FontId, FontMetrics, GlyphRun, LineBreakOptions, LineBreaker, Shaper,
@@ -60,6 +60,8 @@ pub struct CssStyles<'a> {
     families: Vec<Arc<[FontFamily]>>,
     /// Grid properties per group, `None` when all initial (shared between equal groups).
     grids: Vec<Option<Arc<crate::GridSpec>>>,
+    /// Paint decorations per group (shared between equal groups).
+    decors: Vec<Option<Arc<css::decor::BoxDecor>>>,
 }
 
 /// Most distinct `font-family` lists interned; later lists share key 0.
@@ -73,12 +75,22 @@ impl<'a> CssStyles<'a> {
         let mut converted = Vec::with_capacity(styles.group_count());
         let mut grids = Vec::with_capacity(styles.group_count());
         let mut grid_index: HashMap<crate::GridSpec, Arc<crate::GridSpec>> = HashMap::new();
+        let mut decors = Vec::with_capacity(styles.group_count());
+        let mut decor_index: HashMap<css::decor::BoxDecor, Arc<css::decor::BoxDecor>> =
+            HashMap::new();
         for i in 0..styles.group_count() {
             let Some(cs) = styles.group(i) else {
                 converted.push(LayoutStyle::default());
                 grids.push(None);
+                decors.push(None);
                 continue;
             };
+            decors.push(css::decor::BoxDecor::of(cs).map(|d| {
+                decor_index
+                    .entry(d.clone())
+                    .or_insert_with(|| Arc::new(d))
+                    .clone()
+            }));
             let g = grid_spec(cs);
             grids.push((g != crate::GridSpec::default()).then(|| {
                 grid_index
@@ -103,6 +115,7 @@ impl<'a> CssStyles<'a> {
             converted,
             families,
             grids,
+            decors,
         }
     }
 
@@ -127,6 +140,10 @@ impl StyleSource for CssStyles<'_> {
 
     fn grid_spec(&self, id: StyleId) -> Option<Arc<crate::GridSpec>> {
         self.grids.get(id.0 as usize).cloned().flatten()
+    }
+
+    fn box_decor(&self, id: StyleId) -> Option<Arc<css::decor::BoxDecor>> {
+        self.decors.get(id.0 as usize).cloned().flatten()
     }
 }
 
@@ -330,6 +347,13 @@ pub fn convert_style(cs: &ComputedStyle, family: u32) -> LayoutStyle {
                 .contains(css::TextDecorationLine::LINE_THROUGH),
         },
         white_space,
+        text_transform: match cs.text_transform {
+            css::TextTransform::None => TextTransform::None,
+            css::TextTransform::Uppercase => TextTransform::Uppercase,
+            css::TextTransform::Lowercase => TextTransform::Lowercase,
+            css::TextTransform::Capitalize => TextTransform::Capitalize,
+        },
+        letter_spacing: cs.letter_spacing,
         word_break,
         overflow_wrap,
         line_break,

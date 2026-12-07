@@ -18,7 +18,7 @@ use resincore_dom::{Document, NodeId, NodeKind, NodeRef};
 use crate::geom::{MAX_COORD, PX};
 use crate::style::{
     Display, DisplayInside, Float, LayoutStyle, Length, ListStyleType, Position, Rgba, StyleId,
-    StyleSource, WhiteSpace,
+    StyleSource, TextTransform, WhiteSpace,
 };
 use crate::text::{
     BreakKind, FontId, FontMetrics, GlyphRun, LineBreakOptions, LineBreaker, Shaper,
@@ -217,6 +217,8 @@ pub(crate) struct State {
     pub inline_rel: HashMap<u32, Vec<u32>>,
     /// Grid properties per style index, for the styles that set any (modern-css design §4).
     pub grids: HashMap<u32, std::sync::Arc<crate::GridSpec>>,
+    /// Paint decorations per style index, for the styles that have any.
+    pub decors: HashMap<u32, std::sync::Arc<resincore_css::decor::BoxDecor>>,
 }
 
 impl State {
@@ -332,6 +334,7 @@ pub(crate) fn build(
             propagated: Vec::new(),
             inline_rel: HashMap::new(),
             grids: HashMap::new(),
+            decors: HashMap::new(),
         },
         style_map: HashMap::new(),
         anon_map: HashMap::new(),
@@ -415,6 +418,9 @@ impl Builder<'_> {
         self.st.style_ids.push(id);
         if let Some(g) = self.src.grid_spec(id) {
             self.st.grids.insert(s, g);
+        }
+        if let Some(d) = self.src.box_decor(id) {
+            self.st.decors.insert(s, d);
         }
         self.style_map.insert(id, s);
         Some(s)
@@ -1023,6 +1029,7 @@ impl Builder<'_> {
     fn add_text(&mut self, text: &str, style: u32, src: Option<NodeId>) -> Result<(), LayoutError> {
         let st = *self.st.style_at(style);
         let ws = st.white_space;
+        let tt = st.text_transform;
         let ci = self.top().container;
         let has_target = matches!(
             self.stack.get(ci).map(|e| e.kind),
@@ -1113,6 +1120,12 @@ impl Builder<'_> {
                 continue;
             }
             note(ifc, di);
+            let c = if tt == TextTransform::None {
+                c
+            } else {
+                let prev = ifc.text.chars().next_back();
+                tt.apply(c, prev.is_some_and(char::is_alphanumeric))
+            };
             ifc.text.push(c);
             ifc.last_space = false;
         }
@@ -1423,6 +1436,15 @@ pub(crate) fn prepare_text(st: &mut State, shaper: &dyn Shaper, breaker: &dyn Li
                         && ifc.text.as_bytes().get(cl as usize) == Some(&b'\t')
                     {
                         adv = s.font.size.saturating_mul(4).min(MAX_COORD / 16);
+                    }
+                    // `letter-spacing`: after the last glyph of each cluster.
+                    if s.letter_spacing != 0
+                        && run
+                            .clusters
+                            .get(k + 1)
+                            .is_none_or(|&n| n != run.clusters[k])
+                    {
+                        adv = adv.saturating_add(s.letter_spacing);
                     }
                     ifc.glyphs.push(run.glyphs[k]);
                     ifc.advances.push(adv);

@@ -350,6 +350,30 @@ impl SheetData {
         R32::new(base as u32, self.tokens.len() as u32)
     }
 
+    /// Push the components `a` and `b` (each `[start, end)` of `items`) as one token list,
+    /// separated by white space.
+    pub fn push_pair(&mut self, items: &[Item], a: (usize, usize), b: (usize, usize)) -> R32 {
+        let base = self.tokens.len();
+        for (n, (s, e)) in [a, b].into_iter().enumerate() {
+            let e = e.min(items.len());
+            if n == 1 {
+                self.tokens
+                    .push(Item::Token(crate::syntax::Token::Whitespace));
+            }
+            let off = self.tokens.len() - base;
+            if let Some(src) = items.get(s..e) {
+                self.tokens.extend(src.iter().map(|it| match it {
+                    Item::Block { kind, end } => Item::Block {
+                        kind: kind.clone(),
+                        end: ((*end as usize).clamp(s, e) - s + off) as u32,
+                    },
+                    t => t.clone(),
+                }));
+            }
+        }
+        R32::new(base as u32, self.tokens.len() as u32)
+    }
+
     /// Clear everything, keeping allocations.
     pub fn clear(&mut self) {
         self.strings.clear();

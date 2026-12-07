@@ -802,6 +802,7 @@ fn calc_value(p: PropId, toks: &[crate::syntax::Item], s: &ComputedStyle, ctx: &
             | P::MarginLeft
             | P::TextIndent
             | P::VerticalAlign
+            | P::LetterSpacing
     );
     // CSS Values 4 §10.12: clamp a result outside the property's range. With a percentage
     // part the sign is known only at used-value time; layout clamps sizes there.
@@ -959,6 +960,8 @@ fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId) {
         P::TextIndent => dst.text_indent = src.text_indent,
         P::TextDecorationLine => dst.text_decoration_line = src.text_decoration_line,
         P::WhiteSpace => dst.white_space = src.white_space,
+        P::TextTransform => dst.text_transform = src.text_transform,
+        P::LetterSpacing => dst.letter_spacing = src.letter_spacing,
         P::WordBreak => dst.word_break = src.word_break,
         P::OverflowWrap => dst.overflow_wrap = src.overflow_wrap,
         P::LineBreak => dst.line_break = src.line_break,
@@ -1002,6 +1005,71 @@ fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId) {
         P::GridColumnEnd => dst.grid_column.1 = src.grid_column.1.clone(),
         P::JustifyItems => dst.justify_items = src.justify_items,
         P::JustifySelf => dst.justify_self = src.justify_self,
+        P::BackgroundImage => dst.background_image = src.background_image.clone(),
+        P::BoxShadow => dst.box_shadow = src.box_shadow.clone(),
+        P::BorderTopLeftRadius => dst.border_radius[0] = src.border_radius[0],
+        P::BorderTopRightRadius => dst.border_radius[1] = src.border_radius[1],
+        P::BorderBottomRightRadius => dst.border_radius[2] = src.border_radius[2],
+        P::BorderBottomLeftRadius => dst.border_radius[3] = src.border_radius[3],
+    }
+}
+
+/// Largest `letter-spacing` magnitude kept (1/64 px): 1000 px.
+const MAX_LETTER_SPACING: i32 = 1000 * PX;
+
+/// Compute one decoration longhand (its value is kept as items, see [`crate::decor`]).
+fn apply_decor(
+    s: &mut ComputedStyle,
+    p: PropId,
+    v: Value,
+    view: &SheetView<'_>,
+    em: i32,
+    ctx: &Ctx<'_>,
+) {
+    use crate::decor;
+    use PropId as P;
+    let Value::Tokens(r) = v else { return };
+    let t = view.tokens(r);
+    let len = |items: &[crate::syntax::Item], k: usize| grid_len(items, k, em, ctx);
+    let current = s.color;
+    let color = |items: &[crate::syntax::Item], k: usize| match crate::color::parse_one(items, k)? {
+        crate::color::Color::CurrentColor => Some(current),
+        c => c.to_rgba(),
+    };
+    match p {
+        P::BackgroundImage => {
+            if let Some(list) = decor::parse_images(t, 0, t.len(), true, &len, &color) {
+                s.background_image = if list.iter().all(Option::is_none) {
+                    decor::no_images()
+                } else {
+                    Arc::from(list)
+                };
+            }
+        }
+        P::BoxShadow => {
+            if let Some(list) = decor::parse_shadows(t, 0, t.len(), &len, &color, current) {
+                s.box_shadow = if list.is_empty() {
+                    decor::no_shadows()
+                } else {
+                    Arc::from(list)
+                };
+            }
+        }
+        P::BorderTopLeftRadius
+        | P::BorderTopRightRadius
+        | P::BorderBottomRightRadius
+        | P::BorderBottomLeftRadius => {
+            if let Some(r) = decor::parse_radius(t, 0, t.len(), &len) {
+                let i = match p {
+                    P::BorderTopLeftRadius => 0,
+                    P::BorderTopRightRadius => 1,
+                    P::BorderBottomRightRadius => 2,
+                    _ => 3,
+                };
+                s.border_radius[i] = r;
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1400,6 +1468,23 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
                 s.text_decoration_line = TextDecorationLine(d);
             }
         }
+        P::TextTransform => {
+            if let Some(k) = kw {
+                s.text_transform = match k {
+                    Kw::Uppercase => TextTransform::Uppercase,
+                    Kw::Lowercase => TextTransform::Lowercase,
+                    Kw::Capitalize => TextTransform::Capitalize,
+                    _ => TextTransform::None,
+                };
+            }
+        }
+        P::LetterSpacing => {
+            if kw == Some(Kw::Normal) {
+                s.letter_spacing = 0;
+            } else if let Some(Length::Px(v)) = len_value(v, em, ctx) {
+                s.letter_spacing = v.clamp(-MAX_LETTER_SPACING, MAX_LETTER_SPACING);
+            }
+        }
         P::WhiteSpace => {
             if let Some(k) = kw {
                 s.white_space = match k {
@@ -1702,6 +1787,12 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
         | P::GridRowEnd
         | P::GridColumnStart
         | P::GridColumnEnd => apply_grid(s, p, v, view, em, ctx),
+        P::BackgroundImage
+        | P::BoxShadow
+        | P::BorderTopLeftRadius
+        | P::BorderTopRightRadius
+        | P::BorderBottomRightRadius
+        | P::BorderBottomLeftRadius => apply_decor(s, p, v, view, em, ctx),
         P::JustifyItems => {
             if let Some(k) = kw {
                 s.justify_items = justify_kw(k);
@@ -2003,6 +2094,29 @@ mod tests {
             parent.grid_column = (GridLine::Line(1), GridLine::Span(2));
             parent.justify_items = AlignItems::Center;
             parent.justify_self = Some(AlignItems::End);
+        }
+        {
+            use crate::decor::*;
+            let stops: Arc<[ColorStop]> = Arc::from(vec![
+                ColorStop {
+                    color: Rgba::new(1, 2, 3, 4),
+                    pos: None,
+                };
+                2
+            ]);
+            parent.background_image = Arc::from(vec![Some(Gradient::Linear {
+                dir: LinearDir::Angle(0),
+                stops,
+                repeating: false,
+            })]);
+            parent.box_shadow = Arc::from(vec![Shadow {
+                offset: [1, 2],
+                blur: 3,
+                spread: 4,
+                color: Rgba::new(1, 2, 3, 4),
+                inset: true,
+            }]);
+            parent.border_radius = [[Length::Px(5); 2]; 4];
         }
         let mut child = ComputedStyle::initial();
         child.inherit_from(&parent);

@@ -223,6 +223,20 @@ impl TextDecorationLine {
     }
 }
 
+/// `text-transform` (modern-css design §6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum TextTransform {
+    /// `none`.
+    #[default]
+    None,
+    /// `uppercase`.
+    Uppercase,
+    /// `lowercase`.
+    Lowercase,
+    /// `capitalize`.
+    Capitalize,
+}
+
 /// `white-space`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum WhiteSpace {
@@ -887,6 +901,20 @@ pub struct ComputedStyle {
     pub justify_items: AlignItems,
     /// `justify-self`: `None` is `auto` (use the parent's `justify-items`).
     pub justify_self: Option<AlignItems>,
+
+    // ---------------------------------------------------------------- modern CSS (decorations)
+    /// `background-image` layers, top first (`None` = `none`, an image or an unsupported
+    /// gradient), colors computed.
+    pub background_image: Arc<[Option<crate::decor::Gradient>]>,
+    /// `box-shadow`, first on top.
+    pub box_shadow: Arc<[crate::decor::Shadow]>,
+    /// `border-*-radius` (top-left, top-right, bottom-right, bottom-left), horizontal and
+    /// vertical radius each.
+    pub border_radius: [[Length; 2]; 4],
+    /// `text-transform` (inherited).
+    pub text_transform: TextTransform,
+    /// `letter-spacing` in 1/64 px (`normal` = 0; inherited).
+    pub letter_spacing: i32,
 }
 
 /// Initial `font-size` (`medium`) in 1/64 px.
@@ -978,6 +1006,11 @@ impl ComputedStyle {
             grid_column: (GridLine::Auto, GridLine::Auto),
             justify_items: AlignItems::Normal,
             justify_self: None,
+            background_image: crate::decor::no_images(),
+            box_shadow: crate::decor::no_shadows(),
+            border_radius: [[Length::Px(0); 2]; 4],
+            text_transform: TextTransform::None,
+            letter_spacing: 0,
         }
     }
 
@@ -1002,6 +1035,8 @@ impl ComputedStyle {
         self.text_align = parent.text_align;
         self.text_indent = parent.text_indent;
         self.white_space = parent.white_space;
+        self.text_transform = parent.text_transform;
+        self.letter_spacing = parent.letter_spacing;
         self.word_break = parent.word_break;
         self.overflow_wrap = parent.overflow_wrap;
         self.line_break = parent.line_break;

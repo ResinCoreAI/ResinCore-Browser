@@ -1089,7 +1089,13 @@ impl Engine<'_> {
                 content_h = content_h.max(measured);
             }
         } else {
-            content_h = clamp_height(&s, content_h.max(0), f.cb_h, pb_v);
+            let measured = content_h.max(0);
+            content_h = clamp_height(&s, measured, f.cb_h, pb_v);
+            // An intrinsic size keyword in `min-height` is the content height, which wins
+            // over a smaller `max-height` (CSS Sizing 3 §3.2).
+            if s.size_keywords.min_height.is_some() {
+                content_h = content_h.max(measured);
+            }
         }
         if b.kind == BoxKind::Viewport {
             content_h = self.vh;
@@ -1528,12 +1534,23 @@ impl Engine<'_> {
         let mut styles = styles;
         styles.sort_by_key(|s| s.0);
         styles.dedup_by_key(|s| s.0);
+        let mut decor: Vec<_> = used_styles
+            .iter()
+            .filter_map(|&s| {
+                let id = *st.style_ids.get(s as usize)?;
+                let d = st.decors.get(&s)?;
+                (id != StyleId::ANONYMOUS).then(|| (id, d.clone()))
+            })
+            .collect();
+        decor.sort_by_key(|s| s.0);
+        decor.dedup_by_key(|s| s.0);
         FragmentTree {
             fragments: out,
             root: 0,
             content_height: content_h,
             truncated: self.truncated,
             styles,
+            decor,
         }
     }
 

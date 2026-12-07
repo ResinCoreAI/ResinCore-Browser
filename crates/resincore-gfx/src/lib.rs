@@ -19,6 +19,7 @@
 
 mod canvas;
 mod coverage;
+mod decor;
 mod glyph;
 mod image;
 mod path;
@@ -38,4 +39,4 @@ pub use raster::{
     MAX_CLIP_DEPTH, MAX_LAYER_BYTES, MAX_LAYERS, MAX_RASTER_ITEMS, Rasterizer, raster,
 };
 
-pub use resincore_paint::{DisplayList, FontId, GlyphInstance, Item, Rect, Rgba};
+pub use resincore_paint::{DisplayList, FontId, GlyphInstance, GradientPaint, Item, Rect, Rgba};

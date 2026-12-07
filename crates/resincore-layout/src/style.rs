@@ -188,6 +188,41 @@ pub enum TextAlign {
     Justify,
 }
 
+/// `text-transform` (modern-css design §6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum TextTransform {
+    /// `none`.
+    #[default]
+    None,
+    /// `uppercase`.
+    Uppercase,
+    /// `lowercase`.
+    Lowercase,
+    /// `capitalize`.
+    Capitalize,
+}
+
+impl TextTransform {
+    /// `c` after the transform; `prev_alnum` says whether the character before it is a
+    /// letter or digit (for `capitalize`). A mapping that changes the UTF-8 length or
+    /// yields several characters is skipped, so paragraph offsets still match the DOM.
+    pub fn apply(self, c: char, prev_alnum: bool) -> char {
+        fn single(mut it: impl Iterator<Item = char>, c: char) -> char {
+            match (it.next(), it.next()) {
+                (Some(m), None) if m.len_utf8() == c.len_utf8() => m,
+                _ => c,
+            }
+        }
+        match self {
+            TextTransform::None => c,
+            TextTransform::Uppercase => single(c.to_uppercase(), c),
+            TextTransform::Lowercase => single(c.to_lowercase(), c),
+            TextTransform::Capitalize if !prev_alnum => single(c.to_uppercase(), c),
+            TextTransform::Capitalize => c,
+        }
+    }
+}
+
 /// `white-space`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum WhiteSpace {
@@ -703,6 +738,10 @@ pub struct LayoutStyle {
     pub text_decoration: DecorationLines,
     /// `white-space`.
     pub white_space: WhiteSpace,
+    /// `text-transform`.
+    pub text_transform: TextTransform,
+    /// `letter-spacing` (1/64 px), added after every character.
+    pub letter_spacing: i32,
     /// `word-break`.
     pub word_break: WordBreak,
     /// `overflow-wrap`.
@@ -809,6 +848,8 @@ impl Default for LayoutStyle {
             text_indent: Length::Px(0),
             text_decoration: DecorationLines::NONE,
             white_space: WhiteSpace::Normal,
+            text_transform: TextTransform::None,
+            letter_spacing: 0,
             word_break: WordBreak::Normal,
             overflow_wrap: OverflowWrap::Normal,
             line_break: LineBreakStrictness::Auto,
@@ -861,6 +902,8 @@ impl LayoutStyle {
             text_align: self.text_align,
             text_indent: self.text_indent,
             white_space: self.white_space,
+            text_transform: self.text_transform,
+            letter_spacing: self.letter_spacing,
             word_break: self.word_break,
             overflow_wrap: self.overflow_wrap,
             line_break: self.line_break,
@@ -920,5 +963,28 @@ pub trait StyleSource {
     fn grid_spec(&self, id: StyleId) -> Option<std::sync::Arc<crate::GridSpec>> {
         let _ = id;
         None
+    }
+    /// Backgrounds, shadows and corner radii of group `id` for paint (modern-css design §5),
+    /// `None` when it has none.
+    fn box_decor(&self, id: StyleId) -> Option<std::sync::Arc<resincore_css::decor::BoxDecor>> {
+        let _ = id;
+        None
+    }
+}
+
+#[cfg(test)]
+mod text_transform_tests {
+    use super::TextTransform;
+
+    #[test]
+    fn keeps_utf8_length() {
+        assert_eq!(TextTransform::Uppercase.apply('a', false), 'A');
+        assert_eq!(TextTransform::Lowercase.apply('Q', true), 'q');
+        assert_eq!(TextTransform::Capitalize.apply('w', false), 'W');
+        assert_eq!(TextTransform::Capitalize.apply('w', true), 'w');
+        // ß uppercases to "SS": left alone.
+        assert_eq!(TextTransform::Uppercase.apply('ß', false), 'ß');
+        // ı (2 bytes) uppercases to I (1 byte): left alone.
+        assert_eq!(TextTransform::Uppercase.apply('ı', false), 'ı');
     }
 }
