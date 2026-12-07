@@ -429,7 +429,7 @@ Corpus เริ่มต้น: harness ของ test262 + ไฟล์ test �
 
 | WP | ชื่อ | ไฟล์ที่เป็นเจ้าของ | รอ | ขนาด |
 |---|---|---|---|---|
-| **VM1** | Bytecode VM + GC + builtin ชุดแรก | `crates/resincore-script/src/{value,heap,gc,runtime,interp,convert,numconv}.rs`, `src/compile/**`, `src/builtins/**`, `tests/{vm,gc,limits_vm,test262_run}.rs`, harness + built-ins subset ใน `tests/data/test262`, fuzz `js_compile`/`js_eval`/`js_json` | — | XL |
+| **VM1** | Bytecode VM + GC + builtin ชุดแรก | `crates/resincore-script/src/vm/**` (`value`, `heap`, `gc`, `runtime`, `interp`, `ops`, `object`, `numconv`, `eval`, `realm`, `host`, `compile/**`, `builtins/**`), `tests/{vm,limits_vm,test262_run}.rs`, harness + built-ins subset ใน `tests/data/test262`, fuzz `js_compile`/`js_eval`/`js_json` | — | XL |
 | **VM2** | Shape + inline cache + lazy compile + Latin-1/rope string + realm lazy + generation check | `src/heap/**` (property map → shape), `src/compile/lazy.rs`, `src/string/**`, fuzz `js_eval_gc` | VM1 | L |
 | **B1** | Promise, job queue, generator, async, Map/Set/Weak*, Symbol ครบ, Reflect, Proxy | `src/builtins/{promise,generator,async,collections,symbol,reflect,proxy}.rs`, frame ที่ย้ายได้ใน `interp.rs` (ส่วน suspend/resume เท่านั้น) | VM1 | L |
 | **B2** | RegExp engine + pattern early error + String regex method, Date, Annex B ส่วนที่เหลือ | `src/regexp/**`, `src/builtins/{regexp,date,annexb}.rs`, `xtask gen unicode-js`, fuzz `js_regexp` | VM1 | L |
@@ -485,4 +485,18 @@ Corpus เริ่มต้น: harness ของ test262 + ไฟล์ test �
 
 ## 22. สถานะ implementation จริง
 
-(WP-VM1 เติมส่วนนี้เมื่อ push — ดูท้ายเอกสาร)
+### WP-VM1 (branch `claude/phase-4-js-bee7dd`, 2026-12-08)
+
+| เรื่อง | สถานะ |
+|---|---|
+| ที่อยู่ | `crates/resincore-script/src/vm/**` (safe Rust ทั้งหมด ไม่มี `unsafe`, ไม่มี dependency ใหม่) · API สาธารณะ: `vm::{Runtime, RuntimeLimits, EvalError, Termination, Value, Kind}` |
+| Engine | NaN-boxed `Value` + arena อ้างด้วย index · bytecode แบบ register · JS→JS call ไม่ใช้ stack ของ Rust · GC mark-sweep แบบ tracing ที่ safepoint เท่านั้น (`gc_stress` รันชุด test ได้) · เพดาน heap/step/frame/native depth/interrupt |
+| ภาษา | ES2015–ES2020 ยกเว้น generator, async, module, BigInt (เรียกแล้ว throw) · closure, TDZ, direct eval + `with`, Annex B block function, mapped `arguments`, destructuring, class + `super`, try/finally, for-in/of + iterator close, label, `let` ต่อรอบ |
+| Builtin | `Object`, `Function` (รวม constructor), `Array`, `String`, `Number`, `Boolean`, `Symbol`, `Math`, `JSON`, `Error` ×7, iterator ของ array/string, global + URI · `RegExp` มี object แต่ยังไม่ match (WP-B2) |
+| test262 ชุดที่ vendor (CI, ratchet) | 7,952 / 9,561 = 83.2% (debug ~70 วินาที) · รายการที่ล้ม 1,609 รายการพร้อมเหตุผลใน `tests/test262-run-expectations.txt` |
+| test262 ชุดเต็ม ES2020 (`full_checkout`, upstream `b0f0d09`) | **20,042 / 34,075 = 58.8%** · ใน 14,033 ที่ล้ม 11,061 เป็นฟีเจอร์นอก VM1 (async 3.4k, generator 1.9k+, module, BigInt, Proxy/Reflect, TypedArray, Promise, Map/Set, cross-realm) · `built-ins` ของ builtin ที่ทำแล้ว: Array 2,683/2,764, Object 3,106/3,323, String 989/1,149 (ส่วนใหญ่รอ RegExp), Function 432/503, Math 312/312, Number 304/310, JSON 120/145 · `language` 10,647/17,364 |
+| ที่ยังล้มในส่วนที่ทำแล้ว (เด่น) | reference ของ `with` ที่ต้อง resolve ก่อนประเมินฝั่งขวา (~44) · scope แยกของ parameter ที่มี default (~20) · `arguments` ใน eval ภายใน parameter (~50) · `Date` ยังไม่มี (~150 test ของ builtin อื่นใช้) · source text ของ method `static` และ bound function ใน `toString` |
+| เพดาน | ทุกข้อมี test บน thread 1 MiB แบบ debug (`tests/limits_vm.rs`) · JSON stringify/reviver ลึกได้ 256 ชั้น (RangeError หลังจากนั้น) |
+| Fuzz | `js_compile`, `js_eval`, `js_json` อยู่ใน matrix ของ CI · ในเครื่องไม่มี nightly/cargo-fuzz จึงตรวจด้วย `cargo check` + mutation smoke ใน `limits_vm.rs` |
+| ยังไม่ทำใน VM1 | `js.realm_bytes` ยังไม่รายงาน · ยังไม่มี verifier ของ bytecode · PropertyMap ยังไม่ใช่ shape (VM2) |
+
