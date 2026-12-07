@@ -695,8 +695,8 @@ mod tests {
         assert!(child.write_tile(t2, &px));
         assert!(!child.write_tile(ShmId(POOL_TILES as u32), &px));
         assert_eq!(
-            a2.with_tile(t2, |p| (p[0], p[70_000])),
-            Some((px[0], px[70_000]))
+            a2.with_tile(t2, |p| (p[0], p[60_000])),
+            Some((px[0], px[60_000]))
         );
         // A spare is claimed by the next new site, and a dead process takes no channel.
         let spare = pools.add_spare().expect("spare");

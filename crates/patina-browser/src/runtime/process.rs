@@ -90,8 +90,6 @@ pub struct ProcessRuntime {
     /// and put into it.
     memories: BTreeMap<RendererId, SharedMemory>,
     net: Option<NetProc>,
-    /// A network process ran before (so a new one is a restart).
-    net_ran: bool,
     /// The network process died and the next one must be announced with `NetRestarted`.
     net_lost: bool,
     net_retry_at: Option<Instant>,
@@ -133,7 +131,6 @@ impl ProcessRuntime {
             routes: BTreeMap::new(),
             memories: BTreeMap::new(),
             net: None,
-            net_ran: false,
             net_lost: false,
             net_retry_at: None,
             net_restarts: 0,
@@ -312,7 +309,6 @@ impl ProcessRuntime {
             sender,
             receiver,
         });
-        self.net_ran = true;
         self.net_retry_at = None;
         Ok(())
     }
