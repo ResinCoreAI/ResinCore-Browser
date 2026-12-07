@@ -28,6 +28,11 @@ next to the files they cover. Fetched 2026-12-07.
 - `gif/`: small samples (`2x2`, `alpha_gif_a`, `anim-gr`, `beacon`, `interlaced`,
   `sample_1`) and the upstream crash/stall regressions (`issue-*`). Larger samples
   (`gifplayer-muybridge`, `moon_impact`, `sample_big`) are left out for size.
+  Caveat: unlike image-webp, the image-gif repository has no `CREDITS` file, so the origin of
+  these samples is not documented; they are used on the strength of the repository's MIT
+  licence only. If that is not enough, every GIF case can be replaced by the GIFs that
+  `gif.rs` builds in its own tests (LZW encoder plus GIF builder) without losing coverage of
+  the decoder paths; only the third-party corpus check would go.
 
 Total size about 530 KiB. Test runner: `crates/patina-image/tests/corpus.rs`. Integrity:
 `MANIFEST.sha256` (`cargo xtask vendor-check`).
