@@ -203,10 +203,15 @@ pub struct RendererHost {
     loading: Option<Loading>,
     granted: BTreeMap<TileId, ShmId>,
     free: BTreeSet<TileId>,
-    /// Tiles the browser holds, by document position (px).
-    shown: BTreeMap<(i32, i32), TileId>,
-    /// Every visible tile must be drawn again.
-    dirty: bool,
+    /// Tiles the browser holds, by document position (px), with the content epoch they
+    /// were drawn in.
+    shown: BTreeMap<(i32, i32), (TileId, u64)>,
+    /// Bumped whenever the page's pixels change: tiles of older epochs are stale.
+    epoch: u64,
+    /// The next frame's damage is the whole viewport.
+    full_damage: bool,
+    /// Lifecycle state the browser set (applied to each committed page).
+    lifecycle: Lifecycle,
     /// A frame is owed (scroll moved, tiles missing for lack of free buffers).
     frame_owed: bool,
     next_req: u32,
@@ -240,7 +245,9 @@ impl RendererHost {
             granted: BTreeMap::new(),
             free: BTreeSet::new(),
             shown: BTreeMap::new(),
-            dirty: true,
+            epoch: 0,
+            full_damage: true,
+            lifecycle: Lifecycle::Active,
             frame_owed: false,
             next_req: 1,
             requests: BTreeMap::new(),
@@ -291,7 +298,7 @@ impl RendererHost {
                 for &tile in list.as_slice() {
                     if self.granted.contains_key(&tile) {
                         self.free.insert(tile);
-                        self.shown.retain(|_, t| *t != tile);
+                        self.shown.retain(|_, (t, _)| *t != tile);
                     }
                 }
             }
@@ -343,8 +350,7 @@ impl RendererHost {
                         p.resize(vp);
                         p.set_root_scroll(p.root_scroll());
                     }
-                    self.dirty = true;
-                    self.frame_owed = true;
+                    self.invalidate();
                 }
             }
             ToRenderer::Input(event) => {
@@ -353,6 +359,7 @@ impl RendererHost {
             }
             ToRenderer::ScrollTo(p) => self.scroll_to(p.y.div_euclid(64)),
             ToRenderer::SetLifecycle(state) => {
+                self.lifecycle = state;
                 if let Some(p) = self.page.as_mut() {
                     p.set_lifecycle(state);
                 }
@@ -479,11 +486,10 @@ impl RendererHost {
             ..LoadOptions::default()
         };
         let mut page = Page::from_document_with(doc, self.viewport, &opts);
-        page.set_lifecycle(Lifecycle::Active);
+        page.set_lifecycle(self.lifecycle);
         self.page = Some(page);
         self.url = Url::parse(l.meta.url.as_str()).ok();
-        self.dirty = true;
-        self.frame_owed = true;
+        self.invalidate();
         self.stats.commits += 1;
         out.push(FromRenderer::DidCommitNavigation {
             nav: l.nav,
@@ -578,6 +584,14 @@ impl RendererHost {
         }
     }
 
+    /// The page's pixels changed: every tile is stale and the next frame repaints the
+    /// viewport.
+    fn invalidate(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.full_damage = true;
+        self.frame_owed = true;
+    }
+
     fn scroll_to(&mut self, y: i32) {
         if let Some(p) = self.page.as_mut() {
             if p.set_root_scroll(y) {
@@ -590,10 +604,7 @@ impl RendererHost {
     fn outputs(&mut self, outputs: Vec<PageOutput>, out: &mut Vec<FromRenderer>) {
         for o in outputs {
             match o {
-                PageOutput::Redraw(_) => {
-                    self.dirty = true;
-                    self.frame_owed = true;
-                }
+                PageOutput::Redraw(_) => self.invalidate(),
                 PageOutput::RequestResource { req, url, kind } => {
                     let ok = url.len() <= 8192;
                     match ok.then(|| self.new_request(Pending::Page(req))).flatten() {
@@ -608,8 +619,7 @@ impl RendererHost {
                                 // A refusal does not start new requests; drop further output.
                                 for m in more {
                                     if matches!(m, PageOutput::Redraw(_)) {
-                                        self.dirty = true;
-                                        self.frame_owed = true;
+                                        self.invalidate();
                                     }
                                 }
                             }
@@ -641,7 +651,7 @@ impl RendererHost {
         let Some(page) = self.page.as_mut() else {
             return;
         };
-        if page.lifecycle().is_some_and(|l| l != Lifecycle::Active) {
+        if self.lifecycle != Lifecycle::Active {
             return;
         }
         self.frame_owed = false;
@@ -660,7 +670,7 @@ impl RendererHost {
             let mut strip_y = None;
             for c in 0..cols {
                 let pos = (c * side, y);
-                if !self.dirty && self.shown.contains_key(&pos) {
+                if self.shown.get(&pos).is_some_and(|(_, e)| *e == self.epoch) {
                     continue;
                 }
                 let Some(&id) = self.free.iter().next() else {
@@ -689,7 +699,7 @@ impl RendererHost {
                     continue;
                 }
                 self.stats.tiles_drawn += 1;
-                self.shown.insert(pos, id);
+                self.shown.insert(pos, (id, self.epoch));
                 if updates
                     .push(TileUpdate {
                         tile: id,
@@ -714,8 +724,8 @@ impl RendererHost {
             // Drawn again when tiles come back (`TilesReleased` / `GrantTiles`).
             self.frame_owed = true;
         }
-        let full = self.dirty;
-        self.dirty = false;
+        let full = self.full_damage;
+        self.full_damage = false;
         let damage = if full {
             IpcRect {
                 x: 0,
@@ -1142,7 +1152,7 @@ mod tests {
             .shown
             .iter()
             .filter(|((_, y), _)| *y == 0)
-            .map(|(_, t)| *t)
+            .map(|(_, (t, _))| *t)
             .collect();
         let out = host.handle(
             ToRenderer::TilesReleased(BoundedVec::new(first).unwrap_or_default()),
@@ -1153,6 +1163,67 @@ mod tests {
         };
         let pos: Vec<_> = tiles.as_slice().iter().map(|t| (t.x, t.y)).collect();
         assert_eq!(pos, [(0, 512), (256, 512)]);
+    }
+
+    #[test]
+    fn a_repaint_short_of_tiles_finishes_after_release() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        // Two tiles visible, three granted: a full repaint cannot draw both at once.
+        start(&mut host, &mem, 3);
+        let red = "<body style='margin:0;background:#f00'>";
+        let out = navigate(&mut host, &mem, "https://a.test/", red);
+        let Some(FromRenderer::Frame { tiles, .. }) = out.get(1) else {
+            panic!("{out:?}");
+        };
+        // What the browser holds, by position.
+        let mut held: BTreeMap<(i32, i32), TileId> = tiles
+            .as_slice()
+            .iter()
+            .map(|t| ((t.x, t.y), t.tile))
+            .collect();
+        let green = "<body style='margin:0;background:#0f0'>";
+        let mut out = navigate(&mut host, &mem, "https://a.test/2", green);
+        for _ in 0..4 {
+            let mut released = Vec::new();
+            for m in &out {
+                if let FromRenderer::Frame { tiles, .. } = m {
+                    for t in tiles.as_slice() {
+                        if let Some(old) = held.insert((t.x, t.y), t.tile) {
+                            released.push(old);
+                        }
+                    }
+                }
+            }
+            if released.is_empty() {
+                break;
+            }
+            out = host.handle(
+                ToRenderer::TilesReleased(BoundedVec::new(released).unwrap_or_default()),
+                &mem,
+            );
+        }
+        assert_eq!(held.len(), 2);
+        for (pos, t) in &held {
+            assert_eq!(mem.tiles.borrow()[&t.0][0], 0xFF00_FF00, "tile at {pos:?}");
+        }
+    }
+
+    #[test]
+    fn lifecycle_set_before_the_page_applies_to_it() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 8);
+        host.handle(ToRenderer::SetLifecycle(Lifecycle::Background), &mem);
+        let out = navigate(&mut host, &mem, "https://a.test/", "x");
+        assert!(matches!(
+            out.as_slice(),
+            [FromRenderer::DidCommitNavigation { .. }]
+        ));
+        assert_eq!(
+            host.page().and_then(Page::lifecycle),
+            Some(Lifecycle::Background)
+        );
     }
 
     #[test]

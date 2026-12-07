@@ -34,6 +34,8 @@ pub const MAX_RESOURCES_PER_RENDERER: usize = 256;
 pub const MAX_RESOURCE_BYTES: usize = 16 << 20;
 /// Largest window side.
 pub const MAX_WINDOW_SIDE: u32 = patina_gfx::MAX_CANVAS_SIDE;
+/// Most unanswered copy requests counted per renderer.
+const MAX_COPIES_PENDING: u32 = 64;
 /// Most abandoned navigations remembered per renderer.
 const MAX_STALE_NAVS: usize = 16;
 /// Product name in the window title.
@@ -212,6 +214,9 @@ struct Channel {
     outstanding: usize,
     /// Navigations given up on whose late commit is ignored.
     stale_navs: Vec<NavId>,
+    /// URL of the document the renderer shows or loads (the last `Navigate`): the base for
+    /// checking what it asks for.
+    doc_url: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,7 +265,8 @@ pub struct Browser {
     drag: Option<TabId>,
     capture: bool,
     pointer_in_content: bool,
-    copy_pending: Option<RendererId>,
+    /// `Copy`/`Cut` sent to a renderer and not yet answered with `SelectionText`.
+    copies_pending: BTreeMap<RendererId, u32>,
     paste_target: Option<Focus>,
     bad_messages: Vec<(RendererId, &'static str)>,
     fonts: Fonts,
@@ -371,7 +377,7 @@ impl Browser {
             drag: None,
             capture: false,
             pointer_in_content: false,
-            copy_pending: None,
+            copies_pending: BTreeMap::new(),
             paste_target: None,
             bad_messages: Vec::new(),
             fonts: Fonts::new(),
@@ -573,6 +579,7 @@ impl Browser {
                 next_body: 1,
                 outstanding: 0,
                 stale_navs: Vec::new(),
+                doc_url: String::new(),
             },
         );
         let (w, h) = self.viewport();
@@ -627,9 +634,7 @@ impl Browser {
         for req in gone {
             self.drop_net_request(req, true);
         }
-        if self.copy_pending == Some(id) {
-            self.copy_pending = None;
-        }
+        self.copies_pending.remove(&id);
         for t in &mut self.tabs {
             if t.renderer == Some(id) {
                 t.renderer = None;
@@ -733,7 +738,7 @@ impl Browser {
                 disposition,
                 user_gesture: _,
             } => {
-                let Some(target) = self.allowed_url(ti, url.as_str(), true) else {
+                let Some(target) = self.allowed_url(id, url.as_str(), true) else {
                     return;
                 };
                 let (method, body) = match method {
@@ -754,7 +759,7 @@ impl Browser {
                 }
             }
             FromRenderer::RequestResource { req, url, kind } => {
-                self.request_resource(id, ti, req, url.as_str(), kind)
+                self.request_resource(id, req, url.as_str(), kind)
             }
             FromRenderer::CursorChanged(c) => {
                 if ti == self.active && self.pointer_in_content {
@@ -762,10 +767,13 @@ impl Browser {
                 }
             }
             FromRenderer::SelectionText(bytes) => {
-                if self.copy_pending != Some(id) {
-                    return self.bad_message(id, "selection text not asked for");
+                match self.copies_pending.get_mut(&id) {
+                    Some(n) if *n > 1 => *n -= 1,
+                    Some(_) => {
+                        self.copies_pending.remove(&id);
+                    }
+                    None => return self.bad_message(id, "selection text not asked for"),
                 }
-                self.copy_pending = None;
                 let data = match bytes {
                     Bytes::Inline(v) => Some(v.into_vec()),
                     Bytes::Shared { shm, len } => {
@@ -802,31 +810,32 @@ impl Browser {
         }
     }
 
-    /// Check a URL a renderer asked for: it parses and its scheme is one the browser loads
-    /// for that page. `file:` only from `file:` pages.
-    fn allowed_url(&self, ti: usize, url: &str, navigation: bool) -> Option<String> {
+    /// Check a URL renderer `id` asked for against the document it is showing or loading
+    /// (the last `Navigate` sent on the channel): it parses and its scheme is one the browser
+    /// loads for that document. `file:` only from `file:` documents; a `file:` subresource
+    /// must also be inside the document's folder (phase-2 rule, design §4.3).
+    fn allowed_url(&self, id: RendererId, url: &str, navigation: bool) -> Option<String> {
         let u = Url::parse(url).ok()?;
-        let from_file = self
-            .tabs
-            .get(ti)
-            .is_some_and(|t| t.url.starts_with("file:"));
+        let doc = self
+            .channels
+            .get(&id)
+            .and_then(|c| Url::parse(&c.doc_url).ok());
         let ok = match u.scheme() {
             "http" | "https" => true,
-            "file" => from_file,
+            "file" => doc.as_ref().is_some_and(|d| {
+                d.scheme() == "file"
+                    && (navigation || {
+                        let dir = d.path().rfind('/').map_or("/", |i| &d.path()[..=i]);
+                        d.host_str() == u.host_str() && u.path().starts_with(dir)
+                    })
+            }),
             "about" => navigation && u.as_str() == "about:blank",
             _ => false,
         };
         ok.then(|| u.as_str().to_owned())
     }
 
-    fn request_resource(
-        &mut self,
-        id: RendererId,
-        ti: usize,
-        req: ReqId,
-        url: &str,
-        kind: ResourceKind,
-    ) {
+    fn request_resource(&mut self, id: RendererId, req: ReqId, url: &str, kind: ResourceKind) {
         let busy = self
             .net
             .values()
@@ -838,7 +847,7 @@ impl Browser {
             .channels
             .get(&id)
             .is_none_or(|c| c.outstanding >= MAX_RESOURCES_PER_RENDERER);
-        let target = self.allowed_url(ti, url, false);
+        let target = self.allowed_url(id, url, false);
         let Some(target) = target.filter(|_| !over) else {
             self.send_renderer(
                 id,
@@ -853,7 +862,7 @@ impl Browser {
             c.outstanding += 1;
         }
         let net_req = self.new_net_request(NetPurpose::Resource { renderer: id, req });
-        let site = origin_of(&self.tabs[ti].url);
+        let site = origin_of(self.channels.get(&id).map_or("", |c| c.doc_url.as_str()));
         let destination = match kind {
             ResourceKind::Stylesheet => Destination::Stylesheet,
             ResourceKind::Image => Destination::Image,
@@ -933,7 +942,9 @@ impl Browser {
                 let _ = release.push(old);
             }
         }
+        let old_scroll = tab.scroll;
         tab.scroll = (scroll.x.max(0) / 64, scroll.y.max(0) / 64);
+        let scrolled = tab.scroll != old_scroll;
         tab.content_size = content;
         let (sx, sy) = (i64::from(tab.scroll.0), i64::from(tab.scroll.1));
         let s = i64::from(TILE_SIDE);
@@ -964,7 +975,7 @@ impl Browser {
             );
             let d = intersect(d, c);
             // A moved scroll offset changes every pixel of the page area.
-            let r = if updates.is_empty() { c } else { d };
+            let r = if scrolled { c } else { d };
             if !is_empty(r) {
                 self.out.push(ShellEffect::Redraw(r));
             }
@@ -1186,6 +1197,7 @@ impl Browser {
         c.next_nav = c.next_nav.wrapping_add(1).max(1);
         let body = BodyId(c.next_body);
         c.next_body = c.next_body.wrapping_add(1).max(1);
+        c.doc_url = meta.url.as_str().to_owned();
         if let Some(p) = self.tabs[ti].loading.as_mut() {
             p.nav = Some(nav);
             p.renderer_body = Some(body);
@@ -2020,7 +2032,8 @@ impl Browser {
                         self.out.push(ShellEffect::ClipboardWrite(text));
                     }
                 } else if let Some(r) = self.active_page_renderer() {
-                    self.copy_pending = Some(r);
+                    let n = self.copies_pending.entry(r).or_insert(0);
+                    *n = n.saturating_add(1).min(MAX_COPIES_PENDING);
                     let cmd = if c == Command::Cut {
                         EditCommand::Cut
                     } else {

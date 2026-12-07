@@ -38,6 +38,9 @@ pub struct BrowserHarness {
     title: String,
     exited: bool,
     now: u64,
+    /// The window as an adapter that honours `Redraw` keeps it.
+    screen: Canvas,
+    damage: Vec<patina_render::PxRect>,
 }
 
 impl std::fmt::Debug for BrowserHarness {
@@ -87,6 +90,8 @@ impl BrowserHarness {
             title: String::new(),
             exited: false,
             now: 0,
+            screen: Canvas::default(),
+            damage: Vec::new(),
         };
         h.event(ShellEvent::Resize(size));
         h
@@ -217,6 +222,15 @@ impl BrowserHarness {
                 self.exited = true;
                 self.effects.push(fx);
             }
+            ShellEffect::Redraw(r) => {
+                if self.damage.len() < 4096 {
+                    self.damage.push(r);
+                } else {
+                    let s = self.browser.size();
+                    self.damage = vec![patina_render::PxRect::new(0, 0, s.width, s.height)];
+                }
+                self.effects.push(fx);
+            }
             other => self.effects.push(other),
         }
     }
@@ -308,6 +322,21 @@ impl BrowserHarness {
     pub fn tick(&mut self, ms: u64) {
         self.now = self.now.saturating_add(ms);
         self.event(ShellEvent::Tick(Monotonic(self.now)));
+    }
+
+    /// The window as a window adapter would show it: a canvas kept between calls on which
+    /// only the `Redraw` rectangles since the last call are composited (all of it after a
+    /// size change). Equal to [`BrowserHarness::frame`] unless a `Redraw` is missing.
+    pub fn screen(&mut self) -> Canvas {
+        let s = self.browser.size();
+        if (self.screen.width, self.screen.height) != (s.width, s.height) {
+            self.screen = Canvas::new(s.width, s.height).unwrap_or_default();
+            self.damage = vec![patina_render::PxRect::new(0, 0, s.width, s.height)];
+        }
+        for r in std::mem::take(&mut self.damage) {
+            self.browser.composite(&mut self.screen, r);
+        }
+        self.screen.clone()
     }
 
     /// The whole window, composited.

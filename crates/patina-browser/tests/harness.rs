@@ -65,6 +65,13 @@ fn centre(r: patina_render::PxRect) -> (i32, i32) {
     (r.x + r.width as i32 / 2, r.y + r.height as i32 / 2)
 }
 
+/// The window kept by honouring `Redraw` effects equals a full composite.
+fn assert_screen(h: &mut BrowserHarness) {
+    let screen = h.screen();
+    let full = h.frame();
+    assert!(screen.pixels == full.pixels, "a Redraw effect is missing");
+}
+
 /// Pixel (`x`, `y`) of a frame.
 fn pixel(c: &patina_gfx::Canvas, x: u32, y: u32) -> u32 {
     c.pixel(x, y).expect("pixel in canvas")
@@ -115,6 +122,7 @@ fn three_tabs_open_switch_close() {
         lifecycle,
         [(r(2), Lifecycle::Background), (r(0), Lifecycle::Active)]
     );
+    assert_screen(&mut h);
     // Keyboard: Ctrl+Tab and Ctrl+3.
     h.key(NamedKey::Tab, CTRL);
     assert_eq!(active(&h).url, "https://b.test/");
@@ -132,6 +140,7 @@ fn three_tabs_open_switch_close() {
     assert_eq!(urls, ["https://a.test/", "https://c.test/"]);
     assert_eq!(h.renderer_count(), 2);
     assert!(h.sent().contains(&(r(1), ToRenderer::Shutdown)));
+    assert_screen(&mut h);
     // Close the active tab with Ctrl+W: its left neighbour becomes active.
     h.chord("w", CTRL);
     assert_eq!(h.browser().tabs().len(), 1);
@@ -176,6 +185,7 @@ fn address_bar_navigation_and_https_question() {
     let before = net.fetched().len();
     go(&mut h, "hello world");
     assert_eq!(h.browser().prompt(), Some("https://hello world"));
+    assert_screen(&mut h);
     assert_eq!(net.fetched().len(), before, "nothing fetched while asking");
     h.key(NamedKey::Escape, 0);
     assert_eq!(h.browser().prompt(), None);
@@ -200,6 +210,7 @@ fn address_bar_navigation_and_https_question() {
         "{:?}",
         t.content
     );
+    assert_screen(&mut h);
 }
 
 #[test]
@@ -219,6 +230,7 @@ fn back_and_forward() {
     assert_eq!(t.url, "https://a.test/");
     assert!(!t.can_back && t.can_forward);
     assert_eq!(h.title(), "Page A - ResinCore Browser");
+    assert_screen(&mut h);
     // Forward with the button, then the command.
     let fwd = Layout::new(W, &[false]).forward;
     h.click(fwd.x + 10, fwd.y + 10);
@@ -364,6 +376,14 @@ fn wheel_scrolls_and_tiles_are_released() {
     go(&mut h, "tall.test");
     let f = h.frame();
     assert_eq!(pixel(&f, 10, CHROME_H + 10), 0xFFFF_0000);
+    assert_screen(&mut h);
+    // Small scrolls: every pixel of the page area moves, not only new tiles.
+    for _ in 0..3 {
+        h.wheel(200, 300, 100);
+        assert_screen(&mut h);
+    }
+    h.wheel(200, 300, -300);
+    assert_eq!(active(&h).scroll, (0, 0));
     h.clear_log();
     h.wheel(200, 300, 900);
     assert_eq!(active(&h).scroll, (0, 900));
@@ -378,12 +398,14 @@ fn wheel_scrolls_and_tiles_are_released() {
         })
         .sum();
     assert!(released > 0, "tiles scrolled out are given back");
+    assert_screen(&mut h);
     // Keyboard scrolling after a click in the page.
     h.click(10, CHROME_H as i32 + 10);
     h.key(NamedKey::Home, 0);
     assert_eq!(active(&h).scroll, (0, 0));
     h.key(NamedKey::End, 0);
     assert_eq!(active(&h).scroll, (0, 3600 - (H - CHROME_H) as i32));
+    assert_screen(&mut h);
 }
 
 /// A link that answers like a renderer but sends a frame with a tile it was never granted.
@@ -497,6 +519,7 @@ fn pin_and_move_tabs() {
         .map(|t| (t.id, t.pinned))
         .collect();
     assert_eq!(order, [(ids[2], false), (ids[0], false), (ids[1], false)]);
+    assert_screen(&mut h);
 }
 
 #[test]
@@ -538,6 +561,7 @@ fn loading_state_stop_and_ticks() {
     h.pump();
     assert_eq!(active(&h).url, "https://c.test/");
     assert!(h.browser().bad_messages().is_empty());
+    assert_screen(&mut h);
 }
 
 #[test]
@@ -579,6 +603,7 @@ fn resize_reaches_renderers() {
     assert_eq!((f.width, f.height), (640, 480));
     // Page background (#e8f0fe) reaches the right edge after the resize.
     assert_eq!(pixel(&f, 630, 470), 0xFFE8_F0FE);
+    assert_screen(&mut h);
 }
 
 #[test]
@@ -639,4 +664,74 @@ fn hostile_input_does_not_panic() {
         }));
     }
     let _ = h.frame();
+}
+
+#[test]
+fn file_pages_load_only_files_in_their_folder() {
+    let n = net();
+    n.add_html(
+        "file:///site/page.html",
+        "<link rel=stylesheet href=style.css><link rel=stylesheet href=../secret.css>\
+         <body style=margin:0>",
+    );
+    n.add(
+        "file:///site/style.css",
+        FakeResponse::css("body{background:#0000ff}"),
+    );
+    n.add(
+        "file:///secret.css",
+        FakeResponse::css("body{background:#ff0000}"),
+    );
+    n.add_html(
+        "https://evil.test/",
+        "<link rel=stylesheet href=file:///site/style.css><body style=margin:0>",
+    );
+    let mut h = BrowserHarness::new(Size::new(W, H), Box::new(n.clone()));
+    // The first load of a file page gets its own style sheet (checked against the document
+    // being loaded, not the tab's previous page).
+    go(&mut h, "file:///site/page.html");
+    assert_eq!(
+        n.fetched(),
+        ["file:///site/page.html", "file:///site/style.css"],
+        "../secret.css is outside the page's folder"
+    );
+    assert_eq!(pixel(&h.frame(), 400, CHROME_H + 200), 0xFF00_00FF);
+    // An https page loaded after it may not read files.
+    go(&mut h, "https://evil.test/");
+    assert_eq!(
+        n.fetched().last().map(String::as_str),
+        Some("https://evil.test/")
+    );
+    assert_eq!(active(&h).url, "https://evil.test/");
+}
+
+#[test]
+fn two_copies_before_an_answer_are_not_a_bad_message() {
+    let (mut h, _) = harness();
+    go(&mut h, "a.test");
+    let rid = active(&h).renderer.expect("renderer");
+    // Drive the browser directly: two Copy commands go out before either answer comes back
+    // (a pipe or the loopback can deliver them this way; the in-process link cannot).
+    let b = h.browser_mut();
+    let fx1 = b.handle(patina_browser::ShellEvent::Command(Command::Copy));
+    let fx2 = b.handle(patina_browser::ShellEvent::Command(Command::Copy));
+    for fx in [&fx1, &fx2] {
+        assert!(
+            fx.iter()
+                .any(|e| matches!(e, ShellEffect::ToRenderer(_, ToRenderer::Edit(_))))
+        );
+    }
+    let text = |s: &str| {
+        FromRenderer::SelectionText(patina_ipc::renderer::Bytes::Inline(
+            BoundedVec::new(s.as_bytes().to_vec()).unwrap_or_default(),
+        ))
+    };
+    let a = b.handle(patina_browser::ShellEvent::Renderer(rid, text("one")));
+    let c = b.handle(patina_browser::ShellEvent::Renderer(rid, text("two")));
+    assert!(a.contains(&ShellEffect::ClipboardWrite("one".into())));
+    assert!(c.contains(&ShellEffect::ClipboardWrite("two".into())));
+    assert!(b.bad_messages().is_empty());
+    // A third, unasked answer is.
+    b.handle(patina_browser::ShellEvent::Renderer(rid, text("three")));
+    assert_eq!(b.bad_messages().len(), 1);
 }
