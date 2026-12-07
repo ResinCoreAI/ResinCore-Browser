@@ -108,11 +108,30 @@ fn dump(v: &SheetView<'_>) -> String {
 
 #[test]
 fn compiled_ua_sheet_matches_runtime_parse() {
-    let css = include_str!("../data/ua.css");
+    check(
+        "ua.css",
+        include_str!("../data/ua.css"),
+        &ua_stylesheet().view(),
+    );
+    assert!(ua_stylesheet().rule_count() > 50);
+}
+
+#[test]
+fn compiled_controls_sheet_matches_runtime_parse() {
+    let sheet = &crate::generated::UA_CONTROLS_SHEET;
+    check(
+        "ua-controls.css",
+        include_str!("../data/ua-controls.css"),
+        &sheet.view(),
+    );
+    assert!(sheet.rule_count() > 5);
+}
+
+fn check(name: &str, css: &str, compiled: &SheetView<'_>) {
     let (sheet, errors) = parse_stylesheet(css, Origin::UserAgent, &CssLimits::default());
-    assert!(errors.is_empty(), "ua.css parse errors: {errors:?}");
+    assert!(errors.is_empty(), "{name} parse errors: {errors:?}");
     let runtime = dump(&sheet.view());
-    let compiled = dump(&ua_stylesheet().view());
+    let compiled = dump(compiled);
     if runtime != compiled {
         let line = runtime
             .lines()
@@ -127,10 +146,9 @@ fn compiled_ua_sheet_matches_runtime_parse() {
                 .join("\n")
         };
         panic!(
-            "compiled UA sheet differs from data/ua.css at dump line {line}\nruntime:\n{}\ncompiled:\n{}",
+            "compiled sheet differs from data/{name} at dump line {line}\nruntime:\n{}\ncompiled:\n{}",
             show(&runtime),
             show(&compiled)
         );
     }
-    assert!(ua_stylesheet().rule_count() > 50);
 }

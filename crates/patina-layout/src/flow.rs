@@ -15,7 +15,9 @@ use crate::boxtree::{BoxKind, ItemKind, NONE, Placement, State};
 use crate::fragment::{Decoration, Fragment, FragmentKind, FragmentTree};
 use crate::geom::{Edges, MAX_COORD, Margin, Point, Rect, add, clamp, sub};
 use crate::measure::{clamp_height, clamp_width, content_from_spec, edges, intrinsic};
-use crate::style::{Clear, LayoutStyle, ListStyleType, Position, StyleId, Visibility};
+use crate::style::{
+    Clear, Display, DisplayInside, LayoutStyle, ListStyleType, Position, StyleId, Visibility,
+};
 use crate::text::{FontId, GlyphRun};
 
 use std::collections::HashMap;
@@ -458,6 +460,23 @@ impl Engine<'_> {
                 bfc: f.bfc,
                 border_top_bfc: f.border_top_bfc,
             });
+        }
+        // Route by inner display type (WP-L0): flex containers to `flex`, tables to `table`.
+        // Their stubs return `false`, so the contents fall back to block/inline flow.
+        match route(st.style_at(b.style)) {
+            Route::Flex => {
+                note_dispatch(DISPATCH_FLEX);
+                if crate::flex::layout(self, fi) {
+                    return;
+                }
+            }
+            Route::Table => {
+                note_dispatch(DISPATCH_TABLE);
+                if crate::table::layout(self, fi) {
+                    return;
+                }
+            }
+            Route::Flow => {}
         }
         let f = &mut self.frames[fi];
         if b.ifc != NONE {
@@ -952,8 +971,15 @@ impl Engine<'_> {
         let pb_h = add(f.padding.horizontal(), f.border.horizontal());
         let w = add(f.w, pb_h);
         let h = add(content_h, pb_v);
-        let rel = if s.position == Position::Relative {
-            relative_offset(&s, f.cb_w, f.cb_h)
+        // Positioned boxes go to `positioned` first (WP-L1); its stub keeps the phase-2
+        // offset.
+        let rel = if s.is_positioned() {
+            note_dispatch(DISPATCH_OFFSET);
+            match crate::positioned::offset(self, fi) {
+                Some(o) => o,
+                None if s.position == Position::Relative => relative_offset(&s, f.cb_w, f.cb_h),
+                None => (0, 0),
+            }
         } else {
             (0, 0)
         };
@@ -996,6 +1022,10 @@ impl Engine<'_> {
             }
             self.frames[fi].abs_next = i;
             self.abs[ei].done = true;
+            note_dispatch(DISPATCH_OUT_OF_FLOW);
+            if crate::positioned::layout_out_of_flow(self, fi, ei) {
+                return;
+            }
             let (pw, ph) = self.padding_box(fi);
             let (w, m) = self.abs_width(a.bx, pw, ei, fi);
             self.frames[fi].waiting = Waiting::Abs { entry: ei };
@@ -1433,6 +1463,55 @@ impl Engine<'_> {
     }
 }
 
+// ------------------------------------------------------------------ dispatch (WP-L0)
+
+/// Which layout module lays out the contents of a box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// Block and inline flow (this module and `inline`).
+    Flow,
+    /// A flex container (`flex`, WP-L2).
+    Flex,
+    /// A table (`table`, WP-L3).
+    Table,
+}
+
+/// The module for the contents of a box with style `s` (by `display_inside`; internal table
+/// boxes are laid out by `table` as part of their table, so they route to `Flow` here).
+pub(crate) fn route(s: &LayoutStyle) -> Route {
+    if s.display == Display::None {
+        return Route::Flow;
+    }
+    match s.display_inside {
+        DisplayInside::Flex => Route::Flex,
+        DisplayInside::Table => Route::Table,
+        _ => Route::Flow,
+    }
+}
+
+const DISPATCH_FLEX: usize = 0;
+const DISPATCH_TABLE: usize = 1;
+const DISPATCH_OFFSET: usize = 2;
+const DISPATCH_OUT_OF_FLOW: usize = 3;
+
+#[cfg(test)]
+thread_local! {
+    /// Calls into the routed modules, by `DISPATCH_*` slot (tests check that they happen).
+    static DISPATCH: core::cell::Cell<[u32; 4]> = const { core::cell::Cell::new([0; 4]) };
+}
+
+#[inline]
+fn note_dispatch(_slot: usize) {
+    #[cfg(test)]
+    DISPATCH.with(|d| {
+        let mut v = d.get();
+        if let Some(c) = v.get_mut(_slot) {
+            *c += 1;
+        }
+        d.set(v);
+    });
+}
+
 /// Offset of a relatively positioned box (CSS 2.1 §9.4.3).
 pub(crate) fn relative_offset(s: &LayoutStyle, cb_w: i32, cb_h: Option<i32>) -> (i32, i32) {
     let x = match (s.inset[3].resolve(cb_w), s.inset[1].resolve(cb_w)) {
@@ -1446,4 +1525,86 @@ pub(crate) fn relative_offset(s: &LayoutStyle, cb_w: i32, cb_h: Option<i32>) -> 
         _ => 0,
     };
     (clamp(i64::from(x)), clamp(i64::from(y)))
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::{DISPATCH, DISPATCH_FLEX, DISPATCH_OFFSET, DISPATCH_OUT_OF_FLOW, DISPATCH_TABLE};
+    use crate::adapters::CssStyles;
+    use crate::fixtures::{MonoShaper, SimpleBreaker};
+    use crate::{FragmentKind, LayoutInput, LayoutLimits, PX, Rect, layout};
+
+    /// Lay out `html` with the real cascade; returns the box rects in fragment order and the
+    /// dispatch counters of this layout.
+    fn lay(html: &str) -> (Vec<Rect>, [u32; 4]) {
+        let doc = patina_html::parse_str(html, &patina_html::ParseOptions::default()).document;
+        let mut engine = patina_css::StyleEngine::new(patina_css::Viewport::from_px(800, 600));
+        let styles = engine.style_document(&doc);
+        let css = CssStyles::new(&styles);
+        let shaper = MonoShaper::default();
+        let input = LayoutInput {
+            doc: &doc,
+            styles: &css,
+            fonts: &shaper,
+            breaks: &SimpleBreaker,
+            viewport_width: 800 * PX,
+            viewport_height: 600 * PX,
+        };
+        DISPATCH.with(|d| d.set([0; 4]));
+        let tree = layout(&input, &LayoutLimits::default()).expect("layout");
+        let calls = DISPATCH.with(|d| d.get());
+        let rects = tree
+            .fragments
+            .iter()
+            .filter_map(|f| match f.kind {
+                FragmentKind::Box { border_box, .. } => Some(border_box),
+                _ => None,
+            })
+            .collect();
+        (rects, calls)
+    }
+
+    #[test]
+    fn flex_and_table_route_to_their_stubs_and_fall_back_to_flow() {
+        let flex = r#"<body style="margin:0"><div style="display:flex;width:300px"><span>one</span><span>two</span></div><p style="display:inline-flex">x</p>"#;
+        let block = r#"<body style="margin:0"><div style="display:block;width:300px"><span style="display:block">one</span><span style="display:block">two</span></div><p style="display:inline-block">x</p>"#;
+        let (a, calls) = lay(flex);
+        assert_eq!(
+            calls[DISPATCH_FLEX], 2,
+            "flex::layout called per flex container"
+        );
+        assert_eq!(calls[DISPATCH_TABLE], 0);
+        let (b, _) = lay(block);
+        assert_eq!(
+            a, b,
+            "the flex stub keeps block layout (items are blockified)"
+        );
+
+        let table = r#"<body style="margin:0"><table><tr><td>a</td><td>b</td></tr></table><span style="display:inline-table">t</span>"#;
+        let (_, calls) = lay(table);
+        assert_eq!(calls[DISPATCH_TABLE], 2, "table::layout called per table");
+        assert_eq!(calls[DISPATCH_FLEX], 0);
+    }
+
+    #[test]
+    fn positioned_boxes_route_to_their_stubs_and_keep_phase_2_offsets() {
+        let html = r#"<body style="margin:0"><div style="position:relative;top:7px;left:3px">r</div><div style="position:sticky;top:5px">s</div><div style="position:relative"><div style="position:absolute;left:10px;top:20px;width:5px;height:5px"></div></div><div style="position:fixed;right:0;bottom:0;width:4px;height:4px"></div>"#;
+        let (rects, calls) = lay(html);
+        // relative, sticky, relative container, absolute, fixed.
+        assert_eq!(calls[DISPATCH_OFFSET], 5);
+        assert_eq!(calls[DISPATCH_OUT_OF_FLOW], 2);
+        // Phase-2 geometry: the relative box moved by (3, 7); the absolute and fixed boxes are
+        // placed by the phase-2 equations.
+        assert!(rects.iter().any(|r| r.x == 3 * PX && r.y == 7 * PX));
+        assert!(
+            rects
+                .iter()
+                .any(|r| r.x == 10 * PX && r.width == 5 * PX && r.height == 5 * PX)
+        );
+        assert!(
+            rects
+                .iter()
+                .any(|r| r.x == 796 * PX && r.y == 596 * PX && r.width == 4 * PX)
+        );
+    }
 }
