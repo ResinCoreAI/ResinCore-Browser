@@ -151,7 +151,9 @@ impl App {
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
-        let expose = !std::mem::take(&mut self.redraw_asked);
+        // The first frame and any redraw this side did not ask for present the whole window.
+        let asked = std::mem::take(&mut self.redraw_asked);
+        let expose = !asked || !self.presented;
         let Some(presenter) = self.presenter.as_mut() else {
             return;
         };

@@ -1127,7 +1127,6 @@ mod tests {
     /// Both modes give a runtime that starts quiet: nothing runs before the first request.
     #[test]
     fn runtimes_start_quiet() {
-        use patina_browser::Runtime as _;
         for mode in [RuntimeMode::Default, RuntimeMode::SingleProcess] {
             let mut rt = make_runtime(mode);
             let mut out = Vec::new();

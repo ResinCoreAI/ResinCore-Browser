@@ -2,7 +2,8 @@
 //! `view` with `--exit-after-first-frame` open a real window, present the first frame and exit
 //! 0. The first frame waits for no renderer and no network: `open` asks for the page only
 //! after it. Linux CI has no display; there `open` exits 9 (`headless.rs`). What a person
-//! checks by hand (typing, IME, the clipboard with other apps) is listed in the phase-3 notes.
+//! checks by hand (typing Thai, IME candidate windows, the clipboard with other apps) is in
+//! the WP-SH hand-off report, after design §20.7 row SH.
 
 #![cfg(any(windows, target_os = "macos"))]
 
@@ -45,10 +46,16 @@ fn run_window(args: &[&str]) -> (i32, String) {
         if let Some(status) = guard.0.try_wait().expect("try_wait") {
             break status;
         }
-        assert!(
-            start.elapsed() < TIMEOUT,
-            "resincore {args:?} did not exit within {TIMEOUT:?}"
-        );
+        if start.elapsed() >= TIMEOUT {
+            // Kill it first so its stderr can be read to the end.
+            let _ = guard.0.kill();
+            let _ = guard.0.wait();
+            let mut err = String::new();
+            if let Some(mut pipe) = guard.0.stderr.take() {
+                let _ = pipe.read_to_string(&mut err);
+            }
+            panic!("resincore {args:?} did not exit within {TIMEOUT:?}; stderr: {err}");
+        }
         thread::sleep(Duration::from_millis(20));
     };
     let mut err = String::new();
