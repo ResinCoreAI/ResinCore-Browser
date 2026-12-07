@@ -1,4 +1,4 @@
-# เฟส 3 — สถานะและแผนส่งต่องาน (2026-12-07)
+# เฟส 3 — สถานะและแผนส่งต่องาน (2026-12-07, อัปเดตหลัง WP-SW และการเปลี่ยนชื่อ)
 
 เอกสารนี้สรุปทุกอย่างที่คนรับช่วงต้องรู้เพื่อทำเฟส 3 ต่อจนปิดเฟส อ่านคู่กับ [phase-3.md](phase-3.md) (design เต็ม) — โดยเฉพาะ §20 (work package), §23 + §23.1 (คำถามและคำตัดสินของเจ้าของ) และ §24 (สถานะรายงานจริงของทุก WP พร้อมช่องว่างที่ยังเหลือ)
 
@@ -7,15 +7,25 @@
 | สิ่ง | ที่อยู่ | สถานะ |
 |---|---|---|
 | Wave A (P0, P0.1, IP, NE, PL, ST, L0, IM, BR, IX, FT, L1, L3, L2, L4, L2b) | branch `feat/phase-3` · PR #4 (draft, base `main`) | GitHub CI เขียวครบ 3 OS บน `9a28342` (run 47799398638); `86b9988` เพิ่มแค่เอกสาร |
-| Wave B (P1, SH, MP, SB, MW, SF, SI) | branch `feat/phase-3b` (แตกจาก `feat/phase-3`) · PR #5 (draft, base `main`) | แต่ละ WP เขียวบน branch ของตัวเอง; branch รวมเขียวถึง `f933997`; การ merge SI ทำให้ compile ไม่ผ่าน (run 47837241303 — `TabContent::Error` ขาด `kind`) แก้แล้วใน `dd813cf` — **ดูผล CI ของ PR #5 บน `dd813cf` ก่อนทำอะไรต่อ** |
+| Wave B (P1, SH, MP, SB, MW, SF, SI, SW) + rename | branch `feat/phase-3b` (แตกจาก `feat/phase-3`) · PR #5 (draft, base `main`) | ครบทุก WP ของ wave B · การ merge SI ทำให้ compile ไม่ผ่าน (run 47837241303 — `TabContent::Error` ขาด `kind`) แก้แล้วใน `dd813cf` และเขียวบน `98eda94` (run 47839041858) · WP-SW (`fbb8dd8`) และ rename (`19d8a0a`) fast-forward เข้ามาแล้ว เขียวครบ 3 OS บน `19d8a0a` (run 47850173592) |
 | Branch ของแต่ละ WP ใน wave B | `wp-mp`, `wp-sb`, `wp-sh`, `wp-mw`, `wp-sf`, `wp-si` บน origin | merge เข้า `feat/phase-3b` หมดแล้ว เก็บไว้อ้างอิง |
-| WP-SW | branch `wp-sw` (แตกจาก `feat/phase-3b` ที่ `98eda94`) | ทำครบ 6 ข้อของ §3.1 แล้ว — ดูแถว SW ใน [phase-3.md §24](phase-3.md#24-สถานะ-implementation-จริง) |
+| WP-SW | branch `wp-sw` (แตกจาก `feat/phase-3b` ที่ `98eda94`) | ทำครบ 6 ข้อของ §3.1 เขียวบน `fbb8dd8` (run 47844426277) · merge เข้า `feat/phase-3b` แล้ว เก็บไว้อ้างอิง — ดูแถว SW ใน [phase-3.md §24](phase-3.md#24-สถานะ-implementation-จริง) |
+| เปลี่ยนชื่อ Patina → ResinCore | branch `rename-resincore` (ต่อจาก `wp-sw`) | crate ทั้งหมดเป็น `resincore-*`, app เป็น `apps/resincore-shell`, scheme เป็น `resincore://` · merge เข้า `feat/phase-3b` แล้ว — ดู §1.1 |
 
 ลำดับ merge: PR #4 ก่อน แล้ว PR #5 (เพราะ `feat/phase-3b` มี wave A อยู่ข้างใน diff ของ #5 จะเล็กลงเองเมื่อ #4 เข้า `main`)
 
+**ระวัง:** PR #4 (`feat/phase-3`) ยังใช้ชื่อ `patina-*` · ถ้าจะแก้อะไรบน `feat/phase-3` หลังจากนี้ ให้ merge เข้า `feat/phase-3b` แล้วแก้ชื่อตามใน merge commit (path ของ crate เปลี่ยนทั้งหมด git ตาม rename ได้เองเป็นส่วนใหญ่)
+
+### 1.1 การเปลี่ยนชื่อ (`19d8a0a`)
+
+- ชื่อที่ **ตั้งใจเก็บไว้** เพราะ build ≤ 0.1.0 ใช้อยู่: `patina-update.json` / `.sig` (`manifest::LEGACY_MANIFEST_NAME` และขั้นคัดลอกใน `release.yml`) · ไบต์ของ fixture `repeat` ใน `resincore-inflate` (ไฟล์ `.gz` สร้างจากข้อความเดิม) · หมายเหตุประวัติใน `docs/design/auto-update.md`
+- Secret สำหรับลงลายเซ็นบน GitHub ยังชื่อ `PATINA_UPDATE_SIGNING_KEY` · `release.yml` อ่าน `RESINCORE_UPDATE_SIGNING_KEY` ก่อนแล้วถอยไปชื่อเดิม — เจ้าของควรสร้าง secret ชื่อใหม่ (ค่าเดิม) แล้วค่อยลบชื่อเดิมและบรรทัดถอยออก
+- Windows: ชื่อ AppContainer profile เปลี่ยนตามชื่อใหม่ เครื่องที่เคยรันรุ่นเก่าจะมี profile ชื่อเดิมค้างอยู่ (ไม่กระทบการทำงาน)
+- `ShellPage::from_url` เคยตัด prefix ด้วยความยาวตายตัว 9 ไบต์ (ยาวเท่า `patina://`) — แก้ให้ใช้ความยาวของ prefix เอง · `composite-basic` rebless แล้ว (หน้า fixture เขียนว่า "ResinCore") ตรวจภาพแล้ว
+
 ## 2. วิธีทำงานที่ใช้มาตลอด (ต้องรักษาไว้)
 
-- **ทดสอบผ่าน GitHub CI** — เครื่องของเจ้าของ build Rust เต็มไม่ไหว จึงไม่รัน cargo build/test/clippy บนเครื่องนั้น · ถ้าเครื่องของคุณรับได้ `cargo xtask ci` รันชุดเดียวกับ CI · branch ที่ยังไม่มี PR สั่ง CI ได้ด้วย `gh workflow run CI --ref <branch>` (workflow มี `workflow_dispatch`) · CI ราว 8–12 นาทีต่อรอบ
+- **ทดสอบผ่าน GitHub CI** — เครื่องของเจ้าของ build Rust เต็มไม่ไหว จึงไม่รัน cargo build/test/clippy บนเครื่องนั้น (WP-SW และ rename รัน workspace test, clippy และ fuzz check บนเครื่อง Windows อีกเครื่องผ่านก่อนส่ง CI) · ถ้าเครื่องของคุณรับได้ `cargo xtask ci` รันชุดเดียวกับ CI · branch ที่ยังไม่มี PR สั่ง CI ได้ด้วย `gh workflow run CI --ref <branch>` (workflow มี `workflow_dispatch`) · CI ราว 8–12 นาทีต่อรอบ
 - **กติกาของ engine:** Edition 2024 · engine crate ไม่มี dependency ภายนอกนอกจากที่ ADR 0020 อนุญาต · `unsafe_code = "forbid"` ยกเว้น module ชื่อ `ffi`/`shm` ใน `resincore-platform`/`resincore-sandbox` (ทุก block มี `// SAFETY:` และอยู่ใน `UNSAFE.md`) · ห้าม panic กับ input, ห้าม recursion ตามความลึกของ input, ทุกอย่างมีเพดาน · geometry เป็น fixed-point 1/64 px
 - **Git:** ไม่ force push, ไม่ `--no-verify` · commit message ภาษาอังกฤษ · ห้ามมีชื่อเครื่องมือ AI หรือบรรทัด `Co-Authored-By` / "Generated with" ใน commit, PR และไฟล์ใน repo · ทุกครั้งที่ push เข้า branch ของ PR ให้แก้ body ของ PR ให้ครอบทุก commit (หัวข้อ What / Merge order / Checked / Not checked)
 - **ภาพ golden** (pixels-10, static-10, reftest, `composite-basic`) เปลี่ยนได้เมื่อจำเป็น แต่คนต้องดูภาพก่อน/หลังทุกครั้ง
@@ -23,7 +33,7 @@
 
 ## 3. งานที่เหลือของเฟส 3
 
-### 3.1 ปิด wave B (WP-SW — ทำแล้วบน branch `wp-sw`, รอ CI และ merge เข้า `feat/phase-3b`)
+### 3.1 ปิด wave B (WP-SW — เสร็จ, CI เขียว, merge เข้า `feat/phase-3b` แล้ว · เก็บรายการไว้อ้างอิง)
 
 เป็นเจ้าของ `apps/resincore-shell/src/**`, `crates/resincore-browser/src/**`, การเพิ่ม message แบบ additive ใน `resincore-ipc/src/net.rs`
 
@@ -45,6 +55,7 @@
 - Spawn บน Windows ลงทะเบียน AppContainer profile ถาวรต่อ user และใส่ ACE read/execute ให้ exe และโฟลเดอร์
 - Test ที่ล้มแบบสุ่มครั้งเดียว (ผ่านในรอบถัดไป): `tls_failure` (`apps/resincore-shell/tests/dump_http.rs`, Windows), `pipe::tests::transport_works_with_channels_and_reports_close` (`resincore-ipc`, Linux)
 - First frame ของ `open` ยังไม่เคยวัดใน release build (ตัวเลขที่มีเป็น debug)
+- จาก WP-SW: build แบบ debug ไม่เช็กอัปเดต (ตอบ `Failed` ทันที) · พบอัปเดตแล้วติดตั้ง (stage) ทันทีโดยไม่ถามก่อน ผู้ใช้กด restart เอง · เปิดโฟลเดอร์ด้วย `explorer` / `open` / `xdg-open` แทน `ShellExecuteW` (ไม่ต้องเพิ่ม `unsafe`) · restart ใช้ path ของ exe ที่จับไว้ตอนเริ่ม หลังหน้าต่างปิดแล้ว · การ check/restart จริงยังไม่เคยลองกับ release ที่ลงลายเซ็น
 
 ### 3.3 Wave C (ยังไม่ได้เติมรายละเอียดใน phase-3.md — ต้องเติมก่อนเริ่มตาม §20.4)
 
@@ -77,11 +88,13 @@ pixels-10 ต้องเป็นหน้าไทย 6 + หน้าไท�
 2. **ผู้ review module `unsafe`** ของ `resincore-platform` และ `resincore-sandbox` แยกจากคนเขียน (ADR 0011 ข้อ C.3)
 3. **คำถามที่ยังเปิด:**
    - Network process บน Windows ต้องจำกัดไฟล์ในเฟส 3 หรือไม่
-   - Error ตอน setup ที่ไม่ใช่ sandbox ควร fail closed ทั้งหมด หรือ retry ได้ (WP-SW ข้อ 5 เสนอ retry)
+   - Error ตอน setup ที่ไม่ใช่ sandbox ควร fail closed ทั้งหมด หรือ retry ได้ — WP-SW ทำแบบ retry แล้ว (`ChildFailure::Setup`, `SETUP_ATTEMPTS = 3`) รอเจ้าของยืนยัน
+   - การติดตั้งอัปเดตทันทีที่พบ (ไม่ถามก่อน) ตามที่ WP-SW ทำ — ใช่ที่ต้องการหรือไม่
    - `open` ถอยไป in-process เมื่อหา path ของ exe หรือคำนวณ build id ไม่ได้ — ตั้งใจให้เป็นแบบนี้หรือไม่
    - Clipboard ของ Linux/macOS ทำในเฟส 3 หรือไม่ (§23 ข้อ 11)
    - ADR 0016 (หน้าต่าง) และ 0017 (ฟอนต์) ยังเป็น Proposed
-4. **ADR 0020** ต้องบันทึก feature ใหม่ของ `windows-sys` จาก WP-SB:
+4. **Secret ชื่อใหม่** `RESINCORE_UPDATE_SIGNING_KEY` บน GitHub (ดู §1.1) — ต้องเป็นเจ้าของ repo ทำ
+5. **ADR 0020** ต้องบันทึก feature ใหม่ของ `windows-sys` จาก WP-SB:
    - `resincore-platform`: `Win32_Security_Authorization`, `Win32_Security_Isolation`, `Win32_System_JobObjects`
    - `resincore-sandbox`: `Win32_Foundation`, `Win32_Security`, `Win32_System_JobObjects`, `Win32_System_Registry`, `Win32_System_Threading`
    - `resincore-sandbox` ใช้ `libc` บน unix เพิ่ม
@@ -96,8 +109,8 @@ pixels-10 ต้องเป็นหน้าไทย 6 + หน้าไท�
 
 ## 5. ลำดับที่แนะนำ
 
-1. ดูผล CI ของ PR #5 บน `dd813cf` — ถ้าแดง แก้ก่อน (อ่านด้วย `gh run view <id> --log-failed`)
-2. ให้เจ้าของ review และ merge PR #4 แล้ว PR #5
-3. ทำ WP-SW (§3.1)
+1. ดูผล CI ของ PR #5 บน head ล่าสุด — ถ้าแดง แก้ก่อน (อ่านด้วย `gh run view <id> --log-failed`)
+2. ให้เจ้าของ review และ merge PR #4 แล้ว PR #5 · สร้าง secret ชื่อใหม่ (§1.1)
+3. ~~ทำ WP-SW (§3.1)~~ เสร็จแล้ว
 4. เติมรายละเอียด wave C ใน phase-3.md (ระดับเดียวกับ §20.6–§20.7) แล้วทำ LC และ BN
 5. ปิดเฟส: เกณฑ์ §1 + §17 + การตรวจด้วยคน (§4) + อัปเดต §24
