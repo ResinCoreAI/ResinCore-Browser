@@ -504,7 +504,7 @@ pub(crate) fn build_layout(
     limits: &LayoutLimits,
 ) -> (Option<LayoutState>, LayoutTree, (u64, u64)) {
     let css = CssStyles::new(styles);
-    let shaper = TextShaper::new(fonts);
+    let shaper = TextShaper::new(fonts).with_families(css.families());
     let width = viewport.width as i32 * PX;
     let input = LayoutInput {
         doc,

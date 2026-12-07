@@ -480,14 +480,16 @@ const MAX_HALVINGS: u32 = 16;
 
 /// [`Shaper`] over a `patina_text::FontSet`.
 ///
-/// Font ids are the indices of the set (layout's `FontId(n)` is `patina_text::FontId(n)`).
-/// Font selection is per character: the first face of the set's fallback order for the
-/// character's script that maps it (the embedded faces last). `font-family`, `font-weight`
-/// and `font-style` do not select faces yet (phase 2 embeds one regular Latin and one regular
-/// Thai face).
+/// Font ids are the ids of the set (layout's `FontId(n)` is `patina_text::FontId(n)`,
+/// synthesis bits included). Font selection is per character
+/// ([`patina_text::FontSet::select`]): the faces the style's `font-family` list matches, in
+/// list order, then the set's fallback order for the character's script (the embedded faces
+/// last). A weight or style the chosen face lacks sets synthesis bits in the id. The family
+/// lists come from [`TextShaper::with_families`]; without them every list is empty.
 #[derive(Debug)]
 pub struct TextShaper<'a> {
     fonts: &'a FontSet,
+    families: Vec<Vec<text::Family>>,
     truncated: Cell<u64>,
     calls: Cell<u64>,
 }
@@ -497,9 +499,29 @@ impl<'a> TextShaper<'a> {
     pub fn new(fonts: &'a FontSet) -> TextShaper<'a> {
         TextShaper {
             fonts,
+            families: Vec::new(),
             truncated: Cell::new(0),
             calls: Cell::new(0),
         }
+    }
+
+    /// Uses `lists` (from [`CssStyles::families`]) for [`FontQuery::family`].
+    pub fn with_families(mut self, lists: &[Arc<[FontFamily]>]) -> TextShaper<'a> {
+        self.families = lists
+            .iter()
+            .map(|l| l.iter().map(family).collect())
+            .collect();
+        self
+    }
+
+    /// Faces matched by the family list of `q`.
+    fn matched(&self, q: &FontQuery) -> Vec<text::FontId> {
+        let mut out = Vec::new();
+        if let Some(list) = self.families.get(q.family as usize) {
+            self.fonts
+                .match_families(list, q.weight, q.italic, &mut out);
+        }
+        out
     }
 
     /// The font set.
@@ -518,7 +540,13 @@ impl<'a> TextShaper<'a> {
     }
 
     /// Face used for `ch` when the previous character's face is `current`.
-    fn font_for_char(&self, ch: char, current: Option<text::FontId>) -> Option<text::FontId> {
+    fn font_for_char(
+        &self,
+        ch: char,
+        current: Option<text::FontId>,
+        matched: &[text::FontId],
+        q: &FontQuery,
+    ) -> Option<text::FontId> {
         let cp = ch as u32;
         let script = Script::of_char(ch);
         if let Some(cur) = current {
@@ -533,7 +561,7 @@ impl<'a> TextShaper<'a> {
                 return Some(cur);
             }
         }
-        self.fonts.font_for(script, ch)
+        self.fonts.select(matched, q.weight, q.italic, script, ch)
     }
 
     /// Shape `s` (one script) with `font` at `size_px`, appending to `out` with clusters
@@ -622,6 +650,21 @@ impl<'a> TextShaper<'a> {
     }
 }
 
+/// `patina_css`'s family entry as `patina_text`'s.
+fn family(f: &FontFamily) -> text::Family {
+    use text::{Family as F, GenericFamily as G};
+    match f {
+        FontFamily::Named(n) => F::Named(n.clone()),
+        FontFamily::Serif => F::Generic(G::Serif),
+        FontFamily::SansSerif => F::Generic(G::SansSerif),
+        FontFamily::Monospace => F::Generic(G::Monospace),
+        FontFamily::Cursive => F::Generic(G::Cursive),
+        FontFamily::Fantasy => F::Generic(G::Fantasy),
+        FontFamily::SystemUi => F::Generic(G::SystemUi),
+        FontFamily::OtherGeneric => F::Generic(G::Other),
+    }
+}
+
 /// The largest cut point in `(pos, limit]` (break opportunities preferred), else the smallest
 /// fallback point after `pos`, else `len`. Always `> pos` when `pos < len`.
 fn cut_at_or_before(breaks: &[u32], fallback: &[u32], pos: u32, limit: u32, len: u32) -> u32 {
@@ -685,14 +728,20 @@ fn coarsen_thai_clusters(s: &str, base: u32, bounds: &[u32], clusters: &mut [u32
 }
 
 impl Shaper for TextShaper<'_> {
-    fn primary_font(&self, _font: &FontQuery) -> FontId {
-        FontId(self.fonts.font_for(Script::Latin, 'x').map_or(0, |f| f.0))
+    fn primary_font(&self, font: &FontQuery) -> FontId {
+        let matched = self.matched(font);
+        FontId(
+            self.fonts
+                .primary(&matched, font.weight, font.italic)
+                .map_or(0, |f| f.0),
+        )
     }
 
-    fn split_fonts(&self, s: &str, _font: &FontQuery, out: &mut Vec<(u32, FontId)>) {
+    fn split_fonts(&self, s: &str, font: &FontQuery, out: &mut Vec<(u32, FontId)>) {
+        let matched = self.matched(font);
         let mut cur: Option<text::FontId> = None;
         for (i, ch) in s.char_indices() {
-            let f = self.font_for_char(ch, cur);
+            let f = self.font_for_char(ch, cur, &matched, font);
             if let (Some(c), Some(n)) = (cur, f) {
                 if c != n {
                     out.push((i as u32, FontId(c.0)));

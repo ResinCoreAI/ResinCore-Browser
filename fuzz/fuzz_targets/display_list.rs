@@ -99,6 +99,7 @@ fn tree_case(data: &[u8]) {
                 t.decoration = Decoration {
                     underline: d & 1 != 0,
                     line_through: d & 2 != 0,
+                    color: if d & 4 != 0 { Some(b.rgba()) } else { None },
                     metrics: None,
                 };
                 if k == 1 {

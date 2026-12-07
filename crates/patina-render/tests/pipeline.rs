@@ -448,8 +448,9 @@ fn underline_reaches_descendants() {
     assert!(underlined >= 3 && plain >= 1, "{underlined} {plain}");
 
     // Pixels: against the same page without the decoration, the underline rows under the red
-    // span turn red across the span's whole width (the space inside it included), not only
-    // in a few glyph pixels. Paint draws decorations in the text colour.
+    // span change across the span's whole width (the space inside it included), not only in
+    // a few glyph pixels, and they are drawn in the decorating box's `text-decoration-color`
+    // (the paragraph's black), not in the span's red (phase 3, WP-FT).
     let (x0, x1, y) = red.expect("red span");
     assert!(x1 - x0 > 40, "span {x0}..{x1}");
     let with = page.render_viewport(0, 600, 200);
@@ -459,14 +460,14 @@ fn underline_reaches_descendants() {
             (y - 1..=y + 1).any(|row| {
                 let a = with.pixel(x as u32, row as u32);
                 let (_, r, g, bl) = patina_gfx::unpack(a.unwrap_or(0));
-                a != without.pixel(x as u32, row as u32) && r > 200 && g < 160 && bl < 160
+                a != without.pixel(x as u32, row as u32) && r < 160 && r == g && g == bl
             })
         })
         .count() as i32;
     assert_eq!(
         columns,
         x1 - x0 - 2,
-        "red underline under the span {x0}..{x1}, row {y}"
+        "black underline under the span {x0}..{x1}, row {y}"
     );
 }
 

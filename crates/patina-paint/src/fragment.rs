@@ -77,13 +77,16 @@ pub struct TextView<'a> {
     pub decoration: Decoration,
 }
 
-/// Text decoration of a run (`text-decoration-line`), drawn in the run's colour.
+/// Text decoration of a run (`text-decoration-line`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Decoration {
     /// Draw an underline.
     pub underline: bool,
     /// Draw a line-through.
     pub line_through: bool,
+    /// Line colour (`text-decoration-color` of the decorating box); `None` draws the lines in
+    /// the run's colour. Additive (phase 3, WP-FT).
+    pub color: Option<Rgba>,
     /// Optional geometry from the font (`post` and `OS/2` tables). When `None`, paint uses
     /// size-based defaults (see [`DecorationMetrics::from_size`]).
     pub metrics: Option<DecorationMetrics>,
