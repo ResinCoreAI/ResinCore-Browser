@@ -3,7 +3,9 @@
 //! the seed corpus are accepted step by step by the channel states.
 
 use patina_ipc::fuzzing::{
-    MODE_WIRE, fuzz_net, fuzz_renderer, net_story, renderer_story, seed_inputs,
+    MODE_WIRE, fuzz_net, fuzz_renderer, net_story, prepared_renderer_channel, push_segment,
+    renderer_story, sample_from_net, sample_from_renderer, sample_to_net, sample_to_renderer,
+    seed_inputs,
 };
 use patina_ipc::{
     FrameRef, FromNet, FromRenderer, Message, NetChannelState, RendererChannelState, ToNet,
@@ -87,12 +89,65 @@ fn fuzz_bodies_accept_the_seed_corpus() {
 fn fuzz_bodies_survive_mutations() {
     let seeds = seed_inputs();
     let mut rng = Rng(0x0DDB_1A5E_5BAD_5EED);
-    for _ in 0..40_000 {
-        let seed = &seeds[rng.below(seeds.len())];
+    let stories = [renderer_story(), net_story()];
+    for i in 0..40_000 {
+        // Half of the inputs mutate a multi-step story, so the state machines see long runs.
+        let seed = if i % 2 == 0 {
+            &stories[rng.below(2)]
+        } else {
+            &seeds[rng.below(seeds.len())]
+        };
         let input = mutate(seed, &mut rng);
         fuzz_renderer(&input);
         fuzz_net(&input);
     }
+}
+
+/// Random sequences of valid sample messages in both directions, from both start states: the
+/// state machines see every kind of order. Checks that the runs really reach both outcomes.
+#[test]
+fn random_message_orders_reach_the_state_machines() {
+    let to_r = sample_to_renderer();
+    let from_r = sample_from_renderer();
+    let to_n = sample_to_net();
+    let from_n = sample_from_net();
+    let mut rng = Rng(0x5EC0_17E5_0F0E_0001);
+    let (mut accepted, mut rejected) = (0u32, 0u32);
+    for i in 0..4_000 {
+        let prepared = i % 2 == 1;
+        let steps = 5 + rng.below(36);
+        let mut r_input = vec![u8::from(prepared)];
+        let mut n_input = vec![u8::from(prepared)];
+        let mut st = if prepared {
+            prepared_renderer_channel()
+        } else {
+            RendererChannelState::new()
+        };
+        for _ in 0..steps {
+            if rng.below(2) == 0 {
+                let m = &to_r[rng.below(to_r.len())];
+                push_segment(&mut r_input, 1, m);
+                let _ = st.note_sent(m);
+            } else {
+                let m = &from_r[rng.below(from_r.len())];
+                push_segment(&mut r_input, (rng.below(2) * 2) as u8, m);
+                match st.accept(m) {
+                    Ok(()) => accepted += 1,
+                    Err(_) => rejected += 1,
+                }
+            }
+            if rng.below(2) == 0 {
+                push_segment(&mut n_input, 1, &to_n[rng.below(to_n.len())]);
+            } else {
+                let kind = (rng.below(2) * 2) as u8;
+                push_segment(&mut n_input, kind, &from_n[rng.below(from_n.len())]);
+            }
+        }
+        fuzz_renderer(&r_input);
+        fuzz_net(&n_input);
+    }
+    assert!(accepted > 1_000, "accepted {accepted}");
+    assert!(rejected > 1_000, "rejected {rejected}");
 }
 
 #[test]

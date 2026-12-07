@@ -13,8 +13,8 @@
 //! | `bool` | one byte, 0 or 1 |
 //! | `Option<T>` | one byte 0 (none) or 1 followed by `T` |
 //! | `(A, B)` | `A` then `B` |
-//! | struct | its fields in declaration order ([`wire_struct!`]) |
-//! | enum | a tag (`u8` for nested enums, `u16` message id for messages) then the variant's fields in order ([`wire_enum!`]) |
+//! | struct | its fields in declaration order (`wire_struct!`) |
+//! | enum | a tag (`u8` for nested enums, `u16` message id for messages) then the variant's fields in order (`wire_enum!`) |
 //! | [`BoundedString<N>`] | `u32` byte length ≤ `N`, then UTF-8 bytes |
 //! | [`BoundedVec<T, N>`] | `u32` element count ≤ `N`, then the elements |
 
