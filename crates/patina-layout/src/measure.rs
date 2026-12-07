@@ -192,6 +192,10 @@ pub(crate) fn outer(st: &State, cache: &mut [Option<(i32, i32)>], bx: u32) -> (i
 
 fn compute_content(st: &State, cache: &mut [Option<(i32, i32)>], b: u32) -> (i32, i32) {
     let Some(lb) = st.bx(b) else { return (0, 0) };
+    // Tables size from their columns (WP-L3); every descendant is already in `cache`.
+    if crate::flow::route(st.style_at(lb.style)) == crate::flow::Route::Table {
+        return crate::table::content_widths(st, cache, b);
+    }
     let mut min = 0;
     let mut max = 0;
     let mut c = lb.first_child;
@@ -213,7 +217,7 @@ fn compute_content(st: &State, cache: &mut [Option<(i32, i32)>], b: u32) -> (i32
 
 /// Inline content: min-content = widest unbreakable segment, max-content = widest line between
 /// forced breaks. Trailing collapsible spaces do not count.
-fn ifc_intrinsic(st: &State, cache: &mut [Option<(i32, i32)>], ifc: &Ifc) -> (i32, i32) {
+pub(crate) fn ifc_intrinsic(st: &State, cache: &mut [Option<(i32, i32)>], ifc: &Ifc) -> (i32, i32) {
     let mut min = 0i32;
     let mut max = 0i32;
     let mut seg = 0i32; // width of the current unbreakable segment

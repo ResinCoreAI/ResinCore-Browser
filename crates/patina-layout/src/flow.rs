@@ -211,6 +211,10 @@ pub(crate) enum Phase {
     Finish,
     Abs,
     Done,
+    /// A table waiting for its cells and captions (`table::step`, WP-L3).
+    Table,
+    /// An anonymous table cell around a run of sibling boxes (`table::step_anon`, WP-L3).
+    TableAnon,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -263,6 +267,8 @@ pub(crate) struct Indep {
     pub h: i32,
     /// Baseline from the margin-box top (CSS 2.1 §10.8.1 for inline-block).
     pub baseline: i32,
+    /// First line box's baseline from the margin-box top (table cells, WP-L3).
+    pub first_baseline: Option<i32>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -303,6 +309,8 @@ pub(crate) struct Engine<'s> {
     pub top_walk: Vec<(u32, i32, Margin)>,
     /// Indices into `abs` per containing-block box, in queue order.
     pub abs_by_cb: HashMap<u32, Vec<u32>>,
+    /// Tables being laid out, innermost last (WP-L3).
+    pub tables: Vec<crate::table::Run>,
 }
 
 /// Run the geometry pass at viewport `vw` × `vh`.
@@ -336,6 +344,7 @@ pub(crate) fn run(
         top_memo: HashMap::new(),
         top_walk: Vec::new(),
         abs_by_cb: HashMap::new(),
+        tables: Vec::new(),
     };
     if st.boxes.is_empty() {
         return FragmentTree::empty(vw, vh);
@@ -437,6 +446,8 @@ impl Engine<'_> {
                 Phase::Finish => self.finish_size(fi),
                 Phase::Abs => self.step_abs(fi),
                 Phase::Done => self.pop_frame(),
+                Phase::Table => crate::table::step(self, fi),
+                Phase::TableAnon => crate::table::step_anon(self, fi),
             }
         }
     }
@@ -702,7 +713,7 @@ impl Engine<'_> {
 
     // -------------------------------------------------------------- pushing children
 
-    fn push_flow_child(&mut self, fi: usize, c: u32) {
+    pub(crate) fn push_flow_child(&mut self, fi: usize, c: u32) {
         let st = self.st;
         let Some(cb) = st.bx(c) else { return };
         let s = *st.style_at(cb.style);
@@ -1168,6 +1179,9 @@ impl Engine<'_> {
                     Some(b) if !s.clips() && !replaced => add(add(f.margin.top, content_top), b),
                     _ => mh,
                 };
+                let first_baseline = f
+                    .first_baseline
+                    .map(|b| add(add(f.margin.top, content_top), b));
                 if let Some(slot) = self.indep.get_mut(f.bx as usize) {
                     *slot = Indep {
                         frag: f.frag,
@@ -1175,6 +1189,7 @@ impl Engine<'_> {
                         w: mw.max(0),
                         h: mh.max(0),
                         baseline,
+                        first_baseline,
                     };
                 }
             }
