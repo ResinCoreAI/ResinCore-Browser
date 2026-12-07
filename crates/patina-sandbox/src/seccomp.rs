@@ -37,6 +37,8 @@ const RET_K: u16 = 0x06;
 const RET_ALLOW: u32 = 0x7fff_0000;
 const RET_KILL_PROCESS: u32 = 0x8000_0000;
 const RET_ERRNO: u32 = 0x0005_0000;
+/// `SECCOMP_RET_TRAP`: the call is not made; the thread gets `SIGSYS` (diagnostics mode).
+const RET_TRAP: u32 = 0x0003_0000;
 const EPERM: u32 = 1;
 const ENOSYS: u32 = 38;
 
@@ -221,18 +223,18 @@ fn errno(p: &mut Vec<SockFilter>, nr: u32, errno: u32) {
     p.push(ret(RET_ERRNO | errno));
 }
 
-/// `nr` is allowed when argument `arg` has every bit of `mask` set, else `EPERM`.
-fn allow_if_bits(p: &mut Vec<SockFilter>, nr: u32, arg: u32, mask: u32) {
-    // Block after the first jump: ld, jset, ret allow, ret errno.
+/// `nr` is allowed when argument `arg` has every bit of `mask` set, else denied (`deny`).
+fn allow_if_bits(p: &mut Vec<SockFilter>, nr: u32, arg: u32, mask: u32, deny: u32) {
+    // Block after the first jump: ld, jset, ret allow, ret deny.
     p.push(jump(JEQ_K, nr, 0, 4));
     p.push(ld(off_arg(arg)));
     p.push(jump(JSET_K, mask, 0, 1));
     p.push(ret(RET_ALLOW));
-    p.push(ret(RET_ERRNO | EPERM));
+    p.push(ret(deny));
 }
 
-/// `nr` is allowed when argument `arg` is one of `values` (at most 250), else `EPERM`.
-fn allow_if_arg_in(p: &mut Vec<SockFilter>, nr: u32, arg: u32, values: &[u32]) {
+/// `nr` is allowed when argument `arg` is one of `values` (at most 250), else denied (`deny`).
+fn allow_if_arg_in(p: &mut Vec<SockFilter>, nr: u32, arg: u32, values: &[u32], deny: u32) {
     let n = values.len();
     // Block after the first jump: ld, one jeq per value, ret errno, ret allow.
     let block = u8::try_from(n + 3).unwrap_or(u8::MAX);
@@ -243,13 +245,25 @@ fn allow_if_arg_in(p: &mut Vec<SockFilter>, nr: u32, arg: u32, values: &[u32]) {
         let to_allow = u8::try_from(n - i).unwrap_or(u8::MAX);
         p.push(jump(JEQ_K, v, to_allow, 0));
     }
-    p.push(ret(RET_ERRNO | EPERM));
+    p.push(ret(deny));
     p.push(ret(RET_ALLOW));
 }
 
-/// The filter for `role`; `pid` is this process (the only target `tgkill` may signal).
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+/// The filter for `role`; `pid` is this process (the only target `tgkill` may signal). A
+/// denied call fails with `EPERM`.
+#[cfg(test)]
 pub(crate) fn program(role: Role, pid: u32) -> io::Result<Vec<SockFilter>> {
+    program_with(role, pid, false)
+}
+
+/// The filter for `role` (`pid` as in `program`). A denied call fails with `EPERM`; with
+/// `trap`, every denial but the one of a new process (`clone`, see below) is
+/// `SECCOMP_RET_TRAP` instead (the `SIGSYS` handler of `ffi` logs the
+/// call and makes it fail with `EPERM`, so the process sees the same result;
+/// `SECCOMP_LOG_ENV`).
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+pub(crate) fn program_with(role: Role, pid: u32, trap: bool) -> io::Result<Vec<SockFilter>> {
+    let deny = if trap { RET_TRAP } else { RET_ERRNO | EPERM };
     let mut p = vec![
         ld(OFF_ARCH),
         jump(JEQ_K, AUDIT_ARCH, 1, 0),
@@ -272,31 +286,52 @@ pub(crate) fn program(role: Role, pid: u32) -> io::Result<Vec<SockFilter>> {
         }
         Role::Renderer => {
             // `fstat` through `fstatat(fd, "", AT_EMPTY_PATH)`, never a path lookup.
-            allow_if_bits(&mut p, nr(libc::SYS_newfstatat), 3, AT_EMPTY_PATH);
-            allow_if_bits(&mut p, nr(libc::SYS_statx), 2, AT_EMPTY_PATH);
+            allow_if_bits(&mut p, nr(libc::SYS_newfstatat), 3, AT_EMPTY_PATH, deny);
+            allow_if_bits(&mut p, nr(libc::SYS_statx), 2, AT_EMPTY_PATH, deny);
         }
     }
-    // Threads only: `clone` without CLONE_THREAD is a new process.
-    allow_if_bits(&mut p, nr(libc::SYS_clone), 0, CLONE_THREAD);
+    // Threads only: `clone` without CLONE_THREAD is a new process. Its denial is `EPERM` even
+    // with `trap`: the C library makes this call with every signal blocked (`posix_spawn`,
+    // `fork`), and a trap that cannot be delivered kills the process instead of failing the
+    // call, so a refused spawn would end the process in diagnostics mode only. Not logged.
+    allow_if_bits(
+        &mut p,
+        nr(libc::SYS_clone),
+        0,
+        CLONE_THREAD,
+        RET_ERRNO | EPERM,
+    );
     // `clone3` passes its flags in memory, which BPF cannot read: ENOSYS makes the C library
     // fall back to `clone`, whose flags the block above checks.
     errno(&mut p, nr(libc::SYS_clone3), ENOSYS);
     // Terminal queries and non-blocking mode only (no TIOCSTI and the like).
-    allow_if_arg_in(&mut p, nr(libc::SYS_ioctl), 1, &[TCGETS, FIONREAD, FIONBIO]);
+    allow_if_arg_in(
+        &mut p,
+        nr(libc::SYS_ioctl),
+        1,
+        &[TCGETS, FIONREAD, FIONBIO],
+        deny,
+    );
     // Thread names only.
-    allow_if_arg_in(&mut p, nr(libc::SYS_prctl), 0, &[PR_SET_NAME, PR_GET_NAME]);
+    allow_if_arg_in(
+        &mut p,
+        nr(libc::SYS_prctl),
+        0,
+        &[PR_SET_NAME, PR_GET_NAME],
+        deny,
+    );
     // Resource limits of this process only.
-    allow_if_arg_in(&mut p, nr(libc::SYS_prlimit64), 0, &[0]);
+    allow_if_arg_in(&mut p, nr(libc::SYS_prlimit64), 0, &[0], deny);
     // Signals to this process only (abort, thread wake-ups).
-    allow_if_arg_in(&mut p, nr(libc::SYS_tgkill), 0, &[pid]);
-    p.push(ret(RET_ERRNO | EPERM));
+    allow_if_arg_in(&mut p, nr(libc::SYS_tgkill), 0, &[pid], deny);
+    p.push(ret(deny));
     Ok(p)
 }
 
 /// Other architectures: no allowlist was written, so lockdown fails closed.
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-pub(crate) fn program(role: Role, pid: u32) -> io::Result<Vec<SockFilter>> {
-    let _ = (role, pid);
+pub(crate) fn program_with(role: Role, pid: u32, trap: bool) -> io::Result<Vec<SockFilter>> {
+    let _ = (role, pid, trap);
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "no seccomp allowlist for this architecture",
@@ -406,6 +441,37 @@ mod tests {
             check(Role::Network, libc::SYS_newfstatat, [3, 0, 0, 0, 0, 0]),
             RET_ALLOW
         );
+    }
+
+    #[test]
+    fn the_trap_program_denies_the_same_calls_through_sigsys() {
+        for role in [Role::Renderer, Role::Network] {
+            let plain = program(role, 4242).unwrap();
+            let trap = program_with(role, 4242, true).unwrap();
+            assert_eq!(plain.len(), trap.len());
+            let mut trapped = 0;
+            for (a, b) in plain.iter().zip(&trap) {
+                if *a == ret(RET_ERRNO | EPERM) && *b == ret(RET_TRAP) {
+                    trapped += 1;
+                } else {
+                    assert_eq!(a, b);
+                }
+            }
+            // Every denial but the one of `clone` (see `program_with`).
+            let denials = plain
+                .iter()
+                .filter(|s| **s == ret(RET_ERRNO | EPERM))
+                .count();
+            assert_eq!(trapped, denials - 1);
+            let run_trap = |call: libc::c_long, args: [u64; 6]| run(&trap, AUDIT_ARCH, call, args);
+            assert_eq!(run_trap(libc::SYS_read, [0; 6]), RET_ALLOW);
+            assert_eq!(run_trap(libc::SYS_execve, [0; 6]), RET_TRAP);
+            assert_eq!(run_trap(libc::SYS_clone3, [0; 6]), RET_ERRNO | ENOSYS);
+            assert_eq!(
+                run_trap(libc::SYS_clone, [0x11, 0, 0, 0, 0, 0]),
+                RET_ERRNO | EPERM
+            );
+        }
     }
 
     #[test]

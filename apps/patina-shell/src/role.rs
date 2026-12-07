@@ -40,8 +40,9 @@ use patina_sandbox::{Role, SandboxLevel};
 
 use crate::dump::EXIT_USAGE;
 
-/// A lockdown failed (and `--no-sandbox` was not given): no web content was read.
-pub(crate) const EXIT_SANDBOX: u8 = 40;
+/// A lockdown failed (and `--no-sandbox` was not given): no web content was read. The browser
+/// tells a sandbox failure from a crash by this code.
+pub(crate) const EXIT_SANDBOX: u8 = patina_sandbox::LOCKDOWN_FAILED_EXIT;
 /// The browser runs a different build.
 pub(crate) const EXIT_BUILD_MISMATCH: u8 = 41;
 /// The pipe or the tile section could not be opened, or the browser broke the protocol.
@@ -107,7 +108,7 @@ pub(crate) fn dispatch() -> Option<ExitCode> {
         }
     };
     if opts.selftest {
-        return Some(selftest(role));
+        return Some(selftest(role, opts.channel.as_deref()));
     }
     Some(match role {
         Role::Renderer => renderer(&opts),
@@ -132,20 +133,45 @@ pub(crate) fn build_id_of(exe: &std::path::Path) -> std::io::Result<BuildId> {
     Ok(BuildId(id))
 }
 
-fn selftest(role: Role) -> ExitCode {
-    let report = patina_sandbox::selftest(role);
+/// `--sandbox-selftest`: the targets come from the parent (`patina_sandbox::ProbeTargets`
+/// through the environment; inside an AppContainer the self-test cannot pick its own). The
+/// report goes to the `--channel=` pipe when one is given (a sandboxed child on Windows has no
+/// console to print to), else to stdout; `log: ` lines say what each step did.
+fn selftest(role: Role, channel: Option<&str>) -> ExitCode {
+    let pipe = match channel.map(OsPipe::from_arg) {
+        Some(Ok(p)) => Some(p),
+        Some(Err(e)) => return setup_error("channel", e),
+        None => None,
+    };
+    let mut lines: Vec<String> = Vec::new();
+    let targets = patina_sandbox::ProbeTargets::from_env();
+    let report = patina_sandbox::selftest_with(role, &targets, &mut |s| {
+        if lines.len() < 256 {
+            lines.push(format!("log: {s}"));
+        }
+    });
     let level = match report.level {
         SandboxLevel::Full => "Full".to_owned(),
         SandboxLevel::Reduced(what) => format!("Reduced({what})"),
         SandboxLevel::None => "None".to_owned(),
     };
-    let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "level: {level}");
+    lines.push(format!("level: {level}"));
     for p in &report.probes {
         let state = if p.blocked { "blocked" } else { "OPEN" };
-        let _ = writeln!(out, "probe {}: {state}", p.name);
+        lines.push(format!("probe {}: {state}", p.name));
     }
-    let _ = out.flush();
+    let mut text = lines.join("\n");
+    text.push('\n');
+    match &pipe {
+        Some(p) => {
+            let _ = p.write_all(text.as_bytes());
+        }
+        None => {
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all(text.as_bytes());
+            let _ = out.flush();
+        }
+    }
     if report.probes.iter().all(|p| p.blocked) {
         ExitCode::SUCCESS
     } else {

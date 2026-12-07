@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use patina_platform::process::{Command, SpawnSandbox};
 
 use crate::{
-    NETWORK_DIR_ENV, Probe, ReadTarget, Role, SandboxError, SandboxLevel, fail, ffi, seccomp,
+    NETWORK_DIR_ENV, Probe, ReadTarget, Role, SECCOMP_LOG_ENV, SandboxError, SandboxLevel, fail,
+    ffi, role_name, seccomp,
 };
 
 /// The parent's user namespace (inode of `/proc/self/ns/user`), so the child can tell whether
@@ -86,13 +87,18 @@ fn in_new_user_namespace() -> bool {
 
 pub(crate) fn lockdown(role: Role) -> Result<SandboxLevel, SandboxError> {
     let userns = role == Role::Renderer && in_new_user_namespace();
-    let program = seccomp::program(role, std::process::id()).map_err(fail("seccomp filter"))?;
+    let trap = std::env::var_os(SECCOMP_LOG_ENV).is_some_and(|v| v.to_str() == Some("1"));
+    let program =
+        seccomp::program_with(role, std::process::id(), trap).map_err(fail("seccomp filter"))?;
     let network_dir = match role {
         Role::Network => std::env::var_os(NETWORK_DIR_ENV).map(PathBuf::from),
         Role::Renderer => None,
     };
     ffi::set_no_new_privs().map_err(fail("no_new_privs"))?;
     let landlock = apply_landlock(role, network_dir.as_deref())?;
+    if trap {
+        ffi::install_denied_call_logger(role_name(role)).map_err(fail("seccomp log handler"))?;
+    }
     ffi::seccomp_install(&program).map_err(fail("seccomp"))?;
     Ok(level(role, userns, landlock))
 }

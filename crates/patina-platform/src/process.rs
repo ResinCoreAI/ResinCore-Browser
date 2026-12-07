@@ -126,6 +126,17 @@ impl Command {
         self
     }
 
+    /// The value set for `key` with [`env`](Self::env) (the last one), if any; inherited
+    /// variables are not looked at.
+    pub fn env_value(&self, key: impl AsRef<OsStr>) -> Option<&OsStr> {
+        let key = key.as_ref();
+        self.env
+            .iter()
+            .rev()
+            .find(|(k, _)| k.as_os_str() == key)
+            .map(|(_, v)| v.as_os_str())
+    }
+
     /// Chooses the child's standard streams (default [`Stdio::Null`]).
     pub fn stdio(&mut self, stdio: Stdio) -> &mut Self {
         self.stdio = stdio;
@@ -661,6 +672,10 @@ mod tests {
         let mut c = Command::new("x");
         c.env("A=B", "v");
         assert!(c.check_limits().is_err());
+        let mut c = Command::new("x");
+        c.env("K", "1").env("K", "2");
+        assert_eq!(c.env_value("K"), Some(OsStr::new("2")));
+        assert_eq!(c.env_value("L"), None);
         let mut c = Command::new("x");
         for _ in 0..=MAX_ARGS {
             c.arg("a");
