@@ -840,9 +840,12 @@ impl LayoutStyle {
         out
     }
 
-    /// `true` if `overflow` is not `visible`.
+    /// `true` if `overflow` is not `visible` on some axis (`overflow`, or `overflow-x` /
+    /// `overflow-y` for values that differ per axis).
     pub fn clips(&self) -> bool {
         self.overflow != Overflow::Visible
+            || self.overflow_x != OverflowAxis::Visible
+            || self.overflow_y != OverflowAxis::Visible
     }
 
     /// `true` for `position: absolute` or `fixed`.

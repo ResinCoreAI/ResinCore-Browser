@@ -34,6 +34,8 @@ pub use glyph::{
 pub use image::{ImagePixels, ImageSource, NoImages};
 pub use path::{Path, fill_path};
 pub use png::{crc32, encode_png};
-pub use raster::{MAX_CLIP_DEPTH, MAX_RASTER_ITEMS, Rasterizer, raster};
+pub use raster::{
+    MAX_CLIP_DEPTH, MAX_LAYER_BYTES, MAX_LAYERS, MAX_RASTER_ITEMS, Rasterizer, raster,
+};
 
 pub use patina_paint::{DisplayList, FontId, GlyphInstance, Item, Rect, Rgba};

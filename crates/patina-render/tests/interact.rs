@@ -804,8 +804,10 @@ fn controls_draw_their_values_on_first_paint() {
 #[test]
 fn control_intrinsic_sizes() {
     use patina_layout::ReplacedSource;
-    let html = r#"<body><input id=t size=10><input id=c type=checkbox>
-        <textarea id=a cols=4 rows=3></textarea><input id=h type=hidden><div id=d></div></body>"#;
+    // The UA rules give controls a 13.33 px font: set 16 px.
+    let html = r#"<body><input id=t size=10 style="font-size:16px"><input id=c type=checkbox>
+        <textarea id=a cols=4 rows=3 style="font-size:16px"></textarea><input id=h type=hidden>
+        <div id=d></div></body>"#;
     let page = load(html);
     let src = patina_render::interact::ControlSource::new(page.document(), page.styles());
     let size = |id: &str| src.replaced(by_id(&page, id)).and_then(|r| r.intrinsic);

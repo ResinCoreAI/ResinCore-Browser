@@ -190,6 +190,14 @@ pub(crate) struct State {
     pub ifcs: Vec<Ifc>,
     pub markers: Vec<Marker>,
     pub truncated: bool,
+    /// Natural content of replaced boxes, from the [`crate::ReplacedSource`] (WP-L1).
+    pub replaced: HashMap<u32, crate::ReplacedContent>,
+    /// The root element's box and, when its `overflow` propagates to the viewport, the
+    /// `<body>` box (CSS Overflow 3 §3.3): their `overflow` does not clip (WP-L1).
+    pub propagated: Vec<u32>,
+    /// Relatively positioned inline boxes around a block-level box inside them, outermost
+    /// first: their offset moves the block too (CSS 2.1 §9.2.1.1, WP-L1).
+    pub inline_rel: HashMap<u32, Vec<u32>>,
 }
 
 impl State {
@@ -248,6 +256,7 @@ struct Entry {
 
 struct Builder<'a> {
     src: &'a dyn StyleSource,
+    replaced: &'a dyn crate::ReplacedSource,
     limits: &'a LayoutLimits,
     st: State,
     style_map: HashMap<StyleId, u32>,
@@ -262,6 +271,7 @@ pub(crate) fn build(
     src: &dyn StyleSource,
     shaper: &dyn Shaper,
     breaker: &dyn LineBreaker,
+    replaced: &dyn crate::ReplacedSource,
     limits: &LayoutLimits,
 ) -> Result<State, LayoutError> {
     let viewport_style = LayoutStyle {
@@ -270,6 +280,7 @@ pub(crate) fn build(
     };
     let mut b = Builder {
         src,
+        replaced,
         limits,
         st: State {
             boxes: Vec::new(),
@@ -279,6 +290,9 @@ pub(crate) fn build(
             ifcs: Vec::new(),
             markers: Vec::new(),
             truncated: false,
+            replaced: HashMap::new(),
+            propagated: Vec::new(),
+            inline_rel: HashMap::new(),
         },
         style_map: HashMap::new(),
         anon_map: HashMap::new(),
@@ -507,7 +521,11 @@ impl Builder<'_> {
             self.push(EntryKind::Flat, top.deco, top.cb, 0);
             return Ok(true);
         }
-        let replaced = is_html && name == atoms::IMG;
+        // `<img>`, and elements without children that the replaced source knows (form
+        // controls, WP-IX) are replaced boxes (WP-L1).
+        let content = self.replaced.replaced(node.id());
+        let replaced =
+            is_html && (name == atoms::IMG || (content.is_some() && node.first_child().is_none()));
         let placement = if style.is_out_of_flow_positioned() {
             if style.position == Position::Fixed {
                 Placement::Fixed
@@ -572,7 +590,14 @@ impl Builder<'_> {
                 let parent = self.container_box(ci);
                 let bx = self.new_box(BoxKind::Block, style_idx, Some(node.id()), placement)?;
                 self.append_child(parent, bx);
-                if self.st.boxes[parent as usize].kind == BoxKind::Viewport || style.clips() {
+                let propagated =
+                    crate::overflow::propagates(&self.st, parent, is_html && name == atoms::BODY);
+                if propagated {
+                    self.st.propagated.push(bx);
+                }
+                if self.st.boxes[parent as usize].kind == BoxKind::Viewport
+                    || (!propagated && crate::overflow::makes_bfc(&style))
+                {
                     self.st.boxes[bx as usize].bfc_root = true;
                 }
                 // Tables, cells and captions establish block formatting contexts (WP-L3).
@@ -583,6 +608,8 @@ impl Builder<'_> {
                     let value = self.next_list_value(ci, node);
                     self.st.boxes[bx as usize].list_value = Some(value);
                 }
+                let inlines = self.inline_boxes(ci);
+                crate::positioned::note_inline_rel(&mut self.st, &inlines, bx);
                 self.set_has_block_children(ci);
                 self.open_container(node, bx, style_idx, false, own_deco(top.deco), cb_here(bx))
             }
@@ -704,8 +731,17 @@ impl Builder<'_> {
             1,
         );
         if replaced {
-            let w = node.attr(atoms::WIDTH).and_then(parse_int);
-            let h = node.attr(atoms::HEIGHT).and_then(parse_int);
+            if let Some(c) = self.replaced.replaced(node.id()) {
+                self.st.replaced.insert(bx, c);
+            }
+            // A percentage is no pixel size (the presentational hint maps it to CSS).
+            let px_attr = |v: &str| {
+                (!v.trim_end().ends_with('%'))
+                    .then(|| parse_int(v))
+                    .flatten()
+            };
+            let w = node.attr(atoms::WIDTH).and_then(px_attr);
+            let h = node.attr(atoms::HEIGHT).and_then(px_attr);
             let px = |v: i32| v.clamp(0, MAX_COORD / PX) * PX;
             self.st.boxes[bx as usize].attr_size = (w.map(px), h.map(px));
             if let Some(alt) = node.attr(atoms::ALT).filter(|a| !a.is_empty()) {
@@ -767,6 +803,19 @@ impl Builder<'_> {
             }
         }
         Ok(new_target)
+    }
+
+    /// The inline boxes open above container `ci`, outermost first.
+    fn inline_boxes(&self, ci: usize) -> Vec<u32> {
+        self.stack
+            .get(ci + 1..)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|e| match e.kind {
+                EntryKind::Inline { bx } => Some(bx),
+                _ => None,
+            })
+            .collect()
     }
 
     /// A block-level box arrives in container `ci`: close open inline boxes and move inline
