@@ -591,7 +591,19 @@ Wave B: **MP** multi-process (§13), **SB** sandbox (§14), **SH** หน้า�
 9. **Search engine:** เฟส 3 ไม่มี search engine เริ่มต้น (§15) — หรือเลือกผู้ให้บริการที่ไม่เก็บข้อมูล
 10. **หน้าฟอนต์ bold/italic จริง:** เฟส 3 ใช้แบบสังเคราะห์ (WP-FT) — การฝังไฟล์ฟอนต์เพิ่มกระทบขนาด binary (Linux เหลือ headroom ~4.4 MB ถึง 12 MB)
 11. **Clipboard บน Linux/macOS:** `winit` ไม่มี clipboard; Linux ต้องคุย selection protocol ของ X11/Wayland, macOS ต้อง `NSPasteboard` ผ่าน Objective-C runtime · ทางเลือก: crate `arboard` เฉพาะใน browser process (ADR 0020 จะประเมิน dependency) หรือเขียนเองบน `x11rb`/`objc2` ที่มีอยู่ใน tree แล้ว · wave A ทำ Windows ก่อน
-12. **ค่าชั่วคราวที่ wave B ใช้ไปก่อน (เจ้าของเปลี่ยนได้):** เพดาน tile ของ protocol 192 (§13.2) · frame payload 1 MiB เท่าเดิม — ข้อความฟอร์ม/paste ที่ยาวกว่าจะถูกตัด · cache index ของ HTTP อยู่ใน `cache_dir` ตาม §4.5 (ไม่ใช่ `patina-store`) · เพดาน renderer 12 ตัว
+12. **ค่าของ wave B:** เพดาน tile ของ protocol 192 (§13.2) · frame payload 1 MiB เท่าเดิม — ข้อความฟอร์ม/paste ที่ยาวกว่าจะถูกตัด · cache index ของ HTTP อยู่ใน `cache_dir` ตาม §4.5 (ไม่ใช่ `patina-store`) · เพดาน renderer 12 ตัว · network process เก็บ cookie/HSTS/cache ในไดเรกทอรีเครือข่ายของ profile ที่ส่งให้ด้วย `--profile-dir`
+
+### 23.1 คำตัดสินของเจ้าของ (2026-12-07)
+
+เจ้าของยอมรับทั้งหมดต่อไปนี้:
+
+- WP-L2b: ย้าย 15 test ของ css-flexbox ที่ต้องใช้ SVG/iframe/video/object ออกนอก scope (91.9% ใน scope; 90.6% ถ้านับกลับ)
+- ค่าในข้อ 12 ทั้งหมด (tile 192 + จองตามขนาดหน้าต่าง, frame 1 MiB, cache index ใน `cache_dir`, renderer 12 ตัว, ที่เก็บของ network process)
+- ข้อ 7: ถ้า spike (ก) ไม่ได้ ใช้ (ค) — Windows renderer ได้ระดับ `Reduced("win32k")` ในเฟส 3
+- ตัวหนาสังเคราะห์ไม่ขยาย advance (WP-FT) · การจัดกลางตารางซ้อนตาม quirks mode (WP-L3)
+- `layout.incremental_text_ms` 4.3–6.6 ms เกินเป้า 2 ms ไปก่อน (budget 4 ms, gate แบบเวลาแค่เตือน) — งานลดเวลาเป็นของ wave C (BN)
+
+ยังต้องให้คนทำ: ผู้ review module `unsafe` (ข้อ 4) · ตรวจภาพ golden ของ pixels-10 และ `composite-basic.png` (ข้อ 8)
 
 ## 24. สถานะ implementation จริง
 
