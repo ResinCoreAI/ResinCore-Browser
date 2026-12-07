@@ -6,7 +6,7 @@ use patina_css::{CssLimits, Origin, StyleEngine, Styles, parse_stylesheet};
 use patina_dom::Document;
 use patina_gfx::{Canvas, DisplayList, Rasterizer, Rect, Rgba};
 use patina_html::{ByteInput, ParseOptions};
-use patina_layout::adapters::{CssStyles, TextBreaker, TextShaper};
+use patina_layout::adapters::{CssStyles, ShapeCache, TextShaper};
 use patina_layout::{
     FragmentKind, FragmentTree, LayoutInput, LayoutLimits, LayoutState, ListStyleType, PX, Shaper,
 };
@@ -156,6 +156,10 @@ pub struct Page {
     pub(crate) images: crate::images::ImageState,
     /// Root scroll offset and lifecycle, as the host sets them (WP-BR).
     pub(crate) host: crate::host::HostState,
+    /// Shaping and line-break results kept across box-tree builds (WP-L4).
+    pub(crate) shapes: ShapeCache,
+    /// Incremental layout is on (WP-L4; [`Page::set_incremental_layout`]).
+    pub(crate) reuse: bool,
 }
 
 impl std::fmt::Debug for Page {
@@ -226,7 +230,9 @@ impl Page {
         }
         let styles = engine.style_document(&doc);
         let fonts = opts.fonts.clone();
-        let (state, tree, shape) = build_layout(&doc, &styles, &fonts, viewport, &opts.limits);
+        let shapes = ShapeCache::new();
+        let (state, tree, shape) =
+            build_layout(&doc, &styles, &fonts, viewport, &opts.limits, &shapes);
         let mut page = Page {
             doc,
             engine,
@@ -245,6 +251,8 @@ impl Page {
             interact: Default::default(),
             images: Default::default(),
             host: Default::default(),
+            shapes,
+            reuse: true,
         };
         page.update_stats(shape);
         page
@@ -278,13 +286,8 @@ impl Page {
             self.styles = self
                 .engine
                 .style_document_with_state(&self.doc, Some(&self.interact.css_state));
-            let (state, tree, shape) =
-                build_layout(&self.doc, &self.styles, &self.fonts, viewport, &self.limits);
-            self.interact.epoch = self.interact.epoch.wrapping_add(1);
-            self.state = state;
-            self.tree = tree;
             self.viewport = viewport;
-            self.update_stats(shape);
+            self.rebuild_layout();
         } else {
             if let Some(st) = self.state.as_mut() {
                 st.set_viewport_height(viewport.height.saturating_mul(PX as u32) as i32);
@@ -308,6 +311,118 @@ impl Page {
         // New fragments: interaction indexes are stale (WP-IX).
         self.interact.epoch = self.interact.epoch.wrapping_add(1);
         self.stats.fragments = self.tree.tree().fragments.len();
+    }
+
+    /// Build the box tree again after the document or its styles changed (`self.styles` is
+    /// current) and lay it out for `self.viewport`. Incremental (phase-3 design §6.2, WP-L4):
+    /// text shaped before is not shaped again, and unchanged subtrees whose inputs did not
+    /// change keep their geometry. The result equals a fresh build.
+    pub(crate) fn rebuild_layout(&mut self) {
+        let viewport = self.viewport;
+        let width = viewport.width as i32 * PX;
+        let reuse = self.reuse;
+        let updated = match self.state.as_mut().filter(|_| reuse) {
+            Some(state) => {
+                let css = CssStyles::new(&self.styles);
+                let shaper = TextShaper::new(&self.fonts)
+                    .with_families(css.families())
+                    .with_cache(&self.shapes);
+                let breaker = self.shapes.breaker();
+                let input = LayoutInput {
+                    doc: &self.doc,
+                    styles: &css,
+                    fonts: &shaper,
+                    breaks: &breaker,
+                    viewport_width: width,
+                    viewport_height: viewport.height as i32 * PX,
+                };
+                // Images and controls at once: the layout `sync_replaced` would reach.
+                let src = crate::replaced::PageReplaced {
+                    doc: &self.doc,
+                    images: &self.images,
+                    controls: crate::interact::ControlSource::new(&self.doc, &self.styles),
+                };
+                match state.update(&input, &src) {
+                    Ok(()) => {
+                        let mut tree = state.layout_at(width);
+                        fill_disc_markers(&mut tree, &self.fonts);
+                        Some((tree, (shaper.shape_calls(), shaper.truncated_runs())))
+                    }
+                    Err(_) => None,
+                }
+            }
+            None => None,
+        };
+        let shape = match updated {
+            Some((tree, shape)) => {
+                self.shapes.sweep();
+                self.tree = LayoutTree::new(tree);
+                shape
+            }
+            None => {
+                // No state, over a limit, or incremental layout off: the full path (it falls
+                // back to an empty page).
+                let fresh;
+                let cache = if reuse {
+                    &self.shapes
+                } else {
+                    fresh = ShapeCache::new();
+                    &fresh
+                };
+                let (mut state, mut tree, shape) = build_layout(
+                    &self.doc,
+                    &self.styles,
+                    &self.fonts,
+                    viewport,
+                    &self.limits,
+                    cache,
+                );
+                if let Some(st) = state.as_mut() {
+                    st.set_incremental(reuse);
+                    // A restyle of a laid-out page: element scroll offsets and image sizes
+                    // carry over, as on the incremental path.
+                    if let Some(old) = self.state.as_ref() {
+                        st.copy_scroll_offsets(old);
+                        let src = crate::replaced::PageReplaced {
+                            doc: &self.doc,
+                            images: &self.images,
+                            controls: crate::interact::ControlSource::new(&self.doc, &self.styles),
+                        };
+                        st.set_replaced(&src);
+                        let mut t = st.layout_at(width);
+                        fill_disc_markers(&mut t, &self.fonts);
+                        tree = LayoutTree::new(t);
+                    }
+                }
+                self.state = state;
+                self.tree = tree;
+                shape
+            }
+        };
+        // New fragments: interaction indexes are stale (WP-IX).
+        self.interact.epoch = self.interact.epoch.wrapping_add(1);
+        self.update_stats(shape);
+    }
+
+    /// Turn incremental layout (phase-3 design §6.2, WP-L4) on (the default) or off. Off,
+    /// every restyle builds the box tree and shapes all text again and every layout is a full
+    /// one; the fragments are the same either way. For comparisons and measurements.
+    pub fn set_incremental_layout(&mut self, on: bool) {
+        self.reuse = on;
+        if let Some(st) = self.state.as_mut() {
+            st.set_incremental(on);
+        }
+        if !on {
+            self.shapes.clear();
+        }
+    }
+
+    /// Counters of the last layout's geometry reuse (WP-L4): boxes laid out, subtrees reused.
+    pub fn incremental_stats(&self) -> patina_layout::IncrementalStats {
+        self.state
+            .as_ref()
+            .map(LayoutState::incremental_stats)
+            .unwrap_or_default()
     }
 
     /// The document.
@@ -527,15 +642,19 @@ pub(crate) fn build_layout(
     fonts: &FontSet,
     viewport: Viewport,
     limits: &LayoutLimits,
+    cache: &ShapeCache,
 ) -> (Option<LayoutState>, LayoutTree, (u64, u64)) {
     let css = CssStyles::new(styles);
-    let shaper = TextShaper::new(fonts).with_families(css.families());
+    let shaper = TextShaper::new(fonts)
+        .with_families(css.families())
+        .with_cache(cache);
+    let breaker = cache.breaker();
     let width = viewport.width as i32 * PX;
     let input = LayoutInput {
         doc,
         styles: &css,
         fonts: &shaper,
-        breaks: &TextBreaker,
+        breaks: &breaker,
         viewport_width: width,
         viewport_height: viewport.height as i32 * PX,
     };
@@ -561,6 +680,7 @@ pub(crate) fn build_layout(
         None => blank_tree(width, viewport.height as i32 * PX),
     };
     fill_disc_markers(&mut tree, fonts);
+    cache.sweep();
     let counters = (shaper.shape_calls(), shaper.truncated_runs());
     (state, LayoutTree::new(tree), counters)
 }
