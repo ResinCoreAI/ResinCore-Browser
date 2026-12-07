@@ -2172,6 +2172,7 @@ dependencies = [
  "patina-net",
  "patina-testutil",
  "patina-update",
+ "patina-url",
  "serde_json",
 ]
 
