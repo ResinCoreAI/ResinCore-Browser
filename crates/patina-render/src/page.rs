@@ -369,7 +369,7 @@ impl Page {
                     fresh = ShapeCache::new();
                     &fresh
                 };
-                let (mut state, tree, shape) = build_layout(
+                let (mut state, mut tree, shape) = build_layout(
                     &self.doc,
                     &self.styles,
                     &self.fonts,
@@ -379,6 +379,20 @@ impl Page {
                 );
                 if let Some(st) = state.as_mut() {
                     st.set_incremental(reuse);
+                    // A restyle of a laid-out page: element scroll offsets and image sizes
+                    // carry over, as on the incremental path.
+                    if let Some(old) = self.state.as_ref() {
+                        st.copy_scroll_offsets(old);
+                        let src = crate::replaced::PageReplaced {
+                            doc: &self.doc,
+                            images: &self.images,
+                            controls: crate::interact::ControlSource::new(&self.doc, &self.styles),
+                        };
+                        st.set_replaced(&src);
+                        let mut t = st.layout_at(width);
+                        fill_disc_markers(&mut t, &self.fonts);
+                        tree = LayoutTree::new(t);
+                    }
                 }
                 self.state = state;
                 self.tree = tree;

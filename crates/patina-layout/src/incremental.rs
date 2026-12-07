@@ -261,6 +261,8 @@ struct Entry {
     /// Flex second-layout budget spent inside, and whether no budget check could fail.
     flex_spent: u64,
     budget_safe: bool,
+    /// Frame steps the layout of the subtree took (start and pop included).
+    steps: u64,
 }
 
 /// What one pass leaves for the next: its fragment arena and the recorded frames.
@@ -743,6 +745,7 @@ struct Open {
     markers0: usize,
     frags0: usize,
     flex0: u64,
+    steps0: u64,
     truncated: bool,
     storable: bool,
 }
@@ -941,6 +944,7 @@ pub(crate) fn on_start(e: &mut Engine<'_>, fi: usize) -> bool {
         markers0: e.markers.len(),
         frags0: e.frags.len(),
         flex0: crate::flex::budget_spent(e),
+        steps0: e.steps,
         truncated: e.truncated,
         storable,
     };
@@ -979,6 +983,7 @@ fn try_reuse(e: &mut Engine<'_>, fi: usize, f: &Frame, open: &Open) -> bool {
     }
     let n = e.st.boxes.len() as u64;
     let spent_now = crate::flex::budget_spent(e);
+    let max_steps = crate::flow::max_steps(e.st);
     let mut k = prev.head.get(ob as usize).copied().unwrap_or(NONE);
     let mut guard = 0usize;
     while k != NONE && guard < MAX_ENTRIES_PER_BOX * 2 {
@@ -995,6 +1000,8 @@ fn try_reuse(e: &mut Engine<'_>, fi: usize, f: &Frame, open: &Open) -> bool {
             || (pos && (entry.floats_n, entry.floats_hash) != (open.floats_n, open.floats_hash))
             || !entry.budget_safe
             || spent_now.saturating_add(entry.flex_spent) > n.saturating_add(1024)
+            // A full layout would run out of steps inside the subtree.
+            || e.steps.saturating_add(entry.steps) > max_steps
         {
             continue;
         }
@@ -1166,6 +1173,8 @@ fn apply(
         }
     }
     crate::flex::charge_budget(e, entry.flex_spent);
+    // The steps the subtree's layout took, less the start step already counted.
+    e.steps = e.steps.saturating_add(entry.steps.saturating_sub(1));
     // Entries of the descendants, for the next pass.
     let ob = (i64::from(nb) - d) as u32;
     let old_end = (i64::from(hi) - d) as u32;
@@ -1405,6 +1414,7 @@ fn translate(
         floats: push_range(&mut next.floats, floats),
         flex_spent: en.flex_spent,
         budget_safe: en.budget_safe,
+        steps: en.steps,
     };
     insert(next, bx, entry);
 }
@@ -1528,6 +1538,7 @@ pub(crate) fn on_pop(e: &mut Engine<'_>) {
         floats: push_range(&mut next.floats, floats),
         flex_spent: spent,
         budget_safe,
+        steps: e.steps.saturating_sub(open.steps0),
     };
     insert(next, open.bx, entry);
 }

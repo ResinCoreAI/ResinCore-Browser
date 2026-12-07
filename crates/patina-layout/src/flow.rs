@@ -348,6 +348,14 @@ pub(crate) struct Engine<'s> {
     pub ext: crate::positioned::Ext<'s>,
     /// Geometry reuse of the previous pass (WP-L4).
     pub inc: crate::incremental::Pass<'s>,
+    /// Frame steps run so far (bounded by [`max_steps`]; a reused subtree counts the steps
+    /// its layout took).
+    pub steps: u64,
+}
+
+/// Most frame steps of one pass over `st`; past it the pass stops and is truncated.
+pub(crate) fn max_steps(st: &State) -> u64 {
+    (st.boxes.len() as u64 + 16) * 64
 }
 
 /// Run the geometry pass at viewport `vw` × `vh`. `inc` is the previous pass, whose
@@ -389,6 +397,7 @@ pub(crate) fn run<'s>(
         tables: Vec::new(),
         ext: crate::positioned::Ext::new(scroll),
         inc: crate::incremental::Pass::new(inc, st, vw, vh),
+        steps: 0,
     };
     if st.boxes.is_empty() {
         return (
@@ -477,11 +486,10 @@ impl Engine<'_> {
     }
 
     fn run_frames(&mut self) {
-        let mut guard: u64 = 0;
-        let max_steps = (self.st.boxes.len() as u64 + 16) * 64;
+        let max_steps = max_steps(self.st);
         while let Some(fi) = self.frames.len().checked_sub(1) {
-            guard += 1;
-            if guard > max_steps {
+            self.steps += 1;
+            if self.steps > max_steps {
                 self.truncated = true;
                 break;
             }

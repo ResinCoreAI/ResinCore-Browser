@@ -169,7 +169,13 @@ impl<'f> Case<'f> {
         if *got == want {
             return;
         }
-        let mut detail = String::new();
+        let mut detail = format!(
+            "truncated: incremental {} full {}; boxes {}
+",
+            got.truncated,
+            want.truncated,
+            self.state.box_count()
+        );
         if got.fragments.len() != want.fragments.len() {
             detail.push_str(&format!(
                 "fragment count {} != {}\n",
@@ -643,6 +649,54 @@ fn wpt_tables_incremental_equals_full() {
 #[test]
 fn wpt_position_incremental_equals_full() {
     wpt("wpt-position", 1);
+}
+
+/// Deeply nested flex containers whose second layouts exhaust the flex budget: a subtree
+/// may be reused only if no budget check inside it could have gone the other way.
+#[test]
+fn exhausted_flex_budget_incremental_equals_full() {
+    let fonts = fonts();
+    // (depth, inline boxes per level): small pages run out of frame steps, large ones run
+    // out of flex budget first.
+    for (depth, wide) in [(12usize, 0usize), (24, 0), (10, 40), (14, 60)] {
+        let mut html = String::from("<body style='margin:0'>");
+        for i in 0..depth {
+            let dir = if i % 2 == 0 { "row" } else { "column" };
+            let words = "<b>w</b> ".repeat(wide);
+            html.push_str(&format!(
+                "<div style='display:flex;flex-direction:{dir};align-items:stretch'>\
+                 <div style='flex:1'>level {i} text that wraps {words}</div><div style='flex:1'>"
+            ));
+        }
+        html.push_str("<p>innermost</p>");
+        for _ in 0..depth {
+            html.push_str("</div></div>");
+        }
+        html.push_str("<p>after</p></body>");
+        let name = format!("flex-budget/{depth}x{wide}");
+        if !selected(&name) {
+            continue;
+        }
+        let doc = patina_html::parse_str(&html, &patina_html::ParseOptions::default()).document;
+        run_case(name.clone(), doc, &[], &fonts, seed_of(&name), steps(16));
+    }
+}
+
+/// The flex benchmark page: nested flex containers, where the flex second-layout budget is
+/// charged inside reused subtrees.
+#[test]
+fn flex_static_page_incremental_equals_full() {
+    let name = "flex-static.html".to_owned();
+    if !selected(&name) {
+        return;
+    }
+    let fonts = fonts();
+    let dir = workspace().join("crates/patina-layout/tests/data");
+    let bytes = std::fs::read(dir.join(&name)).expect("flex-static.html");
+    let doc = parse_bytes(&bytes, "UTF-8");
+    let css = sheets(&doc, &dir, &dir);
+    let totals = run_case(name.clone(), doc, &css, &fonts, seed_of(&name), steps(12));
+    assert!(totals.subtrees_reused > 0, "{name}: nothing was reused");
 }
 
 /// Small pages that stress the frame-boundary couplings: floats across blocks, markers,

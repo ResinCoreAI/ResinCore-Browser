@@ -235,3 +235,31 @@ fn viewport_dependent_resize_equals_a_full_layout() {
         });
     }
 }
+
+/// Scroll offsets are a layout input that marks no box dirty: they must still show in
+/// reused geometry.
+#[test]
+fn element_scroll_then_edits_equal_a_full_layout() {
+    let html = r#"<style>
+        #s { overflow: auto; height: 120px; width: 300px }
+        #s:hover .item { padding-left: 10px }
+        .stick { position: sticky; top: 0; background: #eee }
+        </style><body style="margin:0">
+        <div id=s><div class=stick>header</div>
+        <p class=item>one</p><p class=item>two</p><p class=item>three</p>
+        <p class=item>four</p><p class=item>five</p><p class=item>six</p>
+        <p class=item>seven</p><p class=item>eight</p></div>
+        <p id=after>after the scroller</p></body>"#;
+    let mut p = Pair::new(html, 500, 400);
+    let s = by_id(&p.on, "s");
+    p.both("scroll the container", |pg| pg.set_element_scroll(s, 0, 50));
+    assert_eq!(p.on.element_scroll(s).map(|v| v.0), Some((0, 50)));
+    let inside = centre(box_of(&p.on, "s"));
+    p.both("hover restyle while scrolled", |pg| {
+        pg.handle_input(&moved(inside), 0);
+    });
+    p.both("scroll again", |pg| pg.set_element_scroll(s, 0, 10));
+    p.both("width change while scrolled", |pg| pg.relayout(450));
+    assert_eq!(p.on.element_scroll(s).map(|v| v.0), Some((0, 10)));
+    assert!(p.reused > 0, "no subtree was reused");
+}

@@ -266,6 +266,12 @@ impl LayoutState {
         }
     }
 
+    /// Take the scroll offsets of `from` (a state of the same document built before this
+    /// one), replacing this state's.
+    pub fn copy_scroll_offsets(&mut self, from: &LayoutState) {
+        self.scroll.clone_from(&from.scroll);
+    }
+
     /// The scroll offset last set for `node` (unclamped), `(0, 0)` if none.
     pub fn scroll_offset(&self, node: patina_dom::NodeId) -> (i32, i32) {
         self.scroll.get(&node).copied().unwrap_or((0, 0))
