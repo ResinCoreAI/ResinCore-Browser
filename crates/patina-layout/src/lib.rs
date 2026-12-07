@@ -73,6 +73,7 @@ pub use fragment::{
     ScrollInfo, StickyInfo,
 };
 pub use geom::{Edges, MAX_COORD, PX, Point, Rect};
+pub use incremental::IncrementalStats;
 pub use replaced::{NoReplaced, ReplacedContent, ReplacedSource};
 pub use style::{
     AlignContent, AlignItems, AspectRatio, BorderCollapse, BorderStyle, BoxSizing, CaptionSide,
@@ -162,6 +163,8 @@ pub struct LayoutState {
     viewport_height: i32,
     /// Scroll offsets of scroll containers by element (WP-L1); clamped at each layout.
     scroll: std::collections::HashMap<patina_dom::NodeId, (i32, i32)>,
+    /// The previous geometry pass and the dirty-box bookkeeping (WP-L4).
+    inc: incremental::Incr,
 }
 
 impl LayoutState {
@@ -195,16 +198,58 @@ impl LayoutState {
             viewport_width: input.viewport_width.clamp(0, MAX_COORD),
             viewport_height: input.viewport_height.clamp(0, MAX_COORD),
             scroll: std::collections::HashMap::new(),
+            inc: incremental::Incr::default(),
         })
+    }
+
+    /// Build the box tree again after the document or its styles changed, keeping what the
+    /// next layout can reuse (phase-3 design §6.2, WP-L4): boxes equal to their previous
+    /// version keep their intrinsic widths, and the geometry of every unchanged subtree whose
+    /// inputs did not change is copied instead of computed. The result of the next
+    /// [`LayoutState::layout_at`] equals that of a new state built from the same input.
+    ///
+    /// Shaping and line breaking run again unless `input.fonts` / `input.breaks` cache them
+    /// ([`adapters::ShapeCache`]). The viewport height is taken from `input`; the width is
+    /// the one of the next layout.
+    pub fn update(
+        &mut self,
+        input: &LayoutInput<'_>,
+        replaced: &dyn ReplacedSource,
+    ) -> Result<(), LayoutError> {
+        let new = boxtree::build(
+            input.doc,
+            input.styles,
+            input.fonts,
+            input.breaks,
+            replaced,
+            &self.limits,
+        )?;
+        let old = std::mem::replace(&mut self.st, new);
+        self.inc.rebuilt(&old, &mut self.st, &mut self.intrinsic);
+        self.viewport_height = input.viewport_height.clamp(0, MAX_COORD);
+        Ok(())
+    }
+
+    /// Counters of the last layout: boxes laid out, subtrees reused (WP-L4).
+    pub fn incremental_stats(&self) -> IncrementalStats {
+        self.inc.stats()
+    }
+
+    /// Turn geometry reuse on (the default) or off; off, every layout is a full one.
+    pub fn set_incremental(&mut self, on: bool) {
+        self.inc.set_enabled(on);
     }
 
     /// Ask `replaced` again for the content of every replaced box (an image arrived or
     /// failed). Returns `true` when an answer changed: the next layout then uses it, and boxes
     /// whose size comes from attributes or CSS keep their geometry.
     pub fn set_replaced(&mut self, replaced: &dyn ReplacedSource) -> bool {
+        let before = self.st.replaced.clone();
         let changed = replaced::refresh(&mut self.st, replaced);
         if changed {
-            self.intrinsic.iter_mut().for_each(|c| *c = None);
+            // Only the changed boxes and their ancestors are laid out again (WP-L4).
+            self.inc
+                .replaced_changed(&mut self.st, &before, &mut self.intrinsic);
         }
         changed
     }
@@ -227,16 +272,22 @@ impl LayoutState {
     }
 
     /// Lay out at viewport width `width` (1/64 px), keeping the viewport height.
+    /// Boxes that did not change since the previous layout and whose inputs are the same
+    /// reuse its geometry (WP-L4); the result equals a full layout.
     pub fn layout_at(&mut self, width: i32) -> FragmentTree {
         self.viewport_width = width.clamp(0, MAX_COORD);
-        flow::run(
+        let _ = self.inc.tree(&self.st);
+        let (tree, out) = flow::run(
             &self.st,
             &mut self.intrinsic,
             &self.limits,
             self.viewport_width,
             self.viewport_height,
             &self.scroll,
-        )
+            self.inc.input(),
+        );
+        self.inc.finish(out, &mut self.st);
+        tree
     }
 
     /// Change the viewport height used by the next layout (addition).

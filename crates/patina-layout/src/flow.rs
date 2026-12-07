@@ -201,6 +201,24 @@ impl Bfc {
         self.max_bottom = self.max_bottom.max(add(y, h.max(0)));
         (x, y)
     }
+
+    /// Place a float again exactly where a previous layout of the same content put it
+    /// (incremental layout, WP-L4): the same bookkeeping as [`Bfc::place`].
+    pub(crate) fn replay(&mut self, f: PlacedFloat) {
+        let rect = f.rect;
+        self.floats.push(f);
+        let bottom = rect.bottom();
+        let prev = self.max_bottoms.last().copied().unwrap_or(i32::MIN);
+        self.max_bottoms.push(prev.max(bottom));
+        let side = if f.left {
+            &mut self.clear_left
+        } else {
+            &mut self.clear_right
+        };
+        *side = Some(side.map_or(bottom, |b| b.max(bottom)));
+        self.last_top = rect.y;
+        self.max_bottom = self.max_bottom.max(add(rect.y, rect.height.max(0)));
+    }
 }
 
 // ------------------------------------------------------------------ frames
@@ -328,17 +346,22 @@ pub(crate) struct Engine<'s> {
     pub tables: Vec<crate::table::Run>,
     /// Positioned, overflow, replaced and stacking data of this pass (WP-L1).
     pub ext: crate::positioned::Ext<'s>,
+    /// Geometry reuse of the previous pass (WP-L4).
+    pub inc: crate::incremental::Pass<'s>,
 }
 
-/// Run the geometry pass at viewport `vw` × `vh`.
-pub(crate) fn run(
-    st: &State,
-    cache: &mut Vec<Option<(i32, i32)>>,
+/// Run the geometry pass at viewport `vw` × `vh`. `inc` is the previous pass, whose
+/// geometry is reused for unchanged subtrees with unchanged inputs (WP-L4); the second
+/// result is what the next pass reuses.
+pub(crate) fn run<'s>(
+    st: &'s State,
+    cache: &'s mut Vec<Option<(i32, i32)>>,
     limits: &LayoutLimits,
     vw: i32,
     vh: i32,
-    scroll: &HashMap<NodeId, (i32, i32)>,
-) -> FragmentTree {
+    scroll: &'s HashMap<NodeId, (i32, i32)>,
+    inc: crate::incremental::Input<'s>,
+) -> (FragmentTree, crate::incremental::Output) {
     let vw = vw.clamp(0, MAX_COORD);
     let vh = vh.clamp(0, MAX_COORD);
     if cache.len() != st.boxes.len() {
@@ -365,9 +388,13 @@ pub(crate) fn run(
         flex: Default::default(),
         tables: Vec::new(),
         ext: crate::positioned::Ext::new(scroll),
+        inc: crate::incremental::Pass::new(inc, st, vw, vh),
     };
     if st.boxes.is_empty() {
-        return FragmentTree::empty(vw, vh);
+        return (
+            FragmentTree::empty(vw, vh),
+            crate::incremental::Output::default(),
+        );
     }
     let root = e.new_frag(IKind::Box { style: 0 }, None);
     e.frames.push(Frame {
@@ -400,7 +427,9 @@ pub(crate) fn run(
         abs_next: 0,
     });
     e.run_frames();
-    e.emit()
+    let tree = e.emit();
+    let out = crate::incremental::finish(e);
+    (tree, out)
 }
 
 impl Engine<'_> {
@@ -475,6 +504,10 @@ impl Engine<'_> {
     }
 
     fn start_frame(&mut self, fi: usize) {
+        // Reuse the previous layout of an unchanged subtree (WP-L4).
+        if crate::incremental::on_start(self, fi) {
+            return;
+        }
         let st = self.st;
         let bx = self.frames[fi].bx;
         let Some(b) = st.bx(bx) else {
@@ -1171,6 +1204,8 @@ impl Engine<'_> {
     }
 
     fn pop_frame(&mut self) {
+        // Record the finished frame for the next pass (WP-L4).
+        crate::incremental::on_pop(self);
         let Some(f) = self.frames.pop() else { return };
         let st = self.st;
         let s = *st.style(f.bx);

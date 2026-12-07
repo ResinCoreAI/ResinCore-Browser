@@ -235,22 +235,11 @@ impl Page {
         }
     }
 
-    /// Restyle with the current element state and lay out again (full rebuild: incremental
-    /// layout is WP-L4).
+    /// Restyle with the current element state and lay out again (incremental, WP-L4).
     pub(crate) fn restyle(&mut self) {
         self.styles = self
             .engine
             .style_document_with_state(&self.doc, Some(&self.interact.css_state));
-        let (state, tree, shape) = crate::page::build_layout(
-            &self.doc,
-            &self.styles,
-            &self.fonts,
-            self.viewport,
-            &self.limits,
-        );
-        self.state = state;
-        self.tree = tree;
-        self.interact.epoch = self.interact.epoch.wrapping_add(1);
-        self.update_stats(shape);
+        self.rebuild_layout();
     }
 }

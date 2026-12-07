@@ -1097,6 +1097,17 @@ fn may_relayout(engine: &mut Engine<'_>, bx: u32) -> bool {
     true
 }
 
+/// Second-layout budget spent so far in this pass (WP-L4 hook: a subtree whose previous
+/// layout is reused charges what that layout spent, see `incremental`).
+pub(crate) fn budget_spent(engine: &Engine<'_>) -> u64 {
+    engine.flex.extra
+}
+
+/// Charge `cost` to the second-layout budget (WP-L4 hook, see [`budget_spent`]).
+pub(crate) fn charge_budget(engine: &mut Engine<'_>, cost: u64) {
+    engine.flex.extra = engine.flex.extra.saturating_add(cost);
+}
+
 /// Positioned boxes queued by an item's previous layout belong to fragments that are
 /// dropped: never lay them out.
 fn discard_pass(engine: &mut Engine<'_>, it: &Item) {

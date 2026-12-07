@@ -15,6 +15,7 @@ mod dump;
 mod enc;
 mod flex;
 mod idna;
+mod incremental;
 mod inflate;
 mod ipc;
 mod layout;
@@ -101,6 +102,11 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "flex",
         about: "first layout of the committed flex test page at 1280x800 (§17)",
         run: flex::run,
+    },
+    Scenario {
+        name: "incremental",
+        about: "incremental layout after one text edit in each static-10 page (§6.2, WP-L4)",
+        run: incremental::run,
     },
 ];
 

@@ -94,7 +94,21 @@ pub(crate) struct LBox {
     /// HTML legacy alignment of a `<table>` by its ancestors (WP-L3), as computed by
     /// [`crate::table::legacy_align`]; `0` for every other box.
     pub legacy_align: u8,
+    /// Incremental-layout dirty bits (WP-L4, phase-3 design §6.2): [`DIRTY_STYLE`],
+    /// [`DIRTY_LAYOUT`], [`DIRTY_CHILDREN`], [`DIRTY_DESCENDANT`]. A box whose bits are all
+    /// clear may reuse the geometry of its previous layout when its inputs are unchanged.
+    pub dirty: u8,
 }
+
+/// The box's style changed (or the box is new).
+pub(crate) const DIRTY_STYLE: u8 = 1;
+/// The box's own content changed: its inline formatting context (text, shaping, items), its
+/// replaced content, attributes, list marker or static flags.
+pub(crate) const DIRTY_LAYOUT: u8 = 2;
+/// The box's list of children changed.
+pub(crate) const DIRTY_CHILDREN: u8 = 4;
+/// Something inside the box's subtree is dirty (propagated to every ancestor).
+pub(crate) const DIRTY_DESCENDANT: u8 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) struct TextDeco {
@@ -222,6 +236,20 @@ impl State {
 
     pub(crate) fn bx(&self, bx: u32) -> Option<&LBox> {
         self.boxes.get(bx as usize)
+    }
+
+    /// Set dirty `bits` on box `bx` (WP-L4; ancestors are marked by `incremental`).
+    pub(crate) fn mark_dirty(&mut self, bx: u32, bits: u8) {
+        if let Some(b) = self.boxes.get_mut(bx as usize) {
+            b.dirty |= bits;
+        }
+    }
+
+    /// Clear every dirty bit (after a layout pass recorded the current geometry).
+    pub(crate) fn clear_dirty(&mut self) {
+        for b in &mut self.boxes {
+            b.dirty = 0;
+        }
     }
 }
 
@@ -353,6 +381,7 @@ impl Builder<'_> {
             attr_size: (None, None),
             span: (1, 1),
             legacy_align: 0,
+            dirty: 0,
         });
         Ok(id)
     }
