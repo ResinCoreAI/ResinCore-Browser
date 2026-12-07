@@ -8,8 +8,8 @@ pub mod segment;
 pub mod shape;
 
 pub use font::{
-    Font, FontError, FontId, FontLimits, FontMetrics, FontSet, GlyphBox, OutlineBuilder,
-    embedded_thai_font, embedded_ui_font,
+    Family, Font, FontError, FontId, FontLimits, FontMetrics, FontSet, GenericFamily, GlyphBox,
+    OutlineBuilder, embedded_thai_font, embedded_ui_font,
 };
 pub use linebreak::{BreakKind, LineBreakOptions, LineBreakStrictness, WordBreak, line_breaks};
 pub use segment::{grapheme_boundaries, thai_clusters, thai_words};

@@ -52,6 +52,7 @@ fn boxes_text_borders_and_clips() {
     t.decoration = Decoration {
         underline: true,
         line_through: true,
+        color: None,
         metrics: None,
     };
     b.add_text(Some(clipper), t);

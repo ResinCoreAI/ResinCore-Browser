@@ -23,7 +23,7 @@ pub struct Decoration {
     pub underline: bool,
     /// Draw a line-through.
     pub line_through: bool,
-    /// Line color (the `color` of the decorating box).
+    /// Line color (the `text-decoration-color` of the decorating box).
     pub color: Rgba,
     /// Line thickness (1/64 px, at least 1/64).
     pub thickness: i32,

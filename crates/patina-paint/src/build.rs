@@ -844,16 +844,11 @@ where
             let m = d
                 .metrics
                 .unwrap_or_else(|| DecorationMetrics::from_size(size_64));
+            let color = d.color.unwrap_or(t.color);
             let mut line = |offset: i32, thickness: i32| {
                 let top = base_y + i64::from(offset);
                 let rect = Rect::from_edges(x0, top, pen, top + i64::from(thickness.max(1)));
-                self.push(
-                    Item::FillRect {
-                        rect,
-                        color: t.color,
-                    },
-                    rect,
-                );
+                self.push(Item::FillRect { rect, color }, rect);
             };
             if d.underline {
                 line(m.underline_offset, m.underline_thickness);
