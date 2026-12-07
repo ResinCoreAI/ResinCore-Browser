@@ -1,121 +1,167 @@
-# Browser chrome rework: five mockups
+# Browser chrome rework: five directions (round 2)
 
-Branch `ui-rework`, cut from `main` at `5b3fc71`. No chrome code has changed yet. Pick one
-direction (or a mix, e.g. 4 on top of 1 or 3), then the work starts in
-`crates/resincore-browser/src/chrome.rs`.
+Branch `ui-rework`. No chrome code has changed yet. Pick one direction (or a mix), then the work
+starts in `crates/resincore-browser/src/chrome.rs`.
 
-Open [`index.html`](index.html) to see them side by side. Each mockup is a 1280×800 window
-(`N-name.png`, made from `N-name.html` by `python docs/design/ui-rework/build.py --png`, which
-serves the repo over local HTTP so the vendored fonts load; opened straight from disk the HTML
-may fall back to system fonts, so the PNGs are the reference). All five show the same page, a
-pinned tab, a loading tab and Thai + English text, so only the chrome differs.
+Open [`index.html`](index.html) to compare them side by side. Each mockup is a 1440×900 Windows
+window (`N-name.png`, made from `N-name.html` by `python docs/design/ui-rework/build.py --png`,
+which serves the repo over local HTTP so the vendored fonts load; opened straight from disk the
+HTML may fall back to system fonts, so the PNGs are the reference). The five round-1 mockups are
+kept in [`round-1/`](round-1/) and shown at the bottom of the index; each round-2 direction
+names the round-1 ideas it carries.
 
-Today, for comparison: OS title bar (about 32 px) + tab strip 36 px + toolbar 40 px = 76 px of
-our chrome, Google-like grey and blue (`#DEE1E6`, `#1A73E8`), flat rectangles, Noto Sans 12/14/20 px,
-download/update bar 36 px at the bottom (`tests/data/composite-basic.png`).
+All five show the same page, two pinned tabs, a loading tab, Thai and English text, and a
+download or update state, so only the chrome differs. All five are Windows, not macOS: caption
+buttons on the right, 4 px control radius, 8 px flyout radius, standard Windows controls. Each
+takes only colour, type, density and one signature idea from its source; the layout and controls
+stay the ones people already know.
 
-What the mockups only use: the fonts already in `crates/resincore-text/data/fonts`
-(Noto Sans, Noto Sans Thai, Sarabun, all Regular; bold is synthetic as in the engine), flat
-fills, 1 px borders, straight-alpha fills, rounded corners (anti-aliased `fill_path` shapes, as
-the icons already are). No shadows, no gradients, no blur: the display list has none of them.
+Everything shown can be drawn by our own rasterizer: flat fills, 1–2 px borders, straight alpha,
+rounded shapes (anti-aliased `fill_path`), Noto Sans / Noto Sans Thai / Sarabun Regular with
+synthetic bold. No shadows, no gradients, no blur. Text contrast is at least 4.5:1 everywhere
+except disabled labels.
 
-## 1 · Refined (evolution of today)
+Today, for comparison: OS caption (about 32 px) + tab strip 36 + toolbar 40, grey `#DEE1E6` and
+blue `#1A73E8`, download/update bar 36 px.
 
-![1](1-refined.png)
+Default vs power users: each direction is designed for everyday users first and names its
+power-user option (a denser setting of the same design, not a different product).
 
-- **Layout**: tabs move into the window caption (own minimise / maximise / close), active tab
-  joined to the toolbar; toolbar with a pill-shaped address field, domain in dark text and the
-  rest dimmed; download button with a dot; download bar as chips with progress.
-- **Sizes**: caption + tab strip 42 px, toolbar 44 px → 86 px in all, about 22 px more page
-  than today (no separate OS caption). Tabs 220 px max, pinned 44 px, buttons 32 px, field 34 px.
-- **Colours**: warm grey strip `#E7E2DA`, toolbar `#FCFBF9`, resin amber accent `#C9782A`,
-  text `#1F1D1A`, dim `#8A8378`.
-- **Cost: medium (3–5 days)**. Drawing is cheap: a `round_rect` helper on `fill_path`, a
-  second text run for the dimmed path. The real cost is the custom caption: `with_decorations(false)`,
-  drag via `Window::drag_window`, edges via `drag_resize_window`, double-click to maximise.
-  Windows Snap Layouts on the maximise button needs `WM_NCHITTEST` → `HTMAXBUTTON`, which
-  winit does not expose: a small Win32 subclass or no snap flyout. Keeping the OS caption
-  instead makes it 1–2 days.
+## 1 · Resin
 
-## 2 · Compact (one row)
+![1](1-resin.png)
 
-![2](2-compact.png)
+- **Idea**: the product's name. A coloured title bar in deep resin amber, the way Office apps
+  colour their caption on Windows. **Signature**: loading *pours* into the tab and into the
+  download chip as a lighter amber layer (an alpha fill whose width is the progress). A finished
+  download stays lit until you look at it.
+- **Layout**: tabs in the caption with our own minimise / maximise / close; toolbar; address
+  field with a "ปลอดภัย" site chip; download bar at the bottom.
+- **Sizes**: caption + tabs 44, toolbar 48 (page +16 px vs today), bar 48. Tabs ≤ 232, pinned 42,
+  buttons 36, field 36.
+- **Colours**: caption `#9A560C`, text on it `#FCEBD2`, toolbar `#FFFAF3`, field border `#E4D3BC`,
+  accent `#B4680F` only on things you can press or that changed.
+- **Power users**: round 1's *Compact* layout in Resin colours: one 40 px row where the active tab
+  is the address field, with a tab count (page +52 px).
+- **From round 1**: *Refined* (tabs joined to the toolbar, host dark / path dimmed, amber accent,
+  download chips) and *Compact* (as the power mode).
+- **Cost: medium, 3–5 days** (+1–2 for the compact mode). The pour is one alpha `FillRect`. The
+  work is the custom caption: no OS decorations, `drag_window` / `drag_resize_window`, double-click
+  to maximise, and Snap Layouts on the maximise button needs a Win32 `WM_NCHITTEST` hook that
+  winit does not expose.
 
-- **Layout**: back / forward / reload, then the tabs; the active tab *is* the address field
-  (it grows, the others are 150 px); tab count chip, downloads, menu. Downloads become a small
-  panel over the page, bottom right; no bottom bar.
-- **Sizes**: one 40 px row (+ OS caption): 36 px more page than today. Tabs 28 px high,
-  buttons 28 px.
-- **Colours**: neutral `#F3F4F6`, field white with `#C8CDD3` border, blue accent `#2F6FD6`.
-- **Cost: low–medium (2–3 days)**. Little new drawing, but `Layout` changes most: the address
-  field's place depends on the active tab, so switching tabs moves the field (focus, IME,
-  suggestion position). Narrow windows must collapse other tabs to icons. The download panel is
-  drawn over page tiles: the compositor needs an overlay layer and damage over the page
-  (today bars shrink the page instead). Weakest for Thai: 150 px holds about 12 Thai characters.
+## 2 · Transit
 
-## 3 · Vertical tabs
+![2](2-transit.png)
 
-![3](3-vertical-tabs.png)
+- **Idea**: Bangkok's skytrain signage: line colours, white signs, Thai above English.
+  **Signature**: vertical tabs drawn as a line with stations. Each tab group is a line in its own
+  colour; the active tab is the filled station. Each row shows the Thai title with the host under
+  it, like a station sign. The download progress is a train between two stations.
+- **Layout**: native-looking caption; left sidebar with pinned tiles, grouped tab lines, new tab
+  and downloads; toolbar over the page only; the update bar is a navy sign under the page.
+- **Sizes**: sidebar 288 (resizable 220–360, collapses to a 56 px rail), rows 46, caption 36,
+  toolbar 48 (page +24 px taller, 288 px narrower), update bar 56.
+- **Colours**: ground `#F4F6F7`, white rows, lines green `#1F7A35`, blue `#1F5FAE`, grey
+  `#5F6B73`, sign navy `#10305A`.
+- **Power users**: single-line rows of 32 px with no host line, and the 56 px rail.
+- **From round 1**: *Vertical tabs* (sidebar, pinned tiles, groups, downloads in the sidebar,
+  collapsible rail).
+- **Cost: medium–high, 4–6 days without groups**. The page no longer starts at x = 0 (tiles,
+  input coordinates, damage, the IME rectangle all take the offset); the list scrolls
+  (`PushScroll` exists); dragging becomes vertical. Tab groups are new browser state in
+  `browser.rs`, where wave C works, so the first version would show one line. Best for long
+  Thai titles (about 26 characters fit).
 
-- **Layout**: left sidebar with pinned tabs as a 4-wide tile grid, a tab group (colour dot +
-  name), full-width tab rows, new tab, and the downloads panel at the bottom of the sidebar.
-  The toolbar sits above the page only, with a button to collapse the sidebar to a 56 px icon
-  rail. Update bar under the page.
-- **Sizes**: sidebar 264 px (resizable 200–360), pinned tiles 40 px, tab rows 34 px, toolbar
-  44 px; the page is 32 px taller than today but 264 px narrower.
-- **Colours**: cool grey `#EEF1F4`, white rows, slate accent `#3C6E8F`, update bar `#E8F0F6`.
-- **Cost: medium–high (4–6 days, without groups)**. The page no longer starts at x = 0:
-  tile placement, input coordinates, damage and the IME rectangle all need the offset. The tab
-  list scrolls (`PushScroll` exists), drag reordering becomes vertical. Tab groups are new state
-  in the browser model (`browser.rs`, where wave C is working), so they would come later.
-  Best for long Thai titles: a row shows about 26 characters.
+## 3 · Official Thai
 
-## 4 · Thai-first typography
+![3](3-official-thai.png)
 
-![4](4-thai-first.png)
+- **Idea**: Thai official documents, which are set in Sarabun. **Signature**: Thai-first
+  typography: Sarabun as the UI face, rows tall enough for stacked marks (ปุ่ม ญี่ปุ่น ก็ได้),
+  buttons with Thai labels, the security state written out in words as the first part of the
+  address field, a Thai domain shown decoded, Thai digits and the Buddhist-era date.
+- **Layout**: tabs in the caption; labelled toolbar buttons; address field split into an identity
+  block and the address; status bubble; update bar at the bottom.
+- **Sizes**: caption + tabs 50, toolbar 60 (about the same page height as today), bar 60; UI text
+  15 px, address 16 px.
+- **Colours**: tab strip `#E9EDF4`, ink `#13284B`, action blue `#2445A8`, secure green on
+  `#EEF5EE`.
+- **Power users**: icon-only buttons and a 44 px toolbar (page +16 px).
+- **From round 1**: *Thai-first* (Sarabun, tall rows, labelled buttons, decoded Thai domain, status
+  bubble, Thai digits and BE date in the update bar).
+- **Cost: low–medium, 2–4 days**. Sizes are constants; Sarabun is already vendored (90 KB) but
+  must be embedded for the UI, with a note next to ADR 0017; row heights must come from the
+  font's ascender and descender. Showing IDN hosts decoded uses `resincore-url`'s IDNA code but
+  needs a mixed-script spoofing rule first. Tabs in the caption cost the same as in 1. This
+  typography can also be applied on top of 1, 2 or 5.
 
-- **Layout**: like today's structure, but every row is taller so stacked Thai marks
-  (ปุ่ม ญี่ปุ่น ก็ได้ น้ำ) never touch the edges; labelled buttons (Thai label, English under it);
-  the address shows a Thai domain decoded (เที่ยวไทย.ตัวอย่าง.ไทย) with a "ปลอดภัย" note; a
-  status bubble; update bar with Thai digits and a Buddhist-era date.
-- **Sizes**: tab strip 48 px, toolbar 52 px, bars 52 px; UI text 15 px (address 16 px), line
-  height ≥ 1.7. The page gets about 24 px less than today.
-- **Colours**: paper `#FFFDF8`, warm strip `#E9E4DC`, accent `#B5651D`.
-- **Font**: Sarabun (looped Thai, easier at small sizes for most Thai readers) as the UI face;
-  it is already vendored (90 KB) but only tests load it today; Latin stays Noto Sans.
-- **Cost: low–medium (2–3 days)**. Sizes are constants; Sarabun needs embedding (+90 KB) and an
-  ADR note next to ADR 0017. Row height must come from the font's ascender/descender so marks are
-  not clipped. Showing IDN hosts in Unicode uses the existing `resincore-url` IDNA code but needs
-  a mixed-script spoofing rule first. Thai digits and the BE date are a setting. This is a
-  typography layer: it combines with 1, 3 or 5.
+## 4 · Lacquer & gold
 
-## 5 · Dark command bar
+![4](4-lacquer.png)
 
-![5](5-dark-command.png)
+- **Idea**: Thai black lacquer with gold leaf (ลายรดน้ำ): black ground, one gold.
+  **Signature**: command-first. One 44 px row holds everything; the address field is a command
+  field, and focusing it opens a panel over the dimmed page with results (search, history, open
+  tabs, bookmarks) and commands (`resincore://` pages, clear data) with their shortcuts. Gold marks
+  only the focus and the selected row.
+- **Layout**: back / forward / reload, command field, compact tabs, tab count, downloads, menu and
+  caption buttons all in one row; a download toast at the bottom right instead of a bar.
+- **Sizes**: one 44 px row (page +64 px vs today), tabs 30 high and up to 168 wide, panel rows 38.
+- **Colours**: `#121110`, panel `#1B1917`, borders `#3A352E`, text `#EDE7DC`, gold `#C9A24A` /
+  `#E2BD63`; web pages keep their own colours.
+- **Everyday users**: this is the power-user direction; for everyday use it would add a second row
+  for the tabs.
+- **From round 1**: *Dark command bar* (dark chrome, command panel with results and commands,
+  dimmed page) and *Compact* (one row, tab count, download toast instead of a bar).
+- **Cost: high, 5–7 days**. A `Theme` struct instead of today's 16 colour constants (≈ 1 day,
+  also gives light/dark). The panel grows out of `draw_suggestions` plus a command list (≈ 2
+  days). The scrim, panel and toast are drawn over page tiles, so the compositor needs an overlay
+  layer. Custom caption as in 1. Light text on dark needs a check of glyph blending (gamma)
+  before committing.
 
-- **Layout**: dark chrome; tabs as 30 px pills in the caption; a centred 640 px command field.
-  When focused it opens a panel over the page (page dimmed): results (search, history,
-  bookmarks) and commands (`resincore://history`, downloads, clear data) with shortcuts.
-  Web pages keep their own colours.
-- **Sizes**: caption + tabs 40 px, toolbar 42 px, panel rows 36 px, download bar 38 px.
-- **Colours**: `#17191D` / `#23272D` / `#2A2E35`, text `#E6E8EB`, dim `#7C828A`, amber accent
-  `#E9A23B`, scrim black at 55 %.
-- **Cost: medium–high (4–6 days)**. A `Theme` struct instead of the 16 colour constants
-  (≈1 day, also gives a light/dark switch that can follow the OS). The panel grows out of the
-  existing address suggestions (`draw_suggestions`) with sections and a command list (≈2 days).
-  The scrim and the panel are drawn over page tiles: the same overlay layer as 2. Custom caption
-  as 1. Light text on dark backgrounds looks thin without gamma-aware glyph blending: check the
-  rasterizer before committing to dark.
+## 5 · Fluent
+
+![5](5-fluent.png)
+
+- **Idea**: Windows 11 itself, done properly (the familiar choice). **Signature**: the Windows
+  parts: downloads open as a flyout from the toolbar button; the update is an InfoBar above the
+  page with its actions inline; the page sits in a rounded, inset view; the text field has the
+  Windows grey bottom edge (accent when focused).
+- **Layout**: tabs in the caption; toolbar; InfoBar only when there is something to say; flyout
+  over the page.
+- **Sizes**: caption + tabs 42, toolbar 46 (page +20 px, InfoBar 48 when shown), flyout 380 wide.
+- **Colours**: Mica-like `#EEF0F3`, surface `#FAFAFA`, accent `#005FB8` (would follow the
+  Windows accent colour), InfoBar `#EFF4F9`.
+- **Power users**: Windows compact sizing (tabs 32, toolbar 40).
+- **From round 1**: *Refined* (tabs in the caption with our own window buttons) and *Compact*
+  (downloads as a panel over the page instead of a bottom bar, here as a Windows flyout).
+- **Cost: medium, 4–5 days**. Custom caption as in 1. The flyout is drawn over page tiles (overlay
+  layer as in 4). Rounded page corners need a rounded clip, which the rasterizer lacks; corner
+  masks drawn with `fill_path` over the tiles are the cheap way. Reading the Windows accent colour
+  is a small Win32 call.
 
 ## Summary
 
-| | Page height vs today | Thai titles | New engine work | Estimate |
-|---|---|---|---|---|
-| 1 Refined | +22 px | 220 px tabs | custom caption | 3–5 d (1–2 d with OS caption) |
-| 2 Compact | +36 px | 150 px, weakest | overlay layer, moving field | 2–3 d |
-| 3 Vertical | +32 px, but 264 px narrower | full rows, best | page x offset, scrolling list | 4–6 d |
-| 4 Thai-first | −24 px | tall rows, looped face | embed Sarabun, IDN display | 2–3 d |
-| 5 Dark command | +26 px | 200 px tabs | theme, overlay, custom caption | 4–6 d |
+| | Layout | Page height vs today | Thai titles | Main new engine work | Estimate |
+|---|---|---|---|---|---|
+| 1 Resin | tabs in coloured caption | +16 px | 232 px tabs | custom caption | 3–5 d |
+| 2 Transit | vertical tabs | +24 px, 288 px narrower | full rows, best | page x offset, scrolling list | 4–6 d |
+| 3 Official Thai | tall, labelled | ≈ same | tall rows, looped face | embed Sarabun, IDN display | 2–4 d |
+| 4 Lacquer & gold | one row, command panel | +64 px | 168 px, short | theme, overlay layer, caption | 5–7 d |
+| 5 Fluent | Windows 11 standard | +20 px | 228 px tabs | caption, overlay, rounded clip | 4–5 d |
 
-Estimates are for the chrome alone, with tests and golden images updated; none touch page
-rendering.
+Estimates are for the chrome alone, tests and golden images included; none touch page rendering.
+
+## Round 1 (kept for comparison)
+
+1280×800, made by the round-1 `build.py` (commit `b17bf40`). Their notes are in that commit's
+README.
+
+| Round 1 | Carried into round 2 by |
+|---|---|
+| [1 Refined](round-1/1-refined.png) | 1 Resin, 5 Fluent |
+| [2 Compact](round-1/2-compact.png) | 1 Resin (power mode), 4 Lacquer, 5 Fluent (flyout) |
+| [3 Vertical tabs](round-1/3-vertical-tabs.png) | 2 Transit |
+| [4 Thai-first](round-1/4-thai-first.png) | 3 Official Thai |
+| [5 Dark command bar](round-1/5-dark-command.png) | 4 Lacquer & gold |

@@ -1,12 +1,15 @@
-"""Builds the five UI-rework mockups (HTML) and renders them to PNG.
+"""Builds the five browser-chrome mockups (HTML) and renders them to PNG.
 
     python docs/design/ui-rework/build.py          # write the HTML files
     python docs/design/ui-rework/build.py --png    # and render PNGs with headless Chrome/Edge
 
-The mockups use only the fonts the engine already has (crates/resincore-text/data/fonts:
-Noto Sans, Noto Sans Thai, Sarabun, all Regular; bold is synthetic, as in the engine). No
-box-shadow, no gradient: the display list has neither. Rounded corners stand for anti-aliased
-`fill_path` shapes, which the chrome icons already use.
+Rules the mockups keep, so every one of them can be drawn by our own rasterizer:
+- fonts: only the vendored faces in crates/resincore-text/data/fonts (Noto Sans, Noto Sans Thai,
+  Sarabun; Regular only, bold is synthetic as in the engine);
+- flat fills, 1 px / 2 px borders, straight alpha, rounded shapes (anti-aliased `fill_path`);
+- no box-shadow, no gradient, no blur.
+Windows 11 conventions: caption buttons on the right (46 px wide), app icon and title on the left,
+4 px control radius, 8 px flyout radius, accent underline on the focused text field.
 """
 
 import functools
@@ -20,7 +23,7 @@ import threading
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-W, H = 1280, 800
+W, H = 1440, 900
 
 FONTS = """
 @font-face { font-family: 'Noto Sans'; src: url('../../../crates/resincore-text/data/fonts/NotoSans-Regular.ttf'); }
@@ -30,421 +33,491 @@ FONTS = """
 
 BASE_CSS = FONTS + f"""
 * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-html, body {{ width: {W}px; height: {H}px; overflow: hidden; background: #888; }}
-body {{ font-family: 'Noto Sans', 'Noto Sans Thai', sans-serif; font-size: 13px; color: #202124;
+html, body {{ width: {W}px; height: {H}px; overflow: hidden; }}
+body {{ font-family: 'Noto Sans', 'Noto Sans Thai', sans-serif; font-size: 13px; color: #1b1b1b;
        -webkit-font-smoothing: antialiased; }}
 .win {{ position: relative; width: {W}px; height: {H}px; display: flex; flex-direction: column; overflow: hidden; }}
-svg.i {{ width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8;
+svg.i {{ width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5;
         stroke-linecap: round; stroke-linejoin: round; }}
 .fav {{ width: 16px; height: 16px; border-radius: 4px; flex: none; color: #fff; font-size: 10px;
        line-height: 16px; text-align: center; }}
 .ell {{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
 .grow {{ flex: 1; min-width: 0; }}
-/* Native Windows 11 caption, for mockups that keep the OS title bar. */
-.oscap {{ height: 32px; flex: none; display: flex; align-items: center; background: #EEF0F3;
-         font-size: 12px; color: #333; padding-left: 12px; gap: 8px; }}
-.oscap .cb {{ width: 46px; height: 32px; display: flex; align-items: center; justify-content: center; }}
-.oscap .cb svg {{ width: 10px; height: 10px; stroke-width: 1; }}
+.caps {{ display: flex; align-self: flex-start; flex: none; }}
+.caps span {{ width: 46px; display: flex; align-items: center; justify-content: center; }}
+.caps svg {{ width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; stroke-linecap: square; stroke-linejoin: miter; }}
+.btn {{ display: flex; align-items: center; justify-content: center; flex: none; }}
 """
 
 ICONS = {
-    "back": '<path d="M19 12H5M11 6l-6 6 6 6"/>',
-    "fwd": '<path d="M5 12h14M13 6l6 6-6 6"/>',
-    "reload": '<path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 4v4h-4"/>',
-    "stop": '<path d="M6 6l12 12M18 6L6 18"/>',
+    "back": '<path d="M19 12H5.5M11 6l-6 6 6 6"/>',
+    "fwd": '<path d="M5 12h13.5M13 6l6 6-6 6"/>',
+    "reload": '<path d="M18.5 12a6.5 6.5 0 1 1-1.9-4.6"/><path d="M18.5 4.5v4h-4"/>',
     "close": '<path d="M7 7l10 10M17 7L7 17"/>',
     "plus": '<path d="M12 5v14M5 12h14"/>',
-    "star": '<path d="M12 4l2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8z"/>',
-    "lock": '<rect x="6" y="11" width="12" height="9" rx="1.5"/><path d="M9 11V8a3 3 0 0 1 6 0v3"/>',
-    "dl": '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
-    "menu": '<circle cx="12" cy="5.5" r=".8"/><circle cx="12" cy="12" r=".8"/><circle cx="12" cy="18.5" r=".8"/>',
-    "search": '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
-    "side": '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M10 5v14"/>',
-    "hist": '<path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 5v4h4M12 8v4l3 2"/>',
-    "book": '<path d="M6 4h12v16l-6-4-6 4z"/>',
-    "shield": '<path d="M12 4l7 3v5c0 4-3 7-7 8-4-1-7-4-7-8V7z"/>',
-    "min": '<path d="M2 6h8"/>',
-    "max": '<rect x="2" y="2" width="8" height="8"/>',
-    "x": '<path d="M2 2l8 8M10 2l-8 8"/>',
-    "file": '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/>',
-    "up": '<path d="M12 20V6M6 12l6-6 6 6"/>',
-    "folder": '<path d="M3 7h6l2 2h10v10H3z"/>',
-    "home": '<path d="M4 11l8-7 8 7v9H4z"/>',
-    "ext": '<path d="M9 15l10-10M13 5h6v6M19 14v5H5V5h5"/>',
+    "star": '<path d="M12 4.5l2.3 4.7 5.2.8-3.8 3.6.9 5.1-4.6-2.4-4.6 2.4.9-5.1-3.8-3.6 5.2-.8z"/>',
+    "starf": '<path fill="currentColor" d="M12 4.5l2.3 4.7 5.2.8-3.8 3.6.9 5.1-4.6-2.4-4.6 2.4.9-5.1-3.8-3.6 5.2-.8z"/>',
+    "lock": '<rect x="6.5" y="10.5" width="11" height="9" rx="2"/><path d="M9 10.5V8a3 3 0 0 1 6 0v2.5"/>',
+    "dl": '<path d="M12 4.5v10M7.5 10.5l4.5 4.5 4.5-4.5M5.5 19.5h13"/>',
+    "menu": '<circle cx="5.5" cy="12" r=".9"/><circle cx="12" cy="12" r=".9"/><circle cx="18.5" cy="12" r=".9"/>',
+    "search": '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.6-4.6"/>',
+    "side": '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M9.5 5v14"/>',
+    "hist": '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 5v4h4M12 8.5V12l2.5 2"/>',
+    "book": '<path d="M7 4.5h10v15l-5-3.5-5 3.5z"/>',
+    "shield": '<path d="M12 4l6.5 2.5v5c0 4-2.8 6.8-6.5 8-3.7-1.2-6.5-4-6.5-8v-5z"/>',
+    "min": '<path d="M0 5.5h10"/>',
+    "max": '<rect x="0.5" y="0.5" width="9" height="9" rx="1"/>',
+    "x": '<path d="M0.5 0.5l9 9M9.5 0.5l-9 9"/>',
+    "file": '<path d="M7 3.5h6.5l4 4v13H7z"/><path d="M13.5 3.5v4h4"/>',
+    "folder": '<path d="M3.5 7h6l2 2h9v10h-17z"/>',
+    "up": '<path d="M12 19.5V6.5M6.5 12l5.5-5.5 5.5 5.5"/>',
+    "info": '<circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/>',
+    "tab": '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M3.5 9.5h17"/>',
+    "chev": '<path d="M9 6l6 6-6 6"/>',
+    "chevd": '<path d="M6 9l6 6 6-6"/>',
+    "check": '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    "key": '<circle cx="8.5" cy="12" r="3.5"/><path d="M12 12h8M17 12v3"/>',
+    "grid": '<rect x="4.5" y="4.5" width="6" height="6" rx="1.5"/><rect x="13.5" y="4.5" width="6" height="6" rx="1.5"/><rect x="4.5" y="13.5" width="6" height="6" rx="1.5"/><rect x="13.5" y="13.5" width="6" height="6" rx="1.5"/>',
+    "app": '<path fill="currentColor" d="M12 3c3.4 3.6 5.2 6.6 5.2 9.3a5.2 5.2 0 0 1-10.4 0C6.8 9.6 8.6 6.6 12 3z"/>',
 }
 
 
-def icon(name, cls="i", style=""):
+def icon(name, style="", cls="i"):
     st = f' style="{style}"' if style else ""
     return f'<svg class="{cls}" viewBox="0 0 24 24"{st}>{ICONS[name]}</svg>'
 
 
-def fav(letter, color):
-    return f'<span class="fav" style="background:{color}">{letter}</span>'
+def caps_svg(name):
+    return f'<svg viewBox="0 0 10 10">{ICONS[name]}</svg>'
 
 
-def oscap(title):
-    return f"""<div class="oscap"><span style="width:16px;height:16px;border-radius:4px;background:#C9782A"></span>
-<span class="grow ell">{title}</span>
-<span class="cb">{icon('min')}</span><span class="cb">{icon('max')}</span><span class="cb">{icon('x')}</span></div>"""
+def caps(height, color):
+    return (f'<div class="caps" style="color:{color}">' +
+            "".join(f'<span style="height:{height}px">{caps_svg(n)}</span>' for n in ("min", "max", "x")) +
+            "</div>")
 
 
+def fav(letter, color, size=16):
+    return (f'<span class="fav" style="background:{color};width:{size}px;height:{size}px;'
+            f'line-height:{size}px;font-size:{round(size * .62)}px">{letter}</span>')
+
+
+# The tabs every mockup shows: (letter, colour, Thai/English title, host, state).
 TABS = [
-    # (favicon letter, colour, title, state)
-    ("M", "#2F6FD6", "Mail — กล่องจดหมาย", "pinned"),
-    ("T", "#C9782A", "คู่มือเที่ยวตลาดน้ำอัมพวา", "active"),
-    ("R", "#6B4C9A", "std::vec::Vec — Rust", ""),
-    ("S", "#2E8B57", "สูตรต้มยำกุ้งน้ำข้น ก็ได้ไม่ยาก", "loading"),
-    ("H", "#5F6368", "ประวัติ — resincore://history", ""),
+    ("M", "#2D6BCF", "Mail — กล่องจดหมาย", "mail.example", "pinned"),
+    ("C", "#17775E", "ปฏิทิน · Calendar", "calendar.example", "pinned"),
+    ("T", "#A65A0B", "คู่มือเที่ยวตลาดน้ำอัมพวา", "travel.example", "active"),
+    ("R", "#3F5FA8", "จองตั๋วรถไฟ กรุงเทพฯ–หัวหิน", "rail.example", ""),
+    ("S", "#2E7D4F", "สูตรต้มยำกุ้งน้ำข้น ก็ได้ไม่ยาก", "recipes.example", "loading"),
+    ("V", "#6A4C93", "Vec in std::vec — Rust", "docs.example", ""),
+    ("H", "#5F6368", "ประวัติ · History", "resincore://history", ""),
 ]
+HOST = "travel.example"
+PATH = "/th/samut-songkhram/amphawa"
 
-# The page itself is the same in every mockup, so only the chrome differs.
+# The same page under every chrome, so only the chrome differs.
 PAGE_CSS = """
-.pg { background: #fff; color: #1f2328; height: 100%; overflow: hidden; font-family: 'Noto Sans', 'Noto Sans Thai', sans-serif; }
-.pg .hero { background: #1F5E57; color: #fff; padding: 26px 40px 22px; }
-.pg .hero .kick { font-size: 12px; letter-spacing: .08em; opacity: .8; }
-.pg .hero h1 { font-weight: normal; font-size: 30px; line-height: 1.5; margin-top: 4px; }
-.pg .body { display: flex; gap: 28px; padding: 22px 40px; }
-.pg .col { flex: 1; min-width: 0; }
-.pg p { font-size: 15px; line-height: 1.75; margin-bottom: 12px; }
-.pg .en { color: #57606a; font-size: 14px; }
-.pg .tiles { display: flex; gap: 12px; margin-top: 6px; }
-.pg .tile { flex: 1; height: 120px; border-radius: 6px; }
-.pg .aside { width: 260px; flex: none; border-left: 1px solid #e5e7ea; padding-left: 24px; font-size: 14px; line-height: 1.9; }
-.pg .aside b { font-weight: normal; color: #1F5E57; }
+.pg { background: #fff; color: #1f2328; height: 100%; overflow: hidden; }
+.pg .crumb { font-size: 12.5px; color: #5b636d; padding: 14px 48px 0; display: flex; gap: 8px; align-items: center; }
+.pg .crumb svg { width: 12px; height: 12px; color: #9aa1a9; }
+.pg .hero { display: flex; gap: 40px; padding: 18px 48px 26px; align-items: flex-end; }
+.pg h1 { font-weight: normal; font-size: 34px; line-height: 1.45; color: #14302c; max-width: 980px; }
+.pg .meta { font-size: 13px; color: #5b636d; margin-top: 6px; }
+.pg .photo { height: 230px; margin: 0 48px; border-radius: 8px; background: #2C6E63; position: relative; overflow: hidden; }
+.pg .photo i { position: absolute; display: block; }
+.pg .body { display: flex; gap: 48px; padding: 26px 48px; }
+.pg .col { flex: 1; min-width: 0; max-width: 760px; }
+.pg p { font-size: 16px; line-height: 1.8; margin-bottom: 14px; }
+.pg .en { color: #4f5862; font-size: 14.5px; line-height: 1.7; }
+.pg .aside { width: 300px; flex: none; font-size: 14px; line-height: 2; color: #2b3238; }
+.pg .aside b { font-weight: normal; color: #5b636d; font-size: 12.5px; display: block; margin-bottom: 2px; }
 """
 
-PAGE = """<div class="pg">
-<div class="hero"><div class="kick">TRAVEL.EXAMPLE · คู่มือเที่ยว</div>
-<h1>ตลาดน้ำอัมพวา: เที่ยวเย็นวันศุกร์ ชิมก๋วยเตี๋ยวเรือ</h1></div>
+PHOTO = ('<div class="photo">'
+         '<i style="left:0;right:0;bottom:0;height:86px;background:#1F5049"></i>'
+         '<i style="left:0;right:0;bottom:60px;height:10px;background:#3E8A7C"></i>'
+         '<i style="left:90px;bottom:70px;width:220px;height:70px;background:#D9A441;border-radius:4px 4px 0 0"></i>'
+         '<i style="left:120px;bottom:140px;width:160px;height:34px;background:#8C3B22;border-radius:40px 40px 0 0"></i>'
+         '<i style="left:380px;bottom:70px;width:180px;height:56px;background:#E8D2A6;border-radius:4px 4px 0 0"></i>'
+         '<i style="left:640px;bottom:24px;width:180px;height:22px;background:#8C3B22;border-radius:0 0 90px 90px"></i>'
+         '<i style="left:980px;top:34px;width:64px;height:64px;background:#F2C14E;border-radius:32px"></i>'
+         '</div>')
+
+PAGE = f"""<div class="pg">
+<div class="crumb">หน้าแรก {icon('chev')} เที่ยวภาคกลาง {icon('chev')} สมุทรสงคราม</div>
+<div class="hero"><div><h1>ตลาดน้ำอัมพวา: เที่ยวเย็นวันศุกร์ ชิมก๋วยเตี๋ยวเรือ ล่องเรือดูหิ่งห้อย</h1>
+<div class="meta">อ่าน ๖ นาที · ปรับปรุง ๗ ธ.ค. ๒๕๖๙ · Amphawa floating market guide</div></div></div>
+{PHOTO}
 <div class="body"><div class="col">
 <p>ตลาดน้ำอัมพวาเปิดเฉพาะวันศุกร์ถึงอาทิตย์ ช่วงบ่ายสามโมงถึงสองทุ่ม นั่งเรือชมหิ่งห้อยได้หลังพระอาทิตย์ตก ค่าเรือประมาณคนละ ๖๐ บาท ควรไปถึงก่อนห้าโมงเย็นเพื่อหาที่จอดรถ</p>
 <p class="en">Amphawa floating market opens Friday to Sunday afternoons. Firefly boat tours leave after sunset; arrive before 5 pm to find parking.</p>
-<div class="tiles"><div class="tile" style="background:#E3B866"></div><div class="tile" style="background:#7FB3A8"></div><div class="tile" style="background:#D97B5A"></div></div>
-</div><div class="aside"><b>ในหน้านี้</b><br>การเดินทาง · Getting there<br>ร้านอร่อย ๑๒ ร้าน<br>ล่องเรือชมหิ่งห้อย<br>ที่พักริมน้ำ · Homestays</div></div></div>"""
-
-URL_HOST = "travel.example"
-URL_PATH = "/th/amphawa?ref=ข่าว"
+</div><div class="aside"><b>ในหน้านี้ · On this page</b>การเดินทาง · Getting there<br>ร้านอร่อย ๑๒ ร้าน<br>ล่องเรือชมหิ่งห้อย<br>ที่พักริมน้ำ · Homestays</div></div></div>"""
 
 
-def page_html(title, css, body, extra_head=""):
+def page_html(title, css, body):
     return f"""<!DOCTYPE html>
 <html lang="th"><head><meta charset="utf-8"><title>{title}</title>
-<style>{BASE_CSS}{PAGE_CSS}{css}</style>{extra_head}</head>
+<style>{BASE_CSS}{PAGE_CSS}{css}</style></head>
 <body>{body}</body></html>
 """
 
 
+def spin(track, head, size=14):
+    return (f'<span style="width:{size}px;height:{size}px;border-radius:50%;flex:none;'
+            f'border:2px solid {track};border-top-color:{head};border-right-color:{head}"></span>')
+
+
 # --------------------------------------------------------------------------------------------
-# 1. Refined: tabs in the caption bar, amber accent, the same structure as today.
+# 1. Resin: an amber title bar like Office's coloured caption; loading pours into the tab.
 # --------------------------------------------------------------------------------------------
 
 def m1():
     css = """
-.strip { height: 42px; flex: none; background: #E7E2DA; display: flex; align-items: flex-end; padding-left: 8px; }
-.tab { height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 12px; width: 220px;
-       font-size: 12.5px; color: #4a4640; border-radius: 8px 8px 0 0; position: relative; }
-.tab + .tab:not(.on)::before { content: ''; position: absolute; left: 0; top: 9px; height: 16px; width: 1px; background: #C9C1B5; }
-.tab.on + .tab::before { display: none; }
-.tab.on { background: #FCFBF9; color: #1f1d1a; }
-.tab.pin { width: 44px; justify-content: center; padding: 0; }
-.tab .x { color: #7a746b; }
-.newt { width: 30px; height: 30px; margin: 0 0 2px 6px; display: flex; align-items: center; justify-content: center; color: #4a4640; border-radius: 6px; }
-.caps { margin-left: auto; align-self: flex-start; display: flex; }
-.caps span { width: 46px; height: 32px; display: flex; align-items: center; justify-content: center; color: #333; }
-.caps svg { width: 10px; height: 10px; stroke-width: 1; }
-.tb { height: 44px; flex: none; background: #FCFBF9; display: flex; align-items: center; gap: 4px; padding: 0 8px; border-bottom: 1px solid #E4DED4; }
-.btn { width: 32px; height: 32px; border-radius: 16px; display: flex; align-items: center; justify-content: center; color: #3c3a36; }
-.btn.off { color: #c2bcb2; }
-.addr { flex: 1; height: 34px; margin: 0 6px; border-radius: 17px; background: #F0ECE6; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 14px; font-size: 14px; }
-.addr .host { color: #1f1d1a; } .addr .path { color: #8a8378; }
-.addr .lock { color: #5d7f3a; }
-.star { color: #C9782A; }
-.dlb { color: #C9782A; position: relative; }
-.dlb::after { content: ''; position: absolute; right: 6px; bottom: 6px; width: 6px; height: 6px; border-radius: 3px; background: #C9782A; }
+.cap { height: 44px; flex: none; background: #9A560C; display: flex; align-items: flex-end; padding-left: 10px; color: #FCEBD2; }
+.cap .caps span { color: #FCEBD2; }
+.appi { width: 34px; height: 38px; display: flex; align-items: center; justify-content: center; align-self: flex-start; margin-top: 3px; color: #FFD58A; }
+.tab { position: relative; height: 36px; width: 232px; display: flex; align-items: center; gap: 9px; padding: 0 8px 0 12px;
+       font-size: 12.5px; color: #FCEBD2; border-radius: 8px 8px 0 0; overflow: hidden; }
+.tab .t { position: relative; }
+.tab .ld { position: relative; display: flex; }
+.tab + .tab::after { content: ''; position: absolute; left: 0; top: 11px; height: 14px; width: 1px; background: rgba(255,235,205,.28); }
+.tab.on::after, .tab.on + .tab::after { display: none; }
+.tab.pin { width: 42px; justify-content: center; padding: 0; }
+.tab.on { background: #FFFAF3; color: #2B1C0E; }
+.tab .pour { position: absolute; left: 0; top: 0; bottom: 0; width: 64%; background: rgba(255,214,150,.26); }
+.tab .x { color: rgba(252,235,210,.75); position: relative; }
+.tab.on .x { color: #6E5A44; }
+.newt { width: 32px; height: 32px; margin: 0 0 2px 4px; display: flex; align-items: center; justify-content: center; color: #FCEBD2; border-radius: 6px; }
+.tb { height: 48px; flex: none; background: #FFFAF3; display: flex; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid #EADBC6; }
+.b { width: 36px; height: 36px; border-radius: 6px; color: #3B2A18; }
+.b.off { color: #CDBCA6; }
+.addr { flex: 1; height: 36px; margin: 0 8px; border-radius: 6px; background: #fff; border: 1px solid #E4D3BC;
+        display: flex; align-items: center; gap: 10px; padding: 0 4px 0 12px; font-size: 14px; position: relative; }
+.addr .site { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border-radius: 4px; background: #F5ECDF; color: #4A3A26; font-size: 12.5px; }
+.addr .host { color: #1E140A; } .addr .path { color: #75614B; }
 .content { flex: 1; min-height: 0; }
-.bar { height: 40px; flex: none; background: #F4F0EA; border-top: 1px solid #E4DED4; display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 13px; }
-.chip { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px 0 8px; border: 1px solid #DCD4C8; border-radius: 6px; background: #FCFBF9; }
-.chip .sub { color: #8a8378; font-size: 12px; }
-.prog { width: 90px; height: 4px; background: #E4DED4; border-radius: 2px; overflow: hidden; }
-.prog i { display: block; width: 62%; height: 100%; background: #C9782A; }
-.link { color: #9A5B14; }
-.loadline { height: 2px; background: transparent; flex: none; position: relative; margin-top: -2px; }
-.spin { width: 14px; height: 14px; border-radius: 7px; border: 2px solid #EBD9C2; border-top-color: #C9782A; flex: none; }
+.bar { height: 48px; flex: none; background: #FBF3E7; border-top: 1px solid #EADBC6; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 14px; font-size: 13px; color: #2B1C0E; }
+.chip { position: relative; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 14px 0 10px; border-radius: 6px; background: #fff; border: 1px solid #E4D3BC; overflow: hidden; }
+.chip > * { position: relative; }
+.chip .pour { position: absolute; left: 0; top: 0; bottom: 0; width: 62%; background: rgba(214,140,30,.16); }
+.chip .sub { color: #7A6650; font-size: 12px; }
+.chip.lit { border-color: #B4680F; background: #FFF4E2; }
+.chip.lit .dot { width: 8px; height: 8px; border-radius: 4px; background: #B4680F; }
+.lnk { color: #8A4A06; padding: 0 10px; height: 32px; display: flex; align-items: center; border-radius: 6px; }
 """
     tabs = []
-    for letter, color, title, st in TABS:
+    for letter, color, title, host, st in TABS:
         if st == "pinned":
             tabs.append(f'<div class="tab pin">{fav(letter, color)}</div>')
             continue
-        lead = '<span class="spin"></span>' if st == "loading" else fav(letter, color)
-        tabs.append(f'<div class="tab{" on" if st == "active" else ""}">{lead}<span class="grow ell">{title}</span><span class="x">{icon("close", style="width:14px;height:14px")}</span></div>')
+        pour = '<span class="pour"></span>' if st == "loading" else ""
+        lead = spin("rgba(255,230,190,.35)", "#FFD58A") if st == "loading" else fav(letter, color)
+        on = " on" if st == "active" else ""
+        tabs.append(f'<div class="tab{on}">{pour}<span class="ld">{lead}</span><span class="grow ell t">{title}</span>'
+                    f'<span class="x">{icon("close", "width:14px;height:14px")}</span></div>')
     body = f"""<div class="win">
-<div class="strip">{''.join(tabs)}<div class="newt">{icon('plus')}</div>
-<div class="caps"><span>{icon('min')}</span><span>{icon('max')}</span><span>{icon('x')}</span></div></div>
-<div class="tb"><span class="btn">{icon('back')}</span><span class="btn off">{icon('fwd')}</span><span class="btn">{icon('reload')}</span>
-<div class="addr"><span class="lock">{icon('lock', style='width:14px;height:14px')}</span><span class="grow ell"><span class="host">{URL_HOST}</span><span class="path">{URL_PATH}</span></span><span class="btn star">{icon('star')}</span></div>
-<span class="btn dlb">{icon('dl')}</span><span class="btn">{icon('menu')}</span></div>
+<div class="cap"><span class="appi">{icon('app', 'width:18px;height:18px;stroke-width:1.6')}</span>{''.join(tabs[:6])}<div class="newt">{icon('plus')}</div><span class="grow"></span>{caps(36, '#FCEBD2')}</div>
+<div class="tb"><span class="btn b">{icon('back', 'width:18px;height:18px')}</span><span class="btn b off">{icon('fwd', 'width:18px;height:18px')}</span><span class="btn b">{icon('reload', 'width:18px;height:18px')}</span>
+<div class="addr"><span class="site">{icon('lock', 'width:14px;height:14px;color:#3D7A3A')}ปลอดภัย</span><span class="grow ell"><span class="host">{HOST}</span><span class="path">{PATH}</span></span><span class="btn b" style="color:#B4680F">{icon('starf', 'width:18px;height:18px')}</span></div>
+<span class="btn b">{icon('dl', 'width:18px;height:18px')}</span><span class="btn b">{icon('menu', 'width:18px;height:18px')}</span></div>
 <div class="content">{PAGE}</div>
-<div class="bar"><div class="chip">{icon('file', style='color:#9A5B14')}<div><div>รายงานประจำปี-2569.pdf</div></div><span class="sub">1.5 / 2.4 MB</span><span class="prog"><i></i></span></div>
-<div class="chip">{icon('file', style='color:#9A5B14')}<span>photos-amphawa.zip</span><span class="sub">เสร็จแล้ว · Done</span></div>
-<span class="grow"></span><span class="link">แสดงทั้งหมด · Show all</span><span class="btn">{icon('close', style='width:14px;height:14px')}</span></div>
+<div class="bar"><div class="chip"><span class="pour"></span>{icon('file', 'color:#8A4A06')}<span>รายงานประจำปี-2569.pdf</span><span class="sub">1.5 / 2.4 MB · เหลือ ๓ วินาที</span></div>
+<div class="chip lit"><span class="dot"></span><span>photos-amphawa.zip</span><span class="sub" style="color:#8A4A06">เสร็จแล้ว · เปิด</span></div>
+<span class="grow"></span><span class="lnk">ดาวน์โหลดทั้งหมด · All downloads</span><span class="btn b">{icon('close', 'width:15px;height:15px')}</span></div>
 </div>"""
-    return page_html("1 · Refined", css, body)
+    return page_html("1 · Resin", css, body)
 
 
 # --------------------------------------------------------------------------------------------
-# 2. Compact: one 40 px row for everything; the active tab is the address field.
+# 2. Transit: vertical tabs drawn as a skytrain line; Thai above English like station signs.
 # --------------------------------------------------------------------------------------------
 
 def m2():
     css = """
-.row { height: 40px; flex: none; background: #F3F4F6; display: flex; align-items: center; gap: 2px; padding: 0 6px; border-bottom: 1px solid #DDE0E4; }
-.btn { width: 28px; height: 28px; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: #3b3f45; }
-.btn.off { color: #c0c4ca; }
-.sep { width: 1px; height: 18px; background: #D3D7DC; margin: 0 6px; }
-.t { height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 6px; font-size: 12px; color: #4d5157; width: 150px; flex: none; }
-.t.pin { width: 30px; padding: 0 7px; }
-.t.on { flex: 1; width: auto; background: #fff; border: 1px solid #C8CDD3; color: #1d1f22; font-size: 13.5px; padding: 0 4px 0 10px; }
-.t.on .host { color: #1d1f22; } .t.on .path { color: #8b9097; }
-.t.on .lock { color: #3f7d4e; }
-.spin { width: 12px; height: 12px; border-radius: 6px; border: 2px solid #D6DAE0; border-top-color: #2F6FD6; flex: none; }
-.cnt { font-size: 11px; color: #6b7078; padding: 0 6px; height: 20px; line-height: 20px; border: 1px solid #C8CDD3; border-radius: 5px; }
-.content { flex: 1; min-height: 0; position: relative; }
-.toast { position: absolute; right: 14px; bottom: 14px; width: 330px; background: #fff; border: 1px solid #C8CDD3; border-radius: 8px; padding: 10px 12px; font-size: 12.5px; }
-.toast .row2 { display: flex; align-items: center; gap: 8px; height: 30px; }
-.toast .sub { color: #7a7f86; font-size: 11.5px; }
-.prog { height: 3px; background: #E3E6EA; border-radius: 2px; margin: 2px 0 4px 24px; }
-.prog i { display: block; width: 62%; height: 100%; background: #2F6FD6; border-radius: 2px; }
-.tag { position: absolute; right: 360px; bottom: 30px; background: #FFF7C2; color: #5a4a00; border: 1px dashed #B59B00; border-radius: 4px; font-size: 12px; padding: 4px 8px; }
+.cap { height: 36px; flex: none; display: flex; align-items: center; background: #F4F6F7; padding-left: 14px; gap: 10px; font-size: 12px; color: #2A3238; }
+.cap .caps span { color: #2A3238; }
+.main { flex: 1; min-height: 0; display: flex; background: #F4F6F7; }
+.side { width: 288px; flex: none; display: flex; flex-direction: column; padding: 4px 10px 10px; }
+.pins { display: flex; gap: 6px; margin-bottom: 12px; }
+.pins div { flex: 1; height: 40px; border-radius: 6px; background: #fff; border: 1px solid #E1E5E8; display: flex; align-items: center; justify-content: center; }
+.line { position: relative; padding-left: 26px; margin-bottom: 8px; }
+.line .rail { position: absolute; left: 11px; top: 30px; bottom: 16px; width: 4px; border-radius: 2px; }
+.lh { display: flex; align-items: center; gap: 8px; height: 26px; margin-left: -26px; font-size: 12px; }
+.lh .pill { height: 22px; padding: 0 10px; border-radius: 11px; color: #fff; display: flex; align-items: center; }
+.lh .n { color: #5B6670; }
+.st { position: relative; display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 8px 0 10px; border-radius: 6px; }
+.st .dot { position: absolute; left: -21px; top: 17px; width: 12px; height: 12px; border-radius: 6px; background: #fff; border: 3px solid; }
+.st .tt { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.35; }
+.st .th { font-size: 13.5px; color: #1A2228; }
+.st .en { font-size: 11px; color: #5B6670; }
+.st.on { background: #fff; border: 1px solid #D6DCE0; }
+.st.on .dot { width: 14px; height: 14px; left: -22px; top: 15px; border-radius: 7px; }
+.st .x { color: #5F6A72; }
+.newt { display: flex; align-items: center; gap: 10px; height: 36px; padding-left: 36px; color: #3F4A52; font-size: 13px; }
+.dl { margin-top: auto; background: #fff; border: 1px solid #E1E5E8; border-radius: 8px; padding: 10px 12px 12px; font-size: 12.5px; }
+.dl .hd { color: #5B6670; font-size: 12px; margin-bottom: 6px; }
+.dl .r { display: flex; align-items: center; gap: 8px; height: 24px; }
+.trk { position: relative; height: 4px; border-radius: 2px; background: #E3E8EB; margin: 6px 0 8px; }
+.trk i { position: absolute; left: 0; top: 0; bottom: 0; width: 62%; border-radius: 2px; background: #1F7A35; }
+.trk b { position: absolute; left: calc(62% - 5px); top: -3px; width: 10px; height: 10px; border-radius: 5px; background: #fff; border: 2px solid #1F7A35; }
+.right { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #fff; border-top-left-radius: 8px; border: 1px solid #E1E5E8; border-right: 0; border-bottom: 0; overflow: hidden; }
+.tb { height: 48px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid #EBEEF0; }
+.b { width: 36px; height: 36px; border-radius: 6px; color: #2A3238; }
+.b.off { color: #C3CACF; }
+.addr { flex: 1; height: 36px; margin: 0 8px; border-radius: 18px; background: #F1F3F4; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 14px; font-size: 14px; }
+.addr .path { color: #5F6A72; }
+.content { flex: 1; min-height: 0; }
+.upd { height: 56px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 16px; background: #10305A; color: #fff; }
+.upd .tt { display: flex; flex-direction: column; line-height: 1.3; flex: 1; }
+.upd .th { font-size: 14px; } .upd .en { font-size: 12px; color: #B8C8DE; }
+.upd .ic { width: 30px; height: 30px; border-radius: 15px; background: #1F7A35; display: flex; align-items: center; justify-content: center; }
+.pb { height: 34px; padding: 0 16px; border-radius: 6px; background: #fff; color: #10305A; display: flex; align-items: center; font-size: 13px; }
+.gb { height: 34px; padding: 0 12px; display: flex; align-items: center; color: #D5E0EE; font-size: 13px; }
 """
-    tabs = []
-    for letter, color, title, st in TABS:
-        if st == "pinned":
-            tabs.append(f'<div class="t pin">{fav(letter, color)}</div>')
-        elif st == "active":
-            tabs.append(f'<div class="t on">{fav(letter, color)}<span class="lock">{icon("lock", style="width:13px;height:13px")}</span><span class="grow ell"><span class="host">{URL_HOST}</span><span class="path">{URL_PATH}</span></span><span class="btn" style="color:#2F6FD6">{icon("star", style="width:15px;height:15px")}</span><span class="btn">{icon("close", style="width:13px;height:13px")}</span></div>')
-        else:
-            lead = '<span class="spin"></span>' if st == "loading" else fav(letter, color)
-            tabs.append(f'<div class="t">{lead}<span class="grow ell">{title}</span></div>')
-    body = f"""<div class="win">{oscap('คู่มือเที่ยวตลาดน้ำอัมพวา — ResinCore')}
-<div class="row"><span class="btn">{icon('back')}</span><span class="btn off">{icon('fwd')}</span><span class="btn">{icon('reload')}</span><span class="sep"></span>
-{''.join(tabs)}<span class="btn">{icon('plus')}</span><span class="sep"></span><span class="cnt">5</span><span class="btn">{icon('dl')}</span><span class="btn">{icon('menu')}</span></div>
-<div class="content">{PAGE}
-<div class="toast"><div class="row2">{icon('dl', style='color:#2F6FD6')}<span class="grow ell">รายงานประจำปี-2569.pdf</span><span class="sub">1.5 / 2.4 MB</span></div><div class="prog"><i></i></div>
-<div class="row2">{icon('file', style='color:#3f7d4e')}<span class="grow ell">photos-amphawa.zip</span><span class="sub" style="color:#2F6FD6">เปิด · Open</span></div></div>
-<div class="tag">หมายเหตุ: ไม่มีแถบล่าง ดาวน์โหลดเป็นป๊อปอัป → · note: no bottom bar</div>
-</div></div>"""
-    return page_html("2 · Compact", css, body)
+
+    def station(i, color):
+        letter, fc, title, host, st = TABS[i]
+        lead = spin("#DDE3E6", color) if st == "loading" else fav(letter, fc)
+        on = " on" if st == "active" else ""
+        fill = f"background:{color};" if st == "active" else ""
+        x = f'<span class="x">{icon("close", "width:14px;height:14px")}</span>' if st == "active" else ""
+        return (f'<div class="st{on}"><span class="dot" style="border-color:{color};{fill}"></span>{lead}'
+                f'<span class="tt"><span class="th ell">{title}</span><span class="en ell">{host}</span></span>{x}</div>')
+
+    pins = "".join(f"<div>{fav(l, c, 18)}</div>" for l, c, *_ in TABS[:2]) + \
+        "".join(f"<div>{fav(l, c, 18)}</div>" for l, c in [("B", "#B3261E"), ("N", "#24292F")])
+    body = f"""<div class="win">
+<div class="cap">{icon('app', 'width:16px;height:16px;color:#1F7A35')}<span>ResinCore</span><span class="grow"></span>{caps(36, '#2A3238')}</div>
+<div class="main"><div class="side">
+<div class="pins">{pins}</div>
+<div class="line"><span class="rail" style="background:#1F7A35"></span><div class="lh"><span class="pill" style="background:#1F7A35">ทริปอัมพวา</span><span class="n">2 แท็บ · Trip</span></div>{station(2, '#1F7A35')}{station(4, '#1F7A35')}</div>
+<div class="line"><span class="rail" style="background:#1F5FAE"></span><div class="lh"><span class="pill" style="background:#1F5FAE">งาน · Work</span><span class="n">2 แท็บ</span></div>{station(5, '#1F5FAE')}{station(3, '#1F5FAE')}</div>
+<div class="line"><span class="rail" style="background:#B7C0C6"></span><div class="lh"><span class="pill" style="background:#5F6B73">อื่น ๆ · Other</span></div>{station(6, '#5F6B73')}</div>
+<div class="newt">{icon('plus')}<span>แท็บใหม่ · New tab</span><span class="grow"></span><span style="color:#5F6A72;font-size:11.5px;padding-right:8px">Ctrl T</span></div>
+<div class="dl"><div class="hd">ดาวน์โหลด · Downloads</div>
+<div class="r">{icon('dl', 'color:#1F7A35')}<span class="grow ell">รายงานประจำปี-2569.pdf</span><span style="color:#5B6670">62%</span></div><div class="trk"><i></i><b></b></div>
+<div class="r">{icon('check', 'color:#1F7A35')}<span class="grow ell">photos-amphawa.zip</span><span style="color:#1F5FAE">เปิด</span></div></div>
+</div>
+<div class="right"><div class="tb"><span class="btn b">{icon('side', 'width:18px;height:18px')}</span><span class="btn b">{icon('back', 'width:18px;height:18px')}</span><span class="btn b off">{icon('fwd', 'width:18px;height:18px')}</span><span class="btn b">{icon('reload', 'width:18px;height:18px')}</span>
+<div class="addr">{icon('lock', 'width:15px;height:15px;color:#2E7D3A')}<span class="grow ell">{HOST}<span class="path">{PATH}</span></span><span class="btn b" style="width:30px;height:30px;color:#1F5FAE">{icon('starf', 'width:17px;height:17px')}</span></div>
+<span class="btn b">{icon('menu', 'width:18px;height:18px')}</span></div>
+<div class="content">{PAGE}</div>
+<div class="upd"><span class="ic">{icon('up', 'width:16px;height:16px;color:#fff;stroke-width:2')}</span><span class="tt"><span class="th">ResinCore 0.4.0 พร้อมแล้ว รีสตาร์ตเพื่ออัปเดต</span><span class="en">Version 0.4.0 is ready · restart to update</span></span><span class="pb">รีสตาร์ต · Restart</span><span class="gb">ภายหลัง · Later</span></div>
+</div></div></div>"""
+    return page_html("2 · Transit", css, body)
 
 
 # --------------------------------------------------------------------------------------------
-# 3. Vertical tabs: a sidebar with pinned tiles and full-width tab rows.
+# 3. Official Thai: Sarabun as the UI face, the address reads like a letterhead identity line.
 # --------------------------------------------------------------------------------------------
 
 def m3():
     css = """
-.main { flex: 1; min-height: 0; display: flex; }
-.side { width: 264px; flex: none; background: #EEF1F4; border-right: 1px solid #D9DEE3; display: flex; flex-direction: column; padding: 10px 8px; gap: 2px; font-size: 13px; }
-.pins { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 10px; }
-.pins div { height: 40px; border-radius: 8px; background: #fff; border: 1px solid #D9DEE3; display: flex; align-items: center; justify-content: center; }
-.pins .fav { width: 18px; height: 18px; line-height: 18px; }
-.lbl { font-size: 11px; color: #727982; letter-spacing: .06em; padding: 6px 8px 4px; }
-.tr { height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 10px; border-radius: 8px; color: #3a3f45; }
-.tr.on { background: #fff; border: 1px solid #D0D6DC; color: #15181b; }
-.tr .x { color: #8a9098; }
-.grp { display: flex; align-items: center; gap: 8px; padding: 8px 8px 4px; font-size: 11.5px; color: #3C6E8F; }
-.grp i { width: 8px; height: 8px; border-radius: 4px; background: #3C6E8F; }
-.spin { width: 14px; height: 14px; border-radius: 7px; border: 2px solid #D3DAE1; border-top-color: #3C6E8F; flex: none; }
-.newtab { margin-top: 4px; color: #5c636b; }
-.dl { margin-top: auto; background: #fff; border: 1px solid #D9DEE3; border-radius: 8px; padding: 8px 10px; font-size: 12.5px; }
-.dl .r { display: flex; align-items: center; gap: 8px; height: 22px; }
-.dl .sub { color: #727982; font-size: 11.5px; }
-.prog { height: 3px; background: #E2E6EA; border-radius: 2px; margin: 4px 0 6px; }
-.prog i { display: block; width: 62%; height: 100%; background: #3C6E8F; border-radius: 2px; }
-.right { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.tb { height: 44px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; background: #fff; border-bottom: 1px solid #E1E5E9; }
-.btn { width: 30px; height: 30px; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: #3a3f45; }
-.btn.off { color: #c3c8ce; }
-.addr { flex: 1; height: 32px; border-radius: 8px; background: #F1F3F5; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; font-size: 14px; margin: 0 6px; }
-.addr .path { color: #8a9098; } .addr .lock { color: #3f7d4e; }
+body { font-family: 'Sarabun', 'Noto Sans', sans-serif; }
+.cap { height: 50px; flex: none; background: #E9EDF4; display: flex; align-items: flex-end; padding-left: 12px; gap: 2px; }
+.appi { align-self: flex-start; display: flex; align-items: center; gap: 8px; height: 40px; padding-right: 10px; color: #13284B; font-size: 14px; }
+.tab { height: 42px; width: 236px; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 14px; font-size: 15px; color: #33435E; border-radius: 8px 8px 0 0; }
+.tab.on { background: #fff; color: #0D1B33; }
+.tab.pin { width: 46px; justify-content: center; padding: 0; }
+.tab .x { color: #56647C; }
+.newt { width: 36px; height: 36px; margin-bottom: 3px; display: flex; align-items: center; justify-content: center; color: #33435E; }
+.tb { height: 60px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 12px; background: #fff; border-bottom: 1px solid #DCE2EC; }
+.lb { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 58px; height: 50px; border-radius: 6px; color: #13284B; font-size: 12.5px; line-height: 1.3; gap: 2px; }
+.lb.off { color: #B3BCCB; }
+.addr { flex: 1; height: 44px; margin: 0 10px; border-radius: 6px; border: 1px solid #C9D2E0; display: flex; align-items: stretch; font-size: 16px; overflow: hidden; position: relative; }
+.addr .id { display: flex; flex-direction: column; justify-content: center; padding: 0 14px; background: #EEF5EE; color: #1E5B2A; line-height: 1.25; border-right: 1px solid #C9D2E0; }
+.addr .id b { font-weight: normal; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+.addr .id small { font-size: 12px; color: #3D6846; font-family: 'Noto Sans'; }
+.addr .u { flex: 1; display: flex; align-items: center; padding: 0 12px; gap: 10px; min-width: 0; }
+.addr .host { color: #0D1B33; } .addr .path { color: #56647C; }
 .content { flex: 1; min-height: 0; }
-.upd { height: 38px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px; background: #E8F0F6; border-top: 1px solid #CADAE6; font-size: 13px; color: #24465c; }
-.pb { height: 26px; padding: 0 12px; border-radius: 6px; background: #3C6E8F; color: #fff; display: flex; align-items: center; }
-.pg2 { height: 26px; padding: 0 10px; display: flex; align-items: center; color: #24465c; }
+.content .pg, .content .pg p { font-family: 'Sarabun', 'Noto Sans', sans-serif; }
+.content .pg p { font-size: 18px; line-height: 1.75; }
+.content .pg .en { font-family: 'Noto Sans'; font-size: 14.5px; }
+.content .pg h1 { font-size: 36px; line-height: 1.5; }
+.bar { height: 60px; flex: none; display: flex; align-items: center; gap: 16px; padding: 0 18px; background: #F3F6FA; border-top: 1px solid #DCE2EC; font-size: 15.5px; color: #13284B; }
+.ic { width: 34px; height: 34px; border-radius: 17px; background: #DCE6F7; color: #2445A8; display: flex; align-items: center; justify-content: center; }
+.two { display: flex; flex-direction: column; line-height: 1.35; }
+.two small { font-family: 'Noto Sans'; font-size: 12px; color: #5A6A84; }
+.pb { height: 38px; padding: 0 18px; border-radius: 6px; background: #2445A8; color: #fff; display: flex; align-items: center; font-size: 15.5px; }
+.gb { height: 38px; padding: 0 16px; border-radius: 6px; border: 1px solid #C9D2E0; color: #13284B; display: flex; align-items: center; font-size: 15.5px; background: #fff; }
+.status { position: absolute; left: 0; bottom: 0; background: #fff; border: 1px solid #DCE2EC; border-left: 0; border-bottom: 0; border-radius: 0 6px 0 0; padding: 4px 14px; font-size: 13.5px; color: #33435E; }
 """
-    pins = "".join(f"<div>{fav(l, c)}</div>" for l, c in [("M", "#2F6FD6"), ("P", "#C9782A"), ("G", "#24292f"), ("N", "#B03A48")])
-    rows = []
-    for letter, color, title, st in TABS[1:]:
-        lead = '<span class="spin"></span>' if st == "loading" else fav(letter, color)
+    alt = {"Vec in std::vec — Rust": "ปุ่มกดญี่ปุ่น — คีย์บอร์ด", "ประวัติ · History": "ประวัติการเข้าชม",
+           "Mail — กล่องจดหมาย": "Mail"}
+    tabs = []
+    for letter, color, title, host, st in TABS:
+        if st == "pinned":
+            tabs.append(f'<div class="tab pin">{fav(letter, color, 18)}</div>')
+            continue
+        t = alt.get(title, title)
+        lead = spin("#D3DBE8", "#2445A8", 15) if st == "loading" else fav(letter, color, 18)
         on = " on" if st == "active" else ""
-        x = f'<span class="x">{icon("close", style="width:13px;height:13px")}</span>' if st == "active" else ""
-        rows.append(f'<div class="tr{on}">{lead}<span class="grow ell">{title}</span>{x}</div>')
-    body = f"""<div class="win">{oscap('คู่มือเที่ยวตลาดน้ำอัมพวา — ResinCore')}
-<div class="main"><div class="side">
-<div class="pins">{pins}</div>
-<div class="grp"><i></i>ทริปอัมพวา · 2 แท็บ</div>{rows[0]}{rows[2]}
-<div class="lbl">แท็บอื่น · OTHER TABS</div>{rows[1]}{rows[3]}
-<div class="tr" style="color:#3a3f45">{fav('K', '#8B6F3E')}<span class="grow ell">นิราศภูเขาทอง — สุนทรภู่ (ฉบับเต็ม)</span></div>
-<div class="tr newtab">{icon('plus')}<span>แท็บใหม่ · New tab</span></div>
-<div class="dl"><div class="r">{icon('dl', style='color:#3C6E8F')}<span class="grow ell">รายงานประจำปี-2569.pdf</span><span class="sub">62%</span></div><div class="prog"><i></i></div>
-<div class="r">{icon('file', style='color:#3f7d4e')}<span class="grow ell">photos-amphawa.zip</span><span class="sub">เสร็จ</span></div></div>
-</div>
-<div class="right"><div class="tb"><span class="btn">{icon('side')}</span><span class="btn">{icon('back')}</span><span class="btn off">{icon('fwd')}</span><span class="btn">{icon('reload')}</span>
-<div class="addr"><span class="lock">{icon('lock', style='width:14px;height:14px')}</span><span class="grow ell">{URL_HOST}<span class="path">{URL_PATH}</span></span><span class="btn" style="color:#3C6E8F">{icon('star')}</span></div><span class="btn">{icon('menu')}</span></div>
-<div class="content">{PAGE}</div>
-<div class="upd">{icon('up')}<span class="grow">ResinCore 0.4.0 พร้อมติดตั้งแล้ว — รีสตาร์ตเพื่ออัปเดต · Restart to update</span><span class="pb">รีสตาร์ต · Restart</span><span class="pg2">ภายหลัง</span></div>
-</div></div></div>"""
-    return page_html("3 · Vertical tabs", css, body)
+        tabs.append(f'<div class="tab{on}">{lead}<span class="grow ell">{t}</span><span class="x">{icon("close", "width:15px;height:15px")}</span></div>')
+
+    def lb(ic, th, en, off=False):
+        return (f'<span class="lb{" off" if off else ""}">{icon(ic, "width:19px;height:19px")}<span>{th}</span></span>')
+    body = f"""<div class="win">
+<div class="cap"><span class="appi">{icon('app', 'width:18px;height:18px;color:#2445A8')}</span>{''.join(tabs[:6])}<div class="newt">{icon('plus', 'width:18px;height:18px')}</div><span class="grow"></span>{caps(40, '#13284B')}</div>
+<div class="tb">{lb('back', 'ย้อน', 'Back')}{lb('fwd', 'ถัดไป', 'Forward', True)}{lb('reload', 'โหลดใหม่', 'Reload')}
+<div class="addr"><span class="id"><b>{icon('lock', 'width:14px;height:14px')}เชื่อมต่อปลอดภัย</b><small>Secure connection</small></span>
+<span class="u"><span class="grow ell"><span class="host">https://เที่ยวไทย.ตัวอย่าง.ไทย</span><span class="path">/อัมพวา/ตลาดน้ำ</span></span><span style="color:#2445A8">{icon('starf', 'width:19px;height:19px')}</span></span></div>
+{lb('book', 'บุ๊กมาร์ก', 'Bookmarks')}{lb('dl', 'ดาวน์โหลด', 'Downloads')}{lb('menu', 'เมนู', 'Menu')}</div>
+<div class="content" style="position:relative">{PAGE}<div class="status">กำลังโหลด สูตรต้มยำกุ้งน้ำข้น… ๗๐%</div></div>
+<div class="bar"><span class="ic">{icon('up', 'width:17px;height:17px;stroke-width:2')}</span>
+<div class="two grow"><span>มีรุ่นใหม่ ๐.๔.๐ พร้อมติดตั้ง ปิดแล้วเปิดใหม่เพื่ออัปเดต</span><small>ResinCore 0.4.0 is ready · restart to update · 7 Dec 2026</small></div>
+<span class="pb">เปิดใหม่เดี๋ยวนี้</span><span class="gb">ไว้ทีหลัง</span></div>
+</div>"""
+    return page_html("3 · Official Thai", css, body)
 
 
 # --------------------------------------------------------------------------------------------
-# 4. Thai-first: Sarabun UI face, taller rows for stacked marks, Thai labels with English under.
+# 4. Lacquer & gold: dark, one dense row, command-first (power users).
 # --------------------------------------------------------------------------------------------
 
 def m4():
     css = """
-body { font-family: 'Sarabun', 'Noto Sans', sans-serif; }
-.strip { height: 48px; flex: none; background: #E9E4DC; display: flex; align-items: flex-end; padding-left: 10px; gap: 4px; }
-.tab { height: 40px; width: 232px; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 14px; font-size: 15px; color: #4b443b; border-radius: 10px 10px 0 0; line-height: 1.7; }
-.tab.on { background: #FFFDF8; color: #231f1a; }
-.tab.pin { width: 48px; justify-content: center; padding: 0; }
-.spin { width: 15px; height: 15px; border-radius: 8px; border: 2px solid #E6D4BC; border-top-color: #B5651D; flex: none; }
-.tab .x { color: #857c70; }
-.newt { width: 34px; height: 34px; margin-bottom: 3px; display: flex; align-items: center; justify-content: center; color: #4b443b; }
-.tb { height: 52px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px; background: #FFFDF8; border-bottom: 1px solid #E6DED2; }
-.btn { width: 36px; height: 36px; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #3b352e; }
-.btn svg { width: 18px; height: 18px; }
-.btn.off { color: #c9c0b3; }
-.addr { flex: 1; height: 38px; border-radius: 10px; background: #F3EEE6; border: 1px solid #E3D9CB; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 14px; font-size: 16px; margin: 0 6px; font-family: 'Sarabun', 'Noto Sans', sans-serif; }
-.addr .path { color: #8c8274; } .addr .lock { color: #4d7a35; }
-.addr .note { font-size: 12px; color: #8c8274; border-left: 1px solid #E3D9CB; padding-left: 10px; }
-.labbtn { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 44px; padding: 0 8px; color: #3b352e; font-size: 12.5px; line-height: 1.25; }
-.labbtn small { font-size: 10px; color: #8c8274; font-family: 'Noto Sans'; }
-.content { flex: 1; min-height: 0; }
-.content .pg, .content .pg p { font-family: 'Sarabun', 'Noto Sans', sans-serif; }
-.content .pg p { font-size: 17px; line-height: 1.8; }
-.content .pg .en { font-family: 'Noto Sans'; font-size: 14px; }
-.content .pg .hero h1 { font-size: 32px; line-height: 1.55; }
-.bar { height: 52px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 16px; background: #F6F1E9; border-top: 1px solid #E6DED2; font-size: 15px; }
-.two { display: flex; flex-direction: column; line-height: 1.35; }
-.two small { font-family: 'Noto Sans'; font-size: 11px; color: #8c8274; }
-.pb { height: 34px; padding: 0 16px; border-radius: 8px; background: #B5651D; color: #fff; display: flex; align-items: center; font-size: 15px; }
-.ghost { height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid #D9CDBC; display: flex; align-items: center; font-size: 15px; color: #4b443b; }
-.status { position: absolute; left: 0; bottom: 52px; background: #FFFDF8; border: 1px solid #E6DED2; border-left: 0; border-bottom: 0; border-radius: 0 8px 0 0; padding: 3px 12px; font-size: 13px; color: #5b5247; }
+.win { background: #121110; color: #EDE7DC; }
+.row { height: 44px; flex: none; display: flex; align-items: center; gap: 2px; padding-left: 8px; }
+.row .caps span { color: #CFC7B9; }
+.b { width: 32px; height: 32px; border-radius: 4px; color: #D8D0C2; }
+.b.off { color: #5C564E; }
+.cmd { width: 440px; flex: none; height: 32px; margin: 0 10px 0 6px; border-radius: 4px; background: #1E1C1A; border: 1px solid #C9A24A;
+       display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 13.5px; }
+.cmd .caret { width: 1px; height: 17px; background: #E2BD63; }
+.cmd .hint { margin-left: auto; color: #A0988A; font-size: 12px; }
+.t { height: 30px; width: 168px; flex: 0 1 168px; min-width: 40px; display: flex; align-items: center; gap: 7px; padding: 0 9px; border-radius: 4px; font-size: 12px; color: #AFA697; }
+.t.on { background: #2A2724; color: #F5EFE4; border: 1px solid #4A4339; }
+.t.pin { width: 32px; flex: none; padding: 0 8px; }
+.cnt { height: 22px; padding: 0 7px; border: 1px solid #4A4339; border-radius: 4px; font-size: 11px; color: #AFA697; display: flex; align-items: center; margin: 0 4px; }
+.content { flex: 1; min-height: 0; position: relative; }
+.scrim { position: absolute; inset: 0; background: rgba(10,9,8,.62); }
+.panel { position: absolute; top: 4px; left: 116px; width: 640px; background: #1B1917; border: 1px solid #3A352E; border-radius: 8px; padding: 6px; font-size: 13.5px; }
+.sec { display: flex; justify-content: space-between; font-size: 12px; color: #A0988A; padding: 10px 10px 5px; }
+.it { height: 38px; display: flex; align-items: center; gap: 12px; padding: 0 10px; border-radius: 4px; color: #E4DCCF; border: 1px solid transparent; }
+.it.sel { background: #2A2418; border-color: #C9A24A; color: #FFF8EA; }
+.it svg { color: #A79E8F; } .it.sel svg { color: #E2BD63; }
+.it .u { color: #A0988A; font-size: 12px; }
+.it .k { margin-left: auto; display: flex; gap: 4px; }
+.it .k span { color: #A79E8F; font-size: 11px; border: 1px solid #4A4339; border-radius: 3px; padding: 0 5px; line-height: 18px; }
+.hl { color: #E2BD63; }
+.foot { display: flex; gap: 16px; padding: 10px 10px 4px; border-top: 1px solid #2E2A25; margin-top: 6px; font-size: 12px; color: #A0988A; }
+.toast { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 6px; background: #1B1917; border: 1px solid #3A352E; font-size: 12.5px; color: #E4DCCF; }
+.trk { width: 90px; height: 3px; border-radius: 2px; background: #3A352E; }
+.trk i { display: block; width: 62%; height: 100%; background: #C9A24A; border-radius: 2px; }
 """
-    titles = {
-        "คู่มือเที่ยวตลาดน้ำอัมพวา": "คู่มือเที่ยวตลาดน้ำอัมพวา",
-    }
     tabs = []
-    for letter, color, title, st in TABS:
+    for letter, color, title, host, st in TABS:
         if st == "pinned":
-            tabs.append(f'<div class="tab pin">{fav(letter, color)}</div>')
+            tabs.append(f'<div class="t pin">{fav(letter, color)}</div>')
             continue
-        t = titles.get(title, title)
-        if st == "":
-            t = {"std::vec::Vec — Rust": "ปุ่มกดญี่ปุ่น — คีย์บอร์ด", "ประวัติ — resincore://history": "ประวัติการเข้าชม"}.get(title, title)
-        lead = '<span class="spin"></span>' if st == "loading" else fav(letter, color)
-        tabs.append(f'<div class="tab{" on" if st == "active" else ""}">{lead}<span class="grow ell">{t}</span><span class="x">{icon("close", style="width:15px;height:15px")}</span></div>')
-    body = f"""<div class="win">{oscap('คู่มือเที่ยวตลาดน้ำอัมพวา — ResinCore')}
-<div class="strip">{''.join(tabs)}<div class="newt">{icon('plus')}</div></div>
-<div class="tb"><span class="btn">{icon('back')}</span><span class="btn off">{icon('fwd')}</span><span class="btn">{icon('reload')}</span>
-<div class="addr"><span class="lock">{icon('lock', style='width:15px;height:15px')}</span><span class="grow ell">https://เที่ยวไทย.ตัวอย่าง.ไทย<span class="path">/อัมพวา/ตลาดน้ำ</span></span><span class="note">ปลอดภัย</span><span class="btn" style="color:#B5651D">{icon('star')}</span></div>
-<span class="labbtn">{icon('book', style='width:18px;height:18px')}บุ๊กมาร์ก<small>Bookmarks</small></span>
-<span class="labbtn">{icon('dl', style='width:18px;height:18px')}ดาวน์โหลด<small>Downloads</small></span>
-<span class="btn">{icon('menu')}</span></div>
-<div class="content" style="position:relative">{PAGE}</div>
-<div class="status">กำลังโหลด สูตรต้มยำกุ้งน้ำข้น… ๗๐%</div>
-<div class="bar">{icon('up', style='width:20px;height:20px;color:#B5651D')}
-<div class="two grow"><span>มีรุ่นใหม่ ๐.๔.๐ พร้อมติดตั้ง — ปิดแล้วเปิดใหม่เพื่ออัปเดต</span><small>ResinCore 0.4.0 is ready · restart to update · 7 ธ.ค. 2569</small></div>
-<span class="pb">เริ่มใหม่เดี๋ยวนี้</span><span class="ghost">ไว้ทีหลัง</span></div>
-</div>"""
-    return page_html("4 · Thai-first", css, body)
+        lead = spin("#3A352E", "#E2BD63", 13) if st == "loading" else fav(letter, color)
+        on = " on" if st == "active" else ""
+        tabs.append(f'<div class="t{on}">{lead}<span class="grow ell">{title}</span></div>')
+    res = [
+        ("sel", "search", "ต้มยำกุ้ง<span class='hl'>น้ำข้น</span>", "ค้นหา · Search", ["Enter"]),
+        ("", "hist", "สูตรต้มยำกุ้งน้ำข้น ก็ได้ไม่ยาก", "recipes.example/tomyum", []),
+        ("", "tab", "สลับไปแท็บ · Switch to tab: สูตรต้มยำกุ้ง…", "แท็บที่ 5", ["Ctrl", "5"]),
+        ("", "book", "ต้มยำกุ้ง — ตำรับชาววัง", "bookmarks · food", []),
+    ]
+    acts = [
+        ("", "hist", "เปิดประวัติ · Open history", "resincore://history", ["Ctrl", "H"]),
+        ("", "dl", "ดาวน์โหลด · Downloads", "resincore://downloads", ["Ctrl", "J"]),
+        ("", "shield", "ล้างข้อมูลการท่องเว็บ · Clear browsing data", "", ["Ctrl", "Shift", "Del"]),
+    ]
+
+    def row(r):
+        cls, ic, a, b, keys = r
+        k = "".join(f"<span>{x}</span>" for x in keys)
+        return f'<div class="it {cls}">{icon(ic)}<span>{a}</span><span class="u">{b}</span><span class="k">{k}</span></div>'
+    body = f"""<div class="win">
+<div class="row"><span class="btn b">{icon('back')}</span><span class="btn b off">{icon('fwd')}</span><span class="btn b">{icon('reload')}</span>
+<div class="cmd">{icon('search', 'color:#E2BD63')}<span>ต้มยำกุ้ง</span><span class="caret"></span><span class="hint">ที่อยู่ · ค้นหา · คำสั่ง</span></div>
+{''.join(tabs)}<span class="btn b">{icon('plus')}</span><span class="cnt">7</span><span class="grow"></span><span class="btn b">{icon('dl')}</span><span class="btn b">{icon('menu')}</span>{caps(44, '#CFC7B9')}</div>
+<div class="content">{PAGE}<div class="scrim"></div>
+<div class="panel"><div class="sec"><span>ผลลัพธ์ · Results</span><span>↑↓ เลือก · Enter เปิด</span></div>{''.join(row(r) for r in res)}
+<div class="sec"><span>คำสั่ง · Commands</span><span>พิมพ์ &gt; เพื่อดูคำสั่งทั้งหมด</span></div>{''.join(row(r) for r in acts)}
+<div class="foot"><span>Ctrl L ที่อยู่</span><span>Ctrl K คำสั่ง</span><span>Ctrl Shift A ค้นหาแท็บ</span></div></div>
+<div class="toast">{icon('dl', 'color:#E2BD63')}<span>รายงานประจำปี-2569.pdf</span><span class="trk"><i></i></span><span style="color:#A0988A">62%</span></div>
+</div></div>"""
+    return page_html("4 · Lacquer", css, body)
 
 
 # --------------------------------------------------------------------------------------------
-# 5. Dark command bar: dark chrome, the address field opens a command panel over the page.
+# 5. Fluent: Windows 11 played straight; downloads in a flyout, update in an InfoBar.
 # --------------------------------------------------------------------------------------------
 
 def m5():
     css = """
-.win { background: #17191D; color: #E6E8EB; }
-.strip { height: 40px; flex: none; display: flex; align-items: center; padding-left: 8px; gap: 4px; }
-.tab { height: 30px; width: 200px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; font-size: 12.5px; color: #A9AEB5; border-radius: 7px; }
-.tab.on { background: #2A2E35; color: #F2F3F5; }
-.tab.pin { width: 34px; padding: 0 9px; }
-.spin { width: 13px; height: 13px; border-radius: 7px; border: 2px solid #3A3F47; border-top-color: #E9A23B; flex: none; }
-.caps { margin-left: auto; align-self: flex-start; display: flex; }
-.caps span { width: 46px; height: 32px; display: flex; align-items: center; justify-content: center; color: #C9CDD2; }
-.caps svg { width: 10px; height: 10px; stroke-width: 1; }
-.tb { height: 42px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px 6px; }
-.btn { width: 30px; height: 30px; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: #C9CDD2; }
-.btn.off { color: #5A6068; }
-.cmd { width: 640px; margin: 0 auto; height: 32px; border-radius: 8px; background: #23272D; border: 1px solid #E9A23B; display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 13.5px; }
-.cmd .caret { width: 1px; height: 16px; background: #E9A23B; }
-.cmd .hint { margin-left: auto; color: #7C828A; font-size: 11.5px; }
-.content { flex: 1; min-height: 0; position: relative; border-top: 1px solid #2A2E35; }
-.scrim { position: absolute; inset: 0; background: rgba(10,11,13,.55); }
-.panel { position: absolute; top: 6px; left: 50%; margin-left: -320px; width: 640px; background: #1F2227; border: 1px solid #343941; border-radius: 10px; padding: 6px; font-size: 13.5px; }
-.sec { font-size: 11px; letter-spacing: .08em; color: #7C828A; padding: 8px 10px 4px; }
-.it { height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: 7px; color: #D9DCE0; }
-.it.sel { background: #3A2E1B; color: #fff; }
-.it .u { color: #7C828A; font-size: 12px; }
-.it .k { margin-left: auto; color: #7C828A; font-size: 11px; border: 1px solid #3A3F47; border-radius: 4px; padding: 0 6px; }
-.it svg { color: #A9AEB5; }
-.it.sel svg { color: #E9A23B; }
-.bar { height: 38px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: #1E2126; border-top: 1px solid #2A2E35; font-size: 12.5px; color: #C9CDD2; }
-.chip { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border-radius: 6px; background: #2A2E35; }
-.chip .sub { color: #7C828A; }
-.prog { width: 80px; height: 3px; background: #3A3F47; border-radius: 2px; }
-.prog i { display: block; width: 62%; height: 100%; background: #E9A23B; border-radius: 2px; }
+.win { background: #EEF0F3; }
+.cap { height: 42px; flex: none; display: flex; align-items: flex-end; padding-left: 8px; gap: 0; }
+.tab { position: relative; height: 34px; width: 228px; display: flex; align-items: center; gap: 9px; padding: 0 8px 0 12px; font-size: 12px; color: #1B1B1B; border-radius: 8px 8px 0 0; }
+.tab + .tab::after { content: ''; position: absolute; left: 0; top: 10px; height: 14px; width: 1px; background: #C6CAD0; }
+.tab.on::after, .tab.on + .tab::after { display: none; }
+.tab.pin { width: 40px; justify-content: center; padding: 0; }
+.tab.on { background: #FAFAFA; }
+.tab .x { color: #5F6368; }
+.newt { width: 32px; height: 32px; margin: 0 0 1px 4px; display: flex; align-items: center; justify-content: center; color: #1B1B1B; border-radius: 4px; }
+.tb { height: 46px; flex: none; background: #FAFAFA; display: flex; align-items: center; gap: 2px; padding: 0 6px; }
+.b { width: 36px; height: 34px; border-radius: 4px; color: #1B1B1B; }
+.b.off { color: #A0A0A0; }
+.b.act { background: #EAEAEA; }
+.addr { flex: 1; height: 34px; margin: 0 8px; border-radius: 4px; background: #fff; border: 1px solid #E3E3E3; border-bottom-color: #8A8A8A;
+        display: flex; align-items: center; gap: 10px; padding: 0 4px 0 12px; font-size: 14px; }
+.addr .path { color: #6A6A6A; }
+.content { flex: 1; min-height: 0; position: relative; background: #FAFAFA; padding: 0 6px 6px; display: flex; flex-direction: column; gap: 6px; }
+.info { height: 48px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 16px; border-radius: 4px; background: #EFF4F9; border: 1px solid #DBE5F0; font-size: 13.5px; }
+.info b { font-weight: normal; -webkit-text-stroke: .35px currentColor; }
+.info .ic { width: 18px; height: 18px; border-radius: 9px; background: #005FB8; display: flex; align-items: center; justify-content: center; }
+.acc { height: 32px; padding: 0 14px; border-radius: 4px; background: #005FB8; color: #fff; display: flex; align-items: center; font-size: 13px; }
+.sec { height: 32px; padding: 0 14px; border-radius: 4px; background: #FBFBFB; border: 1px solid #E5E5E5; display: flex; align-items: center; font-size: 13px; }
+.view { flex: 1; min-height: 0; border-radius: 8px; border: 1px solid #E5E5E5; overflow: hidden; }
+.fly { position: absolute; right: 52px; top: 4px; width: 380px; background: #F9F9F9; border: 1px solid #D9D9D9; border-radius: 8px; padding: 12px 4px 4px; font-size: 13px; }
+.fly .hd { display: flex; align-items: center; padding: 0 12px 8px; font-size: 14px; }
+.fly .hd .i2 { color: #5F5F5F; margin-left: 10px; }
+.fi { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 4px; }
+.fi.h { background: #EDEDED; }
+.fi .f { width: 36px; height: 36px; border-radius: 4px; background: #fff; border: 1px solid #E0E0E0; display: flex; align-items: center; justify-content: center; color: #C42B1C; font-size: 11px; flex: none; }
+.fi .tt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.fi .sub { color: #5F5F5F; font-size: 12px; }
+.pr { height: 3px; border-radius: 2px; background: #D6D6D6; }
+.pr i { display: block; width: 62%; height: 100%; border-radius: 2px; background: #005FB8; }
+.fly .ft { border-top: 1px solid #E5E5E5; margin-top: 4px; padding: 10px 12px 8px; color: #005FB8; }
 """
     tabs = []
-    for letter, color, title, st in TABS:
+    for letter, color, title, host, st in TABS:
         if st == "pinned":
             tabs.append(f'<div class="tab pin">{fav(letter, color)}</div>')
             continue
-        lead = '<span class="spin"></span>' if st == "loading" else fav(letter, color)
-        tabs.append(f'<div class="tab{" on" if st == "active" else ""}">{lead}<span class="grow ell">{title}</span></div>')
-    items = [
-        ("sel", "search", "ต้มยำกุ้ง<span style='color:#E9A23B'>น้ำข้น</span>", "ค้นหา · Search", "Enter"),
-        ("", "hist", "สูตรต้มยำกุ้งน้ำข้น ก็ได้ไม่ยาก", "recipes.example/tomyum", ""),
-        ("", "book", "ต้มยำกุ้ง — วิกิตำรา", "th.wikibooks.example/ต้มยำ", ""),
-    ]
-    acts = [
-        ("", "hist", "เปิดประวัติ · Open history", "resincore://history", "Ctrl H"),
-        ("", "dl", "ดาวน์โหลด · Downloads", "resincore://downloads", "Ctrl J"),
-        ("", "shield", "ล้างข้อมูลการท่องเว็บ · Clear browsing data", "", ""),
-    ]
-
-    def row(it):
-        cls, ic, a, b, k = it
-        kk = f'<span class="k">{k}</span>' if k else ""
-        return f'<div class="it {cls}">{icon(ic)}<span>{a}</span><span class="u">{b}</span>{kk}</div>'
-
+        lead = spin("#D3D3D3", "#005FB8") if st == "loading" else fav(letter, color)
+        on = " on" if st == "active" else ""
+        tabs.append(f'<div class="tab{on}">{lead}<span class="grow ell">{title}</span><span class="x">{icon("close", "width:14px;height:14px")}</span></div>')
     body = f"""<div class="win">
-<div class="strip">{''.join(tabs)}<span class="btn">{icon('plus')}</span>
-<div class="caps"><span>{icon('min')}</span><span>{icon('max')}</span><span>{icon('x')}</span></div></div>
-<div class="tb"><span class="btn">{icon('back')}</span><span class="btn off">{icon('fwd')}</span><span class="btn">{icon('reload')}</span>
-<div class="cmd">{icon('search', style='color:#E9A23B')}<span>ต้มยำกุ้ง</span><span class="caret"></span><span class="hint">พิมพ์ที่อยู่ ค้นหา หรือคำสั่ง · Ctrl L</span></div>
-<span class="btn">{icon('dl')}</span><span class="btn">{icon('menu')}</span></div>
-<div class="content">{PAGE}<div class="scrim"></div>
-<div class="panel"><div class="sec">ผลลัพธ์ · RESULTS</div>{''.join(row(i) for i in items)}
-<div class="sec">คำสั่ง · COMMANDS</div>{''.join(row(i) for i in acts)}</div></div>
-<div class="bar"><div class="chip">{icon('dl', style='color:#E9A23B')}<span>รายงานประจำปี-2569.pdf</span><span class="sub">1.5 / 2.4 MB</span><span class="prog"><i></i></span></div>
-<div class="chip">{icon('file')}<span>photos-amphawa.zip</span><span class="sub">เสร็จแล้ว</span></div><span class="grow"></span><span class="btn">{icon('close', style='width:14px;height:14px')}</span></div>
-</div>"""
-    return page_html("5 · Dark command bar", css, body)
+<div class="cap">{''.join(tabs[:6])}<div class="newt">{icon('plus')}</div><span class="grow"></span>{caps(32, '#1B1B1B')}</div>
+<div class="tb"><span class="btn b">{icon('back', 'width:17px;height:17px')}</span><span class="btn b off">{icon('fwd', 'width:17px;height:17px')}</span><span class="btn b">{icon('reload', 'width:17px;height:17px')}</span>
+<div class="addr">{icon('lock', 'width:15px;height:15px;color:#1B1B1B')}<span class="grow ell">https://{HOST}<span class="path">{PATH}</span></span><span class="btn b" style="width:30px;height:28px;color:#005FB8">{icon('starf', 'width:17px;height:17px')}</span></div>
+<span class="btn b act">{icon('dl', 'width:17px;height:17px')}</span><span class="btn b">{icon('menu', 'width:17px;height:17px')}</span></div>
+<div class="content">
+<div class="info"><span class="ic">{icon('info', 'width:14px;height:14px;color:#fff;stroke-width:2')}</span><b>มีอัปเดต</b><span>ResinCore 0.4.0 พร้อมติดตั้ง · Restart to finish updating</span><span class="acc">รีสตาร์ต</span><span class="sec">ภายหลัง</span><span class="grow"></span><span class="btn b" style="width:32px;height:32px">{icon('close', 'width:14px;height:14px')}</span></div>
+<div class="view">{PAGE}</div>
+<div class="fly"><div class="hd"><span class="grow">ดาวน์โหลด · Downloads</span><span class="i2">{icon('folder')}</span><span class="i2">{icon('search')}</span><span class="i2">{icon('menu')}</span></div>
+<div class="fi h"><span class="f">PDF</span><span class="tt"><span class="ell">รายงานประจำปี-2569.pdf</span><span class="pr"><i></i></span><span class="sub">1.5 / 2.4 MB · เหลือ ๓ วินาที</span></span>{icon('close', 'width:14px;height:14px;color:#5F5F5F')}</div>
+<div class="fi"><span class="f" style="color:#8A6D00">ZIP</span><span class="tt"><span class="ell">photos-amphawa.zip</span><span class="sub" style="color:#005FB8">เปิดไฟล์ · Open file</span></span>{icon('folder', 'color:#5F5F5F')}</div>
+<div class="ft">ดาวน์โหลดทั้งหมด · See all downloads</div></div>
+</div></div>"""
+    return page_html("5 · Fluent", css, body)
 
 
 MOCKUPS = [
-    ("1-refined", m1), ("2-compact", m2), ("3-vertical-tabs", m3), ("4-thai-first", m4), ("5-dark-command", m5),
+    ("1-resin", m1), ("2-transit", m2), ("3-official-thai", m3), ("4-lacquer", m4), ("5-fluent", m5),
 ]
 
 
 def write_html():
+    for old in HERE.glob("[0-9]-*.*"):
+        old.unlink()
     for name, fn in MOCKUPS:
-        (HERE / f"{name}.html").write_text(fn(), encoding="utf-8")
+        (HERE / f"{name}.html").write_text(fn(), encoding="utf-8", newline="\n")
 
 
 def find_browser():
@@ -464,8 +537,7 @@ def render_png():
         def log_message(self, *a):
             pass
 
-    handler = functools.partial(Quiet, directory=str(ROOT))
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(ROOT)))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     port = srv.server_address[1]
     browser = find_browser()
