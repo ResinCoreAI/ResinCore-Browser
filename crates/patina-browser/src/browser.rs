@@ -1736,12 +1736,12 @@ impl Browser {
                 let Some(NetPurpose::Download(key)) = self.net.get(&req).map(|r| r.purpose) else {
                     return;
                 };
-                if let Some(d) = self.downloads.iter_mut().find(|d| d.key == key) {
-                    if d.info.state == DownloadState::InProgress {
-                        d.info.received = d.info.received.max(received);
-                        d.info.total = total.or(d.info.total);
-                        self.page_dirty = true;
-                    }
+                if let Some(d) = self.downloads.iter_mut().find(|d| d.key == key)
+                    && d.info.state == DownloadState::InProgress
+                {
+                    d.info.received = d.info.received.max(received);
+                    d.info.total = total.or(d.info.total);
+                    self.page_dirty = true;
                 }
             }
         }
@@ -1791,14 +1791,13 @@ impl Browser {
         };
         d.record.id = self.profile.add_download(&d.record);
         d.info.id = d.record.id;
-        if self.downloads.len() >= MAX_SESSION_DOWNLOADS {
-            if let Some(i) = self
+        if self.downloads.len() >= MAX_SESSION_DOWNLOADS
+            && let Some(i) = self
                 .downloads
                 .iter()
                 .position(|d| d.info.state != DownloadState::InProgress)
-            {
-                self.downloads.remove(i);
-            }
+        {
+            self.downloads.remove(i);
         }
         // At most `MAX_ACTIVE_DOWNLOADS` run, so a finished one was removed above.
         let refused = running >= MAX_ACTIVE_DOWNLOADS;
@@ -1886,7 +1885,9 @@ impl Browser {
         let Some(i) = self.download_index(key) else {
             return;
         };
-        if self.downloads[i].info.state != DownloadState::InProgress || self.downloads[i].file.is_some() {
+        if self.downloads[i].info.state != DownloadState::InProgress
+            || self.downloads[i].file.is_some()
+        {
             return;
         }
         if !(200..300).contains(&meta.status) {
@@ -2358,10 +2359,8 @@ impl Browser {
                         .get(..6)
                         .is_some_and(|s| s.eq_ignore_ascii_case("https:"));
                 self.navigate(ti, url, NavKind::New, NetMethod::Get, None);
-                if guessed {
-                    if let Some(p) = self.tabs.get_mut(ti).and_then(|t| t.loading.as_mut()) {
-                        p.https_first = true;
-                    }
+                if guessed && let Some(p) = self.tabs.get_mut(ti).and_then(|t| t.loading.as_mut()) {
+                    p.https_first = true;
                 }
             }
             Typed::Ask(url) => {
@@ -3561,35 +3560,34 @@ impl Browser {
     /// The bars to show, bottom first; changes are drawn again.
     fn refresh_bars(&mut self) {
         let mut bars = Vec::new();
-        if self.download_bar {
-            if let Some(d) = self.downloads.last() {
-                let name = if d.info.name.is_empty() {
-                    d.info.url.as_str()
-                } else {
-                    d.info.name.as_str()
-                };
-                let mut items = vec![BarItem {
-                    text: format!("{name}: {}", download_state_text(&d.info)),
-                    button: false,
-                    action: None,
-                }];
-                if d.info.state == DownloadState::Complete {
-                    items.push(BarItem {
-                        text: "Open folder".into(),
-                        button: true,
-                        action: Some(BarAction::OpenDownloadsFolder),
-                    });
-                }
+        let latest = self.downloads.last().filter(|_| self.download_bar);
+        if let Some(d) = latest {
+            let name = if d.info.name.is_empty() {
+                d.info.url.as_str()
+            } else {
+                d.info.name.as_str()
+            };
+            let mut items = vec![BarItem {
+                text: format!("{name}: {}", download_state_text(&d.info)),
+                button: false,
+                action: None,
+            }];
+            if d.info.state == DownloadState::Complete {
                 items.push(BarItem {
-                    text: "All downloads".into(),
+                    text: "Open folder".into(),
                     button: true,
-                    action: Some(BarAction::ShowDownloads),
-                });
-                bars.push(BarView {
-                    items,
-                    close: BarAction::CloseDownloads,
+                    action: Some(BarAction::OpenDownloadsFolder),
                 });
             }
+            items.push(BarItem {
+                text: "All downloads".into(),
+                button: true,
+                action: Some(BarAction::ShowDownloads),
+            });
+            bars.push(BarView {
+                items,
+                close: BarAction::CloseDownloads,
+            });
         }
         if !self.update_dismissed {
             let items = match &self.update {
