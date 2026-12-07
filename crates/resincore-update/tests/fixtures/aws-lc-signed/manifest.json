@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "version": "0.2.0-beta.1",
+  "channel": "beta",
+  "published_at": "2026-12-08T00:00:00Z",
+  "assets": {
+    "x86_64-pc-windows-msvc": {
+      "name": "resincore-x86_64-pc-windows-msvc.exe",
+      "size": 3,
+      "sha256": "a3f8b1c0f1e1e0e2a5b2b6d0f9a0b7c5e5d4c3b2a1908f7e6d5c4b3a29180706"
+    }
+  }
+}
