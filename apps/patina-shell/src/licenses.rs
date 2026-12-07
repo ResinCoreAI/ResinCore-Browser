@@ -62,6 +62,14 @@ pub fn notices() -> String {
         "WHATWG data (Encoding Standard indexes, HTML named character references)",
         WHATWG,
     );
+    section(
+        "Public Suffix List (publicsuffix.org)",
+        "The table of public suffixes is generated from the Public Suffix List, which is
+         subject to the Mozilla Public License, v. 2.0 (https://mozilla.org/MPL/2.0/).
+         Source Code Form: https://publicsuffix.org/list/ (the commit used is recorded in
+         xtask/data-sources.lock of the source repository). Three private-section rules are
+         left out of the table.",
+    );
     out
 }
 
@@ -80,6 +88,7 @@ mod tests {
         assert!(n.contains("UNICODE LICENSE V3"));
         assert!(n.contains("ICU License - ICU 1.8.1 to ICU 57.1"));
         assert!(n.contains("WHATWG"));
+        assert!(n.contains("Mozilla Public License, v. 2.0"));
         assert!(n.contains("GNU Affero"));
         // Test-only font: not in the binary, not in its notices.
         assert!(!n.contains("Sarabun"));

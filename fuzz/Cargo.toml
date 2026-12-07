@@ -7,6 +7,10 @@ publish = false
 [package.metadata]
 cargo-fuzz = true
 
+# Its own workspace, so cargo does not attach it to the repository root (also inside
+# worktrees nested in a checkout).
+[workspace]
+
 [dependencies]
 libfuzzer-sys = "0.4"
 patina-url = { path = "../crates/patina-url" }
