@@ -344,7 +344,7 @@ fn linear(
     })
 }
 
-fn angle(items: &[Item], k: usize) -> Option<i32> {
+pub(crate) fn angle(items: &[Item], k: usize) -> Option<i32> {
     match items.get(k)? {
         Item::Token(Token::Dimension(n, u)) => {
             let f = match u.to_ascii_lowercase().as_str() {

@@ -911,6 +911,9 @@ pub struct ComputedStyle {
     /// `border-*-radius` (top-left, top-right, bottom-right, bottom-left), horizontal and
     /// vertical radius each.
     pub border_radius: [[Length; 2]; 4],
+    /// `transform`, `translate`, `rotate` and `scale` (in that order: the used transform is
+    /// `translate · rotate · scale · transform`).
+    pub transforms: [crate::transform::Transform; 4],
     /// `text-transform` (inherited).
     pub text_transform: TextTransform,
     /// `letter-spacing` in 1/64 px (`normal` = 0; inherited).
@@ -1011,6 +1014,7 @@ impl ComputedStyle {
             border_radius: [[Length::Px(0); 2]; 4],
             text_transform: TextTransform::None,
             letter_spacing: 0,
+            transforms: [crate::transform::Transform::IDENTITY; 4],
         }
     }
 

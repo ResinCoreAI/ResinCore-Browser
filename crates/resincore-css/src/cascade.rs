@@ -1007,6 +1007,10 @@ fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId) {
         P::JustifySelf => dst.justify_self = src.justify_self,
         P::BackgroundImage => dst.background_image = src.background_image.clone(),
         P::BoxShadow => dst.box_shadow = src.box_shadow.clone(),
+        P::Transform => dst.transforms[0] = src.transforms[0],
+        P::Translate => dst.transforms[1] = src.transforms[1],
+        P::Rotate => dst.transforms[2] = src.transforms[2],
+        P::Scale => dst.transforms[3] = src.transforms[3],
         P::BorderTopLeftRadius => dst.border_radius[0] = src.border_radius[0],
         P::BorderTopRightRadius => dst.border_radius[1] = src.border_radius[1],
         P::BorderBottomRightRadius => dst.border_radius[2] = src.border_radius[2],
@@ -1793,6 +1797,22 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
         | P::BorderTopRightRadius
         | P::BorderBottomRightRadius
         | P::BorderBottomLeftRadius => apply_decor(s, p, v, view, em, ctx),
+        P::Transform | P::Translate | P::Rotate | P::Scale => {
+            use crate::transform as t;
+            let Value::Tokens(r) = v else { return };
+            let items = view.tokens(r);
+            let n = items.len();
+            let len = |items: &[crate::syntax::Item], k: usize| grid_len(items, k, em, ctx);
+            let (i, v) = match p {
+                P::Transform => (0, t::parse_transform(items, 0, n, &len)),
+                P::Translate => (1, t::parse_translate(items, 0, n, &len)),
+                P::Rotate => (2, t::parse_rotate(items, 0, n)),
+                _ => (3, t::parse_scale(items, 0, n)),
+            };
+            if let Some(v) = v {
+                s.transforms[i] = v;
+            }
+        }
         P::JustifyItems => {
             if let Some(k) = kw {
                 s.justify_items = justify_kw(k);
@@ -2094,6 +2114,11 @@ mod tests {
             parent.grid_column = (GridLine::Line(1), GridLine::Span(2));
             parent.justify_items = AlignItems::Center;
             parent.justify_self = Some(AlignItems::End);
+        }
+        {
+            let mut t = crate::transform::Transform::IDENTITY;
+            t.linear[1] = 7;
+            parent.transforms = [t; 4];
         }
         {
             use crate::decor::*;

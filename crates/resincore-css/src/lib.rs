@@ -56,6 +56,7 @@ mod selector;
 mod sheet;
 mod stylesheet;
 pub mod syntax;
+pub mod transform;
 mod values;
 mod var;
 

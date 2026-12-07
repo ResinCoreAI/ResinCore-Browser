@@ -487,6 +487,16 @@ pub(crate) fn parse_longhand(
         | P::GridColumnEnd => {
             return valid_grid(p, items, s, e).then(|| Value::Tokens(data.push_items(items, s, e)));
         }
+        P::Transform | P::Translate | P::Rotate | P::Scale => {
+            use crate::transform as t;
+            let ok = match p {
+                P::Transform => t::parse_transform(items, s, e, &grid_len_check).is_some(),
+                P::Translate => t::parse_translate(items, s, e, &grid_len_check).is_some(),
+                P::Rotate => t::parse_rotate(items, s, e).is_some(),
+                _ => t::parse_scale(items, s, e).is_some(),
+            };
+            return ok.then(|| Value::Tokens(data.push_items(items, s, e)));
+        }
         P::BackgroundImage
         | P::BoxShadow
         | P::BorderTopLeftRadius
@@ -695,7 +705,11 @@ fn longhand_component(
         | P::BorderTopLeftRadius
         | P::BorderTopRightRadius
         | P::BorderBottomRightRadius
-        | P::BorderBottomLeftRadius => None,
+        | P::BorderBottomLeftRadius
+        | P::Transform
+        | P::Translate
+        | P::Rotate
+        | P::Scale => None,
     }
 }
 

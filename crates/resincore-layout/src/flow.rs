@@ -1118,6 +1118,12 @@ impl Engine<'_> {
             (0, 0)
         };
         let rel = crate::positioned::add_inline_rel(st, bx, rel, cb_w, cb_h);
+        let rel = if s.transformed {
+            let (dx, dy) = s.translation.resolve(w, h);
+            (add(rel.0, dx), add(rel.1, dy))
+        } else {
+            rel
+        };
         {
             let fr = &mut self.frags[frag as usize];
             fr.w = w;

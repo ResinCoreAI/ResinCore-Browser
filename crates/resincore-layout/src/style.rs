@@ -188,6 +188,29 @@ pub enum TextAlign {
     Justify,
 }
 
+/// The translation of a box's used transform (modern-css design §7): per axis, an absolute
+/// part (1/64 px) and parts relative to the border box width and height (1/64 %).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct Translation {
+    /// `[px, % of width, % of height]` along x.
+    pub x: [i32; 3],
+    /// `[px, % of width, % of height]` along y.
+    pub y: [i32; 3],
+}
+
+impl Translation {
+    /// The offset `(dx, dy)` in 1/64 px of a `w` x `h` border box.
+    pub fn resolve(&self, w: i32, h: i32) -> (i32, i32) {
+        let r = |v: [i32; 3]| {
+            let s = i64::from(v[0])
+                + i64::from(w) * i64::from(v[1]) / 6400
+                + i64::from(h) * i64::from(v[2]) / 6400;
+            crate::geom::clamp(s)
+        };
+        (r(self.x), r(self.y))
+    }
+}
+
 /// `text-transform` (modern-css design §6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum TextTransform {
@@ -768,6 +791,13 @@ pub struct LayoutStyle {
     pub z_index: Option<i32>,
     /// `opacity` as alpha: 255 = 1.0; any value below 1.0 is at most 254.
     pub opacity: u8,
+    /// The box has a transform other than the identity: it is a stacking context. Only the
+    /// transform's translation moves the box ([`LayoutStyle::translation`]); a transform
+    /// that flattens the box (`scale(0)`) shows as `opacity: 0`.
+    pub transformed: bool,
+    /// Translation of the used transform, about the default `transform-origin` (the border
+    /// box center, which only the translation moves).
+    pub translation: Translation,
     /// `vertical-align`.
     pub vertical_align: VerticalAlign,
     /// `text-decoration-color` (`currentcolor` already resolved).
@@ -862,6 +892,11 @@ impl Default for LayoutStyle {
             overflow_y: OverflowAxis::Visible,
             z_index: None,
             opacity: 255,
+            transformed: false,
+            translation: Translation {
+                x: [0; 3],
+                y: [0; 3],
+            },
             vertical_align: VerticalAlign::Baseline,
             text_decoration_color: Rgba::BLACK,
             flex_direction: FlexDirection::Row,

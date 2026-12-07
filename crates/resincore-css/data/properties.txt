@@ -123,6 +123,11 @@ longhand border-bottom-left-radius  no  tokens
 # Modern CSS (modern-css design §6): text
 longhand text-transform        yes kw
 longhand letter-spacing        yes len
+# Modern CSS (modern-css design §7): transforms
+longhand transform             no  tokens
+longhand translate             no  tokens
+longhand rotate                no  tokens
+longhand scale                 no  tokens
 
 shorthand margin        margin-top margin-right margin-bottom margin-left
 shorthand padding       padding-top padding-right padding-bottom padding-left

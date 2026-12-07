@@ -38,7 +38,7 @@ use crate::geom::{MAX_COORD, PX};
 use crate::style::{
     BorderStyle, BoxSizing, Clear, DecorationLines, Display, Float, FontQuery, LayoutStyle, Length,
     LineBreakStrictness, LineHeight, ListStyleType, Overflow, OverflowWrap, Position, Rgba,
-    StyleId, StyleSource, TextAlign, TextTransform, Visibility, WhiteSpace, WordBreak,
+    StyleId, StyleSource, TextAlign, TextTransform, Translation, Visibility, WhiteSpace, WordBreak,
 };
 use crate::text::{
     BreakKind, FontId, FontMetrics, GlyphRun, LineBreakOptions, LineBreaker, Shaper,
@@ -428,13 +428,31 @@ fn phase3_fields(cs: &ComputedStyle) -> LayoutStyle {
         css::AlignItems::SelfEnd => LAi::SelfEnd,
     };
     let factor = |f: i32| f.clamp(0, css::MAX_FLEX_FACTOR);
+    // translate · rotate · scale · transform (CSS Transforms 2 §6).
+    let [t, translate, rotate, scale] = &cs.transforms;
+    let used = translate.then(rotate).then(scale).then(t);
+    let transformed = !used.is_identity();
+    let shift = |s: css::transform::Shift| {
+        [s.px, s.w, s.h].map(|v| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+    };
+    let translation = Translation {
+        x: shift(used.tx),
+        y: shift(used.ty),
+    };
+    let opacity = if transformed && used.is_degenerate() {
+        0
+    } else {
+        cs.opacity
+    };
     LayoutStyle {
         display_inside,
         sticky: cs.position == css::Position::Sticky,
         overflow_x: axis(cs.overflow_x),
         overflow_y: axis(cs.overflow_y),
         z_index: cs.z_index,
-        opacity: cs.opacity,
+        opacity,
+        transformed,
+        translation,
         vertical_align,
         text_decoration_color: rgba(cs.text_decoration_color),
         flex_direction: match cs.flex_direction {

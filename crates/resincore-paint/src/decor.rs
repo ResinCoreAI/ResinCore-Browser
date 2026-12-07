@@ -1,50 +1,16 @@
 //! Box decorations to display items (modern-css design §5): corner radii, gradient geometry
 //! (CSS Images 3 §3) and box shadows (CSS Backgrounds 3 §7).
 //!
-//! Integer arithmetic only, like the rasterizer: angles go through a sine table at whole
-//! degrees (linear in between) and lengths through an integer square root, so the items are
-//! the same on every platform.
+//! Integer arithmetic only, like the rasterizer: angles go through the sine table of
+//! [`resincore_css::transform::sin_cos`] and lengths through an integer square root, so the
+//! items are the same on every platform.
 
 use resincore_css::Length;
 use resincore_css::decor::{BoxDecor, ColorStop, Gradient, LinearDir, RadialSize, Shadow};
+use resincore_css::transform::sin_cos;
 
 use crate::list::{GradientPaint, Item, MAX_GRADIENT_STOPS};
 use crate::types::{Rect, Rgba};
-
-/// `sin(d°)` for `d = 0..=90`, in 1/65536.
-const SIN: [i64; 91] = [
-    0, 1144, 2287, 3430, 4572, 5712, 6850, 7987, 9121, 10252, 11380, 12505, 13626, 14742, 15855,
-    16962, 18064, 19161, 20252, 21336, 22415, 23486, 24550, 25607, 26656, 27697, 28729, 29753,
-    30767, 31772, 32768, 33754, 34729, 35693, 36647, 37590, 38521, 39441, 40348, 41243, 42126,
-    42995, 43852, 44695, 45525, 46341, 47143, 47930, 48703, 49461, 50203, 50931, 51643, 52339,
-    53020, 53684, 54332, 54963, 55578, 56175, 56756, 57319, 57865, 58393, 58903, 59396, 59870,
-    60326, 60764, 61183, 61584, 61966, 62328, 62672, 62997, 63303, 63589, 63856, 64104, 64332,
-    64540, 64729, 64898, 65048, 65177, 65287, 65376, 65446, 65496, 65526, 65536,
-];
-
-/// `(sin, cos)` of `a` (1/64 degree), in 1/65536.
-fn sin_cos(a: i32) -> (i64, i64) {
-    let a = i64::from(a).rem_euclid(360 * 64);
-    let sin_q = |a: i64| -> i64 {
-        // a in [0, 90 * 64].
-        let d = (a / 64) as usize;
-        let f = a % 64;
-        let lo = SIN[d.min(90)];
-        let hi = SIN[(d + 1).min(90)];
-        lo + (hi - lo) * f / 64
-    };
-    let sin = |a: i64| -> i64 {
-        let q = a / (90 * 64);
-        let r = a % (90 * 64);
-        match q {
-            0 => sin_q(r),
-            1 => sin_q(90 * 64 - r),
-            2 => -sin_q(r),
-            _ => -sin_q(90 * 64 - r),
-        }
-    };
-    (sin(a), sin((a + 90 * 64).rem_euclid(360 * 64)))
-}
 
 fn isqrt(v: i128) -> i64 {
     if v <= 0 {

@@ -187,6 +187,7 @@ fn is_context(st: &State, bx: u32, flex_item: &[bool]) -> bool {
     let item = flex_item.get(bx as usize).copied().unwrap_or(false);
     b.placement == Placement::Fixed
         || s.opacity < 255
+        || s.transformed
         || s.sticky
         || ((s.is_positioned() || item) && s.z_index.is_some())
 }
