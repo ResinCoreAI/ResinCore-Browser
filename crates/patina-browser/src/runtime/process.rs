@@ -35,7 +35,7 @@ use patina_sandbox::Role;
 
 use super::Runtime;
 use crate::event::{ShellEffect, ShellEvent};
-use crate::memory::{MAX_RENDERER_PROCESSES, TilePools};
+use crate::memory::{MAX_RENDERER_PROCESSES, SharedMemory, TilePools};
 
 /// Route of the network channel on its pipe.
 const NET_ROUTE: u32 = 0;
@@ -50,6 +50,8 @@ const MAX_PENDING_BLOB_BYTES: usize = 2 * MAX_SELECTION;
 const NET_RETRY: Duration = Duration::from_millis(100);
 /// Wait before trying again to start a spare renderer process that failed to start.
 const SPARE_RETRY: Duration = Duration::from_secs(5);
+/// Most channel memories attached at once (one per open renderer channel).
+const MAX_ATTACHED: usize = 4096;
 /// How long a killed child may take to be reaped.
 const REAP: Duration = Duration::from_secs(5);
 
@@ -84,6 +86,9 @@ pub struct ProcessRuntime {
     procs: BTreeMap<u32, RendererProc>,
     /// The process of each open channel.
     routes: BTreeMap<RendererId, u32>,
+    /// The browser's memory of each channel (`attach_memory`): large bodies are taken from
+    /// and put into it.
+    memories: BTreeMap<RendererId, SharedMemory>,
     net: Option<NetProc>,
     /// A network process ran before (so a new one is a restart).
     net_ran: bool,
@@ -126,6 +131,7 @@ impl ProcessRuntime {
             no_sandbox: false,
             procs: BTreeMap::new(),
             routes: BTreeMap::new(),
+            memories: BTreeMap::new(),
             net: None,
             net_ran: false,
             net_lost: false,
@@ -186,6 +192,24 @@ impl ProcessRuntime {
         match self.procs.get_mut(proc) {
             Some(p) => p.child.kill().is_ok(),
             None => false,
+        }
+    }
+
+    /// Give the runtime the browser's memory of channel `renderer`
+    /// (`Browser::renderer_memory`); the window driver calls it right before forwarding the
+    /// matching `ShellEffect::SpawnRenderer`. Without it the runtime finds the memory through
+    /// its [`TilePools`], which is the same memory when the browser uses those pools.
+    pub fn attach_memory(&mut self, renderer: RendererId, memory: SharedMemory) {
+        if self.memories.len() < MAX_ATTACHED || self.memories.contains_key(&renderer) {
+            self.memories.insert(renderer, memory);
+        }
+    }
+
+    /// The memory of channel `id`: the attached one, else the one in the pools.
+    fn memory(&self, id: RendererId) -> Option<SharedMemory> {
+        match self.memories.get(&id) {
+            Some(m) => Some(m.clone()),
+            None => self.pools.channel_memory(id),
         }
     }
 
@@ -315,12 +339,16 @@ impl ProcessRuntime {
             Some(p) if started => {
                 p.channels.insert(id);
             }
-            _ => self.pending.push(ShellEvent::RendererGone(id)),
+            _ => {
+                self.memories.remove(&id);
+                self.pending.push(ShellEvent::RendererGone(id));
+            }
         }
     }
 
     /// Channel `id` closed; its process ends with its last channel.
     fn close_channel(&mut self, id: RendererId) {
+        self.memories.remove(&id);
         let Some(proc) = self.routes.remove(&id) else {
             return;
         };
@@ -350,6 +378,7 @@ impl ProcessRuntime {
         self.pools.mark_dead(proc);
         for id in p.channels {
             self.routes.remove(&id);
+            self.memories.remove(&id);
             self.pending.push(ShellEvent::RendererGone(id));
         }
     }
@@ -368,8 +397,7 @@ impl ProcessRuntime {
                 bytes: Bytes::Shared { shm, len },
                 ..
             } => self
-                .pools
-                .channel_memory(id)
+                .memory(id)
                 .and_then(|m| m.take_blob(*shm, *len))
                 .map(|b| (*shm, b)),
             _ => None,
@@ -425,7 +453,7 @@ impl ProcessRuntime {
         let shared = bytes.and_then(|mut b| {
             b.truncate(len as usize);
             let len = u32::try_from(b.len()).ok()?;
-            let shm: ShmId = self.pools.channel_memory(id)?.put_blob(&b)?;
+            let shm: ShmId = self.memory(id)?.put_blob(&b)?;
             Some(Bytes::Shared { shm, len })
         });
         FromRenderer::SelectionText(shared.unwrap_or(Bytes::Inline(Default::default())))

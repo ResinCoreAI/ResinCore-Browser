@@ -125,6 +125,12 @@ impl Session {
             self.last_response = Some(Instant::now());
         }
         for fx in self.browser.handle(ev) {
+            // As the window driver does: the channel's memory goes first.
+            if let ShellEffect::SpawnRenderer { renderer, .. } = &fx {
+                if let Some(m) = self.browser.renderer_memory(*renderer) {
+                    self.rt.attach_memory(*renderer, m);
+                }
+            }
             // Window effects (redraw, title, cursor) have nothing to do here.
             let _: Option<ShellEffect> = self.rt.run(fx);
         }
