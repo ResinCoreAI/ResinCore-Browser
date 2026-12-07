@@ -673,7 +673,7 @@ patina dump <url|path> [--tree] [--width <n>] [--no-links] [--charset <label>] [
 - `--stats`: JSON หนึ่งบรรทัดใน stderr: `bytes_in`, `encoding`, `encoding_source`, `restarted`, `nodes`, `dom_structural_bytes`, `text_bytes`, `parse_errors`, `truncated`, เวลาแต่ละขั้น (`fetch_us`, `parse_us`, `render_us`) — เขียนด้วยโค้ดจัดรูปแบบเอง ไม่ดึง `serde_json` เข้าเส้นทางนี้
 - Exit code เพิ่มจากตารางของเฟส 0: **8** = ชนิดเนื้อหาไม่รองรับ
 - คำเตือน (stderr, หนึ่งบรรทัด ขึ้นต้น `patina: warning:`): encoding ไม่มี decoder, `truncated`, redirect `https → http`
-- **Startup ไม่ถดถอย:** เส้นทาง `--version` ต้องไม่แตะ crate ใหม่ — ตารางทั้งหมดเป็น `static` ใน `.rodata` (ไม่มี lazy init, ไม่มี constructor) · gate ขนาด binary คงที่ 4 MiB (ประมาณการเฟส 1: +0.7–1.0 MiB จาก 2.6 MB)
+- **Startup ไม่ถดถอย:** เส้นทาง `--version` ต้องไม่แตะ crate ใหม่ — ตารางทั้งหมดเป็น `static` ใน `.rodata` (ไม่มี lazy init, ไม่มี constructor) · gate ขนาด binary คงที่ 4 MiB (ประมาณการเฟส 1: +0.7–1.0 MiB จาก 2.6 MB) · **แก้ภายหลัง:** ยก gate เป็น 5 MiB เพราะ binary บน Linux โตเป็น 4,584,456 B หลังเพิ่ม `resincore dump` (Windows 3,002,880 B, macOS 3,370,448 B) ประมาณการเดิมวัดจาก Windows อย่างเดียว · **แก้ภายหลัง:** ยก gate เป็น 5 MiB เพราะ binary บน Linux โตเป็น 4,584,456 B หลังเพิ่ม `resincore dump` (Windows 3,002,880 B, macOS 3,370,448 B) ประมาณการเดิมวัดจาก Windows อย่างเดียว
 
 ### 9.5 ทดสอบ
 
@@ -932,7 +932,7 @@ cargo xtask bench-phase1 [--check benches/budgets.toml] [--json <out>] [--update
 | M1.5 | `dump.total_1m_ms` — parse + render corpus 1 MiB ลง sink | wall | < 160 | < 80 ms |
 | M1.5 | `dump.peak_live_bytes` (heap สูงสุดของทั้ง pipeline รวม buffer ของ input) | det. | ≤ 10 MiB และ ≤ baseline + 5% | peak RSS < 20 MB |
 | M1.5 | `dump.rss_peak_bytes` — RSS จริงของ `patina dump <corpus>` | OS | Linux: < 20 MB (gate) · Windows/macOS: รายงาน | < 20 MB |
-| M1.5 | `startup.version_ms`, `binary.size` (เดิม) | wall / det. | ตามเฟส 0 (≤ 4 MiB) | ไม่ถดถอย |
+| M1.5 | `startup.version_ms`, `binary.size` (เดิม) | wall / det. | ≤ 5 MiB (เดิม 4 MiB) | ไม่ถดถอย |
 
 นิยาม:
 

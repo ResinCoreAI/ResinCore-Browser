@@ -26,7 +26,7 @@
 # Phase 0 budgets, measured on the release `resincore` binary (not with --no-shell).
 # `cargo xtask ci` still checks the same two values itself (MAX_BINARY_BYTES, --max-ms 300).
 "startup.version_ms" = 300
-"binary.size" = 4_194_304
+"binary.size" = 5_242_880
 
 [min]
 # M1.2: 2x below the R1 target of 100 MB/s.

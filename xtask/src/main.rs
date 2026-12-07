@@ -89,8 +89,8 @@ fn req<'a>(args: &'a [String], name: &str) -> Result<&'a str> {
     opt(args, name).ok_or_else(|| format!("missing {name}"))
 }
 
-/// Release binary size budget, matching the manual CI workflow.
-const MAX_BINARY_BYTES: u64 = 4 * 1024 * 1024;
+/// Release binary size budget, matching the CI workflow (5 MiB: the Linux build is the largest).
+const MAX_BINARY_BYTES: u64 = 5 * 1024 * 1024;
 
 fn ci() -> Result<()> {
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".into());

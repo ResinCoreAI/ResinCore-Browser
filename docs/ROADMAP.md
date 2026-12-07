@@ -57,7 +57,7 @@ Design doc: [design/phase-0.md](design/phase-0.md), [design/auto-update.md](desi
 
 ### M0.4 CLI `patina fetch`
 - [ ] `patina fetch https://example.com` พิมพ์ body ออก stdout, exit code 0; error แต่ละชนิดมี exit code และข้อความที่ต่างกัน (ดู design doc)
-- [ ] `patina --version` warm p50 < 10 ms บน R1 (gate บน CI ที่ 30 ms); ขนาด binary release: วัดได้ 2.6 MB บน Windows → CI gate 4 MiB (ตรึงเป็นค่าที่วัดได้ + 10% เมื่อวัดครบทุก OS)
+- [ ] `patina --version` warm p50 < 10 ms บน R1 (gate บน CI ที่ 30 ms); ขนาด binary release: วัดได้ 2.6 MB บน Windows → CI gate 4 MiB (ตรึงเป็นค่าที่วัดได้ + 10% เมื่อวัดครบทุก OS) · เฟส 1 ยกเป็น 5 MiB (Linux 4.58 MB หลังเพิ่ม `resincore dump`) · เฟส 1 ยกเป็น 5 MiB (Linux 4.58 MB หลังเพิ่ม `resincore dump`)
 - [ ] `cargo xtask bench-startup` พิมพ์ผลเป็น JSON และถูกเรียกใน CI ทุก PR
 
 ### M0.5 Auto-update
