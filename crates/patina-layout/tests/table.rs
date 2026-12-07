@@ -354,19 +354,19 @@ fn inline_table_sits_on_the_line() {
 
 #[test]
 fn auto_margins_center_the_table() {
-    let l = lay(&doc(&format!(
-        "<table id=t style=\"margin:0 auto;border-spacing:0\"><tr><td style=\"padding:0\">abcd</td></tr></table>"
-    )));
+    let l = lay(&doc(
+        "<table id=t style=\"margin:0 auto;border-spacing:0\"><tr><td style=\"padding:0\">abcd</td></tr></table>",
+    ));
     assert_eq!(l.r("t"), [384.0, 0.0, 32.0, 16.0]);
 }
 
 #[test]
 fn row_and_table_heights() {
     // A row's height and the table's height are minimums; extra table height goes to rows.
-    let l = lay(&doc(&format!(
+    let l = lay(&doc(
         "<table id=t style=\"height:100px;border-spacing:0\"><tr style=\"height:30px\">\
-         <td id=a style=\"padding:0\">a</td></tr><tr><td id=b style=\"padding:0\">b</td></tr></table>"
-    )));
+         <td id=a style=\"padding:0\">a</td></tr><tr><td id=b style=\"padding:0\">b</td></tr></table>",
+    ));
     assert_eq!(l.r("t")[3], 100.0);
     let a = l.r("a");
     let b = l.r("b");
