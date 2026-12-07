@@ -629,11 +629,11 @@ dependencies = [
 
 [[package]]
 name = "resincore-common"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 
 [[package]]
 name = "resincore-css"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "resincore-common",
  "resincore-dom",
@@ -641,14 +641,14 @@ dependencies = [
 
 [[package]]
 name = "resincore-dom"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "resincore-common",
 ]
 
 [[package]]
 name = "resincore-dump"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "resincore-common",
  "resincore-dom",
@@ -657,7 +657,7 @@ dependencies = [
 
 [[package]]
 name = "resincore-encoding"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 
 [[package]]
 name = "resincore-fuzz"
@@ -688,7 +688,7 @@ dependencies = [
 
 [[package]]
 name = "resincore-gfx"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "raw-window-handle",
  "resincore-paint",
@@ -697,7 +697,7 @@ dependencies = [
 
 [[package]]
 name = "resincore-html"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "resincore-common",
  "resincore-dom",
@@ -706,7 +706,7 @@ dependencies = [
 
 [[package]]
 name = "resincore-image"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "image-webp",
  "png",
@@ -715,18 +715,18 @@ dependencies = [
 
 [[package]]
 name = "resincore-inflate"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 
 [[package]]
 name = "resincore-ipc"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "resincore-platform",
 ]
 
 [[package]]
 name = "resincore-layout"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "resincore-common",
  "resincore-css",
@@ -736,7 +736,7 @@ dependencies = [
 
 [[package]]
 name = "resincore-net"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "resincore-inflate",
  "resincore-ipc",
@@ -747,7 +747,7 @@ dependencies = [
 
 [[package]]
 name = "resincore-paint"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "resincore-common",
  "resincore-css",
@@ -757,7 +757,7 @@ dependencies = [
 
 [[package]]
 name = "resincore-platform"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -765,7 +765,7 @@ dependencies = [
 
 [[package]]
 name = "resincore-render"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "resincore-common",
  "resincore-css",
@@ -783,25 +783,25 @@ dependencies = [
 
 [[package]]
 name = "resincore-script"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "resincore-common",
 ]
 
 [[package]]
 name = "resincore-store"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 
 [[package]]
 name = "resincore-text"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "resincore-common",
 ]
 
 [[package]]
 name = "resincore-update"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 dependencies = [
  "aws-lc-rs",
  "resincore-net",
@@ -812,7 +812,7 @@ dependencies = [
 
 [[package]]
 name = "resincore-url"
-version = "0.1.0"
+version = "0.2.0-beta.1"
 
 [[package]]
 name = "ring"
