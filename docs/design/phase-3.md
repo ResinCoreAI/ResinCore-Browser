@@ -538,3 +538,4 @@ Wave B: **MP** multi-process (§13), **SB** sandbox (§14), **SH** shell + winit
 |---|---|---|---|
 | เอกสารนี้ | ร่างแรก + แก้ตาม review (L0/FT, tile grant, browser ↔ network, stub ของ P0) | — | |
 | P0 | เสร็จ (ADR 0020–0022, crate เปล่า 6 ตัว, type ของ `patina-ipc`, stub ใน render/paint/layout/net/url/encoding/text, CI + xtask cross-target check, gate 12 MiB) | ดู `git log` ของ `feat/phase-3` | `cargo xtask ci` + clippy 1.100 ผ่านในเครื่อง; job `sandbox-probe` และ cross-target บน CI ยังไม่เคยรัน |
+| IP | merge แล้ว (codec ทุก message, framing, handshake, state machine, `Loopback`) | `c18a9b2` | `ipc.frame_alloc` = 0, `ipc.roundtrip_us` 0.64 µs; fuzz รันใน test เท่านั้น (ยังไม่ผ่าน libFuzzer); quota อัตรา message ปิดไว้จนกว่า browser จะเรียก `begin_window`; ขนาด body/paste สูงสุด 1 MiB ชนเพดาน frame — ต้องลดหรือส่งผ่าน shm |

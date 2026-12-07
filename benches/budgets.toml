@@ -50,6 +50,10 @@
 "startup.first_frame_warm_ms" = 200  # R1 < 100
 "mem.blank_rss" = 25_000_000
 "mem.static10_rss_mean" = 30_000_000
+# Phase 3 (docs/design/phase-3.md §17), added by the WP that measures each key.
+# WP-IP: frame encode/decode of fixed-size messages allocates nothing; one in-process round trip.
+"ipc.frame_alloc" = 0
+"ipc.roundtrip_us" = 100  # R1 < 50
 
 [min]
 # M1.2: 2x below the R1 target of 100 MB/s.
