@@ -1,10 +1,12 @@
 //! `resincore` — ResinCore Browser.
 //!
-//! A browser window (`open`, phase 2) and a command-line front end:
+//! The browser (`open`), the phase-2 single-page window (`view`) and a command-line front end:
 //!
 //! ```text
-//! resincore open [--exit-after-first-frame] [<url|path>]
-//!                                          open a browser window
+//! resincore open [--exit-after-first-frame] [--single-process] [<url|path>]
+//!                                          open the browser
+//! resincore view [--exit-after-first-frame] [<url|path>]
+//!                                          open the single-page window of phase 2
 //! resincore render <url|path> --png <file> [--width <n>] [--height <n> | --full]
 //!                                          draw a page offscreen into a PNG
 //! resincore dump <url|path> [--tree] [--width <n>] [--no-links] [--charset <label>]
@@ -20,15 +22,15 @@
 //! resincore --licenses                     license and third-party notices
 //! ```
 //!
-//! Only `open` creates a window (`winit` is used in `open.rs` alone); every other command
-//! runs without a display (phase-2 design §3 rule 2). There is deliberately no
+//! Only `open` and `view` create a window (`winit` is used in `open.rs` and `window/` alone);
+//! every other command runs without a display (phase-2 design §3 rule 2). There is deliberately no
 //! `windows_subsystem` attribute: it would hide the output of the CLI.
 //!
 //! Exit codes of `open`, `render`, `dump` and `fetch`: 0 success (also for an HTTP status
 //! of 400 or more, with a warning), 1 general error, 2 bad arguments, 3 bad URL or
 //! unsupported scheme, 4 DNS or connect failure, 5 TLS failure, 6 malformed or incomplete
 //! response, 7 a limit was exceeded, 8 unsupported content type (`dump`), 9 no display or
-//! the window could not be created (`open`).
+//! the window could not be created (`open`, `view`).
 
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
@@ -49,8 +51,10 @@ const USAGE: &str = "\
 ResinCore Browser
 
 usage:
-  resincore open [--exit-after-first-frame] [<url|path>]
-      open a browser window (1280x800)
+  resincore open [--exit-after-first-frame] [--single-process] [<url|path>]
+      open the browser (1280x800); --single-process runs pages in this process
+  resincore view [--exit-after-first-frame] [<url|path>]
+      open the single-page window of phase 2
   resincore render <url|path> --png <file> [--width <n>] [--height <n> | --full]
       draw the page offscreen into a PNG (no window, no display needed)
   resincore dump <url|path> [--tree] [--width <n>] [--no-links] [--charset <label>]
@@ -83,6 +87,7 @@ fn main() -> ExitCode {
         Some("fetch") => Some(fetch(&args[1..])),
         Some("render") => Some(render::run(&args[1..])),
         Some("open") => Some(open::run(&args[1..], started)),
+        Some("view") => Some(open::run_view(&args[1..], started)),
         _ => None,
     };
     if let Some(result) = coded {

@@ -1,13 +1,20 @@
-//! `resincore open`: the browser window (phase-2 design §9, ADR 0016).
+//! The window commands (ADR 0016):
 //!
 //! ```text
-//! resincore open [--exit-after-first-frame] [<url|path>]
+//! resincore open [--exit-after-first-frame] [--single-process] [<url|path>]
+//! resincore view [--exit-after-first-frame] [<url|path>]
 //! ```
 //!
-//! This is the only module that uses `winit` (design §3 rule 2). Everything that can be
-//! tested without a display — history, the address bar, scrolling, hit testing and composing
-//! a frame — is in [`Browser`], which knows nothing about `winit`; [`App`] only translates
-//! window events into [`Input`]s and presents the frames.
+//! `open` is the full browser (phase-3 design §15): tabs, the address bar, pages in renderers,
+//! drawn by `patina_browser::Browser` in the window of [`crate::window`]. [`run`] parses the
+//! command line, turns a path into a `file:` URL and picks the runtime ([`make_runtime`], the
+//! hook where WP-MP's process runtime goes).
+//!
+//! `view` keeps the phase-2 single-page window (phase-2 design §9) for tests and comparison.
+//! Only this module and `window/` use `winit` (design §3 rule 2). Everything of `view` that can
+//! be tested without a display — history, the address bar, scrolling, hit testing and
+//! composing a frame — is in [`Browser`], which knows nothing about `winit`; [`App`] only
+//! translates window events into [`Input`]s and presents the frames.
 //!
 //! The chrome (address bar, back and forward buttons) is drawn by [`draw_chrome`] as a
 //! display list, with its text shaped by [`UiText`] (the embedded UI font), and rastered by
@@ -19,6 +26,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
+use patina_browser::InProcessRuntime;
 use patina_gfx::present::Presenter;
 use patina_gfx::{Canvas, DisplayList, Item, Rgba};
 use patina_render::{PxRect, UiText, Viewport};
@@ -31,15 +39,22 @@ use winit::window::{Window, WindowId};
 
 use crate::dump::{self, EXIT_GENERAL, EXIT_USAGE, Failure};
 use crate::render::{self, DEFAULT_HEIGHT, DEFAULT_WIDTH, Document, MAX_CANVAS};
+use crate::window::{self, ShellRuntime};
 
 /// Exit code: no display, or the window or its drawing surface could not be created.
 /// (Not in the phase-0 table, which stops at 8 here; 10-19 belong to `update`.)
 pub const EXIT_NO_DISPLAY: u8 = 9;
 
 const USAGE: &str = "\
-  resincore open [--exit-after-first-frame] [<url|path>]
-      open a browser window (1280x800); --exit-after-first-frame prints
-      'first_frame_us <n>' (microseconds from start to the first present) on stderr and exits
+  resincore open [--exit-after-first-frame] [--single-process] [<url|path>]
+      open the browser (1280x800); --exit-after-first-frame prints 'first_frame_us <n>'
+      (microseconds from start to the first present) on stderr and exits;
+      --single-process runs pages and the network in this process
+";
+
+const VIEW_USAGE: &str = "\
+  resincore view [--exit-after-first-frame] [<url|path>]
+      open the single-page window of phase 2 (1280x800)
 ";
 
 /// Height of the chrome strip at the top of the window.
@@ -71,22 +86,27 @@ fn address_rect(width: u32) -> PxRect {
     PxRect::new(76, 6, width.saturating_sub(84).max(1), 28)
 }
 
-/// What `open` was asked to do.
+/// What `open` or `view` was asked to do.
 #[derive(Debug, PartialEq, Eq)]
 struct Args {
     target: Option<String>,
     exit_after_first_frame: bool,
+    single_process: bool,
 }
 
-fn parse_args(args: &[String]) -> Result<Args, Failure> {
-    let usage = |m: String| Failure::new(EXIT_USAGE, format!("{m}\n\nusage:\n{USAGE}"));
+/// Parse the arguments of `open`, or of `view` (which has no `--single-process`).
+fn parse_args(args: &[String], view: bool) -> Result<Args, Failure> {
+    let text = if view { VIEW_USAGE } else { USAGE };
+    let usage = |m: String| Failure::new(EXIT_USAGE, format!("{m}\n\nusage:\n{text}"));
     let mut a = Args {
         target: None,
         exit_after_first_frame: false,
+        single_process: false,
     };
     for arg in args {
         match arg.as_str() {
             "--exit-after-first-frame" => a.exit_after_first_frame = true,
+            "--single-process" if !view => a.single_process = true,
             flag if flag.starts_with('-') => return Err(usage(format!("unknown option '{flag}'"))),
             positional => {
                 if a.target.is_some() {
@@ -99,10 +119,84 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
     Ok(a)
 }
 
-/// Run `resincore open` with the arguments after `open`. `started` is taken at the top of
-/// `main`.
+/// Where renderers and the network run (design §13.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RuntimeMode {
+    /// No flag. WP-MP turns this into separate processes.
+    Default,
+    /// `--single-process`: renderers on threads and the network service in this process.
+    SingleProcess,
+}
+
+/// The runtime for `mode`: the hook where WP-MP adds its process runtime for
+/// [`RuntimeMode::Default`] (`--single-process` keeps [`InProcessRuntime`]). Called once the
+/// event loop exists; the runtime starts no thread or process before the first request.
+fn make_runtime(mode: RuntimeMode) -> Box<dyn ShellRuntime> {
+    match mode {
+        RuntimeMode::Default | RuntimeMode::SingleProcess => Box::new(InProcessRuntime::new()),
+    }
+}
+
+/// `file:` URL text for an absolute path: Windows (`C:\x`, `\\?\C:\x`, `\\?\UNC\host\share`)
+/// or Unix (`/x`). `%`, `#`, `?` and spaces are escaped; the URL parser escapes the rest.
+fn path_to_file_url(path: &str) -> String {
+    let path = match path.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_owned(),
+    };
+    let path = path.replace('\\', "/");
+    let mut url = String::from("file:");
+    if path.starts_with("//") {
+        // `//host/share/...`: the host follows `file:` directly.
+    } else if path.starts_with('/') {
+        url.push_str("//");
+    } else {
+        url.push_str("///");
+    }
+    for c in path.chars() {
+        match c {
+            '%' => url.push_str("%25"),
+            '#' => url.push_str("%23"),
+            '?' => url.push_str("%3F"),
+            ' ' => url.push_str("%20"),
+            c => url.push(c),
+        }
+    }
+    url
+}
+
+/// What the address bar opens for a command-line target: an existing path as a `file:` URL,
+/// anything else as typed.
+fn initial_address(target: &str) -> String {
+    let path = Path::new(target);
+    if !path.exists() {
+        return target.to_owned();
+    }
+    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    path_to_file_url(&abs.to_string_lossy())
+}
+
+/// Run `resincore open` with the arguments after `open`: the full browser. `started` is taken
+/// at the top of `main`.
 pub fn run(args: &[String], started: Instant) -> Result<(), Failure> {
-    let args = parse_args(args)?;
+    let args = parse_args(args, false)?;
+    let mode = if args.single_process {
+        RuntimeMode::SingleProcess
+    } else {
+        RuntimeMode::Default
+    };
+    let opts = window::Options {
+        started,
+        address: args.target.as_deref().map(initial_address),
+        exit_after_first_frame: args.exit_after_first_frame,
+    };
+    window::run(opts, move || make_runtime(mode))
+}
+
+/// Run `resincore view` with the arguments after `view`: the phase-2 single-page window.
+/// `started` is taken at the top of `main`.
+pub fn run_view(args: &[String], started: Instant) -> Result<(), Failure> {
+    let args = parse_args(args, true)?;
     let event_loop = EventLoop::new().map_err(|e| {
         Failure::new(
             EXIT_NO_DISPLAY,
@@ -130,7 +224,7 @@ pub fn run(args: &[String], started: Instant) -> Result<(), Failure> {
     }
 }
 
-/// The `winit` side: the window, its presenter and event translation.
+/// The `winit` side of `view`: the window, its presenter and event translation.
 struct App {
     started: Instant,
     exit_after_first_frame: bool,
@@ -976,18 +1070,69 @@ mod tests {
 
     #[test]
     fn arguments() {
-        let a = parse_args(&["--exit-after-first-frame".into(), "p.html".into()]).expect("ok");
+        let a =
+            parse_args(&["--exit-after-first-frame".into(), "p.html".into()], false).expect("ok");
         assert_eq!(
             a,
             Args {
                 target: Some("p.html".into()),
-                exit_after_first_frame: true
+                exit_after_first_frame: true,
+                single_process: false,
             }
         );
-        assert_eq!(parse_args(&[]).expect("ok").target, None);
-        for bad in [&["--x"][..], &["a", "b"][..]] {
-            let v: Vec<String> = bad.iter().map(|s| (*s).to_owned()).collect();
-            assert_eq!(parse_args(&v).expect_err("bad").code, EXIT_USAGE);
+        assert_eq!(parse_args(&[], false).expect("ok").target, None);
+        let single = parse_args(&["--single-process".into()], false).expect("ok");
+        assert!(single.single_process);
+        for view in [false, true] {
+            for bad in [&["--x"][..], &["a", "b"][..]] {
+                let v: Vec<String> = bad.iter().map(|s| (*s).to_owned()).collect();
+                assert_eq!(parse_args(&v, view).expect_err("bad").code, EXIT_USAGE);
+            }
+        }
+        // `view` is the phase-2 window: it has no runtime to choose.
+        let e = parse_args(&["--single-process".into()], true).expect_err("view");
+        assert_eq!(e.code, EXIT_USAGE);
+    }
+
+    /// Command-line paths become `file:` URLs the address bar opens.
+    #[test]
+    fn file_urls_for_paths() {
+        for (path, want) in [
+            (r"C:\dir\a b#1.html", "file:///C:/dir/a%20b%231.html"),
+            (r"\\?\C:\x\y.html", "file:///C:/x/y.html"),
+            (r"\\?\UNC\srv\share\p.html", "file://srv/share/p.html"),
+            ("/home/u/p?.html", "file:///home/u/p%3F.html"),
+            ("/tmp/100%.html", "file:///tmp/100%25.html"),
+            ("/tmp/หน้า.html", "file:///tmp/หน้า.html"),
+        ] {
+            assert_eq!(path_to_file_url(path), want, "{path}");
+        }
+        let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        let url = initial_address(manifest);
+        assert!(
+            url.starts_with("file:///") && url.ends_with("/Cargo.toml"),
+            "{url}"
+        );
+        let parsed = patina_url::Url::parse(&url).expect("parses");
+        assert_eq!(parsed.scheme(), "file");
+        assert_eq!(parsed.host_str(), Some(""));
+        // Not a path: as typed (the browser's address bar decides what it means).
+        assert_eq!(
+            initial_address("https://example.com/"),
+            "https://example.com/"
+        );
+        assert_eq!(initial_address("no-such-file.html"), "no-such-file.html");
+    }
+
+    /// Both modes give a runtime that starts quiet: nothing runs before the first request.
+    #[test]
+    fn runtimes_start_quiet() {
+        use patina_browser::Runtime as _;
+        for mode in [RuntimeMode::Default, RuntimeMode::SingleProcess] {
+            let mut rt = make_runtime(mode);
+            let mut out = Vec::new();
+            rt.poll(&mut out);
+            assert!(out.is_empty(), "{mode:?}");
         }
     }
 

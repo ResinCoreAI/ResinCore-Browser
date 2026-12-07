@@ -45,4 +45,4 @@ pub use history::{HistoryEntry, SessionHistory};
 pub use link::{InProcessRenderer, RendererLink};
 pub use memory::{MAX_BLOB_BYTES, MAX_TILE_REGIONS, SharedMemory};
 pub use net::{FakeNet, FakeResponse, NetLink};
-pub use runtime::Runtime;
+pub use runtime::{InProcessRuntime, Runtime};
