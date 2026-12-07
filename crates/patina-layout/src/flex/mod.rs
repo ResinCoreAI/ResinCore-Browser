@@ -283,6 +283,18 @@ pub(crate) fn step(engine: &mut Engine<'_>, fi: usize) {
     }
 }
 
+/// `bx` is the flex item being laid out right now: its frame's `w` is the used content width
+/// flex layout gave it, which a table item must take as its own (CSS Flexbox 1 §9.7, the
+/// "used main size"; the stretched or fit-content cross size in a column).
+pub(crate) fn is_sized_item(engine: &Engine<'_>, bx: u32) -> bool {
+    engine
+        .flex
+        .stack
+        .last()
+        .and_then(|c| c.items.get(c.cur))
+        .is_some_and(|it| it.bx == bx)
+}
+
 /// The item frame on top of the container in frame `pi` is finished (`flow::pop_frame`).
 pub(crate) fn item_done(engine: &mut Engine<'_>, pi: usize, f: &Frame) {
     let abs_len = engine.abs.len();
@@ -296,8 +308,12 @@ pub(crate) fn item_done(engine: &mut Engine<'_>, pi: usize, f: &Frame) {
         return;
     };
     it.frag = f.frag;
-    it.content_h = f.content_h;
-    it.laid_w = f.w;
+    // Sizes relative to the item's own padding and border: a table frame finishes with its
+    // border box as content and no edges (WP-L3).
+    let bb_w = add(f.w, add(f.padding.horizontal(), f.border.horizontal()));
+    let bb_h = add(f.content_h, add(f.padding.vertical(), f.border.vertical()));
+    it.content_h = sub(bb_h, it.pb_v()).max(0);
+    it.laid_w = sub(bb_w, it.pb_h()).max(0);
     it.first_baseline = f.first_baseline;
     it.last_baseline = f.last_baseline;
     it.abs_to = abs_len;
