@@ -446,6 +446,14 @@ pub fn sample_from_net() -> Vec<FromNet> {
         FromNet::SandboxStatus(SandboxReport::Full),
         FromNet::SandboxStatus(SandboxReport::Reduced(s("restricted token"))),
         FromNet::SandboxStatus(SandboxReport::None),
+        FromNet::SiteCookies {
+            req: ReqId(1),
+            has_cookies: true,
+        },
+        FromNet::SiteCookies {
+            req: ReqId(2),
+            has_cookies: false,
+        },
     ];
     for error in [
         NetError::Dns,

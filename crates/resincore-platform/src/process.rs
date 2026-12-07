@@ -302,6 +302,22 @@ impl ChildProcess {
         Ok(status)
     }
 
+    /// Private memory of the child in bytes ([`crate::memory`]); an error once it has been
+    /// reaped (its pid may belong to another process by then).
+    pub fn private_bytes(&self) -> io::Result<u64> {
+        if self.status.is_some() {
+            return Err(io::Error::other("the process has ended"));
+        }
+        #[cfg(windows)]
+        {
+            ffi::process_private_bytes(&self.inner.process)
+        }
+        #[cfg(unix)]
+        {
+            crate::memory::pid_private_bytes(self.id())
+        }
+    }
+
     /// Kills the child (Windows: `TerminateProcess` with [`KILLED_EXIT_CODE`]; Unix:
     /// `SIGKILL`). Does nothing if it has already been reaped. Call [`wait`](Self::wait)
     /// afterwards for the status.

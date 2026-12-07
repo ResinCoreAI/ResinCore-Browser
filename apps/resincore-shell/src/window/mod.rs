@@ -45,6 +45,9 @@ use crate::render::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
 
 /// How often the loading animation advances while a tab loads.
 const TICK: Duration = Duration::from_millis(50);
+/// How often an idle window wakes, so memory is measured and hidden tabs are frozen (design
+/// §16.3).
+const IDLE_TICK: Duration = resincore_browser::MEMORY_SAMPLE_INTERVAL;
 
 /// What `resincore open` asked for.
 pub(crate) struct Options {
@@ -340,11 +343,20 @@ impl ApplicationHandler<Wake> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if self.driver.loading() {
-            let next = *self.next_tick.get_or_insert_with(|| Instant::now() + TICK);
+            // An idle timer further off than one animation step is brought forward.
+            let soon = Instant::now() + TICK;
+            let next = match self.next_tick {
+                Some(t) if t <= soon => t,
+                _ => soon,
+            };
+            self.next_tick = Some(next);
             event_loop.set_control_flow(ControlFlow::WaitUntil(next));
         } else {
-            self.next_tick = None;
-            event_loop.set_control_flow(ControlFlow::Wait);
+            // A wake for input or the network keeps the idle timer where it was.
+            let next = *self
+                .next_tick
+                .get_or_insert_with(|| Instant::now() + IDLE_TICK);
+            event_loop.set_control_flow(ControlFlow::WaitUntil(next));
         }
     }
 }

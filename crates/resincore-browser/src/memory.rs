@@ -39,9 +39,8 @@ pub const TILE_BYTES: usize = TILE_PIXELS * 4;
 /// Bytes of the section a renderer process gets: [`POOL_TILES`] × [`TILE_BYTES`] (48 MiB of
 /// address space; pages are used only when a tile is drawn).
 pub const POOL_BYTES: usize = POOL_TILES * TILE_BYTES;
-/// Renderer processes before the cap of design §13.2 applies (provisional, tied to RAM in
-/// wave C). At the cap a site could share a process only if it has no cookies; the browser
-/// cannot tell that yet, so nothing is shared and the cap only stops the spare process.
+/// Renderer processes of a machine whose memory is not known (design §16.4; 8 GB → 12). The
+/// cap in use is `MemoryPolicy::renderer_cap` ([`TilePools::process_cap`]).
 pub const MAX_RENDERER_PROCESSES: usize = 12;
 /// Most bytes one channel of a renderer process keeps in blobs waiting to be taken.
 const MAX_CHILD_BLOB_BYTES: usize = 64 << 20;
@@ -101,6 +100,11 @@ impl TilePool {
 
     fn take(&self) -> Option<u32> {
         lock(&self.free).pop()
+    }
+
+    /// Slots handed out.
+    fn in_use(&self) -> usize {
+        POOL_TILES.saturating_sub(lock(&self.free).len())
     }
 
     fn give(&self, slot: u32) {
@@ -345,11 +349,23 @@ struct Proc {
     channels: usize,
 }
 
-#[derive(Default)]
 struct Pools {
     procs: BTreeMap<u32, Proc>,
     channels: BTreeMap<RendererId, (u32, SharedMemory)>,
     next: u32,
+    /// Most renderer processes (design §16.5); the spare is kept only below it.
+    cap: usize,
+}
+
+impl Default for Pools {
+    fn default() -> Self {
+        Pools {
+            procs: BTreeMap::new(),
+            channels: BTreeMap::new(),
+            next: 0,
+            cap: MAX_RENDERER_PROCESSES,
+        }
+    }
 }
 
 impl Pools {
@@ -381,8 +397,9 @@ impl Pools {
     }
 }
 
-/// Which renderer process each renderer channel lives in, by site (design §13.2: one process
-/// per site, same-site tabs share it), and the tile section of each process. `Browser` attaches
+/// Which renderer process each renderer channel lives in, by process group (design §13.2,
+/// §16.5: one process per site, same-site tabs share it; at the renderer cap sites without
+/// cookies share a group), and the tile section of each process. `Browser` attaches
 /// channels to it (see `Browser::use_process_tiles`); the process runtime looks up the process
 /// of a channel, passes the section to the process it spawns, and keeps a spare. Cloning gives
 /// another handle to the same pools.
@@ -418,9 +435,10 @@ impl TilePools {
         })
     }
 
-    /// Put channel `renderer` in the process of `site`: the live process already showing that
-    /// site, else the spare (which is then locked to `site`), else a new one. Returns the
-    /// channel's memory, whose tiles come from that process's section.
+    /// Put channel `renderer` in the process of group `site` (a site, or the group of the site
+    /// whose process it shares): the live process of that group, else the spare (which then
+    /// belongs to it), else a new one. Returns the channel's memory, whose tiles come from that
+    /// process's section.
     pub(crate) fn attach(&self, renderer: RendererId, site: &str) -> io::Result<SharedMemory> {
         let mut guard = self.lock();
         let p = &mut *guard;
@@ -526,6 +544,22 @@ impl TilePools {
     /// Live processes (the spare included).
     pub fn process_count(&self) -> usize {
         self.lock().procs.values().filter(|x| !x.dead).count()
+    }
+
+    /// Most renderer processes (design §16.5; `Browser` sets it from its `MemoryPolicy`).
+    pub fn process_cap(&self) -> usize {
+        self.lock().cap
+    }
+
+    /// Change the most renderer processes (at least 1).
+    pub fn set_process_cap(&self, cap: usize) {
+        self.lock().cap = cap.max(1);
+    }
+
+    /// Bytes of tile buffers handed out in every section, counted once (ADR 0012).
+    pub fn tile_bytes(&self) -> u64 {
+        let slots: usize = self.lock().procs.values().map(|x| x.pool.in_use()).sum();
+        (slots as u64).saturating_mul(TILE_BYTES as u64)
     }
 }
 

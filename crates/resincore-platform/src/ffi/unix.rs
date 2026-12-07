@@ -535,3 +535,62 @@ fn mark_cloexec_from(first: c_int, limit: c_int) {
         unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
     }
 }
+
+// ---- Memory (phase-3 design §16.3) ------------------------------------------------------
+
+/// Bytes of one memory page.
+#[cfg(target_os = "linux")]
+pub(crate) fn page_size() -> u64 {
+    // SAFETY: sysconf has no preconditions.
+    let n = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    u64::try_from(n).ok().filter(|n| *n > 0).unwrap_or(4096)
+}
+
+/// Physical footprint of process `pid` (ADR 0012: `phys_footprint`). `task_info` would need the
+/// child's task port (`task_for_pid`, an entitlement); `proc_pid_rusage` works for processes of
+/// the same user.
+#[cfg(target_os = "macos")]
+pub(crate) fn process_footprint(pid: u32) -> io::Result<u64> {
+    let pid = c_int::try_from(pid).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let mut info = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
+    // SAFETY: `info` is a local buffer of the struct the `RUSAGE_INFO_V2` flavour fills; the
+    // kernel writes at most its size.
+    let r = unsafe {
+        libc::proc_pid_rusage(
+            pid,
+            libc::RUSAGE_INFO_V2,
+            info.as_mut_ptr().cast::<libc::rusage_info_t>(),
+        )
+    };
+    if r != 0 {
+        return Err(last_error());
+    }
+    // SAFETY: zero-initialized (every field is an integer or byte array, valid when zero) and
+    // filled by the successful call above.
+    Ok(unsafe { info.assume_init() }.ri_phys_footprint)
+}
+
+/// Physical memory of the machine (bytes): `hw.memsize`.
+#[cfg(target_os = "macos")]
+pub(crate) fn physical_memory() -> io::Result<u64> {
+    let mut value: u64 = 0;
+    let mut len = std::mem::size_of::<u64>();
+    // SAFETY: the name is NUL-terminated; `value` is a local `u64` and `len` its size, so the
+    // kernel writes at most 8 bytes; no new value is set (null pointer, length 0).
+    let r = unsafe {
+        libc::sysctlbyname(
+            c"hw.memsize".as_ptr(),
+            (&raw mut value).cast::<libc::c_void>(),
+            &mut len,
+            ptr::null_mut(),
+            0,
+        )
+    };
+    if r != 0 {
+        return Err(last_error());
+    }
+    if len != std::mem::size_of::<u64>() {
+        return Err(io::Error::other("unexpected size of hw.memsize"));
+    }
+    Ok(value)
+}

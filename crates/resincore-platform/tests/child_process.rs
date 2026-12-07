@@ -97,6 +97,7 @@ fn child_main() {
         Some("echo") => child_echo(),
         Some("bye") => child_bye(),
         Some("block") => child_block(),
+        Some("hold") => child_hold(),
         Some("exit42") => 42,
         _ => 90,
     };
@@ -195,6 +196,14 @@ fn child_block() -> i32 {
     let mut buf = [0u8; 16];
     let _ = pipe.read(&mut buf);
     43
+}
+
+/// Like `child_block`, holding 32 MiB of touched memory while it waits.
+fn child_hold() -> i32 {
+    let block = std::hint::black_box(vec![7u8; 32 << 20]);
+    let code = child_block();
+    std::hint::black_box(&block);
+    code
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -312,6 +321,27 @@ fn kill_ends_a_blocked_child() {
     #[cfg(unix)]
     assert_eq!(status, ExitStatus::Signal(9));
     wait_for_eof(&mut parent);
+}
+
+#[test]
+fn memory_of_a_child_is_measured() {
+    if is_child() {
+        return;
+    }
+    let ChannelPair { mut parent, child } = ChannelPair::new().unwrap();
+    let mut cmd = child_command("hold");
+    let t = cmd.pass_pipe(child).unwrap();
+    cmd.env(TOKEN_A, t);
+    let mut proc = ChildProcess::spawn(cmd).unwrap();
+    assert_eq!(read_some(&mut parent, 5), b"ready");
+    let bytes = proc.private_bytes().expect("child memory");
+    eprintln!("child holding 32 MiB: {bytes} private bytes");
+    assert!(bytes >= 28 << 20, "{bytes}");
+    assert!(bytes < resincore_platform::memory::physical_memory().unwrap());
+    proc.kill().unwrap();
+    wait_or_kill(&mut proc);
+    // Reaped: its pid may be another process's now.
+    assert!(proc.private_bytes().is_err());
 }
 
 #[test]

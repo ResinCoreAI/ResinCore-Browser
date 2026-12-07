@@ -105,6 +105,18 @@ impl ImageState {
         self.decoded_bytes
     }
 
+    /// Drop every decoded bitmap (a frozen page, phase-3 design §16.1); returns the bytes freed.
+    /// The natural sizes stay, so layout does not move, and each dropped image is asked for
+    /// again by the next [`Page::pending_resources`].
+    pub(crate) fn drop_decoded(&mut self) -> usize {
+        for e in &mut self.entries {
+            if matches!(e.status, Status::Ready(_)) {
+                e.status = Status::Pending;
+            }
+        }
+        std::mem::take(&mut self.decoded_bytes)
+    }
+
     /// Requests not yet answered.
     pub fn outstanding(&self) -> usize {
         self.entries

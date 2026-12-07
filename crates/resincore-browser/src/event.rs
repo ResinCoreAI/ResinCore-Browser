@@ -171,6 +171,9 @@ pub enum ShellEvent {
     RendererGone(RendererId),
     /// The network service was restarted (design §13.1): every request in flight failed.
     NetRestarted,
+    /// The runtime measured the memory of every process (design §16.3): background tabs may
+    /// be frozen or discarded.
+    Memory(crate::lifecycle::MemoryReport),
 }
 
 /// Everything the browser core asks of the outside world.

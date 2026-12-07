@@ -79,8 +79,10 @@ struct FakeState {
     pages: BTreeMap<String, FakeResponse>,
     errors: BTreeMap<String, NetError>,
     queue: VecDeque<FromNet>,
-    /// Requests held while paused (id, URL, a download).
-    held: Vec<(ReqId, String, bool)>,
+    /// Requests held while paused (id, URL, destination).
+    held: Vec<(ReqId, String, Destination)>,
+    /// Cookie state reported before the response of a document, by URL (fragment removed).
+    cookies: BTreeMap<String, bool>,
     paused: bool,
     next_body: u32,
     chunk: usize,
@@ -133,9 +135,18 @@ impl FakeNet {
                 std::mem::take(&mut s.held)
             }
         };
-        for (req, url, download) in held {
-            self.answer(req, &url, download);
+        for (req, url, destination) in held {
+            self.answer(req, &url, destination);
         }
+    }
+
+    /// Report `FromNet::SiteCookies` with `has_cookies` before the response of a document at
+    /// `url` (as `NetService` does for every document; without this call none is sent).
+    pub fn set_site_cookies(&self, url: &str, has_cookies: bool) {
+        self.0
+            .borrow_mut()
+            .cookies
+            .insert(url.to_owned(), has_cookies);
     }
 
     /// URLs fetched so far, in order.
@@ -148,9 +159,10 @@ impl FakeNet {
         self.0.borrow().cancelled.clone()
     }
 
-    /// Answer `req` for `url`; a `download` request also gets `DownloadProgress` after
-    /// each chunk, as `NetService` sends.
-    fn answer(&self, req: ReqId, url: &str, download: bool) {
+    /// Answer `req` for `url`; a download also gets `DownloadProgress` after each chunk, as
+    /// `NetService` sends.
+    fn answer(&self, req: ReqId, url: &str, destination: Destination) {
+        let download = destination == Destination::Download;
         let mut s = self.0.borrow_mut();
         let key = url.split('#').next().unwrap_or(url);
         let Some(page) = s.pages.get(key).cloned() else {
@@ -170,6 +182,11 @@ impl FakeNet {
                 BoundedString::truncated(name),
                 BoundedString::truncated(value),
             ));
+        }
+        if destination == Destination::Document
+            && let Some(has_cookies) = s.cookies.get(key).copied()
+        {
+            s.queue.push_back(FromNet::SiteCookies { req, has_cookies });
         }
         s.queue.push_back(FromNet::Response {
             req,
@@ -207,7 +224,6 @@ impl NetLink for FakeNet {
                 destination,
                 ..
             } => {
-                let download = destination == Destination::Download;
                 let paused = {
                     let mut s = self.0.borrow_mut();
                     s.fetched.push(url.as_str().to_owned());
@@ -217,9 +233,9 @@ impl NetLink for FakeNet {
                     self.0
                         .borrow_mut()
                         .held
-                        .push((req, url.as_str().to_owned(), download));
+                        .push((req, url.as_str().to_owned(), destination));
                 } else {
-                    self.answer(req, url.as_str(), download);
+                    self.answer(req, url.as_str(), destination);
                 }
             }
             ToNet::Cancel(req) => {
@@ -238,9 +254,9 @@ impl NetLink for FakeNet {
                     FromNet::BodyChunk { body: b, .. } | FromNet::BodyEnd { body: b } => {
                         Some(*b) != body
                     }
-                    FromNet::Failed { req: r, .. } | FromNet::DownloadProgress { req: r, .. } => {
-                        *r != req
-                    }
+                    FromNet::Failed { req: r, .. }
+                    | FromNet::DownloadProgress { req: r, .. }
+                    | FromNet::SiteCookies { req: r, .. } => *r != req,
                     _ => true,
                 });
             }
@@ -289,6 +305,7 @@ mod tests {
                 FromNet::Failed { error, .. } => format!("fail {error:?}"),
                 FromNet::DownloadProgress { .. } => "progress".into(),
                 FromNet::SandboxStatus(_) => "sandbox".into(),
+                FromNet::SiteCookies { .. } => "cookies".into(),
             });
         }
         assert_eq!(
