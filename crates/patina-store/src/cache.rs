@@ -259,6 +259,11 @@ impl CacheStore {
             return Ok(None);
         };
         let (id, len, crc) = (e.body_id, e.body_len, e.body_crc);
+        if len > self.opts.max_body_bytes {
+            // A damaged index entry: never size a buffer from it.
+            self.remove(key)?;
+            return Ok(None);
+        }
         let data = match std::fs::File::open(self.body_path(id)) {
             Ok(f) => {
                 let mut data = Vec::with_capacity(usize::try_from(len).unwrap_or(0));

@@ -384,7 +384,11 @@ impl<S: Schema> Table<S> {
                 }
             }
         }
-        self.maybe_compact()
+        // The batch is written and applied: a failed automatic compaction must not report
+        // it as failed (callers would retry or reuse ids). It is tried again after the next
+        // write; a lost file handle shows up there as `StoreError::Closed`.
+        self.maybe_compact();
+        Ok(())
     }
 
     /// True when design §10's compaction rule holds: file over 1 MiB and more than half
@@ -394,11 +398,10 @@ impl<S: Schema> Table<S> {
         s.file_bytes > COMPACT_MIN_FILE_BYTES && s.garbage_bytes() * 2 > s.file_bytes
     }
 
-    fn maybe_compact(&mut self) -> Result<(), StoreError> {
+    fn maybe_compact(&mut self) {
         if self.needs_compaction() {
-            self.compact()?;
+            let _ = self.compact();
         }
-        Ok(())
     }
 
     /// Rewrites the file with only the live entries (atomic replace).

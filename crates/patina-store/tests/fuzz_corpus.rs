@@ -6,7 +6,7 @@ mod common;
 
 use common::{Rng, TempDir, quiet};
 use patina_store::fuzzing::store_records;
-use patina_store::log::{HEADER_LEN, encode_frame};
+use patina_store::log::{HEADER_LEN, Records, encode_frame};
 use patina_store::profile::Profile;
 use patina_store::session::{SessionEntry, SessionStub, TabSnapshot};
 
@@ -174,6 +174,47 @@ fn fuzz_body_over_corpus() {
             corpus.push(m);
         }
     }
+    // Third mode: real payloads (and payloads with one bit flipped) as `kind | len | payload`
+    // chunks, which the target frames with correct checksums so they reach the decoders.
+    // Selector = the target's table index; the stub file has none.
+    let selectors = [
+        Some(0u8),
+        Some(1),
+        Some(2),
+        Some(3),
+        None,
+        Some(4),
+        Some(5),
+        Some(6),
+        Some(7),
+    ];
+    let mut reached = 0;
+    for (f, sel) in files.iter().zip(selectors) {
+        let Some(sel) = sel else { continue };
+        let recs: Vec<(u8, Vec<u8>)> = Records::new(f, HEADER_LEN)
+            .map(|r| (r.kind, r.payload.to_vec()))
+            .collect();
+        assert!(!recs.is_empty());
+        let chunks = |recs: &[(u8, Vec<u8>)]| {
+            let mut m = vec![sel];
+            for (k, p) in recs {
+                m.push(*k);
+                m.extend_from_slice(&(p.len() as u16).to_le_bytes());
+                m.extend_from_slice(p);
+            }
+            m
+        };
+        corpus.push(chunks(&recs));
+        for (ri, (_, p)) in recs.iter().enumerate() {
+            for bit in 0..(p.len() * 8).min(400) {
+                let mut flipped = recs.clone();
+                flipped[ri].1[bit / 8] ^= 1 << (bit % 8);
+                corpus.push(chunks(&flipped));
+                reached += 1;
+            }
+        }
+    }
+    assert!(reached > 1000);
     // Hand-made frames: valid CRC with payloads that do not decode, unknown kinds, huge counts.
     for sel in 0..8u8 {
         let mut m = vec![sel];

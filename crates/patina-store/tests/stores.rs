@@ -491,3 +491,82 @@ fn default_sync_policy_compacts_and_reopens() {
     assert_eq!(h.get("https://k3.test/").unwrap().visit_count, 80);
     assert_eq!(report.file.dropped_tail_bytes, 0);
 }
+
+#[test]
+fn file_and_entry_caps() {
+    use patina_store::history::{HistorySchema, Visit};
+    use patina_store::settings::SettingsSchema;
+    use patina_store::table::{Op, Table};
+
+    let dir = TempDir::new("caps");
+    let path = dir.join("h.log");
+    let opts = LogOptions {
+        max_file_bytes: 64 * 1024,
+        ..quiet()
+    };
+    let visit = |n: usize| Visit {
+        title: "t".repeat(n),
+        last_visit_ms: 1,
+        visit_count: 1,
+    };
+    let (mut t, _) = Table::<HistorySchema>::open(&path, opts).unwrap();
+    // Rewriting one key fills the file with garbage: at the cap the write compacts and
+    // retries instead of failing.
+    for _ in 0..100 {
+        t.put("https://a.test/".into(), visit(1000)).unwrap();
+    }
+    assert!(t.compactions() > 0);
+    assert!(t.stats().file_bytes <= 64 * 1024);
+    // Distinct keys: once live data fills the cap, the write fails and changes nothing.
+    let mut i = 0;
+    let err = loop {
+        match t.put(format!("https://k{i}.test/"), visit(1000)) {
+            Ok(()) => i += 1,
+            Err(e) => break e,
+        }
+    };
+    assert!(matches!(err, StoreError::Full), "{err:?}");
+    let before = (t.len(), t.stats());
+    assert!(t.put(format!("https://k{i}.test/"), visit(1000)).is_err());
+    assert_eq!((t.len(), t.stats()), before);
+    drop(t);
+    let (mut t, report) = Table::<HistorySchema>::open(&path, opts).unwrap();
+    assert_eq!(t.len(), before.0);
+    assert_eq!(report.file.dropped_tail_bytes, 0);
+    // A field over its cap is refused before anything is written.
+    let len = t.stats().file_bytes;
+    let long_url = format!("https://a.test/{}", "x".repeat(70_000));
+    assert!(matches!(
+        t.put(long_url, visit(0)),
+        Err(StoreError::ValueTooLarge(_))
+    ));
+    assert_eq!(t.stats().file_bytes, len);
+
+    // Entry cap: a batch that would pass it writes nothing.
+    let spath = dir.join("s.log");
+    let (mut s, _) = Table::<SettingsSchema>::open(&spath, quiet()).unwrap();
+    let max = patina_store::settings::MAX_ENTRIES;
+    let ops = |range: std::ops::Range<usize>| {
+        range
+            .map(|i| Op::Put(format!("k{i}"), SettingValue::Int(i as i64)))
+            .collect::<Vec<_>>()
+    };
+    assert!(matches!(
+        s.write(ops(0..max + 1)),
+        Err(StoreError::TooManyEntries)
+    ));
+    assert_eq!(s.stats().file_bytes, patina_store::log::HEADER_LEN as u64);
+    s.write(ops(0..max)).unwrap();
+    assert!(matches!(
+        s.put("one-more".into(), SettingValue::Bool(true)),
+        Err(StoreError::TooManyEntries)
+    ));
+    // Replacing, and deleting to make room, still work at the cap.
+    s.put("k0".into(), SettingValue::Bool(true)).unwrap();
+    s.write(vec![
+        Op::Delete("k1".into()),
+        Op::Put("new".into(), SettingValue::Int(0)),
+    ])
+    .unwrap();
+    assert_eq!(s.len(), max);
+}

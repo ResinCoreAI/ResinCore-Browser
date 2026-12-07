@@ -1,9 +1,11 @@
 //! Body of the fuzz target `store_records` (design §18), here so that a normal test can run
 //! it over a corpus. Not part of the stable API.
 //!
-//! [`store_records`] treats its input as a table file in two ways: as-is (checked against
-//! every table's header), and with byte 0 choosing a table and the rest following a valid
-//! header (so the fuzzer reaches the record and payload decoders without guessing the magic).
+//! [`store_records`] treats its input as a table file in three ways: as-is (checked against
+//! every table's header); with byte 0 choosing a table and the rest following a valid header
+//! (so the fuzzer reaches the record scanner without guessing the magic); and with byte 0
+//! choosing a table and the rest parsed as `kind | len u16 | payload` chunks that are framed
+//! with correct checksums (so arbitrary payloads reach the typed decoders).
 //! It also decodes the input as a session stub. Invariants, besides not panicking:
 //!
 //! - records are contiguous from the header, each of kind ≠ 0 and payload ≤ 1 MiB, and
@@ -31,7 +33,27 @@ pub fn store_records(data: &[u8]) {
         let mut file = header(tag_of(t)).to_vec();
         file.extend_from_slice(rest);
         check_table(t, &file);
+        // Third mode: frame the payloads with correct checksums, so that every input reaches
+        // the payload decoders instead of failing the CRC.
+        check_table(t, &reframe(t, rest));
     }
+}
+
+/// Parses `data` as chunks of `kind u8 | len u16 LE | payload` (length clipped to what is
+/// left; kind 0 becomes 1) and writes them as a table file with valid frames.
+fn reframe(t: u8, mut data: &[u8]) -> Vec<u8> {
+    let mut file = header(tag_of(t)).to_vec();
+    while let Some((&kind, rest)) = data.split_first() {
+        let (len, rest) = match rest {
+            [a, b, rest @ ..] => (usize::from(u16::from_le_bytes([*a, *b])), rest),
+            _ => (rest.len(), &[][..]),
+        };
+        let len = len.min(rest.len());
+        let (payload, rest) = rest.split_at(len);
+        encode_frame(&mut file, kind.max(1), payload).expect("payload under the cap");
+        data = rest;
+    }
+    file
 }
 
 fn tag_of(t: u8) -> [u8; 4] {
