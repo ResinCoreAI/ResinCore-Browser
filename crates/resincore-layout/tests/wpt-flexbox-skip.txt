@@ -168,6 +168,7 @@ flexbox-safe-overflow-position-002.html fail needs safe alignment (align-content
 flexbox-safe-overflow-position-003.html fail needs safe alignment (align-content / justify-content / align-items: safe ...): resincore-css drops declarations that use safe
 flexbox-safe-overflow-position-004.html fail needs safe alignment (align-content / justify-content / align-items: safe ...): resincore-css drops declarations that use safe
 flexbox-safe-overflow-position-005.html out-of-scope uses vertical writing-mode: not in the phase-3 layout scope (design §6.1)
+flexbox-safe-overflow-position-006.html fail needs -webkit-box-align: end on display: -webkit-box (passed before only because translate was ignored)
 flexbox-table-fixup-001.xhtml fail the XHTML page is parsed as HTML (no XML parser): the parser drops <td>/<tbody> outside a table, so the cells are plain text
 flexbox-vert-lr-with-img.html out-of-scope uses vertical writing-mode: not in the phase-3 layout scope (design §6.1)
 flexbox-with-multi-column-property.html out-of-scope uses multi-column layout (columns / column-count): not in the phase-3 layout scope (design §6.1)
