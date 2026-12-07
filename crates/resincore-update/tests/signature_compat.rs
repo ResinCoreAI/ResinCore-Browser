@@ -86,5 +86,10 @@ fn trusted_keys_are_32_byte_ed25519_keys() {
     for key in TRUSTED_KEYS {
         let raw = encoding::base64_decode(key).unwrap_or_else(|| panic!("{key}: not base64"));
         assert_eq!(raw.len(), 32, "{key}");
+        let raw: [u8; 32] = raw.try_into().unwrap();
+        assert!(
+            ed25519_dalek::VerifyingKey::from_bytes(&raw).is_ok(),
+            "{key}: not a valid ed25519 point"
+        );
     }
 }

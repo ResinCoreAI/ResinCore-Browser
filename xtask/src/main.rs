@@ -4,6 +4,8 @@
 //! - `ci`: run the whole CI suite locally (fmt, clippy, tests, cargo-deny,
 //!   fuzz type-check, release build, startup and binary-size budgets). This
 //!   is the gate before pushing or tagging; GitHub CI only runs on demand.
+//! - `c-free`: fail if a crate in the build graph of any release target compiles C, C++ or
+//!   assembler (ADR 0023); part of `ci`.
 //! - `keygen --out <file>`: create an ed25519 update-signing key (PKCS#8,
 //!   base64) and print its public key for `crates/resincore-update/src/keys.rs`.
 //! - `pubkey [--key-env <VAR>]`: print the public key of the signing key in `$VAR`.
@@ -37,8 +39,6 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{env, fs};
 
-use aws_lc_rs::rand::SystemRandom;
-use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use resincore_update::encoding::{base64_decode, base64_encode};
 use resincore_update::manifest::{self, AssetEntry, Manifest, SCHEMA};
 use resincore_update::{Version, keys::TRUSTED_KEYS};
@@ -48,6 +48,8 @@ mod bench;
 mod codegen;
 mod data;
 mod first_frame;
+mod purity;
+mod signing;
 mod vendor;
 
 type Result<T> = std::result::Result<T, String>;
@@ -63,6 +65,10 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("ci") => ci(),
+        Some("c-free") => purity::run(
+            &env::var("CARGO").unwrap_or_else(|_| "cargo".into()),
+            &workspace_root(),
+        ),
         Some("keygen") => keygen(&args[1..]),
         Some("pubkey") => pubkey(&args[1..]),
         Some("make-manifest") => make_manifest(&args[1..]),
@@ -74,7 +80,7 @@ fn main() -> ExitCode {
         Some("fetch-data") => data::fetch(&workspace_root(), &args[1..]),
         Some("verify-unicode") => data::verify_unicode(&workspace_root(), &args[1..]),
         Some("bench" | "bench-phase1") => bench::run(&workspace_root(), &args[1..]),
-        _ => Err("usage: cargo xtask <ci|gen|vendor-check|fetch-data|verify-unicode|bench|keygen|pubkey|make-manifest|sign-manifest|verify-manifest|bench-startup> [options]".into()),
+        _ => Err("usage: cargo xtask <ci|c-free|gen|vendor-check|fetch-data|verify-unicode|bench|keygen|pubkey|make-manifest|sign-manifest|verify-manifest|bench-startup> [options]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -140,6 +146,11 @@ fn ci() -> Result<()> {
 === shipped binary has no test-only dependencies"
     );
     shell_deps_clean(&cargo, &root)?;
+    println!(
+        "
+=== pure Rust: no C toolchain in the build graph (ADR 0023)"
+    );
+    purity::run(&cargo, &root)?;
     run(
         "clippy",
         &[
@@ -329,17 +340,16 @@ fn keygen(args: &[String]) -> Result<()> {
             out.display()
         ));
     }
-    let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).map_err(|e| e.to_string())?;
-    let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).map_err(|e| e.to_string())?;
+    let (pkcs8, public) = signing::generate()?;
     if let Some(dir) = out.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    fs::write(&out, base64_encode(pkcs8.as_ref())).map_err(|e| e.to_string())?;
+    fs::write(&out, base64_encode(&pkcs8)).map_err(|e| e.to_string())?;
     println!(
         "private key written to {} (keep it secret; never commit it)",
         out.display()
     );
-    println!("public key: {}", base64_encode(pair.public_key().as_ref()));
+    println!("public key: {}", base64_encode(&public));
     Ok(())
 }
 
@@ -405,24 +415,22 @@ fn sig_path(manifest: &Path) -> PathBuf {
 }
 
 /// Load the signing key from the environment variable named by `--key-env`.
-fn load_key(args: &[String]) -> Result<Ed25519KeyPair> {
+fn load_key(args: &[String]) -> Result<ed25519_dalek::SigningKey> {
     let var = opt(args, "--key-env").unwrap_or("RESINCORE_UPDATE_SIGNING_KEY");
     let key_b64 = env::var(var).map_err(|_| format!("${var} is not set"))?;
     let pkcs8 = base64_decode(key_b64.trim()).ok_or("signing key is not valid base64")?;
-    Ed25519KeyPair::from_pkcs8(&pkcs8)
-        .or_else(|_| Ed25519KeyPair::from_pkcs8_maybe_unchecked(&pkcs8))
-        .map_err(|_| "signing key is not an ed25519 PKCS#8 document".into())
+    signing::load(&pkcs8)
 }
 
 fn pubkey(args: &[String]) -> Result<()> {
-    println!("{}", base64_encode(load_key(args)?.public_key().as_ref()));
+    println!("{}", base64_encode(&signing::public(&load_key(args)?)));
     Ok(())
 }
 
 fn sign_manifest(args: &[String]) -> Result<()> {
     let path = Path::new(req(args, "--manifest")?);
     let pair = load_key(args)?;
-    let public = base64_encode(pair.public_key().as_ref());
+    let public = base64_encode(&signing::public(&pair));
     if !TRUSTED_KEYS.contains(&public.as_str()) {
         return Err(format!(
             "this key (public {public}) is not in crates/resincore-update/src/keys.rs; \
@@ -430,7 +438,7 @@ fn sign_manifest(args: &[String]) -> Result<()> {
         ));
     }
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
-    let sig = base64_encode(pair.sign(&bytes).as_ref());
+    let sig = base64_encode(&signing::sign(&pair, &bytes));
     fs::write(sig_path(path), &sig).map_err(|e| e.to_string())?;
     Manifest::verify_and_parse(&bytes, sig.as_bytes(), TRUSTED_KEYS).map_err(|e| e.to_string())?;
     println!("signed {} -> {}", path.display(), sig_path(path).display());

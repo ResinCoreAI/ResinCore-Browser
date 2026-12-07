@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use aws_lc_rs::digest;
-use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{Error, encoding};
 
@@ -69,14 +69,15 @@ impl Manifest {
         if signature.len() != 64 {
             return Err(Error::BadSignature);
         }
+        let signature = Signature::from_slice(&signature).map_err(|_| Error::BadSignature)?;
+        // RFC 8032 verification (cofactorless, canonical `S` required): the same check the
+        // `aws-lc-rs` verifier made before 0.2.0, so old and new builds agree on every
+        // signature (tests/signature_compat.rs).
         let verified = trusted_keys.iter().any(|key| {
             encoding::base64_decode(key)
-                .filter(|k| k.len() == 32)
-                .is_some_and(|k| {
-                    UnparsedPublicKey::new(&ED25519, k)
-                        .verify(manifest_bytes, &signature)
-                        .is_ok()
-                })
+                .and_then(|k| <[u8; 32]>::try_from(k).ok())
+                .and_then(|k| VerifyingKey::from_bytes(&k).ok())
+                .is_some_and(|k| k.verify(manifest_bytes, &signature).is_ok())
         });
         if !verified {
             return Err(Error::BadSignature);
@@ -115,29 +116,32 @@ impl Manifest {
 
 /// Lowercase hex SHA-256 of `data`.
 pub fn sha256_hex(data: &[u8]) -> String {
-    encoding::hex_encode(digest::digest(&digest::SHA256, data).as_ref())
+    encoding::hex_encode(&Sha256::digest(data))
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use aws_lc_rs::rand::SystemRandom;
-    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+    use ed25519_dalek::{Signer, SigningKey};
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     pub(crate) struct TestKey {
-        pub pair: Ed25519KeyPair,
+        pub pair: SigningKey,
         pub public_b64: String,
     }
 
     impl TestKey {
+        /// A fresh test key (distinct seeds, no randomness needed).
         pub fn new() -> TestKey {
-            let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
-            let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
-            let public_b64 = encoding::base64_encode(pair.public_key().as_ref());
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let seed: [u8; 32] = Sha256::digest(n.to_le_bytes()).into();
+            let pair = SigningKey::from_bytes(&seed);
+            let public_b64 = encoding::base64_encode(pair.verifying_key().as_bytes());
             TestKey { pair, public_b64 }
         }
         pub fn sign(&self, data: &[u8]) -> Vec<u8> {
-            encoding::base64_encode(self.pair.sign(data).as_ref()).into_bytes()
+            encoding::base64_encode(&self.pair.sign(data).to_bytes()).into_bytes()
         }
     }
 

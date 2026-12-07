@@ -52,6 +52,11 @@ deny = [
     # TLS policy: rustls only.
     { crate = "openssl", reason = "TLS must be rustls" },
     { crate = "native-tls", reason = "TLS must be rustls" },
+    # ADR 0023: pure Rust, no C or assembler compiled (also `cargo xtask c-free`).
+    { crate = "aws-lc-rs", reason = "C library; crypto is RustCrypto/dalek (ADR 0023)" },
+    { crate = "aws-lc-sys", reason = "C library; crypto is RustCrypto/dalek (ADR 0023)" },
+    { crate = "ring", reason = "C and assembler; crypto is RustCrypto/dalek (ADR 0023)" },
+    { crate = "openssl-sys", reason = "C library (ADR 0023)" },
 ]
 
 [sources]

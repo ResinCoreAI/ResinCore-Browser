@@ -41,6 +41,9 @@ jobs:
           done
       - name: generated tables are up to date
         run: cargo xtask gen all --check
+      # ADR 0023: no crate in the build graph of any release target compiles C, C++ or asm.
+      - name: pure Rust (no C toolchain in the build graph)
+        run: cargo xtask c-free
 
   test:
     name: test (${{ matrix.os }})

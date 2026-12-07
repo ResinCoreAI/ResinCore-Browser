@@ -42,3 +42,7 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
+# As in the workspace: lints that MSRV 1.89 enables (ADR 0023), applied separately.
+collapsible_if = "allow"
+chunks_exact_to_as_chunks = "allow"
+manual_is_multiple_of = "allow"
