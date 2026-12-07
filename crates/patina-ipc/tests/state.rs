@@ -326,10 +326,11 @@ fn tiles_must_be_granted_and_released() {
             .is_err()
     );
     assert_eq!(st.granted_tiles(), 1);
-    let many: Vec<(u32, u32)> = (1..64).map(|i| (i, 100 + i)).collect();
+    let max = patina_ipc::renderer::MAX_TILES;
+    let many: Vec<(u32, u32)> = (1..max as u32).map(|i| (i, 1000 + i)).collect();
     assert_eq!(st.note_sent(&grant(many)), Ok(()));
-    assert!(st.note_sent(&grant(vec![(200, 300)])).is_err());
-    assert_eq!(st.granted_tiles(), 64);
+    assert!(st.note_sent(&grant(vec![(5000, 6000)])).is_err());
+    assert_eq!(st.granted_tiles(), max);
 }
 
 #[test]
