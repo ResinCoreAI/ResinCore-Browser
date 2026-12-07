@@ -3,6 +3,9 @@
     python docs/design/ui-rework/build.py          # write the HTML files
     python docs/design/ui-rework/build.py --png    # and render PNGs with headless Chrome/Edge
 
+index.html is written from index.src.html with every picture embedded, so it shows its images
+anywhere (preview panes that block relative files included).
+
 Rules the mockups keep, so every one of them can be drawn by our own rasterizer:
 - fonts: only the vendored faces in crates/resincore-text/data/fonts (Noto Sans, Noto Sans Thai,
   Sarabun; Regular only, bold is synthetic as in the engine);
@@ -12,8 +15,10 @@ Windows 11 conventions: caption buttons on the right (46 px wide), app icon and 
 4 px control radius, 8 px flyout radius, accent underline on the focused text field.
 """
 
+import base64
 import functools
 import http.server
+import re
 import os
 import pathlib
 import shutil
@@ -514,8 +519,10 @@ MOCKUPS = [
 
 
 def write_html():
+    names = {n for n, _ in MOCKUPS}
     for old in HERE.glob("[0-9]-*.*"):
-        old.unlink()
+        if old.stem not in names:  # a mockup that no longer exists
+            old.unlink()
     for name, fn in MOCKUPS:
         (HERE / f"{name}.html").write_text(fn(), encoding="utf-8", newline="\n")
 
@@ -556,7 +563,17 @@ def render_png():
         shutil.rmtree(prof, ignore_errors=True)
 
 
+def write_index():
+    def embed(m):
+        data = base64.b64encode((HERE / m.group(2)).read_bytes()).decode()
+        return f'{m.group(1)}="data:image/png;base64,{data}"'
+    src = (HERE / "index.src.html").read_text(encoding="utf-8")
+    out = re.sub(r'(src)="([^"]+\.png)"', embed, src)
+    (HERE / "index.html").write_text(out, encoding="utf-8", newline="\n")
+
+
 if __name__ == "__main__":
     write_html()
     if "--png" in sys.argv:
         render_png()
+    write_index()

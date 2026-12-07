@@ -3,7 +3,8 @@
 Branch `ui-rework`. No chrome code has changed yet. Pick one direction (or a mix), then the work
 starts in `crates/resincore-browser/src/chrome.rs`.
 
-Open [`index.html`](index.html) to compare them side by side. Each mockup is a 1440×900 Windows
+Open [`index.html`](index.html) to compare them side by side (it embeds the pictures, so it
+works in any viewer; `build.py` writes it from `index.src.html`). Each mockup is a 1440×900 Windows
 window (`N-name.png`, made from `N-name.html` by `python docs/design/ui-rework/build.py --png`,
 which serves the repo over local HTTP so the vendored fonts load; opened straight from disk the
 HTML may fall back to system fonts, so the PNGs are the reference). The five round-1 mockups are
