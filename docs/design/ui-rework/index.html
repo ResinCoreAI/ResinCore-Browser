@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>ResinCore chrome rework — 5 mockups</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.55 'Segoe UI', 'Leelawadee UI', 'Noto Sans', 'Noto Sans Thai', sans-serif; background: #ECEAE6; color: #222; }
+header { padding: 20px 28px 8px; }
+h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+header p { margin: 0; color: #555; max-width: 980px; }
+.row { display: flex; gap: 18px; overflow-x: auto; padding: 16px 28px 28px; scroll-snap-type: x mandatory; }
+.card { flex: none; width: 640px; background: #fff; border: 1px solid #D6D2CB; border-radius: 10px; overflow: hidden; scroll-snap-align: start; }
+.card a img { display: block; width: 640px; height: 400px; border-bottom: 1px solid #E3E0DA; }
+.card .t { padding: 12px 16px 2px; font-weight: 600; font-size: 15px; display: flex; gap: 8px; align-items: baseline; }
+.card .t span { font-weight: 400; color: #777; font-size: 12.5px; }
+.card dl { margin: 0; padding: 4px 16px 14px; display: grid; grid-template-columns: 84px 1fr; gap: 4px 10px; font-size: 13px; }
+.card dt { color: #8A6A3A; font-weight: 600; }
+.card dd { margin: 0; }
+.sw { display: inline-block; width: 11px; height: 11px; border-radius: 2px; vertical-align: -1px; border: 1px solid rgba(0,0,0,.15); }
+.cost { display: inline-block; padding: 0 7px; border-radius: 4px; font-size: 12px; font-weight: 600; }
+.lo { background: #DFF0DC; color: #2F5F2A; } .md { background: #F7EBCF; color: #77520C; } .hi { background: #F6DCD6; color: #7A2C1E; }
+table { border-collapse: collapse; margin: 0 28px 32px; background: #fff; font-size: 13px; }
+td, th { border: 1px solid #DDD8D0; padding: 6px 10px; text-align: left; }
+th { background: #F5F2EC; }
+</style></head>
+<body>
+<header>
+<h1>ResinCore Browser — chrome rework, 5 directions</h1>
+<p>Each mockup is a full 1280×800 window with the same page, a pinned tab, a loading tab and Thai + English text,
+so only the chrome differs. Click a picture for full size. Built only from what our rasterizer can draw:
+flat fills, 1 px borders, alpha, anti-aliased rounded shapes, Noto Sans / Noto Sans Thai / Sarabun Regular (synthetic bold).
+Today: OS caption ≈32 px + tabs 36 + toolbar 40, grey <span class="sw" style="background:#DEE1E6"></span> and blue <span class="sw" style="background:#1A73E8"></span>.
+Details in <a href="README.md">README.md</a>.</p>
+</header>
+
+<div class="row">
+
+<div class="card"><a href="1-refined.png"><img src="1-refined.png" alt="Mockup 1"></a>
+<div class="t">1 · Refined <span>evolution of today, tabs in the caption</span></div>
+<dl>
+<dt>Layout</dt><dd>Tabs drawn in the window caption with our own min/max/close; active tab joins the toolbar; pill address field, host dark, path dimmed; download chips with progress.</dd>
+<dt>Sizes</dt><dd>Caption+tabs 42, toolbar 44 → 86 px (+22 px page). Tabs ≤220, pinned 44, buttons 32, field 34.</dd>
+<dt>Colours</dt><dd><span class="sw" style="background:#E7E2DA"></span> #E7E2DA <span class="sw" style="background:#FCFBF9"></span> #FCFBF9 <span class="sw" style="background:#C9782A"></span> resin amber #C9782A</dd>
+<dt>Cost</dt><dd><span class="cost md">medium · 3–5 d</span> Drawing is a <code>round_rect</code> on <code>fill_path</code>. The cost is the custom caption: no decorations, <code>drag_window</code> / <code>drag_resize_window</code>, and Snap Layouts needs a Win32 <code>WM_NCHITTEST</code> hook winit lacks. With the OS caption kept: 1–2 d.</dd>
+</dl></div>
+
+<div class="card"><a href="2-compact.png"><img src="2-compact.png" alt="Mockup 2"></a>
+<div class="t">2 · Compact <span>one row; the active tab is the address field</span></div>
+<dl>
+<dt>Layout</dt><dd>Nav buttons, then tabs; the active tab grows into the address field, others fixed 150 px; tab count, downloads, menu. Downloads as a panel over the page, no bottom bar.</dd>
+<dt>Sizes</dt><dd>One 40 px row (+36 px page). Tabs 28 px high, buttons 28.</dd>
+<dt>Colours</dt><dd><span class="sw" style="background:#F3F4F6"></span> #F3F4F6 <span class="sw" style="background:#fff"></span> white field <span class="sw" style="background:#2F6FD6"></span> #2F6FD6</dd>
+<dt>Cost</dt><dd><span class="cost lo">low–medium · 2–3 d</span> Little new drawing; <code>Layout</code> changes most (field moves with the active tab: focus, IME, suggestions). Panel over page tiles needs a compositor overlay layer. Weakest for Thai titles (~12 chars).</dd>
+</dl></div>
+
+<div class="card"><a href="3-vertical-tabs.png"><img src="3-vertical-tabs.png" alt="Mockup 3"></a>
+<div class="t">3 · Vertical tabs <span>sidebar with pinned tiles and groups</span></div>
+<dl>
+<dt>Layout</dt><dd>Left sidebar: pinned tiles (4 wide), a tab group, full-width tab rows, new tab, downloads at the bottom. Toolbar above the page only, sidebar collapses to a 56 px rail. Update bar under the page.</dd>
+<dt>Sizes</dt><dd>Sidebar 264 (200–360), tiles 40, rows 34, toolbar 44. Page +32 px taller, 264 px narrower.</dd>
+<dt>Colours</dt><dd><span class="sw" style="background:#EEF1F4"></span> #EEF1F4 <span class="sw" style="background:#3C6E8F"></span> slate #3C6E8F <span class="sw" style="background:#E8F0F6"></span> #E8F0F6</dd>
+<dt>Cost</dt><dd><span class="cost hi">medium–high · 4–6 d</span> Page origin x≠0 touches tiles, input, damage, IME rect; scrolling list (<code>PushScroll</code> exists), vertical drag. Groups are new browser state (<code>browser.rs</code>, wave C) → later. Best for long Thai titles.</dd>
+</dl></div>
+
+<div class="card"><a href="4-thai-first.png"><img src="4-thai-first.png" alt="Mockup 4"></a>
+<div class="t">4 · Thai-first typography <span>Sarabun UI, tall rows, bilingual labels</span></div>
+<dl>
+<dt>Layout</dt><dd>Today's structure, taller rows so stacked marks (ปุ่ม ญี่ปุ่น ก็ได้) breathe; labelled buttons (Thai + English); Thai domain shown decoded; status bubble; Thai digits and BE date.</dd>
+<dt>Sizes</dt><dd>Tabs 48, toolbar 52, bars 52; text 15 px (address 16), line height ≥1.7. Page −24 px.</dd>
+<dt>Colours</dt><dd><span class="sw" style="background:#FFFDF8"></span> paper #FFFDF8 <span class="sw" style="background:#E9E4DC"></span> #E9E4DC <span class="sw" style="background:#B5651D"></span> #B5651D</dd>
+<dt>Cost</dt><dd><span class="cost lo">low–medium · 2–3 d</span> Constants; embed Sarabun (+90 KB, vendored already, ADR note next to 0017); row height from ascender/descender; IDN display via <code>resincore-url</code> needs a mixed-script rule. A typography layer: combines with 1, 3 or 5.</dd>
+</dl></div>
+
+<div class="card"><a href="5-dark-command.png"><img src="5-dark-command.png" alt="Mockup 5"></a>
+<div class="t">5 · Dark command bar <span>dark chrome, address opens a command panel</span></div>
+<dl>
+<dt>Layout</dt><dd>Tabs as pills in the caption; centred 640 px command field; focused, it opens a panel over a dimmed page: results (search, history, bookmarks) and commands (<code>resincore://</code> pages, clear data) with shortcuts. Pages keep their colours.</dd>
+<dt>Sizes</dt><dd>Caption+tabs 40, toolbar 42 (+26 px page), panel rows 36, bar 38.</dd>
+<dt>Colours</dt><dd><span class="sw" style="background:#17191D"></span> #17191D <span class="sw" style="background:#2A2E35"></span> #2A2E35 <span class="sw" style="background:#E9A23B"></span> amber #E9A23B, scrim 55 %</dd>
+<dt>Cost</dt><dd><span class="cost hi">medium–high · 4–6 d</span> <code>Theme</code> struct for the 16 colour constants (~1 d, gives light/dark); panel extends <code>draw_suggestions</code> (~2 d); overlay layer as 2; custom caption as 1. Check glyph gamma for light-on-dark text.</dd>
+</dl></div>
+
+</div>
+
+<table>
+<tr><th></th><th>Page vs today</th><th>Thai titles</th><th>New engine work</th><th>Estimate</th></tr>
+<tr><td>1 Refined</td><td>+22 px</td><td>220 px tabs</td><td>custom caption</td><td>3–5 d (1–2 d with OS caption)</td></tr>
+<tr><td>2 Compact</td><td>+36 px</td><td>150 px, weakest</td><td>overlay layer, moving field</td><td>2–3 d</td></tr>
+<tr><td>3 Vertical</td><td>+32 px, 264 px narrower</td><td>full rows, best</td><td>page x offset, scrolling list</td><td>4–6 d</td></tr>
+<tr><td>4 Thai-first</td><td>−24 px</td><td>tall rows, looped face</td><td>embed Sarabun, IDN display</td><td>2–3 d</td></tr>
+<tr><td>5 Dark command</td><td>+26 px</td><td>200 px tabs</td><td>theme, overlay, custom caption</td><td>4–6 d</td></tr>
+</table>
+</body></html>
