@@ -937,8 +937,12 @@ mod tests {
             let ok = settle(&mut d, |d| error_for(&*d, "/00ff00"));
             assert!(ok, "{force}: state {:?}", d.load_state());
             assert!(!page_shows(&mut d, 0xFF00_FF00), "{force}: the page shows");
-            let tab = d.browser().tabs().into_iter().next().expect("a tab");
-            assert_eq!(tab.renderer, None, "{force}: the tab kept a renderer");
+            if !network_refused {
+                // (The tab's renderer starts with the request: a network refusal leaves that
+                // sandboxed renderer alone.)
+                let tab = d.browser().tabs().into_iter().next().expect("a tab");
+                assert_eq!(tab.renderer, None, "{force}: the tab kept a renderer");
+            }
             // A second navigation is refused too: nothing restarts after a sandbox failure,
             // and nothing falls back to this process.
             d.event(ShellEvent::Command(Command::Navigate(format!(
