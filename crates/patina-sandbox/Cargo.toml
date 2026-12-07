@@ -12,6 +12,19 @@ publish.workspace = true
 [dependencies]
 patina-platform.workspace = true
 
+# ADR 0020: the OS edge. Only the windows-sys features this crate calls are enabled.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 # ADR 0011 C.2: OS FFI lives here, only in modules named `ffi` or `shm` that carry
 # `#[allow(unsafe_code)]`; everything else matches the workspace lints.
 [lints.rust]
