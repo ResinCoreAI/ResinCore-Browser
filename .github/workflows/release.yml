@@ -13,7 +13,6 @@ name: Release
 on:
   push:
     tags: ["v*"]
-    branches: [release-packaging]
   workflow_dispatch:
 
 permissions:
