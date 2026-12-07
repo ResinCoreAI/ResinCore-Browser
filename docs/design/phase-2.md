@@ -392,7 +392,7 @@ crate เปล่าที่ compile ได้ทุกตัวใน §2 + �
 | S | merge แล้ว | `38a1c30` | LineBreakTest 19,346/19,346; GraphemeBreakTest 853/853; F1 0.948 (ICU อย่างเดียว 0.9445); ตัดกลาง cluster 0; trie 290,684 byte, heap 0 |
 | G | merge แล้ว | `ec0ee80` | ภาพ golden 6 ภาพรอคนตรวจ |
 | P | merge แล้ว | `ec0ee80` | display list + `validate` + fuzz target (compile เท่านั้น) |
-| W | merge แล้ว | `6fa4ff0` | `open`, `render --png`, `--exit-after-first-frame`, exit code ของ `fetch`; link บน Linux/macOS ยังไม่ได้ตรวจใน CI |
+| W | merge แล้ว | `6fa4ff0` | `open`, `render --png`, `--exit-after-first-frame`, exit code ของ `fetch`; link บน Linux/macOS ผ่านใน CI แล้ว (ยังไม่ได้เปิดหน้าต่าง) |
 | L | merge แล้ว | `1453679` | geometry 368/370 (99.5%); timing ด้วย shaper fixture 4.7–5.3 ms / relayout 3.0–3.3 ms (ยังไม่ใช่ shaper จริง) |
 | J | merge แล้ว | `130b651` | test262 subset 5,404/5,487 (98.49%); checkout เต็ม 18,118/18,206 (99.52%) |
 | I | merge แล้ว | `53bd97c` | `patina-render` pipeline เดียว; reftest 17 คู่ผ่าน; pixels-10 ตรึง hash 163 แถบ (ภาพ PNG ไม่ commit — ขนาด 19.7 MB, สร้างใหม่ได้); binary 4,854,784 byte; first-frame ยังไม่ได้วัด; ภาพทุกภาพรอคนตรวจ; ผลรายละเอียดใน [benchmarks/phase-2.md](../benchmarks/phase-2.md) |
@@ -405,6 +405,7 @@ Fuzz target ของเฟส 2 ทุกตัว compile ผ่านแต�
 - **องค์ประกอบ pixels-10 ไม่ตรง §1:** §1 กำหนดหน้าไทย static-10 6 หน้า + หน้าไทยใหม่ 4 หน้า แต่ที่ทำคือ static-10 ทั้ง 10 หน้า (ไทย 6 อังกฤษ 4) · ต้องเขียนหน้าไทยเพิ่ม 4 หน้า
 - **Reftest:** มีคู่ `-ref.html` 17 คู่ + กรณี geometry ที่คำนวณด้วยมือ 370 กรณี (ฟอนต์ fixture) เทียบกับ "reftest ≥ 300" ของ §7 — นับ geometry เป็น reftest หรือไม่ ต้องให้เจ้าของโปรเจกต์ตัดสิน
 - **Gate ที่ยังไม่ได้วัด:** `startup.first_frame_cold_ms`/`_warm_ms` (ต้องเปิดหน้าต่าง) · ค่า wall-clock ทุกตัวรอ R1 · `mem.*` วัดจาก `render` ไม่ใช่ `open`
-- **ยังไม่เคยเห็นผลจริง:** build ของ winit/softbuffer บน Linux/macOS, hash ของ pixels-10 บน OS อื่น (CI จะเป็นครั้งแรก — ถ้าต่างต้องหาจุด float ไม่ใช่เพิ่ม tolerance), fuzz target ของเฟส 2 ทุกตัว
+- **CI รอบแรก (PR #3):** build และ test ผ่านบน Linux/macOS รวม pixels-10 และ reftest ที่ได้ไบต์ตรงกับ Windows · fuzz smoke ผ่านทุก target · test ความลึกของ parser ล้น stack 1 MiB บน Windows debug ของ CI จึงย้ายการตรวจ 1 MiB ไปรันแบบ release (debug ใช้ 4 MiB)
+- **ยังไม่เคยเห็นผลจริง:** การเปิดหน้าต่างบน Linux/macOS, fuzz แบบรันยาว
 - **`style.groups_per_element`** วัดเฉพาะ `<style>` ในหน้า (stylesheet ที่ link ไม่อยู่ใน repo)
 - **ช่องว่างของ engine ที่พบ (ไม่ใช่ gate ของเฟส 2):** เส้น decoration ใช้สีของข้อความแทนสีของกล่องที่ประกาศ, ตัวหนา/เอียงใช้ face ปกติ, `font-family` ยังไม่เลือก face, ตารางวางเป็น block, presentational attribute (`bgcolor`, `<center>`, ความกว้างตาราง) ถูกเมิน
