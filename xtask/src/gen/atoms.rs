@@ -1,21 +1,21 @@
 //! Generator `atoms` (phase-1 design §4.1, §11.4).
 //!
-//! Reads `crates/patina-common/data/atoms.txt` and writes
-//! `crates/patina-common/src/atom/generated.rs`: the string table, a two-level displacement
-//! perfect hash (`DISP`, `SLOTS`) built with `patina_common::hash` (the same functions the
+//! Reads `crates/resincore-common/data/atoms.txt` and writes
+//! `crates/resincore-common/src/atom/generated.rs`: the string table, a two-level displacement
+//! perfect hash (`DISP`, `SLOTS`) built with `resincore_common::hash` (the same functions the
 //! runtime uses), and `pub mod atoms` with one constant per atom.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use patina_common::hash::{displace, hash_bytes};
+use resincore_common::hash::{displace, hash_bytes};
 
 use super::{Generated, Output, header};
 use crate::Result;
 
-const SOURCE: &str = "crates/patina-common/data/atoms.txt";
-const TARGET: &str = "crates/patina-common/src/atom/generated.rs";
+const SOURCE: &str = "crates/resincore-common/data/atoms.txt";
+const TARGET: &str = "crates/resincore-common/src/atom/generated.rs";
 /// Marks an empty perfect-hash slot (never a valid index: the table holds < 65,535 atoms).
 const EMPTY_SLOT: u16 = u16::MAX;
 

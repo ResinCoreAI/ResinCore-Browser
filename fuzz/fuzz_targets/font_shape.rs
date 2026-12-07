@@ -14,12 +14,12 @@
 use std::sync::Arc;
 
 use libfuzzer_sys::fuzz_target;
-use patina_text::{
+use resincore_text::{
     Feature, Font, FontLimits, GlyphRun, Script, ShapeRequest, embedded_thai_font,
     embedded_ui_font, shape_with_stats,
 };
 
-const SARABUN: &[u8] = include_bytes!("../../crates/patina-text/data/fonts/Sarabun-Regular.ttf");
+const SARABUN: &[u8] = include_bytes!("../../crates/resincore-text/data/fonts/Sarabun-Regular.ttf");
 
 const SCRIPTS: [Script; 4] = [Script::Thai, Script::Latin, Script::Common, Script::Other];
 const SIZES: [f32; 4] = [16.0, 15.625, 0.5, 300.0];

@@ -8,7 +8,7 @@
 //! the same result as feeding it whole through a large buffer.
 
 use libfuzzer_sys::fuzz_target;
-use patina_inflate::{Format, InflateError, Inflater, Status};
+use resincore_inflate::{Format, InflateError, Inflater, Status};
 
 /// Output cap so that decompression bombs do not stall the fuzzer.
 const MAX_OUT: usize = 1 << 21;

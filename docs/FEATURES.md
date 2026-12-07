@@ -38,7 +38,7 @@
 |---|---|---|---|
 | Tab lifecycle: background → frozen → discarded | 3 | P0 | เครื่องมือหลักของเป้า RAM |
 | แท็บที่ restore เป็น discarded จนกว่าจะเปิด | 3 | P0 | startup ไม่ขึ้นกับจำนวนแท็บ |
-| `patina://memory`: แรมต่อแท็บ/ต่อ subsystem | 3 | P0 | ใช้ทั้งผู้ใช้และ CI |
+| `resincore://memory`: แรมต่อแท็บ/ต่อ subsystem | 3 | P0 | ใช้ทั้งผู้ใช้และ CI |
 | Task manager (ฆ่าแท็บ/process) | 3 | P1 | |
 | เพดาน process ตาม RAM ของเครื่อง | 3 | P0 | |
 | ป้ายแรมบนแท็บ (hover) + ปุ่ม "พักแท็บนี้" | 4 | P1 | |
@@ -76,7 +76,7 @@
 | Flexbox, ตารางพื้นฐาน, overflow/scroll | 3 | P0 | |
 | รูปภาพ PNG/JPEG/WebP/GIF, `srcset`, lazy loading | 3 | P0 | |
 | Form + submit | 3 | P0 | |
-| JavaScript (ES2020+) | 4 | P0 | PatinaScript |
+| JavaScript (ES2020+) | 4 | P0 | ResinCoreScript |
 | DOM/CSSOM API, `fetch`, XHR, timer, `localStorage` | 4 | P0 | |
 | SVG แบบ static (inline + `<img>`) | 4 | P1 | |
 | Grid, transform/transition/animation, web font | 5 | P0 | |
@@ -118,14 +118,14 @@
 | ลบ tracking parameter, ลด fingerprint surface | 5 | P1 | |
 | ล้างข้อมูลราย site / ล้างเมื่อปิด | 5 | P1 | |
 | Password manager (keychain ของ OS) | 6 | P1 | |
-| `patina://sandbox` รายงานสถานะจริง | 3 | P0 | |
+| `resincore://sandbox` รายงานสถานะจริง | 3 | P0 | |
 
 ## 7. Developer tools
 
 | ฟีเจอร์ | เฟส | P | หมายเหตุ |
 |---|---|---|---|
-| `patina fetch`, `patina dump --tree` (CLI) | 0–1 | P0 | เครื่องมือ debug ของทีมเอง |
-| `patina --bench-startup`, counting allocator | 0–2 | P0 | |
+| `resincore fetch`, `resincore dump --tree` (CLI) | 0–1 | P0 | เครื่องมือ debug ของทีมเอง |
+| `resincore --bench-startup`, counting allocator | 0–2 | P0 | |
 | View source | 3 | P1 | |
 | Inspector: DOM + computed style + box model | 5 | P0 | |
 | Console + REPL | 5 | P0 | |
@@ -150,7 +150,7 @@
 
 | ฟีเจอร์ | เฟส | P | หมายเหตุ |
 |---|---|---|---|
-| `patina update check` / `apply`, `--channel stable\|beta` | 0 | P0 | [design/auto-update.md](design/auto-update.md) |
+| `resincore update check` / `apply`, `--channel stable\|beta` | 0 | P0 | [design/auto-update.md](design/auto-update.md) |
 | Manifest ลงนาม ed25519, anti-downgrade, ตรวจ SHA-256 | 0 | P0 | |
 | Rollback เมื่อ install ล้ม | 0 | P0 | |
 | ตรวจเบื้องหลัง ≤ 1 ครั้ง/24 ชม. + แจ้งใน UI, ผู้ใช้เลือกเวลา | 3 | P0 | เริ่มเมื่อมี shell UI |

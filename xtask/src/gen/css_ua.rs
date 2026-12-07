@@ -1,6 +1,6 @@
 //! Generator `css-ua` (phase-2 design §4, §14).
 //!
-//! Inputs (all in `crates/patina-css/data/`):
+//! Inputs (all in `crates/resincore-css/data/`):
 //! - `properties.txt`: longhands (inherited flag, UA value kind), shorthands, aliases,
 //! - `keywords.txt`: every keyword the crate knows,
 //! - `colors.txt`: CSS named colors,
@@ -8,14 +8,14 @@
 //! - `ua-controls.css`: the UA rules for form controls (phase-3 design §9.1), a separate sheet
 //!   that the style engine applies only when `StyleOptions::form_controls` is on.
 //!
-//! Output: `crates/patina-css/src/generated.rs` with the property, keyword and color tables
+//! Output: `crates/resincore-css/src/generated.rs` with the property, keyword and color tables
 //! and both UA sheets compiled to the crate's flat sheet records (`CompiledSheet`), so that
 //! nothing parses CSS for the UA sheets at run time.
 //!
 //! `ua.css` is compiled by a deliberately small, strict parser: anything outside its subset
 //! (type/universal/attribute selectors with an optional `i` flag, `:link`, `:visited`, `:is()`,
 //! descendant and child combinators; typed values per property kind; box, border and
-//! `overflow` shorthands) is an error, not silently dropped. A test in `patina-css` parses both
+//! `overflow` shorthands) is an error, not silently dropped. A test in `resincore-css` parses both
 //! sheets with the real parser and checks that both give the same rules.
 
 use std::collections::{BTreeMap, HashMap};
@@ -25,12 +25,12 @@ use std::path::{Path, PathBuf};
 use super::{Generated, Output, header};
 use crate::Result;
 
-const PROPERTIES: &str = "crates/patina-css/data/properties.txt";
-const KEYWORDS: &str = "crates/patina-css/data/keywords.txt";
-const COLORS: &str = "crates/patina-css/data/colors.txt";
-const UA: &str = "crates/patina-css/data/ua.css";
-const UA_CONTROLS: &str = "crates/patina-css/data/ua-controls.css";
-const TARGET: &str = "crates/patina-css/src/generated.rs";
+const PROPERTIES: &str = "crates/resincore-css/data/properties.txt";
+const KEYWORDS: &str = "crates/resincore-css/data/keywords.txt";
+const COLORS: &str = "crates/resincore-css/data/colors.txt";
+const UA: &str = "crates/resincore-css/data/ua.css";
+const UA_CONTROLS: &str = "crates/resincore-css/data/ua-controls.css";
+const TARGET: &str = "crates/resincore-css/src/generated.rs";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {

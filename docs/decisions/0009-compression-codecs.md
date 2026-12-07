@@ -16,10 +16,10 @@ Decompressor เป็นโค้ดที่: รับ input ไม่น่�
 
 1. จัด decompression เป็น **codec** ในกลุ่มเดียวกับ image codec: อนุญาต crate ภายนอกที่เป็น Rust ล้วน, ไม่มี `unsafe` หรือมีน้อยและผ่านการตรวจ, มีผู้ใช้กว้าง
 2. ผู้สมัคร (ยืนยันเวอร์ชัน/สถานะ audit ตอนตัดสิน):
-   - gzip/deflate: ~~`miniz_oxide` (เฟส 1)~~ → เขียนเองใน `patina-inflate` ตาม [ADR 0013](0013-inflate-in-house.md); `miniz_oxide` เหลือเป็น decoder อ้างอิงของ fuzz เท่านั้น
+   - gzip/deflate: ~~`miniz_oxide` (เฟส 1)~~ → เขียนเองใน `resincore-inflate` ตาม [ADR 0013](0013-inflate-in-house.md); `miniz_oxide` เหลือเป็น decoder อ้างอิงของ fuzz เท่านั้น
    - brotli: `brotli-decompressor` (เฟส 5, พร้อม HTTP/2 และ WOFF2)
    - zstd: ตัดสินในเฟส 5+ (ต้องเป็น Rust ล้วน; ไม่ผูก library C)
-3. ห่อไว้หลัง interface ของ `patina-net` (streaming decoder ที่มี **เพดานอัตราขยายและขนาดผลลัพธ์** กัน decompression bomb) ให้เปลี่ยน implementation ได้
+3. ห่อไว้หลัง interface ของ `resincore-net` (streaming decoder ที่มี **เพดานอัตราขยายและขนาดผลลัพธ์** กัน decompression bomb) ให้เปลี่ยน implementation ได้
 4. รันใน network process (เฟส 3+) ซึ่งอยู่ใน sandbox ระดับกลาง; ฝั่ง WOFF2 รันใน renderer
 5. ทุก decoder มี fuzz target ผ่าน wrapper ของเรา
 6. `Accept-Encoding` ประกาศเฉพาะ codec ที่มีจริงใน build นั้น

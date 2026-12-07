@@ -7,7 +7,7 @@
 //! follows every line feed, and no break falls inside a Thai cluster.
 
 use libfuzzer_sys::fuzz_target;
-use patina_text::{BreakKind, LineBreakOptions, LineBreakStrictness, WordBreak, line_breaks};
+use resincore_text::{BreakKind, LineBreakOptions, LineBreakStrictness, WordBreak, line_breaks};
 
 const WORD_BREAK: [WordBreak; 3] = [WordBreak::Normal, WordBreak::BreakAll, WordBreak::KeepAll];
 const LINE_BREAK: [LineBreakStrictness; 5] = [

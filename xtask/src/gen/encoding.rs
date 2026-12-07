@@ -1,7 +1,7 @@
 //! Generator `encoding` (phase-1 design §11.3, §11.4).
 //!
-//! Reads the vendored Encoding Standard data in `crates/patina-encoding/data/` and writes
-//! `crates/patina-encoding/src/generated.rs`:
+//! Reads the vendored Encoding Standard data in `crates/resincore-encoding/data/` and writes
+//! `crates/resincore-encoding/src/generated.rs`:
 //!
 //! - one `[u16; 128]` table per single-byte index (bytes 0x80..=0xFF; `0xFFFF` = no mapping),
 //! - `LABELS`: every label from `encodings.json`, sorted by bytes for binary search,
@@ -15,8 +15,8 @@ use std::path::Path;
 use super::{Generated, Output, header};
 use crate::Result;
 
-const DATA_DIR: &str = "crates/patina-encoding/data";
-const OUT: &str = "crates/patina-encoding/src/generated.rs";
+const DATA_DIR: &str = "crates/resincore-encoding/data";
+const OUT: &str = "crates/resincore-encoding/src/generated.rs";
 
 /// Heading of the single-byte group in `encodings.json`.
 const SINGLE_BYTE_HEADING: &str = "Legacy single-byte encodings";
@@ -176,7 +176,7 @@ fn table_ident(file: &str) -> String {
     format!("INDEX_{base}")
 }
 
-/// Rust identifier of the `Encoding` static for a canonical name (`crates/patina-encoding`).
+/// Rust identifier of the `Encoding` static for a canonical name (`crates/resincore-encoding`).
 fn static_ident(name: &str) -> String {
     name.to_ascii_uppercase().replace('-', "_")
 }

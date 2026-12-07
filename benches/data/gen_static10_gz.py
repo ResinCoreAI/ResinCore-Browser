@@ -6,7 +6,7 @@ depends on the page bytes and the zlib version. Python standard library only:
 
     python benches/data/gen_static10_gz.py
 
-`patina-bench inflate` checks that every file decompresses to the current page bytes and
+`resincore-bench inflate` checks that every file decompresses to the current page bytes and
 reports an error naming this script when a page has changed.
 """
 

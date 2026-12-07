@@ -18,25 +18,25 @@
 ## 2. ส่วนประกอบ
 
 ```
-┌─ patina-update (crate) ───────────────────────────────────────┐
+┌─ resincore-update (crate) ───────────────────────────────────────┐
 │ channel   เลือก release จาก GitHub API ตามช่อง                    │
 │ manifest  parse + ตรวจ schema                                   │
 │ verify    ed25519 (aws-lc-rs), SHA-256, กฎ version              │
-│ download  ผ่าน patina-net ด้วย policy เข้มสุด                      │
+│ download  ผ่าน resincore-net ด้วย policy เข้มสุด                      │
 │ install   สลับ binary + rollback ต่อ OS                          │
 │ state     state file, กฎ 24 ชม.                                 │
 └──────────────────────────────────────────────────────────────┘
-   ▲ ใช้โดย: CLI `patina update …` (ตอนนี้), shell UI (ภายหลัง)
+   ▲ ใช้โดย: CLI `resincore update …` (ตอนนี้), shell UI (ภายหลัง)
 xtask: keygen, sign-manifest      .github/workflows/release.yml
 ```
 
-Dependency ของ `patina-update`: `patina-net`, `patina-url`, `aws-lc-rs`, `serde`/`serde_json` เท่านั้น
+Dependency ของ `resincore-update`: `resincore-net`, `resincore-url`, `aws-lc-rs`, `serde`/`serde_json` เท่านั้น
 
 ## 3. CLI
 
 ```
-patina update check [--channel stable|beta]
-patina update apply [--channel stable|beta]
+resincore update check [--channel stable|beta]
+resincore update apply [--channel stable|beta]
 ```
 
 - `check`: ติดต่อ GitHub, ตรวจ manifest + ลายเซ็น, พิมพ์ผล — ไม่ดาวน์โหลด binary, ไม่แก้ไฟล์ใดนอกจาก state file
@@ -63,7 +63,7 @@ Exit code (ช่วง 10–19 ตาม [phase-0.md §5](phase-0.md#5-cli)):
 | stable | `GET https://api.github.com/repos/ResinCoreAI/ResinCore-Browser/releases/latest` |
 | beta | `GET https://api.github.com/repos/ResinCoreAI/ResinCore-Browser/releases?per_page=10` (รวม prerelease) |
 
-Policy ของทุก request ใน updater (บังคับที่ `patina-net` ผ่าน `RedirectPolicy`/`Limits`):
+Policy ของทุก request ใน updater (บังคับที่ `resincore-net` ผ่าน `RedirectPolicy`/`Limits`):
 
 - **HTTPS เท่านั้น** ทุก hop — redirect ไป `http` = error
 - **Host allowlist** ตรวจทุก hop (เทียบ host ที่ parse แล้วแบบตรงตัว ไม่ใช่ suffix): `api.github.com`, `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`
@@ -135,13 +135,13 @@ Manifest:
 - `resincore-update.json.sig` = base64 (มาตรฐาน, มี padding) ของลายเซ็น ed25519 ขนาด 64 byte บน **byte ของไฟล์ manifest ตามที่ดาวน์โหลดมา** — ไม่ canonicalize, ไม่ parse ก่อน
 - Client: ตัด whitespace ท้ายไฟล์ `.sig` → decode base64 → ต้องได้ 64 byte พอดี → ตรวจด้วย `aws-lc-rs` กับ public key แต่ละตัวใน list ที่ compile เข้า binary; ผ่านตัวใดตัวหนึ่ง = ผ่าน
 - **ลำดับสำคัญ:** ตรวจลายเซ็นบน byte ดิบ **ก่อน** ส่งเข้า JSON parser — parser ไม่เคยเห็น manifest ที่ไม่ได้ลงนาม
-- Public key: array ของ key ed25519 ดิบ 32 byte ในซอร์ส (`patina-update`) พร้อม comment วันที่เริ่มใช้ของแต่ละ key
-- Private key: PKCS#8 เข้ารหัส base64 ใน GitHub Actions secret `PATINA_UPDATE_SIGNING_KEY` เท่านั้น — ไม่อยู่ใน repo, ไม่อยู่ในเครื่องนักพัฒนาหลังสร้างเสร็จ (`.gitignore` กัน `*.pk8`, `*.pk8.b64`, `/keys` ไว้แล้ว และ CI ตรวจซ้ำ)
+- Public key: array ของ key ed25519 ดิบ 32 byte ในซอร์ส (`resincore-update`) พร้อม comment วันที่เริ่มใช้ของแต่ละ key
+- Private key: PKCS#8 เข้ารหัส base64 ใน GitHub Actions secret `RESINCORE_UPDATE_SIGNING_KEY` เท่านั้น — ไม่อยู่ใน repo, ไม่อยู่ในเครื่องนักพัฒนาหลังสร้างเสร็จ (`.gitignore` กัน `*.pk8`, `*.pk8.b64`, `/keys` ไว้แล้ว และ CI ตรวจซ้ำ)
 
 เครื่องมือ (`xtask`, ใช้ `aws-lc-rs`):
 
 - `cargo xtask keygen` → สร้างคู่ key, พิมพ์ public key ในรูปที่วางในซอร์สได้ และ private key (PKCS#8 base64) สำหรับใส่ใน secret
-- `cargo xtask sign-manifest <manifest> [--out <sig>]` → อ่าน key จาก environment `PATINA_UPDATE_SIGNING_KEY`, เขียน `.sig` และตรวจลายเซ็นที่เพิ่งสร้างกับ public key ที่ฝังในซอร์ส (กัน key ไม่ตรงคู่ก่อนปล่อย release)
+- `cargo xtask sign-manifest <manifest> [--out <sig>]` → อ่าน key จาก environment `RESINCORE_UPDATE_SIGNING_KEY`, เขียน `.sig` และตรวจลายเซ็นที่เพิ่งสร้างกับ public key ที่ฝังในซอร์ส (กัน key ไม่ตรงคู่ก่อนปล่อย release)
 
 ## 6. การตรวจฝั่ง client
 
@@ -216,7 +216,7 @@ Workflow `release.yml` ทำงานเมื่อ push tag `v*`:
 2. **Build matrix:** `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin` ด้วย release profile → ตั้งชื่อ `resincore-<target>[.exe]`
 3. **Test:** รัน test suite บนแต่ละ target ก่อน (release ไม่ออกถ้า test ไม่ผ่าน)
 4. **Manifest:** job เดียวรวม artifact ทั้งหมด → คำนวณขนาด + SHA-256 → เขียน `resincore-update.json`
-5. **Sign:** `cargo xtask sign-manifest` ด้วย secret `PATINA_UPDATE_SIGNING_KEY` → `resincore-update.json.sig` → ตรวจลายเซ็นกลับ
+5. **Sign:** `cargo xtask sign-manifest` ด้วย secret `RESINCORE_UPDATE_SIGNING_KEY` → `resincore-update.json.sig` → ตรวจลายเซ็นกลับ
 6. **Publish:** สร้าง GitHub Release พร้อม asset ทั้งหมดในครั้งเดียว (ถ้าทำได้ สร้างเป็น draft → อัป asset ครบ → publish เพื่อไม่ให้ client เห็น release ที่ asset ยังไม่ครบ)
 
 ข้อกำหนดความปลอดภัยของ workflow: secret ถูกอ่านเฉพาะใน job `sign`; job นั้นไม่รันโค้ดจาก PR; action pin ด้วย SHA; `permissions: contents: write` เฉพาะ job publish
@@ -228,7 +228,7 @@ Workflow `release.yml` ทำงานเมื่อ push tag `v*`:
 > **สถานะ 2026-12-06 (หลัง implement เฟส 0):**
 > - ข้อ 1 channel: **ทำแล้ว** — stable รับเฉพาะ `channel == "stable"` ที่ไม่ใช่ pre-release; beta รับทั้งสอง
 > - ข้อ 3 การตรวจเบื้องหลัง: **ทำตามข้อเสนอ** — `spawn_background_check` มีใน library พร้อม test แต่ CLI ไม่เรียกโดยปริยาย
-> - ข้อ 4 smoke test: **ทำแล้วบางส่วน** — ก่อนสลับ รัน `<ไฟล์ใหม่> --version` (timeout 10 วินาที) และต้องพบ `manifest.version` ในผลลัพธ์; `.old` ถูกลบตอนเริ่มครั้งถัดไป · ยังไม่มี `patina update rollback` และ Unix ยังไม่เก็บ `.old`
+> - ข้อ 4 smoke test: **ทำแล้วบางส่วน** — ก่อนสลับ รัน `<ไฟล์ใหม่> --version` (timeout 10 วินาที) และต้องพบ `manifest.version` ในผลลัพธ์; `.old` ถูกลบตอนเริ่มครั้งถัดไป · ยังไม่มี `resincore update rollback` และ Unix ยังไม่เก็บ `.old`
 > - ข้อ 5 portability: **ทำแล้ว** — Linux build บน `ubuntu-22.04`, Windows ใช้ static CRT (`.cargo/config.toml`)
 > - ข้อ 9 key: **ทำแล้วบางส่วน** — ฝัง public key สำรองแบบ offline ตั้งแต่ release แรก (private key ไม่อยู่ใน CI) · การย้าย secret ไปไว้ใน GitHub Environment ที่ต้องมีผู้อนุมัติ รอผู้ดูแลตัดสิน
 > - ข้อ 12 release ไม่ครบ: **ทำแล้ว** — release ที่ไม่มี `resincore-update.json` หรือ `.sig` ถือเป็น "ยังไม่มีอัปเดต"
@@ -243,7 +243,7 @@ Workflow `release.yml` ทำงานเมื่อ push tag `v*`:
 1. **ตรวจ `channel` ใน manifest หรือไม่** — spec ปัจจุบันไม่มีข้อนี้ในรายการตรวจ ผลคือ manifest ของ beta (ลงนามถูกต้อง, version สูงกว่า) ถูกเสิร์ฟให้ผู้ใช้ stable ได้ถ้าผู้โจมตีแก้ release/asset ได้ ("channel confusion") **ข้อเสนอ:** เพิ่มกฎ — ผู้ใช้ stable รับเฉพาะ `channel == "stable"`; ผู้ใช้ beta รับได้ทั้งสอง
 2. **Freeze attack / ไม่มีวันหมดอายุ** — ผู้ที่ควบคุมช่องทางสามารถเสิร์ฟ manifest เก่า (ที่ยังใหม่กว่าของผู้ใช้) หรือไม่เสิร์ฟอะไรเลย ทำให้ผู้ใช้ค้างที่เวอร์ชันมีช่องโหว่โดยไม่รู้ `published_at` ช่วยไม่ได้เพราะไม่มีกำหนดหมดอายุ **ข้อเสนอ:** ยอมรับในเฟส 0; ใน UI แสดง "ตรวจสำเร็จล่าสุดเมื่อ…" และเตือนเมื่อ build ที่รันอยู่เก่ากว่า N วันโดยไม่เคยตรวจสำเร็จ
 3. **การตรวจเบื้องหลังในเฟส 0** — CLI เป็น process อายุสั้น **ข้อเสนอ:** คำสั่ง CLI (`fetch` ฯลฯ) ไม่ตรวจอัปเดตโดยปริยายเลย; การตรวจเบื้องหลังเริ่มเมื่อมี shell UI (เฟส 2–3) · เฟส 0 implement ตรรกะ 24 ชม. + state file ใน library พร้อม test แต่ยังไม่มีผู้เรียกอัตโนมัติ
-4. **Smoke test ก่อนสลับ** — binary ใหม่ที่ลงนามถูกต้องแต่รันไม่ได้บนเครื่องผู้ใช้ (เช่น glibc เก่ากว่าที่ build) จะทำให้ผู้ใช้ไม่มี binary ที่ใช้ได้ และ `.old` ถูกลบเมื่อไรก็ไม่มีทางกลับ **ข้อเสนอ:** หลังตรวจ SHA-256 ผ่าน ให้รัน `<ไฟล์ใหม่> --version` แล้วเทียบผลกับ `manifest.version` ก่อนสลับ; ลบ `.old` เฉพาะเมื่อเวอร์ชันใหม่เริ่มสำเร็จแล้ว; Unix เก็บ `.old` ด้วย (hard link ก่อน rename) เพื่อให้มี `patina update rollback` ได้
+4. **Smoke test ก่อนสลับ** — binary ใหม่ที่ลงนามถูกต้องแต่รันไม่ได้บนเครื่องผู้ใช้ (เช่น glibc เก่ากว่าที่ build) จะทำให้ผู้ใช้ไม่มี binary ที่ใช้ได้ และ `.old` ถูกลบเมื่อไรก็ไม่มีทางกลับ **ข้อเสนอ:** หลังตรวจ SHA-256 ผ่าน ให้รัน `<ไฟล์ใหม่> --version` แล้วเทียบผลกับ `manifest.version` ก่อนสลับ; ลบ `.old` เฉพาะเมื่อเวอร์ชันใหม่เริ่มสำเร็จแล้ว; Unix เก็บ `.old` ด้วย (hard link ก่อน rename) เพื่อให้มี `resincore update rollback` ได้
 5. **Linux glibc** — binary `x86_64-unknown-linux-gnu` ที่ build บน runner ล่าสุดผูกกับ glibc ใหม่ **ข้อเสนอ:** build บน runner/container ที่ glibc เก่าที่สุดที่ยอมรับ หรือเพิ่ม target musl แบบ static · Windows: static CRT (ระบุแล้วใน phase-0.md)
 6. **ช่วงเวลาที่ไม่มี exe บน Windows** — ระหว่าง rename ขั้น 7 กับ 8 ถ้า process ถูกฆ่า/ไฟดับ จะไม่มีไฟล์ที่ path เดิม **ข้อเสนอ:** ยอมรับ (ช่วงสั้นมาก) + ตัว launcher/shortcut ในอนาคตตรวจและกู้จาก `.old`; บันทึกไว้ในเอกสารผู้ใช้
 7. **การติดตั้งที่ผู้ใช้เขียนไม่ได้ / ติดตั้งผ่าน package manager** — **ข้อเสนอ:** ตรวจสิทธิ์เขียนตั้งแต่ `check` แล้วบอกวิธีอัปเดต; มี marker ตอน build (feature หรือไฟล์ข้าง exe) ที่ปิด self-update สำหรับ build ที่แจกผ่าน package manager

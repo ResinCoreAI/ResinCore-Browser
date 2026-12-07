@@ -24,7 +24,7 @@
 - **Warm:** รันครั้งที่ 2 เป็นต้นไป โดยไม่มี process ของ ResinCore Browser ค้าง
 - **สถิติ:** median ของ 10 รอบ (cold: 5 รอบ) และรายงาน p90
 - **Profile:** profile ที่มี history 10,000 รายการ, bookmark 500, session 20 แท็บ (เพื่อพิสูจน์ว่า startup ไม่ขึ้นกับขนาด profile) — และ profile เปล่า
-- เฟส 0–1 (ยังไม่มีหน้าต่าง): ใช้ตัวแทน `patina --version` (process creation → exit)
+- เฟส 0–1 (ยังไม่มีหน้าต่าง): ใช้ตัวแทน `resincore --version` (process creation → exit)
 
 ### RAM
 

@@ -11,8 +11,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use patina_encoding::{Encoding, UTF_8, WINDOWS_874, urlencoded_serialize};
-use patina_render::{Page, Viewport};
+use resincore_encoding::{Encoding, UTF_8, WINDOWS_874, urlencoded_serialize};
+use resincore_render::{Page, Viewport};
 
 fn percent_decode(s: &str) -> Vec<u8> {
     let b = s.as_bytes();
@@ -89,7 +89,7 @@ fuzz_target!(|data: &[u8]| {
     let pw = {
         let doc = page.document();
         doc.get(doc.root())
-            .and_then(|r| r.descendants().find(|n| n.attr(patina_common::atoms::NAME) == Some("p")))
+            .and_then(|r| r.descendants().find(|n| n.attr(resincore_common::atoms::NAME) == Some("p")))
             .map(|n| n.id())
             .expect("password field")
     };

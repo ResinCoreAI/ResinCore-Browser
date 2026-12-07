@@ -1,4 +1,4 @@
-//! Generator `width` (phase-1 design §9.3, §11.4): terminal column widths for `patina-dump`.
+//! Generator `width` (phase-1 design §9.3, §11.4): terminal column widths for `resincore-dump`.
 //!
 //! Inputs are the Unicode files locked in `xtask/data-sources.lock` and fetched into
 //! `target/data-cache/` by `cargo xtask fetch-data`:
@@ -9,7 +9,7 @@
 //!   its `@missing` value.
 //! - Everything else is 1 column.
 //!
-//! Output: `crates/patina-dump/src/width_table.rs`, one sorted static array of
+//! Output: `crates/resincore-dump/src/width_table.rs`, one sorted static array of
 //! `start << 2 | width`, one entry per maximal run of equal widths, searched with binary
 //! search. The table is decoded again here and compared with the data for every code point
 //! before anything is written.
@@ -29,7 +29,7 @@ use crate::data;
 const VERSION: (u8, u8, u8) = (18, 0, 0);
 const UNICODE_DATA: &str = "unicode-18.0.0/ucd/UnicodeData.txt";
 const EAST_ASIAN_WIDTH: &str = "unicode-18.0.0/ucd/EastAsianWidth.txt";
-const TABLE_PATH: &str = "crates/patina-dump/src/width_table.rs";
+const TABLE_PATH: &str = "crates/resincore-dump/src/width_table.rs";
 
 const N: usize = 0x11_0000;
 /// Bits of a table entry that hold the width.
@@ -270,7 +270,7 @@ fn ranges(values: &[u32]) -> Vec<u32> {
     out
 }
 
-/// Same lookup as `patina-dump`'s `display_width`.
+/// Same lookup as `resincore-dump`'s `display_width`.
 fn lookup(table: &[u32], cp: u32) -> u32 {
     let key = (cp << SHIFT) | ((1 << SHIFT) - 1);
     let i = table.partition_point(|&e| e <= key);

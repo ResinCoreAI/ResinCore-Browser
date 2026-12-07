@@ -5,7 +5,7 @@
 //! or stacked codings are always rejected; no coding means no output.
 
 use libfuzzer_sys::fuzz_target;
-use patina_net::{Error, Headers, Limits, decode_content};
+use resincore_net::{Error, Headers, Limits, decode_content};
 
 const CODINGS: &[&str] = &[
     "gzip", "x-gzip", "deflate", "identity", "", "br", "gzip, deflate", "GZip", "identity, deflate",

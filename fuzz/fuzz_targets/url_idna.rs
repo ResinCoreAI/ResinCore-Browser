@@ -7,7 +7,7 @@
 //! ASCII, and parsing the resulting host again must give the same host.
 
 use libfuzzer_sys::fuzz_target;
-use patina_url::Url;
+use resincore_url::Url;
 
 fn check(host_input: &str) {
     let Ok(url) = Url::parse(&format!("https://{host_input}/")) else {

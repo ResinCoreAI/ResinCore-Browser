@@ -1,0 +1,21 @@
+[package]
+name = "resincore-css"
+description = "CSS Syntax, selectors, cascade and computed style (phase-2 design §4)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+resincore-common.workspace = true
+resincore-dom.workspace = true
+
+[dev-dependencies]
+resincore-html.workspace = true
+resincore-testutil.workspace = true
+
+[lints]
+workspace = true

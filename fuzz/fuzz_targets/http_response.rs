@@ -1,7 +1,7 @@
 //! HTTP/1.1 response parser fed hostile bytes: no panics, limits hold.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use patina_net::{Method, http1};
+use resincore_net::{Method, http1};
 
 fuzz_target!(|data: &[u8]| {
     let limits = http1::Limits {

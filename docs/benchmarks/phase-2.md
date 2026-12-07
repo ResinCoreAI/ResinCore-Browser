@@ -18,9 +18,9 @@ Results of `cargo xtask bench --check` (design `docs/design/phase-2.md` §12; th
 | rustc | `rustc 1.99.1 (58cf8f9c3 2026-10-13)` (clippy gate: 1.100.0) |
 | Build | release profile (`opt-level = 3`, fat LTO, one codegen unit, `+crt-static`), the profile `release.yml` ships |
 | Pointer width | 64 |
-| Corpus SHA-256 | `d80cbff62ab2448f56918e87f7fb038539efafb00e25fa4f3103e1ee65844850` (1 MiB, `patina_testutil::corpus`) |
+| Corpus SHA-256 | `d80cbff62ab2448f56918e87f7fb038539efafb00e25fa4f3103e1ee65844850` (1 MiB, `resincore_testutil::corpus`) |
 | Machine | 12th Gen Intel Core i9-12900H (14 cores, 20 threads), 31.7 GB RAM, Windows 11 Home 10.0.26300; not idle |
-| Runs | patina-bench: 2 warm-up + 9 measured runs per scenario; startup: 1 + 30 runs |
+| Runs | resincore-bench: 2 warm-up + 9 measured runs per scenario; startup: 1 + 30 runs |
 | Result | all gates passed |
 
 Wall-clock gates use the **best** run against a budget of twice the R1 target (as in phase 1)
@@ -49,12 +49,12 @@ and only warn in `cargo xtask ci`; the median is next to it. Deterministic gates
 
 Notes:
 
-- **Layout timing** runs the real adapters: patina-css computed styles, the patina-text shaper
+- **Layout timing** runs the real adapters: resincore-css computed styles, the resincore-text shaper
   over the embedded fonts and the line breaker with its Thai dictionary. It times the first
   layout (style conversion, shaping, line breaking, box and fragment trees) of each page at
   1280 x 800; styling is not included. No page truncated its shaping
   (`ShapeStats::truncated`). The duplicated geometry types are converted in the adapters; the
-  copy cost stays well inside the budget, so layout does not re-export patina-text's types.
+  copy cost stays well inside the budget, so layout does not re-export resincore-text's types.
 - **`paint.scroll_frame_ms`** is one 100 px wheel step: blit the rows that stay visible and
   paint the exposed strip, 40 steps per page over all ten pages. The window present
   (softbuffer) is not included: that needs a window.

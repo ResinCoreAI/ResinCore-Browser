@@ -9,9 +9,9 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use patina_css::{CssLimits, Origin, StyleEngine, Viewport, parse_stylesheet};
-use patina_dom::{DomLimits, NodeKind};
-use patina_html::{ByteInput, ParseLimits, ParseOptions, parse_bytes};
+use resincore_css::{CssLimits, Origin, StyleEngine, Viewport, parse_stylesheet};
+use resincore_dom::{DomLimits, NodeKind};
+use resincore_html::{ByteInput, ParseLimits, ParseOptions, parse_bytes};
 
 fuzz_target!(|data: &[u8]| {
     let (html, css) = match data.iter().position(|&b| b == 0) {

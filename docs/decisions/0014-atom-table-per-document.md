@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-06
 - **Deciders:** ResinCore core team
-- **เปลี่ยน:** [ARCHITECTURE §6.2](../ARCHITECTURE.md#62-string-interning-patina-common) (ร่างเดิม: dynamic atom ต่อ process + refcount)
+- **เปลี่ยน:** [ARCHITECTURE §6.2](../ARCHITECTURE.md#62-string-interning-resincore-common) (ร่างเดิม: dynamic atom ต่อ process + refcount)
 
 ## Context
 
@@ -32,7 +32,7 @@ ARCHITECTURE §6.2 ร่างไว้ว่า `Atom(u32)` แบ่งเป
 - (−) สองเอกสารใน process เดียวกันเก็บชื่อ dynamic ซ้ำกัน (เช่น class เดียวกันของ site เดียวกัน) — ต้นทุนเล็กเทียบกับ DOM และถูกชดเชยด้วยรายการ static ที่โตขึ้น
 - (−) ไม่มี type ที่กันการเทียบ atom ข้ามตาราง — พึ่งกฎข้อ 3 และ review; เป็นความเสี่ยงที่บันทึกไว้ใน design doc ของเฟส 1
 - (−) Stylesheet ที่แชร์ข้ามเอกสาร (cache ของ `<link>`, เฟส 3+) ต้อง intern ชื่อ selector ใหม่ต่อเอกสารหรือเทียบด้วย string — ทบทวนใน design doc ของเฟส 2 ก่อนออกแบบ selector matching; ถ้าจำเป็นให้ออก ADR ใหม่ที่ supersede ฉบับนี้
-- PatinaScript (เฟส 4) มี interning ของ property key เป็นของตัวเองอยู่แล้ว ([ADR 0010](0010-patinascript-constraints.md)); สะพาน DOM ↔ JS แปลงผ่าน string/atom ของเอกสาร
+- ResinCoreScript (เฟส 4) มี interning ของ property key เป็นของตัวเองอยู่แล้ว ([ADR 0010](0010-resincorescript-constraints.md)); สะพาน DOM ↔ JS แปลงผ่าน string/atom ของเอกสาร
 
 ## Alternatives
 

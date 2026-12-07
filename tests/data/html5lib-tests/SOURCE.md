@@ -15,7 +15,7 @@ Fetched 2026-12-06.
   `tree-construction/`. Phase 1 pins the last revision that still had it, so the suite is fixed
   and reproducible. Moving to the WPT copy is a separate PR that shows the change in case counts.
 - `tree-construction/scripted/` is vendored for phase 4; the phase 1 runner does not read it.
-- Not vendored: `serializer/`, `lint/`, `lint_lib/`, Python tooling (not used by Patina).
+- Not vendored: `serializer/`, `lint/`, `lint_lib/`, Python tooling (not used by ResinCore).
 - `tokenizer/xmlViolation.test` is vendored but not run (XML behaviour, not the HTML parser).
 
 Integrity: `MANIFEST.sha256` (written by `cargo xtask vendor-check --write`, checked by `cargo xtask ci`).

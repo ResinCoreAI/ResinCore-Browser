@@ -1,0 +1,29 @@
+[package]
+name = "resincore-browser"
+description = "Headless browser shell core: tabs, navigation, chrome, input routing, compositing (phase-3 design §5)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+resincore-common.workspace = true
+resincore-url.workspace = true
+resincore-ipc.workspace = true
+resincore-net.workspace = true
+resincore-store.workspace = true
+resincore-platform.workspace = true
+resincore-paint.workspace = true
+resincore-gfx.workspace = true
+resincore-render.workspace = true
+# WP-MP: `ProcessRuntime` calls `prepare_spawn` before every child it starts.
+resincore-sandbox.workspace = true
+
+[dev-dependencies]
+resincore-testutil.workspace = true
+
+[lints]
+workspace = true

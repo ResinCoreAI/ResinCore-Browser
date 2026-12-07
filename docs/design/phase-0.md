@@ -1,7 +1,7 @@
 # Design — เฟส 0: Foundation
 
 > สถานะ: ใช้งาน (โค้ดกำลังเขียนตามเอกสารนี้) · ผู้ดูแล: ResinCore core team
-> ขอบเขต: workspace, `patina-url`, `patina-net`, CLI `patina fetch`, CI, fuzzing, startup benchmark
+> ขอบเขต: workspace, `resincore-url`, `resincore-net`, CLI `resincore fetch`, CI, fuzzing, startup benchmark
 > ระบบอัปเดตมีเอกสารแยก: [auto-update.md](auto-update.md)
 > Acceptance criteria: [ROADMAP เฟส 0](../ROADMAP.md#เฟส-0--foundation)
 >
@@ -9,7 +9,7 @@
 
 ## 1. เป้าหมายและสิ่งที่ไม่ทำ
 
-**ทำ:** ได้ binary `patina` ที่ `patina fetch <url>` ดึงเอกสารผ่าน HTTP/1.1 (รวม HTTPS) ด้วยโค้ดของเราเอง, อัปเดตตัวเองได้, มี CI/fuzz/benchmark เป็นฐานของทุกเฟสถัดไป
+**ทำ:** ได้ binary `resincore` ที่ `resincore fetch <url>` ดึงเอกสารผ่าน HTTP/1.1 (รวม HTTPS) ด้วยโค้ดของเราเอง, อัปเดตตัวเองได้, มี CI/fuzz/benchmark เป็นฐานของทุกเฟสถัดไป
 
 **ไม่ทำในเฟส 0:** connection reuse, compression, cookie, cache, proxy, HTTP/2, IDN, การ render ใด ๆ, หน้าต่าง, multi-process
 
@@ -19,10 +19,10 @@
 
 ```
 Cargo.toml                 workspace, release profile, lints
-crates/patina-url          ไม่มี dependency
-crates/patina-net          patina-url, rustls (aws-lc-rs), webpki-roots
-crates/patina-update       patina-net, patina-url, aws-lc-rs, serde/serde_json
-apps/patina-shell          binary `patina`
+crates/resincore-url          ไม่มี dependency
+crates/resincore-net          resincore-url, rustls (aws-lc-rs), webpki-roots
+crates/resincore-update       resincore-net, resincore-url, aws-lc-rs, serde/serde_json
+apps/resincore-shell          binary `resincore`
 xtask                      keygen, sign-manifest, bench-startup, ci helpers
 fuzz/                      workspace แยกของ cargo-fuzz
 benches/budgets.toml       budget ของ benchmark
@@ -33,7 +33,7 @@ Release profile: `opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `panic = "
 
 Windows: build แบบ static CRT (`-C target-feature=+crt-static`) เพื่อให้ binary ดิบที่แจกผ่าน release รันได้โดยไม่ต้องติดตั้ง runtime เพิ่ม
 
-## 3. `patina-url`
+## 3. `resincore-url`
 
 ### 3.1 ข้อกำหนด
 
@@ -58,7 +58,7 @@ pub struct Url {
 - String เดียว + offset: accessor ทุกตัวคืน `&str` โดยไม่ allocate; `Url` หนึ่งตัว = 1 heap allocation
 - ความยาว input จำกัดที่ `u32::MAX`; ผู้เรียกระดับสูงตั้งเพดานที่เล็กกว่า (CLI/network: 64 KiB — ยาวกว่านั้นปฏิเสธก่อน parse)
 - `Url` เป็น immutable ในเฟส 0; `PartialEq`/`Hash` บน serialization
-- เพิ่ม `Url::origin()` (scheme, host, port) เพราะ `patina-net` (redirect) และ `patina-update` (allowlist) ต้องใช้การเปรียบเทียบ origin/host ที่ถูกต้องจุดเดียว
+- เพิ่ม `Url::origin()` (scheme, host, port) เพราะ `resincore-net` (redirect) และ `resincore-update` (allowlist) ต้องใช้การเปรียบเทียบ origin/host ที่ถูกต้องจุดเดียว
 
 ### 3.3 Error
 
@@ -71,7 +71,7 @@ pub struct Url {
 - Property: idempotence (`parse(u.as_str()) == u`), `join` กับ absolute URL = `parse`, ไม่ panic บน `&str` ใด ๆ
 - Fuzz: `url_parse` (byte → `str` → parse → ตรวจ idempotence), `url_join` (base, relative)
 
-## 4. `patina-net`
+## 4. `resincore-net`
 
 ### 4.1 ชั้นของโค้ด
 
@@ -175,17 +175,17 @@ Chunked decoder:
 - **Split-point test:** response ตัวอย่างทุกตัวถูกป้อนโดยแบ่งที่ **ทุกตำแหน่ง byte** → ผลต้องเหมือนป้อนทั้งก้อน
 - **Integration:** server ทดสอบใน process (`TcpListener` บน `127.0.0.1:0`) ที่เล่นบทตาม script (ส่ง byte ตามกำหนด, หน่วง, ปิดกลางทาง) — ไม่ออกเครือข่าย
 - **TLS:** server ทดสอบด้วย `rustls` ฝั่ง server + certificate ที่สร้างใน fixture: ถูกต้อง, หมดอายุ, ชื่อไม่ตรง, self-signed, ปิดไม่มี `close_notify`
-- **เครือข่ายจริง:** job แยกที่ไม่ gate PR (`patina fetch https://example.com`)
+- **เครือข่ายจริง:** job แยกที่ไม่ gate PR (`resincore fetch https://example.com`)
 - **Fuzz:** `http_response_head`, `chunked_decoder` (ตรวจด้วยว่า decoder ไม่คืน byte มากกว่า input และไม่วนไม่จบ)
 
 ## 5. CLI
 
 ```
-patina fetch <url> [-o <file>] [-i|--include] [-I|--head] [-L <n>|--max-redirects <n>]
+resincore fetch <url> [-o <file>] [-i|--include] [-I|--head] [-L <n>|--max-redirects <n>]
                    [--max-size <bytes>] [--timeout <secs>] [-v]
-patina update check|apply [--channel stable|beta]
-patina --version | -V
-patina --help | -h
+resincore update check|apply [--channel stable|beta]
+resincore --version | -V
+resincore --help | -h
 ```
 
 - `fetch`: body → stdout (หรือ `-o`); ข้อมูลประกอบ/คำเตือน/`-v` → stderr; `-i` พิมพ์ status line + header ก่อน body; ไม่แปลง encoding (byte ตามที่ได้)
@@ -207,7 +207,7 @@ Exit code:
 | 7 | เกินเพดาน (ขนาด, redirect, timeout) |
 | 10–19 | สงวนสำหรับ `update` (ดู [auto-update.md](auto-update.md)) |
 
-ข้อความ error: ภาษาอังกฤษในเฟส 0 (ภาษาไทยมาพร้อมระบบ localization ในเฟส 2) หนึ่งบรรทัด ขึ้นต้น `patina: `
+ข้อความ error: ภาษาอังกฤษในเฟส 0 (ภาษาไทยมาพร้อมระบบ localization ในเฟส 2) หนึ่งบรรทัด ขึ้นต้น `resincore: `
 
 ## 6. CI
 
@@ -239,9 +239,9 @@ Workflow `fuzz-nightly.yml`: ทุก target 30 นาที, อัป artifac
 
 `cargo xtask bench-startup [--runs N] [--check <budgets.toml>] [--json <out>]`
 
-- วัด `patina --version`: เวลาจาก spawn ถึง exit, N = 50 รอบหลัง warm-up 5 รอบ → รายงาน min/median/p90
-- วัดประกอบ: ขนาด binary, peak RSS ของ `patina fetch` กับ server ทดสอบในเครื่องที่ส่ง body 10 MiB
-- ตัวชี้วัด deterministic (Linux): จำนวน instruction ของ `patina --version` และจำนวน allocation (build ที่เปิด counting allocator)
+- วัด `resincore --version`: เวลาจาก spawn ถึง exit, N = 50 รอบหลัง warm-up 5 รอบ → รายงาน min/median/p90
+- วัดประกอบ: ขนาด binary, peak RSS ของ `resincore fetch` กับ server ทดสอบในเครื่องที่ส่ง body 10 MiB
+- ตัวชี้วัด deterministic (Linux): จำนวน instruction ของ `resincore --version` และจำนวน allocation (build ที่เปิด counting allocator)
 - `benches/budgets.toml` (ค่าเริ่มต้น — ปรับด้วย PR ที่มีเหตุผล):
 
 | ตัวชี้วัด | Budget บน CI | เป้าบน R1 |
@@ -253,16 +253,16 @@ Workflow `fuzz-nightly.yml`: ทุก target 30 นาที, อัป artifac
 
 หมายเหตุขนาด binary: ตัวเลข 8 MB เป็นค่าตั้งต้นที่ยังไม่ได้วัดกับ `aws-lc-rs` — วัดจริงเมื่อ CLI แรก build ได้ แล้วตรึง budget เป็น "ค่าที่วัดได้ + 10%" ใน PR เดียวกัน
 
-เมื่อมีหน้าต่าง (เฟส 2): เพิ่ม `patina --bench-startup` ที่พิมพ์ timestamp ของแต่ละขั้นและออกหลังเฟรมแรก ตามนิยามใน [ADR 0012](../decisions/0012-measurement-definitions.md)
+เมื่อมีหน้าต่าง (เฟส 2): เพิ่ม `resincore --bench-startup` ที่พิมพ์ timestamp ของแต่ละขั้นและออกหลังเฟรมแรก ตามนิยามใน [ADR 0012](../decisions/0012-measurement-definitions.md)
 
 ## 9. ลำดับงานที่แนะนำ
 
 1. Workspace + CI (`lint`, `test`, `deny`, `policy`)
-2. `patina-url` + runner ของ `urltestdata.json` + fuzz target
+2. `resincore-url` + runner ของ `urltestdata.json` + fuzz target
 3. `h1::parse`/`h1::body` (sans-IO) + unit/split-point test + fuzz target
 4. Transport + TLS + `Client` + integration test
 5. CLI `fetch` + `bench-startup` + job `bench`
-6. `patina-update` + `xtask keygen/sign-manifest` + `release.yml` (ตาม [auto-update.md](auto-update.md))
+6. `resincore-update` + `xtask keygen/sign-manifest` + `release.yml` (ตาม [auto-update.md](auto-update.md))
 7. Release `v0.1.0` → `v0.1.1` เพื่อทดสอบอัปเดตจริง → บันทึกผล R1 → ปิดเฟส
 
 ## 10. ข้อจำกัดที่รู้ของเฟส 0
@@ -287,4 +287,4 @@ Workflow `fuzz-nightly.yml`: ทุก target 30 นาที, อัป artifac
 | TLS test ด้วย server ใน fixture | มี | ยังไม่มี; ทดสอบกับเครือข่ายจริงด้วยมือ (badssl.com หมดอายุ → ปฏิเสธ, Cloudflare PQ → `kex=X25519MLKEM768`) |
 | ขนาด binary | < 8 MB ชั่วคราว | วัดได้ 2.6 MB (Windows, static CRT) → CI gate 4 MiB จนกว่าจะวัดครบทุก OS |
 | CI | รันทุก commit/PR | ผู้ดูแลตัดสินใจ 2026-12-06: GitHub CI รันเมื่อกดเองเท่านั้น (ค่าใช้จ่าย) · gate ประจำคือ `cargo xtask ci` บนเครื่อง · workflow release build 3 OS โดยไม่รัน test ซ้ำ · CI รันครั้งแรกบน PR #1: test ผ่านทั้ง 3 OS, fuzz 4 target ผ่าน, deny/audit ผ่าน, startup Linux median 0.6 ms |
-| Startup `patina --version` | ดู §8 | median 16 ms, p95 25 ms (Windows, release, 30 รอบ) |
+| Startup `resincore --version` | ดู §8 | median 16 ms, p95 25 ms (Windows, release, 30 รอบ) |

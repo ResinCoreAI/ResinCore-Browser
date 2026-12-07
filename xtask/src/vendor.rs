@@ -11,17 +11,17 @@ use crate::codegen::sha256_hex;
 /// Directories whose contents are vendored unmodified.
 pub const VENDORED: &[&str] = &[
     "tests/data/html5lib-tests",
-    "crates/patina-encoding/data",
-    "crates/patina-html/data",
-    "crates/patina-text/data/fonts",
-    "crates/patina-css/tests/data/css-parsing-tests",
-    "crates/patina-script/tests/data/test262",
+    "crates/resincore-encoding/data",
+    "crates/resincore-html/data",
+    "crates/resincore-text/data/fonts",
+    "crates/resincore-css/tests/data/css-parsing-tests",
+    "crates/resincore-script/tests/data/test262",
     // Phase 3 (design §19, ADR 0022). Empty until their work package vendors files.
-    "crates/patina-layout/tests/data/wpt-position",
-    "crates/patina-layout/tests/data/wpt-flexbox",
-    "crates/patina-layout/tests/data/wpt-tables",
-    "crates/patina-text/data/test-fonts",
-    "crates/patina-image/tests/data/images",
+    "crates/resincore-layout/tests/data/wpt-position",
+    "crates/resincore-layout/tests/data/wpt-flexbox",
+    "crates/resincore-layout/tests/data/wpt-tables",
+    "crates/resincore-text/data/test-fonts",
+    "crates/resincore-image/tests/data/images",
 ];
 
 const MANIFEST: &str = "MANIFEST.sha256";

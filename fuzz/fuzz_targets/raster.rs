@@ -12,8 +12,8 @@
 //! `encode_png` accepts the result.
 
 use libfuzzer_sys::fuzz_target;
-use patina_gfx::{Canvas, GlyphSource, OutlineSink, Rasterizer, encode_png};
-use patina_paint::{DisplayList, FontId, GlyphInstance, Item, PaintLimits, Rect, Rgba};
+use resincore_gfx::{Canvas, GlyphSource, OutlineSink, Rasterizer, encode_png};
+use resincore_paint::{DisplayList, FontId, GlyphInstance, Item, PaintLimits, Rect, Rgba};
 
 struct Bytes<'a>(&'a [u8]);
 

@@ -17,9 +17,9 @@ Results of `cargo xtask bench-phase1 --check --json` (design `docs/design/phase-
 | Commit | `925bfa5c3dece5e4370d824f614517fe0138733f` |
 | rustc | `rustc 1.99.1 (58cf8f9c3 2026-10-13)` |
 | Pointer width | 64 |
-| Corpus SHA-256 | `28023e1f9284a32a61690ba54a49b59f6ea75d9fe10dd24f0f59b53eaf0b161a` (1 MiB, `patina_testutil::corpus`) |
+| Corpus SHA-256 | `28023e1f9284a32a61690ba54a49b59f6ea75d9fe10dd24f0f59b53eaf0b161a` (1 MiB, `resincore_testutil::corpus`) |
 | Machine | Intel Core i9-12900H (14 cores, 20 threads), 32 GB RAM, Windows 11 Home 10.0.26300; not idle |
-| Runs | patina-bench: 2 warm-up + 9 measured runs per scenario; startup: 1 + 30 runs |
+| Runs | resincore-bench: 2 warm-up + 9 measured runs per scenario; startup: 1 + 30 runs |
 | Result | all gates passed (`failures: []`) |
 
 After this run, one word in `en-article.html` changed ("three columns" → "two columns"), so the corpus SHA-256 is now `d80cbff62ab2448f56918e87f7fb038539efafb00e25fa4f3103e1ee65844850` and `benches/baselines/phase-1.json` was re-recorded. The numbers below are from the run at the commit above.
@@ -86,7 +86,7 @@ Other values recorded (information only):
 ## Notes
 
 - `dump.rss_peak_bytes` on Windows is the `PeakWorkingSet64` of the release `resincore dump` on the
-  corpus, read through PowerShell while the process waits at its end (`PATINA_BENCH_HOLD`). The
+  corpus, read through PowerShell while the process waits at its end (`RESINCORE_BENCH_HOLD`). The
   20 MB limit is a gate on Linux only, where the shell reports its own `VmHWM`; here it is
   reported. The working set includes the executable image and the C runtime, so it is not the
   same quantity as Linux `VmHWM`.
@@ -410,7 +410,7 @@ Other values recorded (information only):
       "dump"
     ],
     "schema": 1,
-    "tool": "patina-bench",
+    "tool": "resincore-bench",
     "unavailable": {},
     "unstable": [],
     "warmup": 2

@@ -10,20 +10,20 @@
 
 ## Decision
 
-1. ใช้ `winit` สำหรับหน้าต่าง, event loop และ input เฉพาะใน `apps/patina-shell` (คำสั่ง `open`)
-2. ใช้ `softbuffer` สำหรับ software present ห่อไว้ใน module `present` ของ `patina-gfx` หลัง interface ของเรา (`Presenter::present(&Canvas)`) — rasterizer ไม่รู้จักหน้าต่าง
+1. ใช้ `winit` สำหรับหน้าต่าง, event loop และ input เฉพาะใน `apps/resincore-shell` (คำสั่ง `open`)
+2. ใช้ `softbuffer` สำหรับ software present ห่อไว้ใน module `present` ของ `resincore-gfx` หลัง interface ของเรา (`Presenter::present(&Canvas)`) — rasterizer ไม่รู้จักหน้าต่าง
 3. CLI (`fetch`, `dump`, `update`, `render`, `--version`) ไม่ init `winit` และ binary ไม่ตั้ง `windows_subsystem = "windows"`
 4. ก่อน merge WP-W ต้องบันทึกใน ADR นี้: version ที่ pin, license ของ dependency ทั้งหมดที่เพิ่ม (ต้องอยู่ใน allow-list ของ `deny.toml`), จำนวน transitive dependency, ขนาด binary ที่เพิ่ม, และผลว่า build บน runner Linux ของ CI ได้โดยไม่ต้องติดตั้ง system library เพิ่ม (ถ้าต้อง ระบุชื่อและเหตุผล)
 
 ## Consequences
 
-- (+) ไม่ต้องเขียน FFI ของสาม OS เองในเฟส 2; เปลี่ยนเป็น `patina-platform` ภายหลังได้หลัง interface `Presenter`
+- (+) ไม่ต้องเขียน FFI ของสาม OS เองในเฟส 2; เปลี่ยนเป็น `resincore-platform` ภายหลังได้หลัง interface `Presenter`
 - (−) `unsafe` ใน `winit`/`softbuffer` อยู่นอกการควบคุม — อยู่เฉพาะ browser process (เฟส 3 แยก renderer ออกไป sandbox)
 - (−) ขนาด binary และเวลา build เพิ่ม — วัดใน WP-W
 
 ## Alternatives
 
-- **เขียน present เองราย OS ใน `patina-platform`** — งานใหญ่และต้องมี `unsafe` มาก ทำทีหลังได้ถ้า `softbuffer` มีปัญหา
+- **เขียน present เองราย OS ใน `resincore-platform`** — งานใหญ่และต้องมี `unsafe` มาก ทำทีหลังได้ถ้า `softbuffer` มีปัญหา
 - **`wgpu` ตั้งแต่เฟส 2** — ขัดกับ lean mode (GPU init หลังเฟรมแรก) และ budget แรม
 
 ## Verified
@@ -34,11 +34,11 @@
 
 | Crate | Version | License | ใช้ที่ | Feature |
 |---|---|---|---|---|
-| `winit` | 0.30.13 (0.31 ยังเป็น beta) | Apache-2.0 | `apps/patina-shell` (`open.rs` เท่านั้น) | `default-features = false`, `rwh_06`, `x11`, `wayland`, `wayland-dlopen` · ไม่เปิด `wayland-csd-adwaita` |
-| `softbuffer` | 0.4.8 | MIT OR Apache-2.0 | `patina-gfx` (`present.rs` เท่านั้น) | `default-features = false`, `x11`, `x11-dlopen`, `wayland`, `wayland-dlopen` · ไม่เปิด `kms` |
-| `raw-window-handle` | 0.6.2 | MIT OR Apache-2.0 OR Zlib | `patina-gfx` (trait ที่ `Presenter` รับ) | `std` · อยู่ใน tree ของ `softbuffer` อยู่แล้ว จึงไม่เพิ่ม crate |
+| `winit` | 0.30.13 (0.31 ยังเป็น beta) | Apache-2.0 | `apps/resincore-shell` (`open.rs` เท่านั้น) | `default-features = false`, `rwh_06`, `x11`, `wayland`, `wayland-dlopen` · ไม่เปิด `wayland-csd-adwaita` |
+| `softbuffer` | 0.4.8 | MIT OR Apache-2.0 | `resincore-gfx` (`present.rs` เท่านั้น) | `default-features = false`, `x11`, `x11-dlopen`, `wayland`, `wayland-dlopen` · ไม่เปิด `kms` |
+| `raw-window-handle` | 0.6.2 | MIT OR Apache-2.0 OR Zlib | `resincore-gfx` (trait ที่ `Presenter` รับ) | `std` · อยู่ใน tree ของ `softbuffer` อยู่แล้ว จึงไม่เพิ่ม crate |
 
-**จำนวน dependency** (`cargo tree -p patina-shell -e normal,build --target <t>`; "ใหม่" = crate ภายนอกที่ไม่มีใน `Cargo.lock` เดิม)
+**จำนวน dependency** (`cargo tree -p resincore-shell -e normal,build --target <t>`; "ใหม่" = crate ภายนอกที่ไม่มีใน `Cargo.lock` เดิม)
 
 | Target | crate ภายนอกทั้งหมด | ใหม่ |
 |---|---|---|

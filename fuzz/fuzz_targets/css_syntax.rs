@@ -8,9 +8,9 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use patina_css::color::parse_color;
-use patina_css::syntax::{self, Item};
-use patina_css::{CssLimits, Origin, parse_stylesheet};
+use resincore_css::color::parse_color;
+use resincore_css::syntax::{self, Item};
+use resincore_css::{CssLimits, Origin, parse_stylesheet};
 
 fn check_tree(items: &[Item]) {
     // Stack of open block ends: each `end` must not exceed the enclosing block's end.

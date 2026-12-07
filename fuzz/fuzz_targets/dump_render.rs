@@ -4,7 +4,7 @@
 //! Input: byte 0 picks the wrap width, byte 1 the options (link mode, scripting, a small
 //! output limit, a small depth limit, a base URL), the rest is HTML (lossy UTF-8).
 //!
-//! The document comes from `patina_html::parse_str` with the scripting flag of the options,
+//! The document comes from `resincore_html::parse_str` with the scripting flag of the options,
 //! as `resincore dump` builds it.
 //!
 //! Invariants: `render_text` finishes; the output is UTF-8, has no control characters other
@@ -13,8 +13,8 @@
 //! finishes.
 
 use libfuzzer_sys::fuzz_target;
-use patina_dump::{LinkMode, TextOptions, render_text, write_tree};
-use patina_html::ParseOptions;
+use resincore_dump::{LinkMode, TextOptions, render_text, write_tree};
+use resincore_html::ParseOptions;
 
 fuzz_target!(|data: &[u8]| {
     if data.len() < 2 {
@@ -25,7 +25,7 @@ fuzz_target!(|data: &[u8]| {
     let html = String::from_utf8_lossy(&data[2..]);
 
     let scripting = flags & 8 != 0;
-    let doc = patina_html::parse_str(
+    let doc = resincore_html::parse_str(
         &html,
         &ParseOptions {
             scripting,
@@ -42,7 +42,7 @@ fuzz_target!(|data: &[u8]| {
             LinkMode::Numbered
         },
         base_url: (flags & 2 != 0)
-            .then(|| patina_url::Url::parse("https://example.com/a/b.html").ok())
+            .then(|| resincore_url::Url::parse("https://example.com/a/b.html").ok())
             .flatten(),
         max_output_bytes: if flags & 4 != 0 { 512 } else { 1 << 20 },
         scripting,

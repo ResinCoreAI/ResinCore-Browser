@@ -9,8 +9,8 @@
 //!   `build_display_list_with` returns always passes `validate_with` for the same limits.
 
 use libfuzzer_sys::fuzz_target;
-use patina_paint::fixture::{FixtureFragment, FixtureKind, FixtureStyles, FixtureText, FixtureTree};
-use patina_paint::{
+use resincore_paint::fixture::{FixtureFragment, FixtureKind, FixtureStyles, FixtureText, FixtureTree};
+use resincore_paint::{
     BoxStyle, Decoration, DisplayList, FontId, PaintLimits, Point, Rect, Rgba, StyleId,
     build_display_list_with,
 };

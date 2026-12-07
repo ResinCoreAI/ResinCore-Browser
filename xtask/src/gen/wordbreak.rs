@@ -1,5 +1,5 @@
 //! Generator `wordbreak` (phase-3 design §8, WP-IX): the Word_Break property for UAX #29 word
-//! boundaries in `patina-text` (double-click selection), plus the offline copy of the Unicode
+//! boundaries in `resincore-text` (double-click selection), plus the offline copy of the Unicode
 //! conformance test.
 //!
 //! Inputs (Unicode 18.0.0, locked in `xtask/data-sources.lock`, fetched by
@@ -11,11 +11,11 @@
 //!
 //! Outputs:
 //!
-//! - `crates/patina-text/src/segment/word/table.rs`: a two-stage lookup table. `STAGE1` maps
+//! - `crates/resincore-text/src/segment/word/table.rs`: a two-stage lookup table. `STAGE1` maps
 //!   each block of 64 code points to a block of `STAGE2`, whose entries are Word_Break values
-//!   (index into `WB_NAMES`, mirrored by `patina-text`'s `Wb` enum). Every code point is
+//!   (index into `WB_NAMES`, mirrored by `resincore-text`'s `Wb` enum). Every code point is
 //!   decoded again here and compared with the parsed data before anything is written.
-//! - `crates/patina-text/tests/data/unicode/WordBreakTest.txt`: every test line of the
+//! - `crates/resincore-text/tests/data/unicode/WordBreakTest.txt`: every test line of the
 //!   Unicode file with the comments removed, for `cargo test` without the cache (ADR 0019).
 //!
 //! Without the cache, `--check` verifies that the `source:` hashes recorded in the committed
@@ -34,8 +34,8 @@ const VERSION: (u8, u8, u8) = (18, 0, 0);
 const WORD_BREAK: &str = "unicode-18.0.0/ucd/auxiliary/WordBreakProperty.txt";
 const WB_TEST: &str = "unicode-18.0.0/ucd/auxiliary/WordBreakTest.txt";
 
-const TABLE_PATH: &str = "crates/patina-text/src/segment/word/table.rs";
-const WB_TEST_PATH: &str = "crates/patina-text/tests/data/unicode/WordBreakTest.txt";
+const TABLE_PATH: &str = "crates/resincore-text/src/segment/word/table.rs";
+const WB_TEST_PATH: &str = "crates/resincore-text/tests/data/unicode/WordBreakTest.txt";
 
 /// Test lines in `WordBreakTest.txt` 18.0.0.
 const WB_TEST_LINES: usize = 1944;
@@ -46,7 +46,7 @@ const BLOCK: usize = 128;
 /// Size budget of the two arrays together, in bytes.
 const BUDGET: usize = 36 * 1024;
 
-/// Word_Break values in the order of `patina-text`'s `Wb` enum.
+/// Word_Break values in the order of `resincore-text`'s `Wb` enum.
 pub const WB_NAMES: [&str; 19] = [
     "Other",
     "CR",

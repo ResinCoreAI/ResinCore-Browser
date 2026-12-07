@@ -7,7 +7,7 @@
 //! inside a Thai cluster, and every word boundary is a cluster boundary.
 
 use libfuzzer_sys::fuzz_target;
-use patina_text::{grapheme_boundaries, thai_clusters, thai_words};
+use resincore_text::{grapheme_boundaries, thai_clusters, thai_words};
 
 fn is_thai_letter(c: char) -> bool {
     matches!(c, '\u{0E01}'..='\u{0E3A}' | '\u{0E40}'..='\u{0E4E}')

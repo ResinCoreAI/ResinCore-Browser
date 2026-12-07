@@ -5,7 +5,7 @@
 //! does not depend on bytes after position 1024 unless the UTF-8 heuristic decided.
 
 use libfuzzer_sys::fuzz_target;
-use patina_encoding::{Encoding, PRESCAN_LIMIT, SniffInput, Source, prescan_meta, sniff};
+use resincore_encoding::{Encoding, PRESCAN_LIMIT, SniffInput, Source, prescan_meta, sniff};
 
 fuzz_target!(|data: &[u8]| {
     let meta = prescan_meta(data);

@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Patina developer tasks: release signing, benchmarks"
+description = "ResinCore developer tasks: release signing, benchmarks"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,11 +11,11 @@ publish = false
 
 [dependencies]
 aws-lc-rs = "1.19.0"
-patina-common.workspace = true
-patina-net.workspace = true
-patina-testutil.workspace = true
-patina-update.workspace = true
-patina-url.workspace = true
+resincore-common.workspace = true
+resincore-net.workspace = true
+resincore-testutil.workspace = true
+resincore-update.workspace = true
+resincore-url.workspace = true
 serde_json = "1.0.154"
 
 [lints]

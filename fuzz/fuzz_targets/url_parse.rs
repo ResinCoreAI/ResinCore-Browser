@@ -1,7 +1,7 @@
 //! URL parser: no panics, and serialization is a fixed point.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use patina_url::Url;
+use resincore_url::Url;
 
 fuzz_target!(|data: &[u8]| {
     let Ok(s) = std::str::from_utf8(data) else { return };

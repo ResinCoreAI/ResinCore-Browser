@@ -1,16 +1,16 @@
-//! Patina developer tasks. Run with `cargo xtask <command>`.
+//! ResinCore developer tasks. Run with `cargo xtask <command>`.
 //!
 //! Commands:
 //! - `ci`: run the whole CI suite locally (fmt, clippy, tests, cargo-deny,
 //!   fuzz type-check, release build, startup and binary-size budgets). This
 //!   is the gate before pushing or tagging; GitHub CI only runs on demand.
 //! - `keygen --out <file>`: create an ed25519 update-signing key (PKCS#8,
-//!   base64) and print its public key for `crates/patina-update/src/keys.rs`.
+//!   base64) and print its public key for `crates/resincore-update/src/keys.rs`.
 //! - `pubkey [--key-env <VAR>]`: print the public key of the signing key in `$VAR`.
 //! - `make-manifest --version <v> --channel <stable|beta> --dist <dir> --out <file>`:
 //!   write `resincore-update.json` listing every `resincore-<target>[.exe]` in `dir`.
 //! - `sign-manifest --manifest <file> [--key-env <VAR>]`: sign with the
-//!   base64 PKCS#8 key in `$VAR` (default `PATINA_UPDATE_SIGNING_KEY`) and
+//!   base64 PKCS#8 key in `$VAR` (default `RESINCORE_UPDATE_SIGNING_KEY`) and
 //!   write `<file>.sig`. Refuses keys that this build would not trust.
 //! - `verify-manifest --manifest <file>`: verify `<file>.sig` against the
 //!   compiled-in trusted keys.
@@ -24,7 +24,7 @@
 //! - `vendor-check [--write]`: verify (or rewrite) `MANIFEST.sha256` of vendored test data.
 //! - `fetch-data [--only <name>]`: download the files of `xtask/data-sources.lock` into
 //!   `target/data-cache/` and check their SHA-256 (the only command that uses the network).
-//! - `verify-unicode`: run the whole cached `NormalizationTest.txt` against `patina-url`.
+//! - `verify-unicode`: run the whole cached `NormalizationTest.txt` against `resincore-url`.
 //! - `bench [--check] [--update-baseline] [--json] ...` (alias `bench-phase1`): phase 1 and
 //!   phase 2 benchmarks and budget gates (`benches/budgets.toml`,
 //!   `benches/baselines/phase-2.json`); see `bench.rs`.
@@ -37,9 +37,9 @@ use std::{env, fs};
 
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
-use patina_update::encoding::{base64_decode, base64_encode};
-use patina_update::manifest::{self, AssetEntry, Manifest, SCHEMA};
-use patina_update::{Version, keys::TRUSTED_KEYS};
+use resincore_update::encoding::{base64_decode, base64_encode};
+use resincore_update::manifest::{self, AssetEntry, Manifest, SCHEMA};
+use resincore_update::{Version, keys::TRUSTED_KEYS};
 
 mod bench;
 #[path = "gen/mod.rs"]
@@ -156,7 +156,7 @@ fn ci() -> Result<()> {
             "test",
             "--release",
             "-p",
-            "patina-script",
+            "resincore-script",
             "--test",
             "limits",
         ],
@@ -181,7 +181,7 @@ fn ci() -> Result<()> {
     )?;
     run(
         "release build",
-        &["build", "--release", "-p", "patina-shell"],
+        &["build", "--release", "-p", "resincore-shell"],
     )?;
 
     println!(
@@ -268,11 +268,11 @@ fn os_edge_check(cargo: &str, root: &Path) -> Result<()> {
             .args([
                 "clippy",
                 "-p",
-                "patina-platform",
+                "resincore-platform",
                 "-p",
-                "patina-sandbox",
+                "resincore-sandbox",
                 "-p",
-                "patina-ipc",
+                "resincore-ipc",
                 "--target",
                 t,
                 "--",
@@ -289,13 +289,13 @@ fn os_edge_check(cargo: &str, root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `patina-testutil` (and its unsafe allocator) must never reach the shipped binary.
+/// `resincore-testutil` (and its unsafe allocator) must never reach the shipped binary.
 fn shell_deps_clean(cargo: &str, root: &Path) -> Result<()> {
     let out = Command::new(cargo)
         .args([
             "tree",
             "-p",
-            "patina-shell",
+            "resincore-shell",
             "-e",
             "normal",
             "--prefix",
@@ -313,9 +313,9 @@ fn shell_deps_clean(cargo: &str, root: &Path) -> Result<()> {
     let tree = String::from_utf8_lossy(&out.stdout);
     if tree
         .lines()
-        .any(|l| l.starts_with("patina-testutil") || l.starts_with("patina-bench"))
+        .any(|l| l.starts_with("resincore-testutil") || l.starts_with("resincore-bench"))
     {
-        return Err("patina-shell depends on a test-only crate".into());
+        return Err("resincore-shell depends on a test-only crate".into());
     }
     println!("ok");
     Ok(())
@@ -406,7 +406,7 @@ fn sig_path(manifest: &Path) -> PathBuf {
 
 /// Load the signing key from the environment variable named by `--key-env`.
 fn load_key(args: &[String]) -> Result<Ed25519KeyPair> {
-    let var = opt(args, "--key-env").unwrap_or("PATINA_UPDATE_SIGNING_KEY");
+    let var = opt(args, "--key-env").unwrap_or("RESINCORE_UPDATE_SIGNING_KEY");
     let key_b64 = env::var(var).map_err(|_| format!("${var} is not set"))?;
     let pkcs8 = base64_decode(key_b64.trim()).ok_or("signing key is not valid base64")?;
     Ed25519KeyPair::from_pkcs8(&pkcs8)
@@ -425,7 +425,7 @@ fn sign_manifest(args: &[String]) -> Result<()> {
     let public = base64_encode(pair.public_key().as_ref());
     if !TRUSTED_KEYS.contains(&public.as_str()) {
         return Err(format!(
-            "this key (public {public}) is not in crates/patina-update/src/keys.rs; \
+            "this key (public {public}) is not in crates/resincore-update/src/keys.rs; \
              clients would reject the release"
         ));
     }
@@ -501,7 +501,7 @@ fn bench_startup(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Exit code of `resincore open` when there is no display (`apps/patina-shell/src/open.rs`).
+/// Exit code of `resincore open` when there is no display (`apps/resincore-shell/src/open.rs`).
 const EXIT_NO_DISPLAY: i32 = 9;
 
 /// `bench-startup --first-frame`: time from `main` to the first present of `resincore open`,
@@ -538,7 +538,7 @@ fn bench_first_frame(args: &[String]) -> Result<()> {
     }
     if !bin.is_file() {
         return Err(format!(
-            "{}: not found (cargo build --release -p patina-shell)",
+            "{}: not found (cargo build --release -p resincore-shell)",
             bin.display()
         ));
     }

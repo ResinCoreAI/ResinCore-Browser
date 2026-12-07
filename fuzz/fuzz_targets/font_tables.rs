@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use libfuzzer_sys::fuzz_target;
-use patina_text::font::FontIndex;
-use patina_text::{Font, FontLimits, OutlineBuilder};
+use resincore_text::font::FontIndex;
+use resincore_text::{Font, FontLimits, OutlineBuilder};
 
 #[derive(Default)]
 struct Check {

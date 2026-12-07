@@ -1,6 +1,6 @@
 # static-10 licence
 
-All markup in this directory, and all text except the item listed below, was written for Patina
+All markup in this directory, and all text except the item listed below, was written for ResinCore
 and is licensed under the repository licence, **AGPL-3.0-only** (see `LICENSE` at the repository
 root). No page is a copy of a real web page; each one imitates the structure of a kind of site.
 Every organisation, person, place, product, book and event named in the pages is fictional unless
@@ -17,7 +17,7 @@ No other page contains public-domain text. In particular:
 - `th-gov-874.html` contains **no statute text**. The regulation and notice are original text
   written in the style of a Thai municipal regulation for a fictional municipality.
 - `th-literature.html` contains **no classical poetry**. The nirat (klon paet) and the kap yani 11
-  poem were written for Patina in the style of classical Thai verse; no work of Sunthorn Phu or any
+  poem were written for ResinCore in the style of classical Thai verse; no work of Sunthorn Phu or any
   other poet is reproduced.
 
 ## Facts

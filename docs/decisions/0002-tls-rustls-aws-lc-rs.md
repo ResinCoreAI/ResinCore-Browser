@@ -18,7 +18,7 @@
 ## Decision
 
 1. **TLS:** `rustls` (`default-features = false`) กับ crypto provider **`aws-lc-rs`** เปิด TLS 1.2 และ 1.3 · provider ถูกระบุอย่างชัดแจ้งตอนสร้าง `ClientConfig` (ไม่พึ่ง process-default provider)
-2. **Crypto library เดียวทั้งโปรเจกต์:** งาน crypto ทั้งหมดนอก TLS — ตรวจลายเซ็น ed25519 และ SHA-256 ใน `patina-update`, สร้าง key และลงนามใน `xtask` — ใช้ `aws-lc-rs` เช่นกัน ไม่มี crypto library ตัวที่สองใน dependency tree
+2. **Crypto library เดียวทั้งโปรเจกต์:** งาน crypto ทั้งหมดนอก TLS — ตรวจลายเซ็น ed25519 และ SHA-256 ใน `resincore-update`, สร้าง key และลงนามใน `xtask` — ใช้ `aws-lc-rs` เช่นกัน ไม่มี crypto library ตัวที่สองใน dependency tree
 3. **Root store:** `webpki-roots` (ชุด root ของ Mozilla ที่ compile เข้า binary) ในตอนนี้
 4. พิจารณา `rustls-platform-verifier` (ใช้ trust store และ policy ของ OS) ก่อนปิดเฟส 3 ด้วย ADR ใหม่
 5. ไม่เปิด feature logging ของ `rustls` ใน release build
