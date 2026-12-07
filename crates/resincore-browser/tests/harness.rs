@@ -325,7 +325,7 @@ fn click_in_content_reaches_the_renderer() {
     assert_eq!(hosts[0].borrow().url(), Some("https://a.test/"));
     // A click in the chrome does not reach the page.
     h.clear_log();
-    h.click(300, 10);
+    h.click(300, 2);
     assert!(
         !h.sent()
             .iter()

@@ -1,57 +1,86 @@
-//! The browser's own UI (design §5): geometry, hit testing and drawing of the tab strip, the
-//! toolbar (back, forward, reload/stop, address field with its bookmark star), the loading
-//! indicator, the open-as-https question, the address-bar suggestions, the bars at the bottom
-//! (downloads, update), and the pages the browser draws itself ([`PageView`]: new tab, error,
-//! crashed, `resincore://` pages).
+//! The browser's own UI (design §5): geometry, hit testing and drawing of the toolbar (back,
+//! forward, reload/stop, the address field with its bookmark star), the tab strip under it, the
+//! loading indicators, the open-as-https question, the address-bar suggestions, the bars at the
+//! bottom (downloads, update), and the pages the browser draws itself ([`PageView`]: new tab,
+//! error, crashed, `resincore://` pages).
+//!
+//! The look is the "fusion" design (`docs/design/ui-rework/`, tabs on top): an amber toolbar
+//! with a centred address pill, then a warm tab strip where each tab is a station on a transit
+//! line, the active one a white card.
 //!
 //! Everything is a `DisplayList` of rectangles plus [`UiText`] glyphs, rastered by the same
-//! rasterizer as pages, and a few anti-aliased icons filled with [`fill_path`]. Geometry is in
-//! whole window pixels; icon outlines in 1/64 px. No floating point decides a pixel.
+//! rasterizer as pages, and anti-aliased shapes (rounded rectangles, dots, icons) filled with
+//! [`fill_path`]. Geometry is in whole window pixels; outlines in 1/64 px. No floating point
+//! decides a pixel.
 
 use resincore_gfx::{Canvas, DisplayList, Item, Path, Rgba, fill_path};
 use resincore_render::{PxRect, UiText};
 
 use crate::address::AddressBar;
 
-/// Height of the tab strip.
-pub const TAB_STRIP_H: u32 = 36;
-/// Height of the toolbar under the tab strip.
-pub const TOOLBAR_H: u32 = 40;
+/// Height of the toolbar at the top of the window (navigation buttons and address pill).
+pub const TOOLBAR_H: u32 = 48;
+/// Height of the tab strip under the toolbar.
+const TABS_H: u32 = 48;
 /// Height of all chrome above the page.
-pub const CHROME_H: u32 = TAB_STRIP_H + TOOLBAR_H;
+pub const CHROME_H: u32 = TOOLBAR_H + TABS_H;
+/// Rows to repaint when a tab's loading animation moves: the tabs sit under the toolbar, so
+/// this is all of the chrome.
+pub const TAB_STRIP_H: u32 = CHROME_H;
 
 const MARGIN: i32 = 8;
-const NEW_TAB_W: u32 = 28;
+const NEW_TAB_W: u32 = 96;
 const PINNED_W: u32 = 40;
 const MAX_TAB_W: u32 = 220;
 const MIN_TAB_W: u32 = 40;
-const TAB_Y: i32 = 4;
-const TAB_H: u32 = TAB_STRIP_H - TAB_Y as u32;
-const BUTTON: u32 = 28;
-const BUTTON_Y: i32 = TAB_STRIP_H as i32 + 6;
+const TAB_Y: i32 = TOOLBAR_H as i32 + 6;
+const TAB_H: u32 = 32;
+/// Centre row of the transit line under the tabs.
+const LINE_Y: i32 = TAB_Y + TAB_H as i32 + 4;
+const BUTTON: u32 = 32;
+const BUTTON_Y: i32 = 8;
+const PILL_H: u32 = 32;
+const PILL_MAX_W: u32 = 680;
+const PILL_LEFT: i32 = MARGIN + 116;
 
-// Colours.
-const STRIP_BG: Rgba = Rgba::rgb(0xDE, 0xE1, 0xE6);
-const TOOLBAR_BG: Rgba = Rgba::WHITE;
-const LINE: Rgba = Rgba::rgb(0xDA, 0xDC, 0xE0);
-const SEPARATOR: Rgba = Rgba::rgb(0xB8, 0xBC, 0xC2);
-const FIELD_BG: Rgba = Rgba::rgb(0xF1, 0xF3, 0xF4);
-const FOCUS: Rgba = Rgba::rgb(0x1A, 0x73, 0xE8);
-const SELECTION: Rgba = Rgba::rgb(0xC6, 0xDA, 0xFC);
-const TEXT: Rgba = Rgba::rgb(0x20, 0x21, 0x24);
-const TEXT_DIM: Rgba = Rgba::rgb(0x5F, 0x63, 0x68);
-const ICON: Rgba = Rgba::rgb(0x3C, 0x40, 0x43);
-const ICON_OFF: Rgba = Rgba::rgb(0xBD, 0xC1, 0xC6);
-const THROBBER_OFF: Rgba = Rgba::rgb(0xD2, 0xE3, 0xFC);
-const PAGE_BG: Rgba = Rgba::rgb(0xF8, 0xF9, 0xFA);
-const BUTTON_BLUE: Rgba = Rgba::rgb(0x1A, 0x73, 0xE8);
-const BAR_BG: Rgba = Rgba::rgb(0xF1, 0xF3, 0xF4);
-const STAR_ON: Rgba = Rgba::rgb(0x1A, 0x73, 0xE8);
+// Colours: amber resin, walnut text, warm paper, transit green and blue.
+const AMBER: Rgba = Rgba::rgb(0x8F, 0x4F, 0x0B);
+const PILL: Rgba = Rgba::rgb(0x72, 0x3E, 0x08);
+const CHIP: Rgba = Rgba::rgb(0x52, 0x2C, 0x05);
+const ON_AMBER: Rgba = Rgba::rgb(0xFF, 0xF3, 0xE0);
+const ON_AMBER_DIM: Rgba = Rgba::rgb(0xE3, 0xC4, 0x9F);
+const ON_AMBER_OFF: Rgba = Rgba::rgb(0xB6, 0x88, 0x55);
+const GOLD: Rgba = Rgba::rgb(0xFF, 0xC9, 0x70);
+const STRIP_BG: Rgba = Rgba::rgb(0xF6, 0xEC, 0xDF);
+const STRIP_LINE: Rgba = Rgba::rgb(0xE6, 0xD3, 0xBA);
+const TAB_BORDER: Rgba = Rgba::rgb(0xE2, 0xCD, 0xB0);
+const NEW_TAB_BG: Rgba = Rgba::rgb(0xEE, 0xDD, 0xC7);
+const CARD: Rgba = Rgba::WHITE;
+const TEXT: Rgba = Rgba::rgb(0x2A, 0x1E, 0x14);
+const TEXT_DIM: Rgba = Rgba::rgb(0x6B, 0x5A, 0x48);
+const SELECTION: Rgba = Rgba::rgb(0xFF, 0xE3, 0xB3);
+const HIGHLIGHT: Rgba = Rgba::rgb(0xFB, 0xEB, 0xD3);
+const LINE_GREEN: Rgba = Rgba::rgb(0x1F, 0x7A, 0x35);
+const LINE_BLUE: Rgba = Rgba::rgb(0x1F, 0x5F, 0xAE);
+const LINK: Rgba = Rgba::rgb(0x1F, 0x5F, 0xAE);
+const THROBBER_OFF: Rgba = Rgba::rgb(0xEB, 0xD3, 0xB4);
+const POUR: Rgba = Rgba::new(0x8F, 0x4F, 0x0B, 0x24);
+const PAGE_BG: Rgba = Rgba::rgb(0xFB, 0xF6, 0xEE);
+const BAR_BG: Rgba = Rgba::rgb(0xFB, 0xF6, 0xEE);
+const NAVY: Rgba = Rgba::rgb(0x10, 0x30, 0x5A);
+const FAVICONS: [Rgba; 6] = [
+    AMBER,
+    LINE_GREEN,
+    LINE_BLUE,
+    NAVY,
+    Rgba::rgb(0x8A, 0x2C, 0x4A),
+    Rgba::rgb(0x5B, 0x4A, 0x9E),
+];
 
 /// Height of one bar at the bottom of the window (downloads, update).
-pub const BAR_H: u32 = 36;
+pub const BAR_H: u32 = 40;
 /// Height of one row of the address-bar suggestions.
-pub const SUGGESTION_H: u32 = 28;
+pub const SUGGESTION_H: u32 = 32;
 
 /// One tab as the strip shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,7 +160,7 @@ pub enum Hit {
 pub struct Layout {
     /// Window width.
     pub width: u32,
-    /// Tab rectangles in strip order.
+    /// Tab rectangles in strip order (side by side; each is drawn 2 px in from its edges).
     pub tabs: Vec<PxRect>,
     /// New-tab button.
     pub new_tab: PxRect,
@@ -141,7 +170,7 @@ pub struct Layout {
     pub forward: PxRect,
     /// Reload / stop button.
     pub reload: PxRect,
-    /// Address field.
+    /// Address field (the pill).
     pub address: PxRect,
     /// Bookmark star (inside the right end of the address field).
     pub star: PxRect,
@@ -169,22 +198,22 @@ impl Layout {
             tabs.push(PxRect::new(x, TAB_Y, w, TAB_H));
             x = x.saturating_add(sat(w));
         }
-        let new_tab = PxRect::new(x.saturating_add(4), TAB_Y + 2, NEW_TAB_W, NEW_TAB_W);
+        let new_tab = PxRect::new(x.saturating_add(6), TAB_Y + 2, NEW_TAB_W, TAB_H - 4);
         let back = PxRect::new(MARGIN, BUTTON_Y, BUTTON, BUTTON);
-        let forward = PxRect::new(MARGIN + 32, BUTTON_Y, BUTTON, BUTTON);
-        let reload = PxRect::new(MARGIN + 64, BUTTON_Y, BUTTON, BUTTON);
-        let ax = MARGIN + 100;
-        let address = PxRect::new(
-            ax,
-            BUTTON_Y,
-            width.saturating_sub(ax as u32 + MARGIN as u32).max(1),
-            BUTTON,
-        );
+        let forward = PxRect::new(MARGIN + 36, BUTTON_Y, BUTTON, BUTTON);
+        let reload = PxRect::new(MARGIN + 72, BUTTON_Y, BUTTON, BUTTON);
+        // The pill is centred in the window when it fits, else it starts after the buttons.
+        let room = width
+            .saturating_sub(PILL_LEFT as u32 + MARGIN as u32)
+            .max(1);
+        let pill_w = room.min(PILL_MAX_W);
+        let centred = sat(width.saturating_sub(pill_w) / 2);
+        let address = PxRect::new(centred.max(PILL_LEFT), BUTTON_Y, pill_w, PILL_H);
         let star = PxRect::new(
-            address.x + sat(address.width) - BUTTON as i32,
-            BUTTON_Y,
-            BUTTON,
-            BUTTON,
+            address.x + sat(address.width) - 30,
+            BUTTON_Y + 2,
+            28,
+            PILL_H - 4,
         );
         Layout {
             width,
@@ -198,12 +227,12 @@ impl Layout {
         }
     }
 
-    /// Rows of `n` address-bar suggestions, hanging below the field.
+    /// Rows of `n` address-bar suggestions, in a panel hanging just below the pill.
     pub fn suggestion_rows(&self, n: usize) -> Vec<PxRect> {
         let w = self.address.width;
         (0..n)
             .map(|i| {
-                let y = CHROME_H as i32 - 4 + (i as i32).saturating_mul(SUGGESTION_H as i32);
+                let y = TOOLBAR_H as i32 - 4 + (i as i32).saturating_mul(SUGGESTION_H as i32);
                 PxRect::new(self.address.x, y, w, SUGGESTION_H)
             })
             .collect()
@@ -215,16 +244,16 @@ impl Layout {
         if pinned || (t.width < 72 && !active) {
             return None;
         }
-        Some(PxRect::new(t.x + sat(t.width) - 24, t.y + 8, 16, 16))
+        Some(PxRect::new(t.x + sat(t.width) - 26, t.y + 8, 16, 16))
     }
 
     /// The question box and its two buttons: `(box, open, cancel)`.
     pub fn prompt(&self) -> (PxRect, PxRect, PxRect) {
         let w = self.address.width.min(560);
-        let b = PxRect::new(self.address.x, CHROME_H as i32 - 4, w, 76);
+        let b = PxRect::new(self.address.x, TOOLBAR_H as i32 - 4, w, 84);
         let right = b.x + sat(b.width) - 12;
-        let cancel = PxRect::new(right - 72, b.y + 42, 72, 26);
-        let open = PxRect::new(right - 72 - 8 - 72, b.y + 42, 72, 26);
+        let cancel = PxRect::new(right - 80, b.y + 46, 80, 28);
+        let open = PxRect::new(right - 80 - 8 - 80, b.y + 46, 80, 28);
         (b, open, cancel)
     }
 
@@ -281,8 +310,10 @@ impl Layout {
 
 /// The text drawers of the chrome.
 pub struct Fonts {
-    /// 12 px: tab titles, notes.
+    /// 12 px: chips, notes.
     pub small: UiText,
+    /// 13 px: tab titles, buttons.
+    pub tab: UiText,
     /// 14 px: address field, body text of browser pages.
     pub text: UiText,
     /// 20 px: headings of browser pages.
@@ -296,10 +327,11 @@ impl std::fmt::Debug for Fonts {
 }
 
 impl Fonts {
-    /// The chrome's three sizes.
+    /// The chrome's four sizes.
     pub fn new() -> Fonts {
         Fonts {
             small: UiText::new(12),
+            tab: UiText::new(13),
             text: UiText::new(14),
             big: UiText::new(20),
         }
@@ -337,6 +369,13 @@ fn line_top(text: &UiText, r: PxRect) -> i32 {
     r.y + (r.height.saturating_sub(text.line_height()) / 2) as i32
 }
 
+/// Draw `s` centred in `r`.
+fn centred_text(list: &mut DisplayList, font: &UiText, r: PxRect, s: &str, color: Rgba) {
+    let w = sat(font.advance(s));
+    let x = r.x + (sat(r.width) - w) / 2;
+    font.draw(list, x, line_top(font, r), s, color);
+}
+
 /// `(cos, sin) × 1024` of 16 angles, 22.5° apart (y down: index 4 points down).
 const CIRCLE: [(i32, i32); 16] = [
     (1024, 0),
@@ -370,6 +409,38 @@ fn polygon(cx: i32, cy: i32, pts: &[(i32, i32)]) -> Path {
     }
     p.close();
     p
+}
+
+/// A rectangle with corners rounded to `radius` px (at most half the shorter side).
+fn round_rect(canvas: &mut Canvas, r: PxRect, radius: u32, color: Rgba, clip: resincore_gfx::Rect) {
+    if r.width == 0 || r.height == 0 {
+        return;
+    }
+    let (x0, y0) = (r.x.saturating_mul(64), r.y.saturating_mul(64));
+    let x1 = x0.saturating_add(sat(r.width).saturating_mul(64));
+    let y1 = y0.saturating_add(sat(r.height).saturating_mul(64));
+    let k = sat(radius.min(r.width / 2).min(r.height / 2)).saturating_mul(64);
+    let mut p = Path::new();
+    p.move_to(x0 + k, y0);
+    p.line_to(x1 - k, y0);
+    p.quad_to(x1, y0, x1, y0 + k);
+    p.line_to(x1, y1 - k);
+    p.quad_to(x1, y1, x1 - k, y1);
+    p.line_to(x0 + k, y1);
+    p.quad_to(x0, y1, x0, y1 - k);
+    p.line_to(x0, y0 + k);
+    p.quad_to(x0, y0, x0 + k, y0);
+    p.close();
+    fill_path(canvas, &p, color, clip);
+}
+
+/// A filled circle of radius `r` (1/64 px) around (`cx`, `cy`) px.
+fn disc(canvas: &mut Canvas, cx: i32, cy: i32, r: i32, color: Rgba, clip: resincore_gfx::Rect) {
+    let pts: Vec<(i32, i32)> = CIRCLE
+        .iter()
+        .map(|&(c, s)| (c * r / 1024, s * r / 1024))
+        .collect();
+    fill_path(canvas, &polygon(cx, cy, &pts), color, clip);
 }
 
 fn centre(r: PxRect) -> (i32, i32) {
@@ -440,123 +511,251 @@ fn throbber(list: &mut DisplayList, cx: i32, cy: i32, now: u64) {
     let phase = ((now / 100) % 8) as usize;
     for i in 0..8usize {
         let (c, s) = CIRCLE[i * 2];
-        let x = cx + c * 5 / 1024;
-        let y = cy + s * 5 / 1024;
+        let x = cx + c * 6 / 1024;
+        let y = cy + s * 6 / 1024;
         let lit = (phase + 8 - i) % 8 < 3;
         fill(
             list,
             PxRect::new(x - 1, y - 1, 3, 3),
-            if lit { FOCUS } else { THROBBER_OFF },
+            if lit { AMBER } else { THROBBER_OFF },
         );
     }
 }
 
-/// Draw the chrome (the top [`CHROME_H`] rows, plus the question box if shown) into
-/// `canvas`, only inside `clip`.
+/// An indeterminate sweep: the part `[x0, x1)` of `0..span` lit at time `now`.
+fn sweep(now: u64, span: u32, per_px_ms: u64) -> Option<(i32, i32)> {
+    let w = i64::from(span.max(1));
+    let seg = (w / 3).max(1);
+    let pos = (now / per_px_ms.max(1)) as i64 % (w + seg) - seg;
+    let (x0, x1) = (pos.max(0), (pos + seg).min(w));
+    (x1 > x0).then_some((x0 as i32, x1 as i32))
+}
+
+/// Leading Thai vowels, written before the consonant they follow in speech.
+const LEADING_VOWELS: [char; 5] = ['เ', 'แ', 'โ', 'ใ', 'ไ'];
+
+/// The letter on a tab's icon: the first letter of its title (of the host for an address).
+fn initial(title: &str) -> Option<char> {
+    let t = title.trim();
+    let t = t.split_once("://").map_or(t, |(_, rest)| rest);
+    let t = t.strip_prefix("www.").unwrap_or(t);
+    t.chars()
+        .find(|c| c.is_alphanumeric() && !LEADING_VOWELS.contains(c))
+        .map(|c| c.to_uppercase().next().unwrap_or(c))
+}
+
+/// A steady colour for a tab's icon, from its title.
+fn icon_color(title: &str) -> Rgba {
+    let h = title
+        .bytes()
+        .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+    FAVICONS[(h % FAVICONS.len() as u32) as usize]
+}
+
+/// Where a tab is drawn: its slot, 2 px in from each side.
+fn tab_card(r: PxRect) -> PxRect {
+    PxRect::new(r.x + 2, r.y, r.width.saturating_sub(4), r.height)
+}
+
+/// The 16 px icon square of a tab.
+fn tab_icon(r: PxRect, pinned: bool) -> PxRect {
+    let card = tab_card(r);
+    let x = if pinned {
+        card.x + (sat(card.width) - 16) / 2
+    } else {
+        card.x + 10
+    };
+    PxRect::new(x, card.y + (sat(card.height) - 16) / 2, 16, 16)
+}
+
+/// The address split for showing while not edited: `(security, host, rest)`. Security is
+/// `Some(true)` for https, `Some(false)` for plain http, `None` for anything else.
+fn address_parts(text: &str) -> (Option<bool>, &str, &str) {
+    let (secure, rest) = if let Some(r) = text.strip_prefix("https://") {
+        (Some(true), r)
+    } else if let Some(r) = text.strip_prefix("http://") {
+        (Some(false), r)
+    } else {
+        return (None, text, "");
+    };
+    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    (secure, host, if path == "/" { "" } else { path })
+}
+
+/// The security chip at the left of the pill while not edited: rectangle and label.
+fn security_chip(field: PxRect, secure: bool, font: &UiText) -> (PxRect, &'static str) {
+    let label = if secure { "Secure" } else { "Not secure" };
+    let lock = if secure { 14 } else { 0 };
+    let w = font.advance(label).saturating_add(20 + lock);
+    (
+        PxRect::new(field.x + 5, field.y + 5, w, field.height - 10),
+        label,
+    )
+}
+
+/// Draw the chrome (the top [`CHROME_H`] rows, plus the question box or suggestions if shown)
+/// into `canvas`, only inside `clip`.
 pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts, clip: PxRect) {
     let width = canvas.width;
     let pinned: Vec<bool> = view.tabs.iter().map(|t| t.pinned).collect();
     let layout = Layout::new(width, &pinned);
     let units = clip.to_units();
+    let a = view.address;
+    let star = view.star.filter(|_| !a.focused);
+    let parts = (!a.focused && !a.text.is_empty()).then(|| address_parts(&a.text));
+    let chip = parts
+        .and_then(|(s, _, _)| s)
+        .map(|s| security_chip(layout.address, s, &fonts.small));
+
+    // 1. Flat backgrounds: toolbar, strip, the transit line.
     let mut list = DisplayList::default();
-
-    // Tab strip.
-    fill(&mut list, PxRect::new(0, 0, width, TAB_STRIP_H), STRIP_BG);
-    for (i, (tab, r)) in view.tabs.iter().zip(&layout.tabs).enumerate() {
-        let active = i == view.active;
-        if active {
-            fill(&mut list, *r, TOOLBAR_BG);
-        } else if i + 1 != view.active {
-            fill(
-                &mut list,
-                PxRect::new(r.x + sat(r.width) - 1, r.y + 8, 1, r.height - 14),
-                SEPARATOR,
-            );
-        }
-        let (icon_x, icon_y) = (r.x + 12, r.y + sat(r.height) / 2);
-        if tab.loading {
-            throbber(&mut list, icon_x + 4, icon_y, view.now);
-        } else if tab.has_page {
-            fill(&mut list, PxRect::new(icon_x, icon_y - 4, 9, 9), TEXT_DIM);
-            fill(
-                &mut list,
-                PxRect::new(icon_x + 2, icon_y - 2, 5, 5),
-                TOOLBAR_BG,
-            );
-        }
-        if !tab.pinned {
-            let close = layout.close_button(i, false, active);
-            let right = close.map_or(r.x + sat(r.width) - 8, |c| c.x - 4);
-            let text_x = r.x + 30;
-            let text_box = PxRect::new(text_x, r.y, (right - text_x).max(0) as u32, r.height);
-            list.items.push(Item::PushClip {
-                rect: text_box.to_units(),
-            });
-            let top = line_top(&fonts.small, *r);
-            fonts.small.draw(&mut list, text_x, top, &tab.title, TEXT);
-            list.items.push(Item::PopClip);
-        }
-    }
-    // New-tab button: a plus.
-    let (px, py) = centre(layout.new_tab);
-    fill(&mut list, PxRect::new(px - 6, py - 1, 12, 2), ICON);
-    fill(&mut list, PxRect::new(px - 1, py - 6, 2, 12), ICON);
-
-    // Toolbar.
+    fill(&mut list, PxRect::new(0, 0, width, TOOLBAR_H), AMBER);
     fill(
         &mut list,
-        PxRect::new(0, TAB_STRIP_H as i32, width, TOOLBAR_H - 1),
-        TOOLBAR_BG,
+        PxRect::new(0, TOOLBAR_H as i32, width, TABS_H - 1),
+        STRIP_BG,
     );
     fill(
         &mut list,
         PxRect::new(0, CHROME_H as i32 - 1, width, 1),
-        LINE,
-    );
-    let star = view.star.filter(|_| !view.address.focused);
-    draw_address(
-        &mut list,
-        &layout,
-        view.address,
-        &fonts.text,
-        star.is_some(),
+        STRIP_LINE,
     );
     if view.loading {
-        // An indeterminate progress line sweeping along the bottom of the toolbar.
-        let w = i64::from(width.max(1));
-        let seg = (w / 4).max(1);
-        let pos = (view.now as i64 / 4) % (w + seg) - seg;
-        let x0 = pos.max(0);
-        let x1 = (pos + seg).min(w);
-        if x1 > x0 {
+        // An indeterminate gold line sweeping along the bottom of the toolbar.
+        if let Some((x0, x1)) = sweep(view.now, width, 4) {
             fill(
                 &mut list,
-                PxRect::new(x0 as i32, CHROME_H as i32 - 2, (x1 - x0) as u32, 2),
-                FOCUS,
+                PxRect::new(x0, TOOLBAR_H as i32 - 3, (x1 - x0) as u32, 3),
+                GOLD,
             );
         }
     }
+    let stations: Vec<i32> = layout
+        .tabs
+        .iter()
+        .zip(&pinned)
+        .map(|(r, &p)| centre(tab_icon(*r, p)).0)
+        .collect();
+    if let (Some(&first), Some(_)) = (stations.first(), stations.last()) {
+        let end = centre(layout.new_tab).0.min(sat(width) - MARGIN);
+        let split = pinned
+            .iter()
+            .rposition(|p| *p)
+            .map_or(first, |i| stations.get(i + 1).copied().unwrap_or(end));
+        fill(
+            &mut list,
+            PxRect::new(first, LINE_Y - 1, (split - first).max(0) as u32, 2),
+            LINE_BLUE,
+        );
+        fill(
+            &mut list,
+            PxRect::new(split, LINE_Y - 1, (end - split).max(0) as u32, 2),
+            LINE_GREEN,
+        );
+    }
     fonts.small.raster(&list, canvas, clip);
 
-    // Icons.
-    arrow(
-        canvas,
-        layout.back,
-        -1,
-        if view.can_back { ICON } else { ICON_OFF },
-        units,
-    );
-    arrow(
-        canvas,
-        layout.forward,
-        1,
-        if view.can_forward { ICON } else { ICON_OFF },
-        units,
-    );
-    if view.loading {
-        cross(canvas, layout.reload, 5 * 64, 64, ICON, units);
+    // 2. Shapes: the pill, the tab cards, icon squares, the new-tab button, stations.
+    let field = layout.address;
+    if a.focused {
+        round_rect(canvas, field, PILL_H / 2, GOLD, units);
+        round_rect(canvas, inset(field, 2), PILL_H / 2 - 2, CARD, units);
     } else {
-        reload_icon(canvas, layout.reload, ICON, units);
+        round_rect(canvas, field, PILL_H / 2, PILL, units);
+    }
+    if let Some((c, _)) = chip {
+        round_rect(canvas, c, c.height / 2, CHIP, units);
+    }
+    for (i, (tab, r)) in view.tabs.iter().zip(&layout.tabs).enumerate() {
+        if i == view.active {
+            let card = tab_card(*r);
+            round_rect(canvas, card, 8, TAB_BORDER, units);
+            round_rect(canvas, inset(card, 1), 7, CARD, units);
+        }
+        if !tab.loading {
+            let icon = tab_icon(*r, tab.pinned);
+            let color = if tab.has_page {
+                icon_color(&tab.title)
+            } else {
+                AMBER
+            };
+            round_rect(canvas, icon, 4, color, units);
+        }
+    }
+    round_rect(canvas, layout.new_tab, 8, NEW_TAB_BG, units);
+    for (i, (&x, &p)) in stations.iter().zip(&pinned).enumerate() {
+        let color = if p { LINE_BLUE } else { LINE_GREEN };
+        if i == view.active {
+            disc(canvas, x, LINE_Y, 5 * 64, color, units);
+            disc(canvas, x, LINE_Y, 5 * 32, CARD, units);
+        } else {
+            disc(canvas, x, LINE_Y, 3 * 64, color, units);
+        }
+    }
+
+    // 3. Text and small flat marks.
+    let mut list = DisplayList::default();
+    for (i, (tab, r)) in view.tabs.iter().zip(&layout.tabs).enumerate() {
+        let active = i == view.active;
+        let card = tab_card(*r);
+        let icon = tab_icon(*r, tab.pinned);
+        if tab.loading {
+            // Resin pouring through the tab, and a throbber in place of the icon.
+            let inner = PxRect::new(card.x + 4, card.y + 4, card.width.saturating_sub(8), 24);
+            if let Some((x0, x1)) = sweep(view.now, inner.width, 3) {
+                fill(
+                    &mut list,
+                    PxRect::new(inner.x + x0, inner.y, (x1 - x0) as u32, inner.height),
+                    POUR,
+                );
+            }
+            let (cx, cy) = centre(icon);
+            throbber(&mut list, cx, cy, view.now);
+        } else if !tab.has_page {
+            let (cx, cy) = centre(icon);
+            fill(&mut list, PxRect::new(cx - 4, cy - 1, 8, 2), CARD);
+            fill(&mut list, PxRect::new(cx - 1, cy - 4, 2, 8), CARD);
+        } else if let Some(c) = initial(&tab.title) {
+            let mut buf = [0u8; 4];
+            centred_text(&mut list, &fonts.small, icon, c.encode_utf8(&mut buf), CARD);
+        }
+        if !tab.pinned {
+            let close = layout.close_button(i, false, active);
+            let right = close.map_or(card.x + sat(card.width) - 8, |c| c.x - 4);
+            let text_x = icon.x + 16 + 8;
+            let text_box = PxRect::new(text_x, card.y, (right - text_x).max(0) as u32, card.height);
+            list.items.push(Item::PushClip {
+                rect: text_box.to_units(),
+            });
+            let color = if active { TEXT } else { TEXT_DIM };
+            let top = line_top(&fonts.tab, card);
+            fonts.tab.draw(&mut list, text_x, top, &tab.title, color);
+            list.items.push(Item::PopClip);
+        }
+    }
+    // New-tab button: a plus and its label.
+    let nt = layout.new_tab;
+    let (px, py) = (nt.x + 16, centre(nt).1);
+    fill(&mut list, PxRect::new(px - 5, py - 1, 10, 2), TEXT);
+    fill(&mut list, PxRect::new(px - 1, py - 5, 2, 10), TEXT);
+    let label_box = PxRect::new(nt.x + 28, nt.y, nt.width.saturating_sub(34), nt.height);
+    list.items.push(Item::PushClip {
+        rect: label_box.to_units(),
+    });
+    let top = line_top(&fonts.tab, nt);
+    fonts.tab.draw(&mut list, label_box.x, top, "New tab", TEXT);
+    list.items.push(Item::PopClip);
+    draw_address(&mut list, &layout, a, parts, chip, fonts, star.is_some());
+    fonts.small.raster(&list, canvas, clip);
+
+    // 4. Icons on top.
+    let on = |enabled: bool| if enabled { ON_AMBER } else { ON_AMBER_OFF };
+    arrow(canvas, layout.back, -1, on(view.can_back), units);
+    arrow(canvas, layout.forward, 1, on(view.can_forward), units);
+    if view.loading {
+        cross(canvas, layout.reload, 5 * 64, 64, ON_AMBER, units);
+    } else {
+        reload_icon(canvas, layout.reload, ON_AMBER, units);
     }
     for (i, tab) in view.tabs.iter().enumerate() {
         if let Some(c) = layout.close_button(i, tab.pinned, i == view.active) {
@@ -569,7 +768,7 @@ pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts
 
     if let Some(url) = view.prompt {
         draw_prompt(canvas, &layout, url, view.prompt_note, fonts, clip);
-    } else if !view.suggestions.is_empty() && view.address.focused {
+    } else if !view.suggestions.is_empty() && a.focused {
         draw_suggestions(canvas, &layout, view, fonts, clip);
     }
 }
@@ -599,24 +798,19 @@ fn star_points(r: i32) -> Vec<(i32, i32)> {
         .collect()
 }
 
-/// The bookmark star centred in `r`: filled blue when `on`, an outline otherwise.
+/// The bookmark star centred in `r`: filled gold when `on`, an outline otherwise.
 fn star_icon(canvas: &mut Canvas, r: PxRect, on: bool, clip: resincore_gfx::Rect) {
     let (cx, cy) = centre(r);
     if on {
+        fill_path(canvas, &polygon(cx, cy, &star_points(8 * 64)), GOLD, clip);
+    } else {
         fill_path(
             canvas,
             &polygon(cx, cy, &star_points(8 * 64)),
-            STAR_ON,
+            ON_AMBER,
             clip,
         );
-    } else {
-        fill_path(canvas, &polygon(cx, cy, &star_points(8 * 64)), ICON, clip);
-        fill_path(
-            canvas,
-            &polygon(cx, cy, &star_points(5 * 64)),
-            FIELD_BG,
-            clip,
-        );
+        fill_path(canvas, &polygon(cx, cy, &star_points(5 * 64)), PILL, clip);
     }
 }
 
@@ -628,7 +822,7 @@ fn draw_suggestions(
     clip: PxRect,
 ) {
     let rows = layout.suggestion_rows(view.suggestions.len());
-    let mut list = DisplayList::default();
+    let units = clip.to_units();
     if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
         let all = PxRect::new(
             first.x,
@@ -636,14 +830,15 @@ fn draw_suggestions(
             first.width,
             (last.y + sat(last.height) - first.y).max(0) as u32,
         );
-        fill(&mut list, all, LINE);
-        fill(&mut list, inset(all, 1), TOOLBAR_BG);
+        round_rect(canvas, all, 10, TAB_BORDER, units);
+        round_rect(canvas, inset(all, 1), 9, CARD, units);
     }
-    for (i, (r, (title, url))) in rows.iter().zip(view.suggestions).enumerate() {
-        if view.suggestion_selected == Some(i) {
-            fill(&mut list, *r, SELECTION);
-        }
-        let text_box = PxRect::new(r.x + 12, r.y, r.width.saturating_sub(24), r.height);
+    if let Some(r) = view.suggestion_selected.and_then(|i| rows.get(i)) {
+        round_rect(canvas, inset(*r, 4), 6, HIGHLIGHT, units);
+    }
+    let mut list = DisplayList::default();
+    for (r, (title, url)) in rows.iter().zip(view.suggestions) {
+        let text_box = PxRect::new(r.x + 16, r.y, r.width.saturating_sub(32), r.height);
         list.items.push(Item::PushClip {
             rect: text_box.to_units(),
         });
@@ -653,51 +848,87 @@ fn draw_suggestions(
             fonts.text.draw(&mut list, x, top, title, TEXT);
             x = x.saturating_add(sat(fonts.text.advance(title)) + 12);
         }
-        fonts.text.draw(&mut list, x, top, url, FOCUS);
+        fonts.text.draw(&mut list, x, top, url, LINK);
         list.items.push(Item::PopClip);
     }
     fonts.small.raster(&list, canvas, clip);
 }
 
+/// The text inside the pill. Being edited: the whole address, left-aligned, with caret and
+/// selection. Otherwise: the security chip, then the host bright and the rest dim, centred
+/// when it fits.
 fn draw_address(
     list: &mut DisplayList,
     layout: &Layout,
     a: &AddressBar,
-    text: &UiText,
+    parts: Option<(Option<bool>, &str, &str)>,
+    chip: Option<(PxRect, &'static str)>,
+    fonts: &Fonts,
     star: bool,
 ) {
     let field = layout.address;
-    fill(list, field, if a.focused { FOCUS } else { FIELD_BG });
-    let inner = inset(field, if a.focused { 2 } else { 0 });
-    fill(list, inner, if a.focused { TOOLBAR_BG } else { FIELD_BG });
-    let star_w = if star { BUTTON } else { 0 };
-    let text_box = PxRect::new(
-        field.x + 12,
-        field.y,
-        field.width.saturating_sub(24 + star_w),
-        field.height,
-    );
-    let caret_x = text.advance(a.text.get(..a.cursor).unwrap_or(&a.text));
-    let shift = caret_x.saturating_sub(text_box.width.saturating_sub(2));
-    let x = text_box.x.saturating_sub(sat(shift));
-    let lh = text.line_height();
+    let text = &fonts.text;
+    let star_w = if star { 30 } else { 0 };
     let top = line_top(text, field);
+    if let Some((c, label)) = chip {
+        let secure = label == "Secure";
+        let (lx, ly) = (c.x + 10, c.y + sat(c.height) / 2 - 5);
+        if secure {
+            // A padlock: shackle over a body.
+            fill(list, PxRect::new(lx + 2, ly, 4, 1), GOLD);
+            fill(list, PxRect::new(lx + 1, ly + 1, 1, 3), GOLD);
+            fill(list, PxRect::new(lx + 6, ly + 1, 1, 3), GOLD);
+            fill(list, PxRect::new(lx, ly + 4, 8, 6), GOLD);
+        }
+        let tx = c.x + 10 + if secure { 14 } else { 0 };
+        let color = if secure { GOLD } else { ON_AMBER };
+        fonts
+            .small
+            .draw(list, tx, line_top(&fonts.small, c), label, color);
+    }
+    let left = chip.map_or(field.x + 16, |(c, _)| c.x + sat(c.width) + 10);
+    let right = field.x + sat(field.width) - 16 - star_w;
+    let text_box = PxRect::new(left, field.y, (right - left).max(0) as u32, field.height);
     list.items.push(Item::PushClip {
         rect: text_box.to_units(),
     });
-    if a.text.is_empty() && !a.focused {
-        text.draw(list, x, top, "Type a web address", TEXT_DIM);
-    }
-    if a.focused && a.all_selected && !a.text.is_empty() {
-        fill(
-            list,
-            PxRect::new(x, top, text.advance(&a.text), lh),
-            SELECTION,
-        );
-    }
-    text.draw(list, x, top, &a.text, TEXT);
-    if a.focused {
-        fill(list, PxRect::new(x + sat(caret_x), top, 1, lh), TEXT);
+    match parts {
+        Some((_, host, rest)) => {
+            let (hw, rw) = (text.advance(host), text.advance(rest));
+            let total = sat(hw.saturating_add(rw));
+            let centred = field.x + (sat(field.width) - total) / 2;
+            let x = if centred >= left && centred + total <= right {
+                centred
+            } else {
+                left
+            };
+            text.draw(list, x, top, host, ON_AMBER);
+            text.draw(list, x + sat(hw), top, rest, ON_AMBER_DIM);
+        }
+        None if !a.focused => {
+            text.draw(
+                list,
+                left,
+                top,
+                "Type a web address · พิมพ์ที่อยู่เว็บ",
+                ON_AMBER_DIM,
+            );
+        }
+        None => {
+            let caret_x = text.advance(a.text.get(..a.cursor).unwrap_or(&a.text));
+            let shift = caret_x.saturating_sub(text_box.width.saturating_sub(2));
+            let x = left.saturating_sub(sat(shift));
+            let lh = text.line_height();
+            if a.all_selected && !a.text.is_empty() {
+                fill(
+                    list,
+                    PxRect::new(x, top, text.advance(&a.text), lh),
+                    SELECTION,
+                );
+            }
+            text.draw(list, x, top, &a.text, TEXT);
+            fill(list, PxRect::new(x + sat(caret_x), top, 1, lh), TEXT);
+        }
     }
     list.items.push(Item::PopClip);
 }
@@ -711,10 +942,14 @@ fn draw_prompt(
     clip: PxRect,
 ) {
     let (b, open, cancel) = layout.prompt();
+    let units = clip.to_units();
+    round_rect(canvas, b, 10, TAB_BORDER, units);
+    round_rect(canvas, inset(b, 1), 9, CARD, units);
+    round_rect(canvas, open, 6, AMBER, units);
+    round_rect(canvas, cancel, 6, TAB_BORDER, units);
+    round_rect(canvas, inset(cancel, 1), 5, CARD, units);
     let mut list = DisplayList::default();
-    fill(&mut list, b, LINE);
-    fill(&mut list, inset(b, 1), TOOLBAR_BG);
-    let inner = PxRect::new(b.x + 12, b.y + 8, b.width.saturating_sub(24), 40);
+    let inner = PxRect::new(b.x + 16, b.y + 10, b.width.saturating_sub(32), 40);
     list.items.push(Item::PushClip {
         rect: inner.to_units(),
     });
@@ -726,16 +961,8 @@ fn draw_prompt(
         .small
         .draw(&mut list, inner.x, inner.y + 20, note, TEXT_DIM);
     list.items.push(Item::PopClip);
-    fill(&mut list, open, BUTTON_BLUE);
-    fill(&mut list, cancel, LINE);
-    fill(&mut list, inset(cancel, 1), TOOLBAR_BG);
-    for (r, label, color) in [(open, "Open", TOOLBAR_BG), (cancel, "Cancel", TEXT)] {
-        let w = sat(fonts.small.advance(label));
-        let x = r.x + (sat(r.width) - w) / 2;
-        fonts
-            .small
-            .draw(&mut list, x, line_top(&fonts.small, r), label, color);
-    }
+    centred_text(&mut list, &fonts.tab, open, "Open", CARD);
+    centred_text(&mut list, &fonts.tab, cancel, "Cancel", TEXT);
     fonts.small.raster(&list, canvas, clip);
 }
 
@@ -818,7 +1045,7 @@ pub fn page_rects(fonts: &Fonts, area: PxRect, page: &PageView) -> Vec<PxRect> {
         };
         let w = font.advance(&l.text);
         let r = if l.style == LineStyle::Button {
-            PxRect::new(x, y, w.saturating_add(32), 32)
+            PxRect::new(x, y, w.saturating_add(32), 34)
         } else {
             PxRect::new(x, y, w, font.line_height())
         };
@@ -842,22 +1069,27 @@ pub fn draw_page(
         area,
         if page.white { Rgba::WHITE } else { PAGE_BG },
     );
+    fonts.small.raster(&list, canvas, clip);
+    let rects = page_rects(fonts, area, page);
+    let units = clip.to_units();
+    for (l, r) in page.lines.iter().zip(&rects) {
+        if l.style == LineStyle::Button && r.y + sat(r.height) <= area.y + sat(area.height) {
+            round_rect(canvas, *r, 8, AMBER, units);
+        }
+    }
+    let mut list = DisplayList::default();
     list.items.push(Item::PushClip {
         rect: area.to_units(),
     });
-    let rects = page_rects(fonts, area, page);
     for (l, r) in page.lines.iter().zip(&rects) {
         match l.style {
             LineStyle::Heading => fonts.big.draw(&mut list, r.x, r.y, &l.text, TEXT),
             LineStyle::Text => fonts.text.draw(&mut list, r.x, r.y, &l.text, TEXT),
             LineStyle::Dim => fonts.text.draw(&mut list, r.x, r.y, &l.text, TEXT_DIM),
-            LineStyle::Link => fonts.text.draw(&mut list, r.x, r.y, &l.text, FOCUS),
+            LineStyle::Link => fonts.text.draw(&mut list, r.x, r.y, &l.text, LINK),
             LineStyle::Button => {
-                fill(&mut list, *r, BUTTON_BLUE);
                 let top = line_top(&fonts.text, *r);
-                fonts
-                    .text
-                    .draw(&mut list, r.x + 16, top, &l.text, TOOLBAR_BG);
+                fonts.text.draw(&mut list, r.x + 16, top, &l.text, CARD);
             }
         }
     }
@@ -902,12 +1134,17 @@ pub struct BarView {
 
 /// Where each item of `bar` goes in bar rectangle `r`, then the close button (last).
 pub fn bar_rects(fonts: &Fonts, r: PxRect, bar: &BarView) -> Vec<PxRect> {
-    let mut x = r.x + 12;
+    let mut x = r.x + 16;
     let mut out = Vec::with_capacity(bar.items.len() + 1);
     for it in &bar.items {
         let w = fonts.text.advance(&it.text);
         let item = if it.button {
-            PxRect::new(x, r.y + 4, w.saturating_add(24), r.height.saturating_sub(8))
+            PxRect::new(
+                x,
+                r.y + 6,
+                w.saturating_add(28),
+                r.height.saturating_sub(12),
+            )
         } else {
             PxRect::new(x, r.y, w, r.height)
         };
@@ -915,38 +1152,54 @@ pub fn bar_rects(fonts: &Fonts, r: PxRect, bar: &BarView) -> Vec<PxRect> {
         out.push(item);
     }
     out.push(PxRect::new(
-        r.x + sat(r.width) - 36,
-        r.y + 4,
+        r.x + sat(r.width) - 40,
+        r.y + 6,
         28,
-        r.height.saturating_sub(8),
+        r.height.saturating_sub(12),
     ));
     out
 }
 
-/// Draw `bar` into rectangle `r`, only inside `clip`.
+/// Draw `bar` into rectangle `r`, only inside `clip`. The update bar is navy, so it reads as
+/// news from the browser rather than from the page; the download bar is warm paper.
 pub fn draw_bar(canvas: &mut Canvas, r: PxRect, bar: &BarView, fonts: &mut Fonts, clip: PxRect) {
+    let update = bar.close == BarAction::CloseUpdate;
+    let (bg, text, dim, button, on_button) = if update {
+        (NAVY, CARD, Rgba::rgb(0xC9, 0xD6, 0xE8), GOLD, NAVY)
+    } else {
+        (BAR_BG, TEXT, TEXT_DIM, AMBER, CARD)
+    };
     let mut list = DisplayList::default();
-    fill(&mut list, r, BAR_BG);
-    fill(&mut list, PxRect::new(r.x, r.y, r.width, 1), LINE);
+    fill(&mut list, r, bg);
+    if !update {
+        fill(&mut list, PxRect::new(r.x, r.y, r.width, 1), STRIP_LINE);
+    }
+    fonts.small.raster(&list, canvas, clip);
     let rects = bar_rects(fonts, r, bar);
     let close = rects.last().copied().unwrap_or_default();
+    let units = clip.to_units();
+    for (it, b) in bar.items.iter().zip(&rects) {
+        if it.button {
+            round_rect(canvas, *b, 6, button, units);
+        }
+    }
+    let mut list = DisplayList::default();
     list.items.push(Item::PushClip {
         rect: PxRect::new(r.x, r.y, (close.x - r.x).max(0) as u32, r.height).to_units(),
     });
     for (it, b) in bar.items.iter().zip(&rects) {
         let top = line_top(&fonts.text, *b);
         if it.button {
-            fill(&mut list, *b, BUTTON_BLUE);
             fonts
                 .text
-                .draw(&mut list, b.x + 12, top, &it.text, TOOLBAR_BG);
+                .draw(&mut list, b.x + 14, top, &it.text, on_button);
         } else {
-            fonts.text.draw(&mut list, b.x, top, &it.text, TEXT);
+            fonts.text.draw(&mut list, b.x, top, &it.text, text);
         }
     }
     list.items.push(Item::PopClip);
     fonts.small.raster(&list, canvas, clip);
-    cross(canvas, close, 4 * 64, 48, TEXT_DIM, clip.to_units());
+    cross(canvas, close, 4 * 64, 48, dim, units);
 }
 
 #[cfg(test)]
@@ -960,7 +1213,11 @@ mod tests {
         assert_eq!(l.tabs[0].width, PINNED_W);
         assert_eq!(l.tabs[1].width, MAX_TAB_W);
         assert_eq!(l.tabs[1].x, MARGIN + PINNED_W as i32);
-        assert_eq!(l.hit(l.tabs[0].x + 5, 20, &pinned, 1, false), Hit::Tab(0));
+        // The tabs are under the toolbar, inside the chrome.
+        assert!(l.tabs[0].y >= TOOLBAR_H as i32);
+        assert!(l.tabs[0].y + l.tabs[0].height as i32 <= CHROME_H as i32);
+        let y = l.tabs[0].y + 5;
+        assert_eq!(l.hit(l.tabs[0].x + 5, y, &pinned, 1, false), Hit::Tab(0));
         let close = l.close_button(2, false, false).expect("close");
         assert_eq!(
             l.hit(close.x + 8, close.y + 8, &pinned, 1, false),
@@ -975,6 +1232,14 @@ mod tests {
             l.hit(l.address.x + 30, l.address.y + 3, &pinned, 1, false),
             Hit::Address
         );
+        assert_eq!(
+            l.hit(l.star.x + 3, l.star.y + 3, &pinned, 1, false),
+            Hit::Star
+        );
+        assert_eq!(
+            l.hit(l.new_tab.x + 3, l.new_tab.y + 3, &pinned, 1, false),
+            Hit::NewTab
+        );
         assert_eq!(l.hit(10, CHROME_H as i32, &pinned, 1, false), Hit::Content);
         let (_, open, cancel) = l.prompt();
         assert_eq!(
@@ -986,6 +1251,11 @@ mod tests {
             Hit::PromptCancel
         );
         assert_eq!(l.slot_at(l.tabs[2].x), Some(2));
+        // The pill is centred in a wide window and clear of the buttons in a narrow one.
+        let wide = Layout::new(1600, &pinned);
+        assert_eq!(wide.address.width, PILL_MAX_W);
+        assert_eq!(wide.address.x, (1600 - PILL_MAX_W as i32) / 2);
+        assert!(l.address.x > l.reload.x + l.reload.width as i32);
         // Many tabs shrink to the minimum and run past the window.
         let many = vec![false; 100];
         let l = Layout::new(400, &many);
@@ -993,5 +1263,26 @@ mod tests {
         // A zero-width window does not panic.
         let l = Layout::new(0, &many);
         let _ = l.hit(0, 0, &many, 0, true);
+    }
+
+    #[test]
+    fn tab_initials_and_address_parts() {
+        assert_eq!(initial("Fixture page"), Some('F'));
+        assert_eq!(initial("https://www.example.com/"), Some('E'));
+        // A leading Thai vowel is skipped for the consonant after it.
+        assert_eq!(initial("เว็บไทย"), Some('ว'));
+        assert_eq!(initial("  "), None);
+        assert_eq!(
+            address_parts("https://example.com/a?b"),
+            (Some(true), "example.com", "/a?b")
+        );
+        assert_eq!(
+            address_parts("http://example.com/"),
+            (Some(false), "example.com", "")
+        );
+        assert_eq!(
+            address_parts("resincore://history"),
+            (None, "resincore://history", "")
+        );
     }
 }

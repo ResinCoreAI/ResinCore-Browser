@@ -62,6 +62,28 @@ switch in the window (แท็บ: ด้านบน | ด้านข้า�
   dropdown need the overlay layer (as in 4); the new-tab page is a browser-drawn page like
   today's (`PageView`), with tiles needing favicon/image support. Sarabun must be embedded (as in 3).
 
+### Build plan
+
+| Phase | What | Where | State |
+|---|---|---|---|
+| 1 | Fusion *tabs on top* in the real chrome: amber toolbar first, centred address pill (host bright, path dim, *Secure* / *Not secure* chip, gold focus ring), warm tab strip under it with rounded cards, letter icons, the transit line (blue under pinned tabs, green after, a ring for the active station), resin pouring through loading tabs, labelled *New tab* button, rounded suggestion panel and question box, warm download bar, navy update bar, warm browser pages with amber buttons | `chrome.rs` only | **done** |
+| 2 | Custom caption (amber reaches the window top, Windows min/max/close, Snap Layouts) | window code | after wave C |
+| 3 | Rail and side tabs, the *top / side* switch | `chrome.rs` plus a page x offset in `browser.rs` | after wave C |
+| 4 | Workspaces and tab groups (one line colour each) | new state in `browser.rs` | after wave C |
+| 5 | Speed-dial new tab, Sarabun embedded for Thai initials | browser pages, fonts (ADR) | later |
+| 6 | Compact one-row mode for power users | `chrome.rs`, a setting | later |
+
+Phase 1 changes no `Hit` variant and no `browser.rs` code. Geometry: toolbar 48, tab strip 48
+(tabs 32 high), so the chrome is 96 px (was 76); `TAB_STRIP_H` now names the whole chrome,
+since `browser.rs` repaints that band for the tab loading animation. Bars are 40 px, suggestion
+rows 32. Everything is rectangles, glyphs and anti-aliased paths (`round_rect`, `disc`): no
+shadows, gradients or blur.
+
+| Built (phase 1) | |
+|---|---|
+| ![tabs](built-phase1-tabs.png) | The golden test scene (800 × 500): pinned tab, two tabs, the active one a white card on the transit line. |
+| ![suggest](built-phase1-suggest.png) | 1280 × 720: the address being edited (gold ring), a suggestion, a Thai tab title, the new-tab page. |
+
 ## 1 · Resin
 
 ![1](1-resin.png)
