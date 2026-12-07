@@ -65,6 +65,8 @@ mod percent_encoding;
 mod psl;
 mod punycode;
 
+pub use psl::{Site, is_public_suffix, public_suffix, registrable_domain, site};
+
 /// A parsed, serialized URL record.
 ///
 /// The URL is stored as its serialization plus component offsets, so all
