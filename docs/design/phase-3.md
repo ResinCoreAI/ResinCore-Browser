@@ -50,12 +50,16 @@
 | Proxy ของระบบ, HSTS preload list | §23 (เสนอให้เลื่อน) |
 | Out-of-process iframe | เฟส 6+ ([ARCHITECTURE §3.3](../ARCHITECTURE.md#33-นโยบายจำนวน-renderer-และ-site-isolation)) |
 | GIF แบบเคลื่อนไหว | เฟส 5 (เฟส 3 แสดงเฟรมแรก) — §23 |
+| หน้าฟอนต์ bold/italic จริง (ไฟล์ฟอนต์เพิ่ม) | §23 ข้อ 10 — เฟส 3 ใช้ตัวหนา/เอียงแบบสังเคราะห์ (WP-FT) |
+| Clipboard บน Linux/macOS | §23 ข้อ 11 — wave A ทำเฉพาะ Windows |
+
+**อยู่ในเฟส 3 (งานค้างเฟส 2 ที่ได้เจ้าของ):** `font-family` + ฟอนต์ทดสอบ Ahem (WPT ใช้ราว 5% ของ reftest css-flexbox: GitHub code search นับได้ 48 จาก ~1,012 ไฟล์ — ตัวเลขโดยประมาณ), ตัวหนา/เอียงแบบสังเคราะห์, สีของ text decoration → WP-FT · presentational attribute → WP-L1 · ตาราง → WP-L3
 
 ## 2. Crate และกราฟ dependency
 
 | Crate | สถานะ | หน้าที่ในเฟส 3 | `unsafe` |
 |---|---|---|---|
-| `patina-ipc` | ใหม่ | wire format, `Encode`/`Decode`, `BoundedVec`/`BoundedString`, message ของทุก interface, state machine ฝั่ง trusted, transport แบบ loopback | **forbid** (FFI ทั้งหมดอยู่ใน `patina-platform`) |
+| `patina-ipc` | ใหม่ | wire format, `Encode`/`Decode`, `BoundedVec`/`BoundedString`, message ของทุก interface, state machine ฝั่ง trusted, `Transport` trait, transport แบบ loopback, (wave B) module `os` ที่ใช้ `patina-platform` | **forbid** (FFI ทั้งหมดอยู่ใน `patina-platform`) |
 | `patina-platform` | ใหม่ | shared memory, pipe/socketpair, spawn process พร้อมส่ง handle, profile dir, clipboard, single-instance lock, keychain (ภายหลัง) | ยกเว้น (ADR 0011) เฉพาะ module `ffi`/`shm` |
 | `patina-sandbox` | ใหม่ (wave B) | lockdown ราย OS, escape self-test | ยกเว้น เฉพาะ module `ffi` |
 | `patina-image` | ใหม่ | ห่อ codec ที่อนุญาต + GIF ของเราเอง (§7), เพดาน, decode ตามขนาดแสดงผล | forbid |
@@ -72,17 +76,17 @@
 กราฟ (ลูกศร = "พึ่ง"; ชั้นล่างห้ามพึ่งชั้นบน):
 
 ```
-patina-shell ─► patina-browser ─► patina-render ─► layout/paint/gfx/css/text/html/dom/image
-     │               │  │                │
-     │               │  └──► patina-store │
-     │               ▼                   ▼
-     │           patina-ipc ◄────────────┘        patina-net ─► patina-url (PSL)
-     ▼               │
-patina-sandbox ─► patina-platform ◄──────┘ (transport, shm)
+patina-shell ─► patina-browser ─┬─► patina-render ─► layout/paint/gfx/css/text/html/dom/image
+     │                          ├─► patina-store
+     │                          ├─► patina-net ─► patina-url (PSL)
+     │                          └─► patina-ipc ─► patina-platform (wave B: module os)
+     └─► patina-sandbox ─► patina-platform
+patina-render ─► patina-ipc (ฝั่ง renderer ของสัญญา)
 ```
 
 - `patina-ipc` ไม่พึ่ง crate engine ใดเลย: message ใช้ type ของตัวเอง (`IpcRect`, `InputEvent`, ...) แล้วแปลงใน adapter ของแต่ละฝั่ง เหมือนกติกาเรื่อง type ซ้ำในเฟส 2
-- `patina-render` ต้อง **ไม่** พึ่ง `winit`/`softbuffer`: present ย้ายออกจาก `patina-gfx` ไปที่ `apps/patina-shell` (หรือ feature ของ `patina-gfx` ที่ shell เปิดคนเดียว) เพื่อไม่ให้บทบาท renderer link stack ของหน้าต่าง (§14.2)
+- ทิศทาง: `patina-ipc` → `patina-platform` (ไม่ใช่กลับกัน) · `patina-platform` ไม่รู้จัก message ใด มีแค่ `OsPipe`, `SharedMemory`, การส่ง handle · `ShmId(u32)` นิยามใน `patina-ipc` เป็น index ในตาราง handle ของ channel นั้น ส่วน handle จริงของ OS อยู่ใน `patina-platform::SharedMemory`
+- `patina-net` ไม่พึ่ง `patina-store`: net นิยาม trait `NetStore` (§4.5) แล้ว `patina-browser` (wave B: main ของ network process) implement ด้วย `patina-store`
 
 ## 3. กติการ่วมของเฟส
 
@@ -106,8 +110,10 @@ Browser → Renderer (`ToRenderer`):
 | Message | เนื้อหา | หมายเหตุ |
 |---|---|---|
 | `Hello` | build id, renderer id, site lock | ต้องมาก่อนทุกอย่าง (§12.2) |
+| `GrantTiles` | รายการ `(TileId, ShmId)` | browser จอง buffer ของ tile ให้ (wave A: `TilePool` ของ loopback) — renderer เขียนได้เฉพาะ tile ที่ได้รับ |
+| `TilesReleased` | รายการ `TileId` | browser อ่าน tile เสร็จแล้ว renderer เขียนซ้ำได้ (§4.4) |
 | `Navigate` | `nav_id`, URL, response meta (status, content type, charset), `body: BodyId` | browser อนุมัติ navigation แล้วจึงส่ง |
-| `BodyChunk` / `BodyEnd` | `BodyId`, byte ≤ 64 KiB หรือ shm handle | streaming |
+| `BodyChunk` / `BodyEnd` | `BodyId`, byte ≤ 64 KiB หรือ `ShmId` | wave A: renderer เก็บ chunk ไว้จนถึง `BodyEnd` แล้วจึงเรียก `Page::load_bytes` (parse แบบ streaming เป็นงานหลังเฟส 3) |
 | `ResourceData` / `ResourceFailed` | `req_id`, meta, body | ตอบ `RequestResource` |
 | `Resize` | ขนาด viewport (CSS px), scale factor | |
 | `Input` | `InputEvent` (§4.2) | |
@@ -162,14 +168,48 @@ pub trait Fetcher {
 
 - 256×256 px, RGBA8 premultiplied, แถวต่อเนื่อง (stride = 1,024 B) · `TileId(u32)` ออกโดยฝั่งที่จอง buffer (browser ใน wave B; ใน wave A คือ `TilePool` ของ loopback)
 - เก็บเฉพาะ viewport + prerender ([ARCHITECTURE §7](../ARCHITECTURE.md#7-rendering-pipeline)) · เพดานต่อ renderer: 64 tile (16 MiB) — เกิน = renderer ทิ้ง tile นอกจอก่อน, ยังเกิน = bad message
-- Compositor (browser) blit tile + chrome ลง backbuffer ด้วย source-over; ไม่อ่าน tile ที่ renderer กำลังเขียน: renderer เขียน tile ใหม่แล้วจึงส่ง `Frame` ที่อ้าง tile นั้น และไม่แตะ tile จนกว่า browser ตอบ `TilesReleased` (ถ้าต้องการ เพิ่มเป็น message ใน P0)
+- Compositor (browser) blit tile + chrome ลง backbuffer ด้วย source-over; ไม่อ่าน tile ที่ renderer กำลังเขียน: renderer เขียน tile ใหม่แล้วจึงส่ง `Frame` ที่อ้าง tile นั้น และไม่แตะ tile นั้นอีกจนกว่า browser ส่ง `TilesReleased` · renderer เขียน tile ที่ไม่ได้ `GrantTiles` หรือยังไม่ถูกปล่อย = bad message
+
+### 4.5 Browser ↔ network
+
+Interface ที่สองใน `patina-ipc::net` — wave A ใช้แบบ in-process ใน `patina-browser`, wave B ย้ายไป process ของ network
+
+| ทิศ | Message | เนื้อหา |
+|---|---|---|
+| → net | `Fetch` | `req_id`, URL, method, header ที่อนุญาต (ไม่มี `Cookie`), body, destination (`Document`/`Stylesheet`/`Image`/`Font`/`Download`), top-level site, initiator site, credentials mode |
+| → net | `Cancel` | `req_id` |
+| → net | `ClearData` | ชนิด (cookie/cache/HSTS), ช่วงเวลา |
+| ← net | `Response` | `req_id`, URL สุดท้าย, status, header ที่ผ่านตัวกรอง (ไม่มี `Set-Cookie`), `BodyId`, ผล ORB |
+| ← net | `BodyChunk` / `BodyEnd` | `BodyId`, byte ≤ 64 KiB หรือ `ShmId` |
+| ← net | `Failed` | `req_id`, เหตุผล (`Dns`, `Connect`, `Tls(cert error)`, `Timeout`, `TooLarge`, `Blocked`, ...) |
+| ← net | `DownloadProgress` | `req_id`, byte ที่ได้, ขนาดรวมถ้ารู้ |
+
+API ใน `patina-net` (ฝั่ง implementation ของ message ข้างบน):
+
+```rust
+pub trait NetStore: Send {          // implement โดย patina-browser ด้วย patina-store
+    fn load_cookies(&mut self) -> Vec<StoredCookie>;
+    fn save_cookie_changes(&mut self, changes: &[CookieChange]);
+    fn load_hsts(&mut self) -> Vec<HstsEntry>;
+    fn save_hsts(&mut self, entry: &HstsEntry);
+}
+pub struct NetService { /* worker pool, cookie jar, cache, hsts */ }
+impl NetService {
+    pub fn new(config: NetConfig, store: Box<dyn NetStore>, cache_dir: Option<PathBuf>) -> NetService;
+    pub fn submit(&self, req: FetchRequest) -> Result<ReqId, NetRefused>;
+    pub fn cancel(&self, id: ReqId);
+    pub fn events(&self) -> &Receiver<NetEvent>;   // Response / Chunk / End / Failed / Progress
+}
+```
+
+Cache ของ HTTP เป็นไฟล์ใน `cache_dir` ที่ `patina-net` จัดการเอง (index + body) ไม่ผ่าน `NetStore`
 
 ## 5. Shell core แบบ headless (`patina-browser`)
 
 ```rust
 pub struct Browser { /* tabs, profile, policies, compositor state */ }
 
-pub enum ShellEvent { Resize(Size), Input(UiInput), Ime(ImeEvent), Tick(Instant),
+pub enum ShellEvent { Resize(Size), Input(UiInput), Ime(ImeEvent), Tick(Monotonic), // Monotonic = ms ของเราเอง ไม่ใช่ std::time::Instant (สร้างใน test ได้)
                       Renderer(RendererId, FromRenderer), Net(NetEvent), Command(Command) }
 pub enum ShellEffect { Redraw(DamageRect), SetCursor(Cursor), SetImeArea(Rect),
                        ClipboardWrite(String), ClipboardRead, SpawnRenderer(Site), ToRenderer(RendererId, ToRenderer),
@@ -210,7 +250,9 @@ impl Browser {
 
 ### 6.3 การแบ่งไฟล์ (เพื่อให้ WP ไม่ชนกัน)
 
-`patina-layout/src/{positioned,overflow,replaced,stacking}.rs` (WP-L1) · `flex/**` (WP-L2) · `table/**` (WP-L3) · `incremental.rs` + dirty bit ใน `boxtree.rs` (WP-L4) · จุดต่อเดียวที่ทุกตัวแตะคือ dispatch ตาม `display` ใน `flow.rs` ซึ่ง WP-L1 วางโครงไว้ให้ (match arm ที่เรียก `flex::layout`/`table::layout` เป็น stub)
+- **WP-L0 (เล็ก, merge ก่อน):** property ใหม่ทั้งหมดของเฟส 3 ใน `patina-css` (ของ §6.1 + `font-family` + `text-decoration-color` + state ที่ฟอร์มต้องใช้) รวม UA rule ของตารางและ control ของฟอร์ม และ dispatch ตาม `display` ใน `flow.rs` ที่เรียก `flex::layout`/`table::layout`/`positioned::*` เป็น stub · หลัง L0 merge ไม่มี WP อื่นแก้ `patina-css/src/generated.rs` (ทั้ง `gen css-ua` และตาราง property เขียนไฟล์นี้)
+- `patina-layout/src/{positioned,overflow,replaced,stacking}.rs` (WP-L1) · `flex/**` (WP-L2) · `table/**` (WP-L3) · `incremental.rs` + dirty bit ใน `boxtree.rs` (WP-L4)
+- **Replaced box แบบกลาง:** layout รู้จักแค่ `ReplacedContent { intrinsic: Option<(Au, Au)>, ratio: Option<(u32, u32)> }` ที่ได้จาก trait `ReplacedSource` (P0 นิยาม) · `patina-render` ตอบด้วยขนาดของรูป (IM) หรือของ control (IX) · L1 เป็นเจ้าของการ layout ของ replaced box ทุกชนิด, IX เป็นเจ้าของการวาดและพฤติกรรมของ control
 
 ## 7. รูปภาพ (`patina-image`)
 
@@ -348,7 +390,7 @@ Build id = SHA-256 ของไฟล์ executable ที่ process กำล�
 | (ข) binary แยกสำหรับ renderer | ได้ lockdown เต็ม | ขัด ADR 0008 (binary เดียว) และเพิ่มขนาดดาวน์โหลด |
 | (ค) เฟส 3 ไม่มี win32k lockdown (AppContainer + Job + low IL + mitigation อื่น) แสดงเป็น "ลดระดับ" | ทำได้ทันที | ผิวโจมตี win32k ยังเปิด |
 
-ข้อเสนอ: spike (ก) ใน wave B, ถ้าไม่ได้ใช้ (ค) แล้วเปิดเป็นคำถามใน §23 ข้อ 7 · การย้าย present ออกจาก `patina-gfx` (§2) ทำให้บทบาท renderer ไม่ต้องอ้าง `softbuffer` ซึ่งเป็นเงื่อนไขของทั้ง (ก) และ (ข)
+ข้อเสนอ: spike (ก) ใน wave B, ถ้าไม่ได้ใช้ (ค) แล้วเปิดเป็นคำถามใน §23 ข้อ 7 · การย้าย `present` ออกจาก `patina-gfx` ไม่เปลี่ยนตาราง import ของ binary เดียว จึงช่วยเฉพาะ (ข) และขัด ADR 0016 ข้อ 2 — ไม่ทำในเฟส 3 เว้นแต่เลือก (ข) (และต้องแก้ ADR 0016)
 
 ### 14.3 CI runner
 
@@ -379,7 +421,7 @@ Build id = SHA-256 ของไฟล์ executable ที่ process กำล�
 | `mem.blank_total` | budget | < 50 MB | รวมทุก process ([ADR 0012](../decisions/0012-measurement-definitions.md)) |
 | `mem.static10_tab_mean` | budget | < 30 MB | ส่วนของ renderer ต่อแท็บ |
 | `mem.tabs20_total` | budget | < 250 MB | wave C |
-| `binary.size` | det | < 12 MB | วัดจาก Linux (§3 ข้อ 4) |
+| `binary.size` | det | < 12 MB | วัดจาก Linux (§3 ข้อ 4) · gate ย้ายจาก 9 MiB เป็น 12 MiB (12,582,912 B) ใน P0 เพราะ codec ของรูปเข้ามาใน wave A · แต่ละ WP รายงานส่วนที่เพิ่มบน Linux |
 
 ## 18. Fuzz target และเพดาน
 
@@ -402,31 +444,41 @@ Build id = SHA-256 ของไฟล์ executable ที่ process กำล�
 1. ADR: **0020** dependency ของเฟส 3 (`windows-sys`, `libc`, `png`, `zune-jpeg`, `image-webp` — version, license, transitive, ขนาด) · **0021** สัญญา browser ↔ renderer และ shell core แบบ headless (§4–§5) · **0022** ข้อมูลทดสอบของเฟส 3 · แก้ ADR 0011 ข้อ C.2 ว่า `patina-ipc` เป็น forbid
 2. Crate เปล่าที่ compile ได้: `patina-ipc`, `patina-platform`, `patina-image`, `patina-store`, `patina-browser` (+ `patina-sandbox` แบบ stub) พร้อม lint, สมาชิก workspace
 3. ใน `patina-ipc`: type ของ §4.1–§4.2 (message, `InputEvent`, `Key`, `Modifiers`, `TileId`, `ReqId`, `BodyId`, `NavId`) แบบที่ compile ได้ + `Encode`/`Decode` trait (ยังไม่ต้องครบทุก type) เพื่อให้ wave A เขียนตามได้
-4. ไฟล์ที่ชนกันง่ายแก้โดยผู้ประสานเท่านั้น: `.github/workflows/ci.yml` (fuzz matrix ของ §18, job `sandbox-probe`, `cargo check` ของ target Linux/macOS สำหรับ crate ที่แตะ OS), `benches/budgets.toml` (key ของ §17 แบบ placeholder), `xtask/src/main.rs`, `deny.toml`, `fuzz/Cargo.toml` (stub ทุก target)
-5. ย้าย `present` ออกจาก dependency ปกติของ `patina-render` (§2)
+4. ไฟล์ที่ชนกันง่ายแก้โดยผู้ประสานเท่านั้น: `.github/workflows/ci.yml` (fuzz matrix ของ §18, job `sandbox-probe`, `cargo check` ของ target Linux/macOS สำหรับ crate ที่แตะ OS, binary gate 12 MiB), `benches/budgets.toml` (key ของ §17 แบบ placeholder + `binary.size`), `xtask/src/main.rs` (`MAX_BINARY_BYTES`), `deny.toml`, `fuzz/Cargo.toml` (stub ทุก target)
+5. Stub ใน crate ที่มีอยู่ เพื่อไม่ให้สอง WP แก้ไฟล์กลางเดียวกัน:
+   - `patina-render/src/page.rs`: signature ของ method ใหม่ทั้งหมด (`hit_test`, `handle_input -> Vec<PageOutput>`, `selection_text`, `find`, `resource_arrived`, `set_lifecycle`, `ime_*`) ที่ส่งต่อไป module ของแต่ละ WP (`hit.rs`, `selection.rs`, `find.rs`, `forms.rs`, `edit.rs`, `images.rs`, `host.rs`) ซึ่ง P0 สร้างเป็น stub ที่คืนค่าว่าง · enum `PageOutput` (navigation request, cursor, title, IME caret, ...)
+   - `patina-paint::Item`: variant ใหม่ `Image`, `PushStackingContext`/`PopStackingContext`, `PushScroll`/`PopScroll`, `SelectionHighlight`, `Caret`, `Control` — `patina-gfx` วาดเป็น no-op จนกว่า WP เจ้าของจะทำ
+   - `patina-layout`: trait `ReplacedSource` + `ReplacedContent` (§6.3), ไฟล์ module เปล่าของ L1–L4
+   - บรรทัด `mod` ใน `lib.rs` ของ crate ที่มีอยู่ที่ WP จะเพิ่ม module (`patina-net`, `patina-url`, `patina-encoding`, `patina-text`)
+   - dispatch `xtask gen psl` (stub), ไดเรกทอรี vendor ใหม่ใน `xtask/src/vendor.rs` + `.gitattributes` + รายการใน `data-sources.lock` ของ §19
+6. `rustup target add x86_64-unknown-linux-gnu aarch64-apple-darwin` ในเครื่องผู้ประสาน และคำสั่ง check ใน `cargo xtask ci` (เฉพาะ crate ที่แตะ OS)
 
 ### 20.2 Wave A (in-process, ทำพร้อมกัน)
 
 | WP | ชื่อ | ไฟล์ที่เป็นเจ้าของ | รอ | ขนาด |
 |---|---|---|---|---|
-| **L1** | CSS ของ layout รอบสอง + positioned + overflow + replaced + presentational attribute | `patina-css` (property ใหม่ทั้งหมดของ §6.1 รวม flex/table), `patina-layout/src/{positioned,overflow,replaced,stacking}.rs` + dispatch ใน `flow.rs`, `patina-paint` (clip, stacking), WPT position/overflow | P0 | L |
-| **L2** | Flexbox | `patina-layout/src/flex/**`, WPT css-flexbox | L1 (property + dispatch) | L |
-| **L3** | ตาราง | `patina-layout/src/table/**`, WPT css-tables | L1 | M |
+| **L0** | Property ของเฟส 3 + dispatch | `crates/patina-css/**` ยกเว้น `selector.rs`, `xtask/src/gen/css_ua.rs`, dispatch ใน `patina-layout/src/flow.rs`, การแปลง presentational attribute เป็น style | P0 | S |
+| **L1** | Positioned + overflow + replaced + stacking | `patina-layout/src/{positioned,overflow,replaced,stacking}.rs`, `patina-paint` (clip, scroll, stacking), WPT position/overflow | L0 | L |
+| **FT** | `font-family` + Ahem + ตัวหนา/เอียงสังเคราะห์ + สี decoration | การเลือกฟอนต์ใน `patina-text/src/font/**` และ `patina-render/src/fonts.rs`, การวาดสังเคราะห์ใน `patina-gfx/src/glyph.rs`, Ahem vendored | L0 | M |
+| **L2** | Flexbox | `patina-layout/src/flex/**`, WPT css-flexbox | L0 (+ FT สำหรับ reftest ที่ใช้ Ahem) | L |
+| **L3** | ตาราง | `patina-layout/src/table/**`, WPT css-tables | L0 | M |
 | **L4** | Incremental layout | `patina-layout/src/incremental.rs`, dirty bit ใน `boxtree.rs`, shaping cache | L2, L3 | M |
-| **IM** | `patina-image` | `crates/patina-image/**`, fuzz `image_*`, ADR 0020 ส่วน codec | P0 | M |
-| **IX** | การโต้ตอบ + ฟอร์ม | `patina-render/src/{hit,selection,find,forms,edit}.rs`, pseudo-class state ใน `patina-css/src/selector.rs`, encoder ใน `patina-encoding`, UA style ของ control | P0 (ใช้ layout เดิม; control เป็น inline-block) | L |
+| **IM** | `patina-image` + การวาดรูป | `crates/patina-image/**`, `patina-render/src/images.rs`, การวาด `Item::Image` ใน `patina-gfx`, fuzz `image_*`, ADR 0020 ส่วน codec | P0 | M |
+| **IX** | การโต้ตอบ + ฟอร์ม | `patina-render/src/{hit,selection,find,forms,edit}.rs`, pseudo-class state ใน `patina-css/src/selector.rs`, encoder ใน `patina-encoding`, word boundary แบบ UAX #29 ใน `patina-text/src/segment/word.rs`, การวาด `Item::{SelectionHighlight,Caret,Control}` | P0 (ขนาด control ผ่าน `ReplacedSource`; UA style ของ control มาจาก L0) | L |
 | **ST** | `patina-store` | `crates/patina-store/**`, fuzz `store_records` | P0 | M |
-| **NE** | เครือข่ายรอบสอง | `patina-net/src/{cookie,cache,hsts,orb,download,pool2}.rs`, PSL ใน `patina-url` + `xtask/src/gen/psl.rs`, fuzz `cookie_parse`/`cache_headers`/`hsts_header` | P0 | L |
+| **NE** | เครือข่ายรอบสอง | `patina-net/src/{cookie,cache,hsts,orb,download,service}.rs` (`NetService`, `NetStore` ของ §4.5), PSL ใน `patina-url` + `xtask/src/gen/psl.rs`, fuzz `cookie_parse`/`cache_headers`/`hsts_header` | P0 | L |
 | **IP** | `patina-ipc` ครบ | `crates/patina-ipc/**` (codec ทุก message, state machine, `Loopback`), fuzz `ipc_*`, bench `ipc.*` | P0 | M |
 | **PL** | `patina-platform` | `crates/patina-platform/**` (Windows จริง; Linux/macOS ผ่าน `cargo check`) | P0 | M |
-| **BR** | Shell core แบบ headless | `crates/patina-browser/**`, ฝั่ง renderer ของสัญญาใน `patina-render/src/host.rs`, การย้าย `Resources` ของ shell ไปหลัง browser | P0, IP (ใช้ type ของ P0 ไปก่อน) | L |
+| **BR** | Shell core แบบ headless | `crates/patina-browser/**`, ฝั่ง renderer ของสัญญาใน `patina-render/src/host.rs`, การย้าย `Resources` ของ shell ไปหลัง browser, `NetStore` บน `patina-store` (เมื่อ ST และ NE merge) | P0, IP (ใช้ type ของ P0 ไปก่อน) | L |
 
-เริ่มพร้อมกันได้ทันทีหลัง P0: L1, IM, IX, ST, NE, IP, PL, BR · L2/L3 เริ่มเมื่อ L1 merge · L4 หลัง L2/L3 · ผู้ประสาน merge ทีละ WP ตามรูปแบบเฟส 2 และเป็นผู้ต่อ `<img>` (IM) เข้า layout (L1) ถ้าสอง WP จบไม่พร้อมกัน
+เริ่มพร้อมกันได้ทันทีหลัง P0: L0, IM, IX, ST, NE, IP, PL, BR · L1, FT, L2, L3 เริ่มเมื่อ L0 merge · L4 หลัง L1–L3 · ผู้ประสาน merge ทีละ WP ตามรูปแบบเฟส 2 · `<img>` ต่อกันผ่าน `ReplacedSource` จึงไม่ต้องรอกัน
 
 ### 20.3 Acceptance ของ wave A
 
 | WP | ต้องผ่าน |
 |---|---|
+| L0 | ทุก property ของ §6.1 parse + compute + inherit ถูกตาม spec (test ต่อ property); `gen css-ua --check`; dispatch เรียก stub ได้; static-10 และ pixels-10 ไม่เปลี่ยนแม้แต่ pixel |
+| FT | `font-family` เลือกจากฟอนต์ที่ฝัง + Ahem (test font) ตามลำดับรายการ, generic family map ได้; ตัวหนา/เอียงสังเคราะห์ deterministic ทุก OS; สี decoration ตาม `text-decoration-color`; Ahem vendored พร้อม license |
 | L1 | WPT position/overflow ที่เลือก ≥ 90%; `fixed`/`sticky` ถูกตำแหน่งระหว่าง scroll (test ด้วย `Page::paint` ที่ scroll ต่างกัน); ลำดับ paint ตาม Appendix E; presentational attribute ตามตาราง §6.1; `<img>` ที่มี `width`+`height` ไม่ทำให้ layout ขยับเมื่อรูปมาถึง |
 | L2 | WPT css-flexbox reftest ที่ไม่ใช้ JS ≥ 90% (รายการ skip มีเหตุผลต่อไฟล์); `layout.flex_static_ms` วัดได้ |
 | L3 | WPT css-tables ที่เลือก ≥ 85%; หน้า static-10 ที่มีตารางไม่ถดถอยใน pixels-10 (ภาพใหม่ต้องให้คนตรวจ) |
@@ -477,10 +529,12 @@ Wave B: **MP** multi-process (§13), **SB** sandbox (§14), **SH** shell + winit
 7. **win32k lockdown:** ถ้า spike (ก) ไม่ได้ ยอมรับ (ค) ในเฟส 3 หรือไม่ (§14.2)
 8. **ของที่คนเท่านั้นทำได้:** IME บน 3 OS, การรันบน R1, เกณฑ์ปิดเฟส "ใช้เป็น browser หลัก 1 สัปดาห์โดย browser process ไม่ crash", การตรวจภาพ
 9. **Search engine:** เฟส 3 ไม่มี search engine เริ่มต้น (§15) — หรือเลือกผู้ให้บริการที่ไม่เก็บข้อมูล
+10. **หน้าฟอนต์ bold/italic จริง:** เฟส 3 ใช้แบบสังเคราะห์ (WP-FT) — การฝังไฟล์ฟอนต์เพิ่มกระทบขนาด binary (Linux เหลือ headroom ~4.4 MB ถึง 12 MB)
+11. **Clipboard บน Linux/macOS:** `winit` ไม่มี clipboard; Linux ต้องคุย selection protocol ของ X11/Wayland, macOS ต้อง `NSPasteboard` ผ่าน Objective-C runtime · ทางเลือก: crate `arboard` เฉพาะใน browser process (ADR 0020 จะประเมิน dependency) หรือเขียนเองบน `x11rb`/`objc2` ที่มีอยู่ใน tree แล้ว · wave A ทำ Windows ก่อน
 
 ## 24. สถานะ implementation จริง
 
 | ส่วน | สถานะ | Commit | หมายเหตุ |
 |---|---|---|---|
-| เอกสารนี้ | ร่างแรก | — | |
+| เอกสารนี้ | ร่างแรก + แก้ตาม review (L0/FT, tile grant, browser ↔ network, stub ของ P0) | — | |
 | P0 | ยังไม่เริ่ม | — | |
