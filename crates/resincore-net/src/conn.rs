@@ -74,6 +74,14 @@ impl Write for Stream {
     }
 }
 
+/// The rustls crypto provider every HTTPS connection uses: its cipher suites, key
+/// exchange groups (hybrid post-quantum first) and signature verification algorithms.
+///
+/// Public so tests and benchmarks can build a server or client on the same provider.
+pub fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(crate::crypto::provider())
+}
+
 /// Process-wide TLS configuration, built on first HTTPS use so it costs
 /// nothing at startup.
 fn tls_config() -> Arc<ClientConfig> {
@@ -83,10 +91,9 @@ fn tls_config() -> Arc<ClientConfig> {
             let roots = RootCertStore {
                 roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
             };
-            let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-            let mut config = ClientConfig::builder_with_provider(provider)
+            let mut config = ClientConfig::builder_with_provider(crypto_provider())
                 .with_safe_default_protocol_versions()
-                .expect("aws-lc-rs provider supports the default protocol versions")
+                .expect("the crypto provider supports the default protocol versions")
                 .with_root_certificates(roots)
                 .with_no_client_auth();
             config.alpn_protocols = vec![b"http/1.1".to_vec()];

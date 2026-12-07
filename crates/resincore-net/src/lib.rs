@@ -1,7 +1,8 @@
 //! HTTP client for the ResinCore browser.
 //!
 //! Phase 0 scope: HTTP/1.1 `GET`/`HEAD` over plain TCP or TLS (rustls with
-//! the `aws-lc-rs` provider, hybrid post-quantum key exchange preferred,
+//! a pure-Rust crypto provider built on RustCrypto and dalek crates, see
+//! [`crypto_provider`] and ADR 0023, hybrid post-quantum key exchange preferred,
 //! and the Mozilla root store from `webpki-roots`), with
 //! `Content-Length`, `chunked` and read-until-close framing, redirects, and
 //! hard limits on every peer-controlled size. Blocking I/O, no async
@@ -21,6 +22,7 @@
 
 mod conn;
 mod content;
+mod crypto;
 pub mod http1;
 pub mod mime;
 mod pool;
@@ -39,6 +41,7 @@ use std::time::Duration;
 
 use resincore_url::{Host, Url};
 
+pub use conn::crypto_provider;
 pub use content::decode_content;
 pub use cookie::{CookieChange, StoredCookie};
 pub use hsts::HstsEntry;
