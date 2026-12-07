@@ -1,7 +1,9 @@
 //! Inline formatting context (CSS 2.1 §9.4.2, §10.8): greedy line breaking at the cached break
 //! opportunities, white-space trimming at line edges, floats beside lines, `text-align`
 //! (justify adds space at the break opportunities inside the line, which include Thai word
-//! boundaries), `text-indent`, and baseline alignment of line boxes.
+//! boundaries), `text-indent`, and baseline alignment of line boxes. Of the other
+//! `vertical-align` values only `top` and `bottom` of atomic inlines are applied (WP-L2b); the
+//! rest align on the baseline.
 //!
 //! Line height: every text piece contributes the metrics of the font that actually shaped it
 //! (a Thai fallback font included), with half-leading from its `line-height`; the strut and each
@@ -12,7 +14,9 @@ use crate::flow::{AbsEntry, Engine, IKind, relative_offset};
 use crate::fragment::Decoration;
 use crate::geom::{add, sub};
 use crate::measure::{edges, glyph_range, text_width};
-use crate::style::{LayoutStyle, LineHeight, OverflowWrap, TextAlign, Visibility, WhiteSpace};
+use crate::style::{
+    LayoutStyle, LineHeight, OverflowWrap, TextAlign, VerticalAlign, Visibility, WhiteSpace,
+};
 use crate::text::{FontMetrics, GlyphRun};
 
 /// Reusable buffers of the line builder.
@@ -651,6 +655,9 @@ impl Engine<'_> {
         // Vertical metrics.
         let mut top = 0i32;
         let mut bot = 0i32;
+        // Tallest atomic inlines with `vertical-align: top` / `bottom` (margin boxes).
+        let mut top_h = 0i32;
+        let mut bottom_h = 0i32;
         let mut has_metric = false;
         let mut acc = |t: i32, b: i32, top: &mut i32, bot: &mut i32| {
             if !has_metric {
@@ -702,13 +709,22 @@ impl Engine<'_> {
                     }
                     PK::Atomic { bx, .. } => {
                         if let Some(v) = self.indep.get(bx as usize) {
-                            acc(v.baseline, sub(v.h, v.baseline), &mut top, &mut bot);
+                            match st.style(bx).vertical_align {
+                                VerticalAlign::Top => top_h = top_h.max(v.h),
+                                VerticalAlign::Bottom => bottom_h = bottom_h.max(v.h),
+                                _ => acc(v.baseline, sub(v.h, v.baseline), &mut top, &mut bot),
+                            }
                         }
                     }
                     _ => {}
                 }
             }
         }
+        // Atomic inlines aligned to the line box top or bottom (CSS 2.1 §10.8): the line box
+        // grows to hold them, below the baseline-aligned content for `top`, above it for
+        // `bottom`.
+        bot = add(bot, sub(top_h, add(top, bot)).max(0));
+        top = add(top, sub(bottom_h, add(top, bot)).max(0));
         let h = if real { add(top, bot).max(0) } else { 0 };
         let baseline = add(y, top);
         // Pass 2: fragments.
@@ -718,6 +734,8 @@ impl Engine<'_> {
         stack.clear();
         stack.push((f.frag, 0, 0, NONE));
         let line_start_x = pieces.first().map_or(add(line_left, align_off), |p| p.x);
+        // Whether text or an atomic inline precedes the current piece on this line.
+        let mut content_before = false;
         if real {
             let open = self.scratch.open.clone();
             for ob in open {
@@ -781,13 +799,20 @@ impl Engine<'_> {
                     }
                 }
                 PK::Text { item, a, b } if a < b && real => {
+                    content_before = true;
                     self.text_frags(ifc, item, a, b, &p, &stack, add(cx, p.x), add(cy, baseline));
                 }
                 PK::Atomic { bx, .. } => {
+                    content_before = true;
                     if let Some(v) = self.indep.get(bx as usize).copied() {
                         let (pf, ox, oy, _) = *stack.last().unwrap_or(&(f.frag, 0, 0, NONE));
                         let ax = add(add(cx, p.x), v.margin.left);
-                        let ay = add(sub(add(cy, baseline), v.baseline), v.margin.top);
+                        let box_top = match st.style(bx).vertical_align {
+                            VerticalAlign::Top => add(cy, y),
+                            VerticalAlign::Bottom => sub(add(add(cy, y), h), v.h),
+                            _ => sub(add(cy, baseline), v.baseline),
+                        };
+                        let ay = add(box_top, v.margin.top);
                         if let Some(fr) = self.frags.get_mut(v.frag as usize) {
                             fr.x = sub(ax, ox);
                             fr.y = sub(ay, oy);
@@ -797,12 +822,19 @@ impl Engine<'_> {
                 }
                 PK::Abs { bx, .. } => {
                     let cb = st.bx(bx).map_or(0, |x| x.cb);
+                    // A box that was block-level would have started a block of its own: at
+                    // the content edge (blocks ignore floats), below any content before it.
+                    let (sx, sy) = if st.style(bx).static_block_level {
+                        (cx, add(cy, if content_before { add(y, h) } else { y }))
+                    } else {
+                        (add(cx, p.x), add(cy, y))
+                    };
                     self.abs.push(AbsEntry {
                         bx,
                         cb,
                         static_frag: f.frag,
-                        sx: add(cx, p.x),
-                        sy: add(cy, y),
+                        sx,
+                        sy,
                         done: false,
                     });
                     let idx = (self.abs.len() - 1) as u32;

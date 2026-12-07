@@ -3,8 +3,9 @@
 //! The vendored copy is `crates/patina-layout/tests/data/wpt-flexbox` (see its `SOURCE.md`).
 //! Every test page with `<link rel=match>` (or `mismatch`) under `css/css-flexbox/` is
 //! rendered at 800 x 600 next to its reference, the same way as the pairs of `reftest.rs`:
-//! linked style sheets are loaded from the vendored tree, and a `<meta name=fuzzy>` of the
-//! test sets the allowed difference.
+//! linked style sheets are loaded from the vendored tree, images are answered from it through
+//! `Page::resource_arrived` (as a host answers them; nothing is fetched), and a
+//! `<meta name=fuzzy>` of the test sets the allowed difference.
 //!
 //! Expectations are in `crates/patina-layout/tests/wpt-flexbox-skip.txt`, one line per test:
 //!
@@ -27,13 +28,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use patina_gfx::Canvas;
-use patina_render::{LoadOptions, Page, ResourceLoader, Viewport};
+use patina_ipc::renderer::ResourceError;
+use patina_render::{LoadOptions, Page, PageOutput, ResourceLoader, Viewport};
 use patina_text::FontSet;
 
 /// Lowest pass rate accepted, over the in-scope tests (with and without Ahem). The design asks
-/// for 90% (§20.3, L2); this is a ratchet at the measured rate (66.9% / 67.2% when written)
-/// until the blocking work packages named in the skip list land. Raise it, never lower it.
-const MIN_PASS_PERCENT: usize = 66;
+/// for 90% (§20.3, L2); this is a ratchet at the measured rate (91.9% / 91.7% after WP-L2b).
+/// Raise it, never lower it.
+const MIN_PASS_PERCENT: usize = 91;
 /// Paint does not snap box edges to device pixels as browsers do, so boxes drawn over each
 /// other with the same edge at a fractional position (a green item over a red container, the
 /// usual "no red" test) leave an anti-aliased seam. With `n` boxes under the top one, all at
@@ -221,7 +223,47 @@ fn fuzzy(html: &str) -> (u8, usize) {
     out
 }
 
-fn render(root: &Path, path: &Path, html: &str, fonts: &Arc<FontSet>) -> Canvas {
+/// The URL a vendored page is loaded at: the vendored tree is served at the root of this
+/// origin, so root-relative and relative `src` values resolve as on the WPT server (nothing
+/// is fetched: the runner maps the URLs back to files).
+const ORIGIN: &str = "http://wpt.test/";
+
+/// Answers the page's image requests from the vendored tree, as a host does through
+/// `Page::pending_resources` / `Page::resource_arrived` (WP-IM). A URL that cannot be served is
+/// a network error (the page shows what it shows for a broken image) and is returned, so a
+/// file missing from the vendored tree is reported instead of passing as two broken images.
+/// `data:` URLs are not decoded by the runner (only SVG ones occur, and SVG is out of scope).
+fn load_images(root: &Path, path: &Path, page: &mut Page) -> Vec<String> {
+    let mut missing = Vec::new();
+    let Ok(rel) = path.strip_prefix(root) else {
+        return missing;
+    };
+    let rel = rel.to_string_lossy().replace('\\', "/");
+    page.set_image_base_url(&format!("{ORIGIN}{rel}"));
+    for out in page.pending_resources() {
+        let PageOutput::RequestResource { req, url, .. } = out else {
+            continue;
+        };
+        let bytes = url
+            .strip_prefix(ORIGIN)
+            .and_then(|p| resolve(root, root, &format!("/{p}")))
+            .and_then(|p| std::fs::read(p).ok());
+        if bytes.is_none() && !url.starts_with("data:") {
+            missing.push(url.clone());
+        }
+        let result = bytes.as_deref().ok_or(ResourceError::Network);
+        page.resource_arrived(req, result);
+    }
+    missing
+}
+
+/// Renders a page; `Err` names an image it links that is not in the vendored tree.
+fn render(
+    root: &Path,
+    path: &Path,
+    html: &str,
+    fonts: &Arc<FontSet>,
+) -> std::result::Result<Canvas, String> {
     let doc = patina_html::parse_str(html, &patina_html::ParseOptions::default()).document;
     let loader = Loader { root, page: path };
     let opts = LoadOptions {
@@ -229,8 +271,13 @@ fn render(root: &Path, path: &Path, html: &str, fonts: &Arc<FontSet>) -> Canvas 
         fonts: Arc::clone(fonts),
         ..LoadOptions::default()
     };
-    Page::from_document_with(doc, Viewport::new(WIDTH, HEIGHT), &opts)
-        .render_viewport(0, WIDTH, HEIGHT)
+    let mut page = Page::from_document_with(doc, Viewport::new(WIDTH, HEIGHT), &opts);
+    let missing = load_images(root, path, &mut page);
+    if let Some(url) = missing.first() {
+        return Err(format!("image {url} is not vendored"));
+    }
+    // Painting lays the page out again with the natural sizes of the images that arrived.
+    Ok(page.render_viewport(0, WIDTH, HEIGHT))
 }
 
 /// HTML elements without an end tag.
@@ -521,8 +568,13 @@ fn run_case(
             blank: false,
         };
     }
-    let test = render(root, &case.path, &test_html, fonts);
-    let reference = render(root, &case.reference, &ref_html, fonts);
+    let (test, reference) = match (
+        render(root, &case.path, &test_html, fonts),
+        render(root, &case.reference, &ref_html, fonts),
+    ) {
+        (Ok(t), Ok(r)) => (t, r),
+        (Err(e), _) | (_, Err(e)) => return result(Outcome::Broken(e)),
+    };
     let (tolerance, max_pixels) = fuzzy(&test_html);
     let strict = tolerance.max(FLAT_TOLERANCE);
     let (a, b) = (test.to_rgba8(), reference.to_rgba8());
@@ -645,8 +697,13 @@ fn wpt_css_flexbox_reftests() {
                     "pass"
                 }
                 (Outcome::Pass, _) => "pass",
+                // An unreadable page or a missing image is a vendoring error, listed or not.
+                (Outcome::Broken(why), _) => {
+                    problems.push(format!("{}: {why}", case.name));
+                    "FAIL"
+                }
                 (_, Some(Expect::Fail)) => "fail",
-                (Outcome::Fail(why) | Outcome::Broken(why), _) => {
+                (Outcome::Fail(why), _) => {
                     problems.push(format!("{}: {why}", case.name));
                     "FAIL"
                 }

@@ -214,3 +214,197 @@ fn deep_nesting_does_not_overflow_the_stack() {
     let b = lay(&html);
     assert_eq!(rect(&b, "top").3, 50);
 }
+
+// ---------------------------------------------------------------- second pass (WP-L2b)
+
+#[test]
+fn flex_fraction_intrinsic_size() {
+    // §9.9.1: the max-content size holds the flex base size of an item that cannot shrink
+    // (the old algorithm gave its content, 0).
+    let b = lay(
+        r#"<body style="margin:0"><div id=c style="float:left;display:flex;height:10px">
+        <div style="flex:1 0 100px"></div></div>"#,
+    );
+    assert_eq!(rect(&b, "c").2, 100);
+    // Items grow in proportion to their flex-grow: the container is the size at which the
+    // largest desired flex fraction is met (60px per unit here), not the sum of contents.
+    let b = lay(
+        r#"<body style="margin:0"><div id=c style="float:left;display:flex;height:10px">
+        <div style="flex:1 1 0;width:60px;min-width:0"><div style="width:60px"></div></div>
+        <div style="flex:2 1 0;min-width:0"><div style="width:30px"></div></div></div>"#,
+    );
+    assert_eq!(rect(&b, "c").2, 180);
+}
+
+#[test]
+fn column_wrap_intrinsic_width() {
+    // Two 60px-tall items do not fit one 100px column: the max-content width is two columns.
+    let b = lay(
+        r#"<body style="margin:0"><div id=c style="float:left;display:flex;flex-flow:column wrap;height:100px">
+        <div style="width:30px;height:60px;flex:none"></div><div style="width:40px;height:60px;flex:none"></div></div>"#,
+    );
+    assert_eq!(rect(&b, "c").2, 70);
+}
+
+#[test]
+fn size_keywords_end_to_end() {
+    // `min-content` / `max-content` widths are resolved to lengths; `fit-content` is
+    // shrink-to-fit at layout. "aaaa bb" is 56px wide on one line, "aaaa" 32px.
+    let b = lay(
+        r#"<body style="margin:0"><div id=a style="width:min-content">aaaa bb</div>
+        <div id=b style="width:max-content">aaaa bb</div>
+        <div id=f style="width:fit-content">aaaa bb</div>
+        <div id=m style="width:200px;max-width:min-content">aaaa bb</div>"#,
+    );
+    assert_eq!(rect(&b, "a").2, 32);
+    assert_eq!(rect(&b, "b").2, 56);
+    assert_eq!(rect(&b, "f").2, 56);
+    assert_eq!(rect(&b, "m").2, 32);
+}
+
+#[test]
+fn collapsed_item_is_a_strut() {
+    // The collapsed item takes no width but keeps the line as tall as itself; the stretched
+    // item follows the line.
+    let b = lay(
+        r#"<body style="margin:0"><div id=c style="float:left;display:flex">
+        <div id=x style="visibility:collapse;width:20px;height:40px"></div>
+        <div id=s style="width:20px"></div></div>"#,
+    );
+    assert_eq!(rect(&b, "c"), (0, 0, 20, 40));
+    assert_eq!(rect(&b, "s"), (0, 0, 20, 40));
+}
+
+#[test]
+fn table_item_not_below_its_content() {
+    // Row: a table item does not shrink below its min-content width, whatever its min-width.
+    let b = lay(
+        r#"<body style="margin:0"><div style="display:flex;width:100px">
+        <div id=t style="display:table;min-width:50px"><div style="display:table-cell">
+        <div style="width:100px;height:10px"></div></div></div>
+        <div id=o style="flex-basis:100px;min-width:0;height:10px"></div></div>"#,
+    );
+    assert_eq!(rect(&b, "t").2, 100);
+    assert_eq!(rect(&b, "o").2, 0);
+    // Column: nor below its content height.
+    let b = lay(
+        r#"<body style="margin:0"><div style="display:flex;flex-direction:column;height:0;width:100px">
+        <div id=t style="display:table;min-height:0;width:100px"><div style="display:table-cell">
+        <div style="height:50px"></div></div></div></div>"#,
+    );
+    assert_eq!(rect(&b, "t").3, 50);
+}
+
+#[test]
+fn column_baseline_aligns_items_as_a_group() {
+    // No baseline in a column's cross axis: the baseline-aligned items line up on their left
+    // edges as a group, which sits at the cross start (the right, with wrap-reverse).
+    let b = lay(
+        r#"<body style="margin:0"><div style="display:flex;flex-flow:column wrap-reverse;align-items:baseline">
+        <div id=a style="width:100px;height:10px"></div><div id=b style="width:60px;height:10px"></div></div>"#,
+    );
+    assert_eq!(rect(&b, "a").0, 700);
+    assert_eq!(rect(&b, "b").0, 700);
+}
+
+#[test]
+fn wrap_reverse_baselines() {
+    // With wrap-reverse the cross-start is the bottom: the baseline-aligned group sits there.
+    let b = lay(
+        r#"<body style="margin:0"><div style="display:flex;flex-wrap:wrap-reverse;align-items:baseline;width:40px;height:40px">
+        <div id=a style="height:20px;flex:1">a</div></div>"#,
+    );
+    assert_eq!(rect(&b, "a").1, 20);
+    // The container's first baseline comes from its visually first (top) line, the last one.
+    let b = lay(
+        r#"<body style="margin:0;line-height:16px"><span id=x>x</span><div style="display:inline-flex;flex-wrap:wrap-reverse;width:20px;height:40px">
+        <div style="width:20px;height:20px"></div><div style="width:20px;height:20px">y</div></div></body>"#,
+    );
+    // "y" is in the top line, 12px down to its baseline: "x" shares that baseline. (From the
+    // bottom line, an empty item, the baseline would be its bottom edge, 40px down.)
+    assert_eq!(rect(&b, "x").1, 0);
+}
+
+#[test]
+fn baseline_below_the_item_does_not_grow_the_line() {
+    // The distance from the baseline to the cross-end edge is negative (§9.4 step 8).
+    let b = lay(
+        r#"<body style="margin:0"><div id=c style="display:flex;width:100px;align-items:baseline">
+        <div style="height:100px;min-width:100px"><div style="margin-top:200px">x</div></div></div>"#,
+    );
+    assert_eq!(rect(&b, "c").3, 100);
+}
+
+#[test]
+fn relative_percentage_top_in_stretched_item() {
+    // The stretched item is laid out again at its definite height, so `top: -100%` of its
+    // child resolves against it.
+    let b = lay(
+        r#"<body style="margin:0"><div style="display:flex;width:100px;margin-top:100px">
+        <div style="height:100px"></div><div style="width:100px">
+        <div id=g style="height:100px;position:relative;top:-100%"></div></div></div>"#,
+    );
+    assert_eq!(rect(&b, "g").1, 0);
+}
+
+#[test]
+fn aspect_ratio_of_non_replaced_items() {
+    // Row item with a definite height: its width comes through the ratio (§9.2 step 3 E).
+    let b = lay(r#"<body style="margin:0"><div style="display:flex">
+        <div id=a style="height:40px;aspect-ratio:2/1"></div></div>"#);
+    assert_eq!(rect(&b, "a"), (0, 0, 80, 40));
+    // In flow: the height from the width, grown by content that does not fit.
+    let b = lay(
+        r#"<body style="margin:0"><div id=r style="width:100px;aspect-ratio:2/1"></div>
+        <div id=g style="width:16px;aspect-ratio:2/1;line-height:16px">aa aa</div>"#,
+    );
+    assert_eq!(rect(&b, "r").3, 50);
+    assert_eq!(rect(&b, "g").3, 32);
+}
+
+// Shared layout code changed by WP-L2b, checked through the same cascade.
+
+#[test]
+fn vertical_align_top_and_bottom_of_atomic_inlines() {
+    // A 10px and a 40px inline-block: `top` / `bottom` put the short one at the line box
+    // edge; the line box holds the tall one.
+    let b = lay(
+        r#"<body style="margin:0;line-height:0"><div id=l><span id=t style="display:inline-block;width:10px;height:10px;vertical-align:top"></span><span style="display:inline-block;width:10px;height:40px"></span><span id=m style="display:inline-block;width:10px;height:10px;vertical-align:bottom"></span></div>"#,
+    );
+    assert_eq!(rect(&b, "t").1, 0);
+    assert_eq!(rect(&b, "m").1, 30);
+    assert_eq!(rect(&b, "l").3, 40);
+}
+
+#[test]
+fn floats_sit_side_by_side_in_max_content() {
+    let b = lay(
+        r#"<body style="margin:0"><div id=c style="float:left"><div style="float:left;width:50px;height:5px"></div><div style="float:left;width:50px;height:5px"></div></div>"#,
+    );
+    assert_eq!(rect(&b, "c").2, 100);
+    // `clear` starts a new max-content line.
+    let b = lay(
+        r#"<body style="margin:0"><div id=c style="float:left"><div style="float:left;width:50px;height:5px"></div><div style="float:left;clear:left;width:50px;height:5px"></div></div>"#,
+    );
+    assert_eq!(rect(&b, "c").2, 50);
+}
+
+#[test]
+fn block_level_abspos_static_position_ignores_floats() {
+    // A block-level absolutely positioned box starts at the content edge, not after the
+    // float that shares its line; an inline-level one sits after the float.
+    let b = lay(
+        r#"<body style="margin:0"><div><div id=a style="position:absolute;width:5px;height:5px"></div><span id=i style="position:absolute;width:5px;height:5px"></span><div style="float:left;width:100px;height:10px"></div></div>"#,
+    );
+    assert_eq!(rect(&b, "a").0, 0);
+    assert_eq!(rect(&b, "i").0, 100);
+}
+
+#[test]
+fn orphan_table_cell_shrinks_to_fit() {
+    // A table cell outside a table gets the width of the anonymous table around it.
+    let b = lay(
+        r#"<body style="margin:0"><div id=c style="display:table-cell"><div style="width:300px;height:5px"></div></div>"#,
+    );
+    assert_eq!(rect(&b, "c").2, 300);
+}

@@ -631,6 +631,36 @@ impl Default for AspectRatio {
     }
 }
 
+/// An intrinsic size keyword used as the value of a sizing property (CSS Sizing 3 §3.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SizeKeyword {
+    /// `min-content`.
+    MinContent,
+    /// `max-content`.
+    MaxContent,
+    /// `fit-content`.
+    FitContent,
+}
+
+/// The sizing properties whose computed value is an intrinsic size keyword. The `Length` field
+/// of such a property is `Auto`, so code that does not know the keywords sees `auto`
+/// (phase 2 behaviour).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SizeKeywords {
+    /// `width`.
+    pub width: Option<SizeKeyword>,
+    /// `height`.
+    pub height: Option<SizeKeyword>,
+    /// `min-width`.
+    pub min_width: Option<SizeKeyword>,
+    /// `min-height`.
+    pub min_height: Option<SizeKeyword>,
+    /// `max-width`.
+    pub max_width: Option<SizeKeyword>,
+    /// `max-height`.
+    pub max_height: Option<SizeKeyword>,
+}
+
 /// `cursor` (the keyword; `url()` images are skipped, the fallback keyword is kept).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[allow(missing_docs)]
@@ -708,7 +738,7 @@ pub struct ComputedStyle {
     pub float: Float,
     /// `clear`.
     pub clear: Clear,
-    /// `width` (intrinsic keywords compute to `Auto`).
+    /// `width` (intrinsic keywords compute to `Auto`; see `size_keywords`).
     pub width: Length,
     /// `height`.
     pub height: Length,
@@ -828,6 +858,12 @@ pub struct ComputedStyle {
     pub cursor: Cursor,
     /// `pointer-events`.
     pub pointer_events: PointerEvents,
+    /// Intrinsic size keywords of `width`, `height` and their min/max (the matching
+    /// `Length` fields are `Auto`).
+    pub size_keywords: SizeKeywords,
+    /// An absolutely positioned box whose `display` before blockification was block-level:
+    /// its static position is that of a block box (CSS 2.1 §10.3.7), not of an inline one.
+    pub static_block_level: bool,
 }
 
 /// Initial `font-size` (`medium`) in 1/64 px.
@@ -907,6 +943,8 @@ impl ComputedStyle {
             aspect_ratio: AspectRatio::AUTO,
             cursor: Cursor::Auto,
             pointer_events: PointerEvents::Auto,
+            size_keywords: SizeKeywords::default(),
+            static_block_level: false,
         }
     }
 

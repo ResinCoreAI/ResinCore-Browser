@@ -274,7 +274,8 @@ fn phase3_fields(cs: &ComputedStyle) -> LayoutStyle {
     use crate::style::{
         AlignContent as LAc, AlignItems as LAi, AspectRatio, BorderCollapse, CaptionSide,
         DisplayInside as LDi, EmptyCells, FlexBasis as LFb, FlexDirection, FlexWrap,
-        JustifyContent as LJc, OverflowAxis, TableLayout, VerticalAlign as LVa,
+        JustifyContent as LJc, OverflowAxis, SizeKeyword, SizeKeywords, TableLayout,
+        VerticalAlign as LVa,
     };
     let clamp_len = |l: css::Length| match length(l) {
         Length::Px(v) => Length::Px(v.clamp(-MAX_COORD, MAX_COORD)),
@@ -421,6 +422,25 @@ fn phase3_fields(cs: &ComputedStyle) -> LayoutStyle {
             auto: cs.aspect_ratio.auto,
             ratio: cs.aspect_ratio.ratio,
         },
+        size_keywords: {
+            let k = |v: Option<css::SizeKeyword>| {
+                v.map(|v| match v {
+                    css::SizeKeyword::MinContent => SizeKeyword::MinContent,
+                    css::SizeKeyword::MaxContent => SizeKeyword::MaxContent,
+                    css::SizeKeyword::FitContent => SizeKeyword::FitContent,
+                })
+            };
+            let s = &cs.size_keywords;
+            SizeKeywords {
+                width: k(s.width),
+                height: k(s.height),
+                min_width: k(s.min_width),
+                min_height: k(s.min_height),
+                max_width: k(s.max_width),
+                max_height: k(s.max_height),
+            }
+        },
+        static_block_level: cs.static_block_level,
         ..LayoutStyle::default()
     }
 }

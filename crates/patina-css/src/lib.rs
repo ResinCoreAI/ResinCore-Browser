@@ -65,8 +65,8 @@ pub use computed::{
     Clear, ComputedStyle, Cursor, Display, DisplayInside, EmptyCells, FlexBasis, FlexDirection,
     FlexWrap, Float, FontFamily, FontStyle, JustifyContent, LineBreak, LineHeight, ListStyleType,
     MAX_FLEX_FACTOR, MEDIUM_BORDER, MEDIUM_FONT_SIZE, NUMBER_SCALE, Overflow, OverflowWrap,
-    PointerEvents, Position, Sides, TableLayout, TextAlign, TextDecorationLine, VerticalAlign,
-    Visibility, WhiteSpace, WordBreak,
+    PointerEvents, Position, Sides, SizeKeyword, SizeKeywords, TableLayout, TextAlign,
+    TextDecorationLine, VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
 pub use selector::{ElementState, dynamic};
 pub use sheet::CompiledSheet;

@@ -99,6 +99,32 @@ pub(crate) fn clamp_width(s: &LayoutStyle, w: i32, cb_w: Option<i32>, pb_h: i32)
     w.max(content_from_spec(s, min, pb_h)).max(0)
 }
 
+/// The preferred aspect ratio `(width, height)` of a non-replaced box (`aspect-ratio` with a
+/// ratio; `auto` only matters for replaced boxes), or `None`.
+pub(crate) fn box_ratio(s: &LayoutStyle) -> Option<(u32, u32)> {
+    s.aspect_ratio.ratio.filter(|&(a, b)| a > 0 && b > 0)
+}
+
+/// Converts a size through `aspect-ratio` (CSS Sizing 4 §5): the content size in the other
+/// axis of a box whose content size in one axis is `v`. `to_height` converts a width; `pb_from`
+/// / `pb_to` are the padding plus border in the two axes (the ratio applies to the border box
+/// under `box-sizing: border-box`).
+pub(crate) fn ratio_convert(
+    s: &LayoutStyle,
+    (rw, rh): (u32, u32),
+    v: i32,
+    to_height: bool,
+    pb_from: i32,
+    pb_to: i32,
+) -> i32 {
+    let (num, den) = if to_height { (rh, rw) } else { (rw, rh) };
+    let scale = |x: i32| clamp(i64::from(x) * i64::from(num) / i64::from(den.max(1)));
+    match s.box_sizing {
+        BoxSizing::ContentBox => scale(v).max(0),
+        BoxSizing::BorderBox => sub(scale(add(v, pb_from)), pb_to).max(0),
+    }
+}
+
 /// Apply `min-height` / `max-height` to a content height.
 pub(crate) fn clamp_height(s: &LayoutStyle, h: i32, cb_h: Option<i32>, pb_v: i32) -> i32 {
     let mut h = h;
@@ -181,6 +207,25 @@ pub(crate) fn outer(st: &State, cache: &mut [Option<(i32, i32)>], bx: u32) -> (i
         (Length::Auto, Some(a)) => (a, a),
         _ => intrinsic(st, cache, bx),
     };
+    // A non-replaced box with `aspect-ratio` and an automatic width takes its width from a
+    // fixed height through the ratio, and stays within its min/max height converted the same
+    // way (CSS Sizing 4 §5.1); its content can still make it wider.
+    if let (Length::Auto, None, Some(r)) = (s.width, attr_w, box_ratio(&s)) {
+        let pb_v = add(e.padding.vertical(), e.border.vertical());
+        let conv = |h: i32| ratio_convert(&s, r, content_from_spec(&s, h, pb_v), false, pb_v, pb);
+        if let Length::Px(h) = s.height {
+            let t = conv(h);
+            (lo, hi) = (lo.max(t), lo.max(t));
+        }
+        if let Length::Px(h) = s.max_height {
+            let t = conv(h);
+            hi = hi.min(t).max(lo.min(t));
+        }
+        if let Length::Px(h) = s.min_height {
+            let t = conv(h);
+            (lo, hi) = (lo.max(t), hi.max(t));
+        }
+    }
     let fixed_cb = Some(0);
     if matches!(s.max_width, Length::Px(_)) || matches!(s.min_width, Length::Px(_)) {
         lo = clamp_width(&s, lo, fixed_cb, pb);
@@ -312,9 +357,16 @@ pub(crate) fn ifc_intrinsic(st: &State, cache: &mut [Option<(i32, i32)>], ifc: &
                 line_trail = 0;
             }
             ItemKind::Float(bx) => {
+                // Floats sit side by side on the max-content line (a `clear` starts a new
+                // one), as in browsers.
                 let (lo, hi) = outer(st, cache, bx);
                 min = min.max(lo);
-                max = max.max(hi);
+                if st.style(bx).clear != crate::style::Clear::None {
+                    max = max.max(sub(line, line_trail));
+                    line = 0;
+                    line_trail = 0;
+                }
+                line = add(line, hi);
             }
             ItemKind::Abs(_) => {}
             ItemKind::Break => {
@@ -328,4 +380,71 @@ pub(crate) fn ifc_intrinsic(st: &State, cache: &mut [Option<(i32, i32)>], ifc: &
     flush_seg(&mut seg, &mut seg_trail, &mut min);
     max = max.max(sub(line, line_trail));
     (min.max(0), max.max(min).max(0))
+}
+
+/// `min-content` / `max-content` values of `width`, `min-width` and `max-width` (CSS Sizing 3
+/// §3.2) become lengths: a box's intrinsic widths do not depend on the available width, so
+/// the keyword names one length for every layout. Each such box gets a style of its own (made
+/// once, kept in `made` and updated in place when the intrinsic widths change); its
+/// `size_keywords` stay, so the values can be computed again. Boxes are visited children
+/// first (a child has a larger index than its parent), so an intrinsic width that depends on
+/// a descendant's keyword sees the resolved length. `fit-content` depends on the available
+/// width and is resolved by layout (`flow`, `flex`).
+pub(crate) fn resolve_size_keywords(
+    st: &mut State,
+    cache: &mut [Option<(i32, i32)>],
+    made: &mut std::collections::HashMap<u32, u32>,
+) {
+    use crate::style::SizeKeyword as K;
+    let fixed = |k: Option<K>| matches!(k, Some(K::MinContent | K::MaxContent));
+    for i in (0..st.boxes.len()).rev() {
+        let Some(b) = st.boxes.get(i) else { continue };
+        let style = b.style;
+        let s = *st.style_at(style);
+        let k = s.size_keywords;
+        if !(fixed(k.width) || fixed(k.min_width) || fixed(k.max_width)) {
+            continue;
+        }
+        let bx = i as u32;
+        let (lo, hi) = intrinsic(st, cache, bx);
+        let e = edges(&s, 0);
+        let pb = match s.box_sizing {
+            BoxSizing::ContentBox => 0,
+            BoxSizing::BorderBox => add(e.padding.horizontal(), e.border.horizontal()),
+        };
+        let len = |kw: Option<K>, cur: Length| match kw {
+            Some(K::MinContent) => Length::Px(add(lo, pb)),
+            Some(K::MaxContent) => Length::Px(add(hi, pb)),
+            _ => cur,
+        };
+        let mut ns = s;
+        ns.width = len(k.width, s.width);
+        ns.min_width = len(k.min_width, s.min_width);
+        ns.max_width = len(k.max_width, s.max_width);
+        let idx = match made.get(&bx).copied() {
+            Some(idx) if (idx as usize) < st.styles.len() => {
+                st.styles[idx as usize] = ns;
+                idx
+            }
+            _ => {
+                let idx = st.styles.len() as u32;
+                let id = st
+                    .style_ids
+                    .get(style as usize)
+                    .copied()
+                    .unwrap_or(crate::style::StyleId::ANONYMOUS);
+                let font = st.font_of(style);
+                st.styles.push(ns);
+                st.style_ids.push(id);
+                if st.style_font.len() == idx as usize {
+                    st.style_font.push(font);
+                }
+                made.insert(bx, idx);
+                idx
+            }
+        };
+        if let Some(b) = st.boxes.get_mut(i) {
+            b.style = idx;
+        }
+    }
 }

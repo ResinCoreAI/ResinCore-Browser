@@ -1178,3 +1178,37 @@ fn min_width_auto_and_inline_block() {
         (Display::InlineBlock, DisplayInside::Flow)
     );
 }
+
+#[test]
+fn intrinsic_size_keywords() {
+    use patina_css::SizeKeyword;
+    let (_, c) = pc(
+        "",
+        "width: min-content; height: max-content; max-width: fit-content; min-height: min-content",
+    );
+    assert_eq!(c.width, Length::Auto);
+    assert_eq!(c.size_keywords.width, Some(SizeKeyword::MinContent));
+    assert_eq!(c.size_keywords.height, Some(SizeKeyword::MaxContent));
+    assert_eq!(c.size_keywords.max_width, Some(SizeKeyword::FitContent));
+    assert_eq!(c.size_keywords.min_height, Some(SizeKeyword::MinContent));
+    assert_eq!(c.size_keywords.min_width, None);
+    // A later length clears the keyword; keywords are not inherited.
+    let (p, c) = pc("width: max-content", "width: min-content; width: 10px");
+    assert_eq!(p.size_keywords.width, Some(SizeKeyword::MaxContent));
+    assert_eq!(
+        (c.width, c.size_keywords.width),
+        (Length::Px(10 * PX), None)
+    );
+}
+
+#[test]
+fn static_block_level_of_absolute_boxes() {
+    let (_, c) = pc("", "position: absolute");
+    assert!(c.static_block_level);
+    assert_eq!(c.display, Display::Block);
+    let (_, c) = pc("", "position: absolute; display: inline");
+    assert!(!c.static_block_level);
+    assert_eq!(c.display, Display::Block);
+    let (_, c) = pc("", "position: relative");
+    assert!(!c.static_block_level);
+}
