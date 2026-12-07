@@ -146,7 +146,9 @@ pub const FORCE_FAILURE_ENV: &str = "PATINA_SANDBOX_FORCE_FAILURE";
 /// filter denies is still denied (it fails with `EPERM` as without the variable), but through
 /// `SECCOMP_RET_TRAP` and a `SIGSYS` handler that first writes
 /// `patina-sandbox: <role> denied system call <number>` to stderr (the first 64 times), so a
-/// CI log names the call. Ignored on other systems.
+/// CI log names the call. A refused new process (`clone`) is not logged: the C library makes
+/// that call with every signal blocked, where a trap would kill the process. Ignored on other
+/// systems.
 pub const SECCOMP_LOG_ENV: &str = "PATINA_SANDBOX_SECCOMP_LOG";
 
 fn role_name(role: Role) -> &'static str {

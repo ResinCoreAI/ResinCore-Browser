@@ -257,7 +257,8 @@ pub(crate) fn program(role: Role, pid: u32) -> io::Result<Vec<SockFilter>> {
 }
 
 /// The filter for `role` (`pid` as in `program`). A denied call fails with `EPERM`; with
-/// `trap`, every denial is `SECCOMP_RET_TRAP` instead (the `SIGSYS` handler of `ffi` logs the
+/// `trap`, every denial but the one of a new process (`clone`, see below) is
+/// `SECCOMP_RET_TRAP` instead (the `SIGSYS` handler of `ffi` logs the
 /// call and makes it fail with `EPERM`, so the process sees the same result;
 /// `SECCOMP_LOG_ENV`).
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
@@ -289,8 +290,17 @@ pub(crate) fn program_with(role: Role, pid: u32, trap: bool) -> io::Result<Vec<S
             allow_if_bits(&mut p, nr(libc::SYS_statx), 2, AT_EMPTY_PATH, deny);
         }
     }
-    // Threads only: `clone` without CLONE_THREAD is a new process.
-    allow_if_bits(&mut p, nr(libc::SYS_clone), 0, CLONE_THREAD, deny);
+    // Threads only: `clone` without CLONE_THREAD is a new process. Its denial is `EPERM` even
+    // with `trap`: the C library makes this call with every signal blocked (`posix_spawn`,
+    // `fork`), and a trap that cannot be delivered kills the process instead of failing the
+    // call, so a refused spawn would end the process in diagnostics mode only. Not logged.
+    allow_if_bits(
+        &mut p,
+        nr(libc::SYS_clone),
+        0,
+        CLONE_THREAD,
+        RET_ERRNO | EPERM,
+    );
     // `clone3` passes its flags in memory, which BPF cannot read: ENOSYS makes the C library
     // fall back to `clone`, whose flags the block above checks.
     errno(&mut p, nr(libc::SYS_clone3), ENOSYS);
@@ -439,18 +449,28 @@ mod tests {
             let plain = program(role, 4242).unwrap();
             let trap = program_with(role, 4242, true).unwrap();
             assert_eq!(plain.len(), trap.len());
+            let mut trapped = 0;
             for (a, b) in plain.iter().zip(&trap) {
-                if *a == ret(RET_ERRNO | EPERM) {
-                    assert_eq!(*b, ret(RET_TRAP));
+                if *a == ret(RET_ERRNO | EPERM) && *b == ret(RET_TRAP) {
+                    trapped += 1;
                 } else {
                     assert_eq!(a, b);
                 }
             }
+            // Every denial but the one of `clone` (see `program_with`).
+            let denials = plain
+                .iter()
+                .filter(|s| **s == ret(RET_ERRNO | EPERM))
+                .count();
+            assert_eq!(trapped, denials - 1);
             let run_trap = |call: libc::c_long, args: [u64; 6]| run(&trap, AUDIT_ARCH, call, args);
             assert_eq!(run_trap(libc::SYS_read, [0; 6]), RET_ALLOW);
             assert_eq!(run_trap(libc::SYS_execve, [0; 6]), RET_TRAP);
             assert_eq!(run_trap(libc::SYS_clone3, [0; 6]), RET_ERRNO | ENOSYS);
-            assert_eq!(run_trap(libc::SYS_clone, [0x11, 0, 0, 0, 0, 0]), RET_TRAP);
+            assert_eq!(
+                run_trap(libc::SYS_clone, [0x11, 0, 0, 0, 0, 0]),
+                RET_ERRNO | EPERM
+            );
         }
     }
 
