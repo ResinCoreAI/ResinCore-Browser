@@ -333,6 +333,11 @@ impl<'f> Case<'f> {
                     "white-space:pre",
                     "font-weight:bold;font-style:italic",
                     "line-height:3",
+                    // Intrinsic size keywords (WP-L2b): resolved into styles of their own.
+                    "width:max-content",
+                    "width:min-content;padding:3px",
+                    "display:flex;max-width:min-content",
+                    "min-width:max-content;box-sizing:border-box;border:2px solid",
                 ];
                 if rng.below(4) == 0 {
                     let _ = self.doc.remove_attribute(el, Namespace::None, atoms::STYLE);
