@@ -8,6 +8,9 @@
 
 use crate::event::{ShellEffect, ShellEvent};
 
+mod in_process;
+pub use in_process::InProcessRuntime;
+
 /// Where renderers and the network service run.
 pub trait Runtime {
     /// Carry out `effect` if it belongs to a renderer or the network (`SpawnRenderer`,
