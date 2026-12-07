@@ -1,4 +1,5 @@
-//! The scenarios of phase 1 (design §12.2). Each one records one or more metrics.
+//! The scenarios of phase 1 (phase-1 design §12.2) and phase 2 (phase-2 design §12). Each
+//! one records one or more metrics.
 //!
 //! To add a scenario: write `fn run(ctx: &mut Ctx<'_>) -> Result<(), String>` in a new
 //! module, measure with [`Ctx::measure`](crate::harness::Ctx::measure), record with
@@ -14,7 +15,10 @@ mod dump;
 mod enc;
 mod idna;
 mod inflate;
+mod layout;
 mod static10;
+mod style;
+mod text;
 mod tok;
 mod tree;
 
@@ -70,6 +74,21 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "dump",
         about: "parse + text render of the 1 MiB corpus into a sink (M1.5)",
         run: dump::run,
+    },
+    Scenario {
+        name: "style",
+        about: "CSS parse throughput, style groups per element, no UA sheet parsing (M2.1)",
+        run: style::run,
+    },
+    Scenario {
+        name: "text",
+        about: "font index cache load, Thai segmentation of 1 MiB, dictionary size and heap (M2.2, M2.3)",
+        run: text::run,
+    },
+    Scenario {
+        name: "layout",
+        about: "static-10 layout and relayout, scroll frame paint at 1280x800 (M2.4, M2.5)",
+        run: layout::run,
     },
 ];
 

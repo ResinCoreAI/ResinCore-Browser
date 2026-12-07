@@ -1,0 +1,366 @@
+//! `resincore render`: draw a page offscreen into a PNG file (phase-2 design §9), plus the
+//! page loading that `open` shares.
+//!
+//! ```text
+//! resincore render <url|path> --png <file> [--width <n>] [--height <n> | --full]
+//! ```
+//!
+//! Pages go through `patina-render`, the same pipeline as the window, the reftests and the
+//! benchmarks. This module never touches `winit` (design §3 rule 2): `render` runs where
+//! there is no display.
+
+use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
+
+use patina_html::{ByteInput, ParseOptions};
+use patina_render::{DEFAULT_VIEWPORT, LoadOptions, MAX_SIDE, Page, ResourceLoader, Viewport};
+
+use crate::dump::{self, EXIT_GENERAL, EXIT_USAGE, Failure, Kind};
+
+/// Largest canvas side (phase-2 design §13, raster limits).
+pub const MAX_CANVAS: u32 = MAX_SIDE;
+
+/// Default size of `render` (and of the window of `open`).
+pub const DEFAULT_WIDTH: u32 = DEFAULT_VIEWPORT.width;
+/// Default height of `render`.
+pub const DEFAULT_HEIGHT: u32 = DEFAULT_VIEWPORT.height;
+
+/// Largest linked style sheet read from disk or the network.
+const MAX_SHEET_BYTES: u64 = 4 << 20;
+
+const USAGE: &str = "\
+  resincore render <url|path> --png <file> [--width <n>] [--height <n> | --full]
+      draw the page offscreen into a PNG (default 1280x800; --full: the whole page,
+      at most 16384 pixels high)
+";
+
+/// A loaded page: where it came from and the laid-out page.
+pub struct Document {
+    /// What the address bar shows: the final URL after redirects, or the path as given.
+    pub address: String,
+    /// The page (document, styles, layout).
+    pub page: Page,
+}
+
+impl Document {
+    /// An empty page (`about:blank`).
+    pub fn blank() -> Document {
+        Document::from_html("about:blank", "")
+    }
+
+    /// An error page for `address`.
+    pub fn error(address: &str, message: &str) -> Document {
+        let html = format!(
+            "<title>Cannot open page</title><h1>Cannot open this page</h1><p>{}</p><p>{}</p>",
+            escape_html(address),
+            escape_html(message)
+        );
+        Document::from_html(address, &html)
+    }
+
+    /// A page from HTML text, laid out for the default viewport.
+    pub fn from_html(address: &str, html: &str) -> Document {
+        Document {
+            address: address.to_owned(),
+            page: Page::load(html, DEFAULT_VIEWPORT),
+        }
+    }
+}
+
+fn escape_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Loads `<link rel=stylesheet>` relative to the page: a URL page fetches over HTTP(S), a
+/// local page reads files next to it (root-relative and absolute URLs are not loaded for
+/// local pages).
+enum Resources {
+    Url(patina_url::Url),
+    Dir(PathBuf),
+}
+
+impl ResourceLoader for Resources {
+    fn stylesheet(&self, href: &str) -> Option<String> {
+        let bytes = match self {
+            Resources::Url(base) => {
+                let url = base.join(href).ok()?;
+                if !matches!(url.scheme(), "http" | "https") {
+                    return None;
+                }
+                let loaded = dump::load(url.as_str(), true).ok()?;
+                if loaded.bytes.len() as u64 > MAX_SHEET_BYTES {
+                    return None;
+                }
+                loaded.bytes
+            }
+            Resources::Dir(dir) => {
+                if href.starts_with('/') || href.starts_with('\\') || dump::scheme(href).is_some() {
+                    return None;
+                }
+                let rel = href.split(['?', '#']).next().unwrap_or("");
+                // Only plain names below the page's folder: no `..`, drive (`C:x.css`), root
+                // or UNC prefix, so a local page cannot read files outside its folder.
+                if rel.is_empty()
+                    || !Path::new(rel).components().all(|c| {
+                        matches!(
+                            c,
+                            std::path::Component::Normal(_) | std::path::Component::CurDir
+                        )
+                    })
+                    || rel.contains(':')
+                {
+                    return None;
+                }
+                let file = std::fs::File::open(dir.join(rel)).ok()?;
+                let mut bytes = Vec::new();
+                file.take(MAX_SHEET_BYTES + 1)
+                    .read_to_end(&mut bytes)
+                    .ok()?;
+                if bytes.len() as u64 > MAX_SHEET_BYTES {
+                    return None;
+                }
+                bytes
+            }
+        };
+        // Style sheets are read as UTF-8 (a BOM is dropped).
+        let text = String::from_utf8_lossy(&bytes);
+        Some(text.strip_prefix('\u{FEFF}').unwrap_or(&text).to_owned())
+    }
+}
+
+/// Fetch or read `target` (a URL or a path), parse it and lay it out for `viewport`, with the
+/// exit codes of `dump`.
+pub fn load_document_at(target: &str, viewport: Viewport) -> Result<Document, Failure> {
+    let loaded = dump::load(target, false)?;
+    let address = loaded
+        .url
+        .as_ref()
+        .map_or_else(|| target.to_owned(), |u| u.as_str().to_owned());
+    if loaded.kind == Kind::Plain {
+        let text = String::from_utf8_lossy(&loaded.bytes);
+        let html = format!("<pre>{}</pre>", escape_html(&text));
+        return Ok(Document {
+            address,
+            page: Page::load(&html, viewport),
+        });
+    }
+    let host = loaded
+        .url
+        .as_ref()
+        .and_then(|u| u.host_str())
+        .map(str::to_owned);
+    let locale = dump::locale(None);
+    let parsed = patina_html::parse_bytes(
+        &ByteInput {
+            bytes: &loaded.bytes,
+            override_label: None,
+            transport_label: loaded.transport_label.as_deref().map(str::as_bytes),
+            host: host.as_deref(),
+            locale: locale.as_deref(),
+        },
+        &ParseOptions::default(),
+    );
+    let resources = match &loaded.url {
+        Some(u) => Resources::Url(u.clone()),
+        None => Resources::Dir(
+            Path::new(target)
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default(),
+        ),
+    };
+    let opts = LoadOptions {
+        loader: &resources,
+        ..LoadOptions::default()
+    };
+    Ok(Document {
+        address,
+        page: Page::from_document_with(parsed.document, viewport, &opts),
+    })
+}
+
+/// [`load_document_at`] for the default viewport (the loader of `open`).
+pub fn load_document(target: &str) -> Result<Document, Failure> {
+    load_document_at(target, DEFAULT_VIEWPORT)
+}
+
+/// Parsed command line of `render`.
+#[derive(Debug, PartialEq, Eq)]
+struct Args {
+    target: String,
+    png: String,
+    width: u32,
+    /// `None`: `--full`.
+    height: Option<u32>,
+}
+
+fn parse_args(args: &[String]) -> Result<Args, Failure> {
+    let usage = |m: String| Failure::new(EXIT_USAGE, format!("{m}\n\nusage:\n{USAGE}"));
+    let size = |name: &str, v: Option<&String>| -> Result<u32, Failure> {
+        let v = v.ok_or_else(|| usage(format!("{name} needs a value")))?;
+        v.parse::<u32>()
+            .ok()
+            .filter(|n| (1..=MAX_CANVAS).contains(n))
+            .ok_or_else(|| usage(format!("{name} needs a number 1-{MAX_CANVAS}, not '{v}'")))
+    };
+    let mut target = None;
+    let mut png = None;
+    let mut width = DEFAULT_WIDTH;
+    let mut height = None;
+    let mut full = false;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--png" => {
+                png = Some(
+                    it.next()
+                        .cloned()
+                        .ok_or_else(|| usage("--png needs a file".into()))?,
+                );
+            }
+            "--width" => width = size("--width", it.next())?,
+            "--height" => height = Some(size("--height", it.next())?),
+            "--full" => full = true,
+            flag if flag.starts_with('-') => return Err(usage(format!("unknown option '{flag}'"))),
+            positional => {
+                if target.is_some() {
+                    return Err(usage(format!("unexpected argument '{positional}'")));
+                }
+                target = Some(positional.to_owned());
+            }
+        }
+    }
+    if full && height.is_some() {
+        return Err(usage("--height and --full cannot be used together".into()));
+    }
+    Ok(Args {
+        target: target.ok_or_else(|| usage("render needs a URL or a path".into()))?,
+        png: png.ok_or_else(|| usage("render needs --png <file>".into()))?,
+        width,
+        height: if full {
+            None
+        } else {
+            Some(height.unwrap_or(DEFAULT_HEIGHT))
+        },
+    })
+}
+
+/// Run `resincore render` with the arguments after `render`.
+pub fn run(args: &[String]) -> Result<(), Failure> {
+    let args = parse_args(args)?;
+    let layout_height = args.height.unwrap_or(DEFAULT_HEIGHT);
+    let mut doc = load_document_at(&args.target, Viewport::new(args.width, layout_height))?;
+    let canvas = match args.height {
+        None => doc.page.render_full(),
+        Some(h) => doc.page.render_viewport(0, args.width, h),
+    };
+    let mut png = Vec::new();
+    patina_gfx::encode_png(&canvas, &mut png);
+    std::fs::File::create(&args.png)
+        .and_then(|mut f| f.write_all(&png))
+        .map_err(|e| Failure::new(EXIT_GENERAL, format!("{}: {e}", args.png)))?;
+    // Peak memory for `cargo xtask bench` (mem.*), only when it asks.
+    dump::bench_report();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn parses_arguments() {
+        let a = parse_args(&args(&["p.html", "--png", "o.png"])).expect("valid");
+        assert_eq!(
+            a,
+            Args {
+                target: "p.html".into(),
+                png: "o.png".into(),
+                width: 1280,
+                height: Some(800)
+            }
+        );
+        let a = parse_args(&args(&[
+            "--full", "--width", "300", "--png", "o.png", "p.html",
+        ]))
+        .expect("valid");
+        assert_eq!((a.width, a.height), (300, None));
+        let a = parse_args(&args(&["p.html", "--png", "o.png", "--height", "16384"])).expect("ok");
+        assert_eq!(a.height, Some(16384));
+    }
+
+    #[test]
+    fn bad_arguments_exit_2() {
+        for bad in [
+            &[][..],
+            &["p.html"][..],
+            &["--png", "o.png"][..],
+            &["p.html", "--png"][..],
+            &["p.html", "--png", "o.png", "--width", "0"][..],
+            &["p.html", "--png", "o.png", "--width", "16385"][..],
+            &["p.html", "--png", "o.png", "--height", "-3"][..],
+            &["p.html", "--png", "o.png", "--height", "9", "--full"][..],
+            &["p.html", "q.html", "--png", "o.png"][..],
+            &["p.html", "--png", "o.png", "--bogus"][..],
+        ] {
+            let e = parse_args(&args(bad)).expect_err("must fail");
+            assert_eq!(e.code, EXIT_USAGE, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn pages_render_text() {
+        let mut doc = Document::from_html("t", "<p>Hello world</p><p>สวัสดี</p>");
+        let c = doc.page.render_viewport(0, 400, 100);
+        assert_eq!((c.width, c.height), (400, 100));
+        let dark = c.pixels.iter().filter(|&&p| p & 0xFF < 0x80).count();
+        assert!(dark > 50, "text drawn ({dark} dark pixels)");
+        // Scrolled past the end: background only.
+        let h = doc.page.content_height() as i32;
+        let past = doc.page.render_viewport(h, 400, 100);
+        assert!(past.pixels.iter().all(|&p| p == past.pixels[0]));
+        let mut blank = Document::blank();
+        assert_eq!(blank.page.render_full().height, DEFAULT_HEIGHT);
+    }
+
+    #[test]
+    fn linked_style_sheets_next_to_a_local_page() {
+        let dir = std::env::temp_dir().join(format!("resincore-sheet-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("a.css"), "p { color: rgb(255, 0, 0) }").expect("css");
+        let r = Resources::Dir(dir.clone());
+        assert_eq!(
+            r.stylesheet("a.css?v=1").as_deref(),
+            Some("p { color: rgb(255, 0, 0) }")
+        );
+        assert_eq!(r.stylesheet("/a.css"), None);
+        assert_eq!(r.stylesheet("https://example.com/a.css"), None);
+        assert_eq!(r.stylesheet("missing.css"), None);
+        // Nothing outside the page's folder.
+        let sub = dir.join("sub");
+        std::fs::create_dir_all(&sub).expect("sub");
+        let inner = Resources::Dir(sub);
+        assert_eq!(inner.stylesheet("../a.css"), None);
+        assert_eq!(inner.stylesheet("./../a.css"), None);
+        std::fs::write(dir.join("sub").join("b.css"), "p {}").expect("css");
+        assert_eq!(inner.stylesheet("./b.css").as_deref(), Some("p {}"));
+        let abs = dir.join("a.css");
+        assert_eq!(inner.stylesheet(&abs.to_string_lossy()), None);
+        assert_eq!(inner.stylesheet("C:a.css"), None);
+        assert_eq!(inner.stylesheet(r"\\server\share\a.css"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

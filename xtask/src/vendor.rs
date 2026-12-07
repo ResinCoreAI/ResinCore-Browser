@@ -13,6 +13,9 @@ pub const VENDORED: &[&str] = &[
     "tests/data/html5lib-tests",
     "crates/patina-encoding/data",
     "crates/patina-html/data",
+    "crates/patina-text/data/fonts",
+    "crates/patina-css/tests/data/css-parsing-tests",
+    "crates/patina-script/tests/data/test262",
 ];
 
 const MANIFEST: &str = "MANIFEST.sha256";

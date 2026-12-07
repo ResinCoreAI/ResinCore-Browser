@@ -18,6 +18,12 @@ patina-dom = { path = "../crates/patina-dom", features = ["invariants"] }
 patina-html = { path = "../crates/patina-html" }
 patina-dump = { path = "../crates/patina-dump" }
 patina-inflate = { path = "../crates/patina-inflate" }
+patina-css = { path = "../crates/patina-css" }
+patina-text = { path = "../crates/patina-text" }
+patina-layout = { path = "../crates/patina-layout" }
+patina-paint = { path = "../crates/patina-paint" }
+patina-gfx = { path = "../crates/patina-gfx" }
+patina-script = { path = "../crates/patina-script" }
 # Reference decoder for the `inflate_diff` differential target only (ADR 0011 build/test tool,
 # ADR 0013); never a dependency of any shipped crate.
 miniz_oxide = "0.8"
@@ -137,6 +143,90 @@ bench = false
 [[bin]]
 name = "mime_content_type"
 path = "fuzz_targets/mime_content_type.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "css_syntax"
+path = "fuzz_targets/css_syntax.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "css_selector"
+path = "fuzz_targets/css_selector.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "css_cascade"
+path = "fuzz_targets/css_cascade.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "font_tables"
+path = "fuzz_targets/font_tables.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "font_shape"
+path = "fuzz_targets/font_shape.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "linebreak"
+path = "fuzz_targets/linebreak.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "thai_segment"
+path = "fuzz_targets/thai_segment.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "layout_tree"
+path = "fuzz_targets/layout_tree.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "display_list"
+path = "fuzz_targets/display_list.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "raster"
+path = "fuzz_targets/raster.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "js_lexer"
+path = "fuzz_targets/js_lexer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "js_parser"
+path = "fuzz_targets/js_parser.rs"
 test = false
 doc = false
 bench = false

@@ -111,8 +111,8 @@ Design doc: [design/phase-1.md](design/phase-1.md) · work package และ acc
 ### M2.1 `patina-css`: parser + selector + cascade
 - [ ] ผ่าน `css-parsing-tests` 100%; selector ระดับ 3 + `:is`/`:where`/`:not`
 - [ ] Cascade: origin, specificity, order, `!important`, inherit/initial/unset, custom property (`var()`)
-- [ ] `ComputedStyle` แบบ style group ที่แชร์ได้: ชุด static-10 มีจำนวน style group ที่ไม่ซ้ำ ≤ 10% ของจำนวน element
-- [ ] UA stylesheet ถูก compile ตอน build; ไม่มีการ parse CSS ก่อนเฟรมแรก
+- [x] `ComputedStyle` แบบ style group ที่แชร์ได้: ชุด static-10 มีจำนวน style group ที่ไม่ซ้ำ ≤ 10% ของจำนวน element
+- [x] UA stylesheet ถูก compile ตอน build; ไม่มีการ parse CSS ก่อนเฟรมแรก
 
 ### M2.2 `patina-text`: font + shaping
 - [ ] Parser ของ table ที่จำเป็น (ดู ARCHITECTURE §10.2) พร้อม fuzz target ทุก table
@@ -123,7 +123,7 @@ Design doc: [design/phase-1.md](design/phase-1.md) · work package และ acc
 ### M2.3 ตัดคำไทย + line breaking
 - [ ] UAX #14: ผ่าน `LineBreakTest.txt` ≥ 99% (กรณียกเว้น commit ไว้)
 - [ ] Segmenter ไทย: F1 ≥ 0.93 บนชุดทดสอบของโปรเจกต์; ตัดกลาง cluster = 0 กรณี
-- [ ] Dictionary เป็น static data ≤ 600 KiB, heap = 0; ที่มาและ license บันทึกใน ADR
+- [x] Dictionary เป็น static data ≤ 600 KiB, heap = 0; ที่มาและ license บันทึกใน ADR
 - [ ] Segment 1 MB ของข้อความไทย < 50 ms บน R1; fuzz target ไม่ crash
 
 ### M2.4 Layout: block + inline
@@ -136,7 +136,7 @@ Design doc: [design/phase-1.md](design/phase-1.md) · work package และ acc
 - [ ] UI font ฝังใน binary; มี address bar ขั้นต่ำ (พิมพ์ URL, Enter, back/forward)
 - [ ] **Cold start < 300 ms, warm < 100 ms บน R1** (process เดียว) — วัดถึงเฟรมแรกของ shell
 - [ ] **RAM: หน้าเปล่า < 25 MB, ชุด static-10 เฉลี่ย < 30 MB** (process เดียว)
-- [ ] ขนาด binary < 9 MB
+- [x] ขนาด binary < 9 MB
 
 ### M2.6 PatinaScript front-end (คู่ขนาน, ไม่ block การปิดเฟส)
 - [ ] Lexer + parser ES2020 สร้าง AST; ผ่าน test262 หมวด syntax (parse-only) ≥ 95%

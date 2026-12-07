@@ -1,11 +1,12 @@
-# Phase 1 benchmark budgets (docs/design/phase-1.md §12.2), read by
-# `cargo xtask bench-phase1` (xtask/src/bench.rs). Change a value only in a PR that says why.
+# Benchmark budgets of phase 1 (docs/design/phase-1.md §12.2) and phase 2
+# (docs/design/phase-2.md §12), read by `cargo xtask bench` (alias `bench-phase1`,
+# xtask/src/bench.rs). Change a value only in a PR that says why.
 #
 # Format: `"key" = number` under one of four sections. A key ending in `.*` applies to every
 # metric with that prefix. Metrics not named here are reported for information only.
 #   [max] / [min]          absolute limits on the gated value. Wall-clock metrics are gated on
 #                          the best of 9 runs (min time / max throughput) at 2x the R1 target.
-#   [above_baseline_pct]   deterministic metric may exceed benches/baselines/phase-1.json by at
+#   [above_baseline_pct]   deterministic metric may exceed benches/baselines/phase-2.json by at
 #                          most this many percent (the +5% regression catcher).
 #   [baseline_band_pct]    deterministic metric must stay within ± this many percent.
 
@@ -26,7 +27,29 @@
 # Phase 0 budgets, measured on the release `resincore` binary (not with --no-shell).
 # `cargo xtask ci` still checks the same two values itself (MAX_BINARY_BYTES, --max-ms 300).
 "startup.version_ms" = 300
-"binary.size" = 5_242_880
+"binary.size" = 9_437_184  # phase 2 (ROADMAP M2.5: < 9 MB)
+# Phase 2 (§12). Deterministic gates fail in `cargo xtask ci`; wall-clock gates there only
+# warn and are set at 2x the R1 target like phase 1's (the R1 target is in the comment).
+# M2.1: style groups over all static-10 elements; no CSS parsing for the UA sheet.
+"style.groups_per_element" = 0.10
+"style.ua_parse_at_startup" = 0
+# M2.2 (not an R1 target: the budget itself).
+"text.font_index_load_ms" = 5
+# M2.3
+"text.thai_segment_1m_ms" = 100  # R1 < 50
+"text.thaidict_bytes" = 614_400  # 600 KiB
+"text.thaidict_heap" = 0
+# M2.4: slowest static-10 page at 1280 x 800, real shaper and segmenter.
+"layout.static10_ms" = 60  # R1 < 30
+"layout.relayout_ms" = 30  # R1 < 15
+# M2.5. The first-frame metrics open a window: `bench` reports them as not measured
+# (`cargo xtask bench-startup --first-frame` by hand). mem.* are peak RSS of
+# `resincore render` (offscreen, 1280 x 800), a gate on Linux only like dump.rss_peak_bytes.
+"paint.scroll_frame_ms" = 33.4  # p95, R1 < 16.7
+"startup.first_frame_cold_ms" = 600  # R1 < 300
+"startup.first_frame_warm_ms" = 200  # R1 < 100
+"mem.blank_rss" = 25_000_000
+"mem.static10_rss_mean" = 30_000_000
 
 [min]
 # M1.2: 2x below the R1 target of 100 MB/s.

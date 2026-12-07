@@ -1,0 +1,2 @@
+# case-id<TAB>reason — see docs/design/phase-1.md §11.2
+# Phase 2 row C requires this list to be empty (test `budget` in tests/css_parsing_tests.rs).

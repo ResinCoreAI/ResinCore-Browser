@@ -18,6 +18,11 @@ patina-dump.workspace = true
 patina-inflate.workspace = true
 patina-url.workspace = true
 patina-testutil.workspace = true
+patina-css.workspace = true
+patina-text.workspace = true
+patina-layout.workspace = true
+patina-gfx.workspace = true
+patina-render.workspace = true
 
 [lints]
 workspace = true

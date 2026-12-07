@@ -1,0 +1,613 @@
+//! Recursive-descent parser with an explicit nesting bound.
+//!
+//! Every recursive cycle of the grammar passes through a function that calls
+//! [`Parser::enter`], so the call depth is at most a small constant times
+//! [`ParseLimits::max_nesting`]. Binary operators use an operator stack, prefix operators a
+//! loop, member/call chains and `else if` chains loops, so long flat chains cost no nesting.
+//! Post-passes over the tree (pattern reinterpretation, bound names) use explicit work lists.
+
+mod expr;
+mod func;
+mod pattern;
+mod scope;
+mod stmt;
+
+use crate::ast::{Ast, Name, NodeId, NodeKind, Span};
+use crate::lexer::{F_ESCAPED, F_OCTAL, Lexer, Tok, Token};
+use crate::{ErrorKind, ParseLimits, SyntaxError};
+
+/// Errors are boxed so that `Result`s on the recursive path stay pointer-sized.
+pub(crate) type PResult<T> = Result<T, Box<SyntaxError>>;
+
+/// Names interned first, at fixed indices, so the parser compares integers.
+const KEYWORDS: [&str; 59] = [
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "debugger",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "enum",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "function",
+    "if",
+    "import",
+    "in",
+    "instanceof",
+    "new",
+    "null",
+    "return",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "var",
+    "void",
+    "while",
+    "with",
+    // 36..: strict-mode reserved words (except `await`).
+    "yield",
+    "await",
+    "let",
+    "static",
+    "implements",
+    "interface",
+    "package",
+    "private",
+    "protected",
+    "public",
+    // 46..: contextual names.
+    "async",
+    "of",
+    "get",
+    "set",
+    "target",
+    "meta",
+    "as",
+    "from",
+    "eval",
+    "arguments",
+    "constructor",
+    "prototype",
+    "__proto__",
+];
+
+/// Indices into [`KEYWORDS`].
+#[allow(dead_code)]
+pub(crate) mod kw {
+    use crate::ast::Name;
+    pub const BREAK: Name = Name(0);
+    pub const CASE: Name = Name(1);
+    pub const CATCH: Name = Name(2);
+    pub const CLASS: Name = Name(3);
+    pub const CONST: Name = Name(4);
+    pub const CONTINUE: Name = Name(5);
+    pub const DEBUGGER: Name = Name(6);
+    pub const DEFAULT: Name = Name(7);
+    pub const DELETE: Name = Name(8);
+    pub const DO: Name = Name(9);
+    pub const ELSE: Name = Name(10);
+    pub const ENUM: Name = Name(11);
+    pub const EXPORT: Name = Name(12);
+    pub const EXTENDS: Name = Name(13);
+    pub const FALSE: Name = Name(14);
+    pub const FINALLY: Name = Name(15);
+    pub const FOR: Name = Name(16);
+    pub const FUNCTION: Name = Name(17);
+    pub const IF: Name = Name(18);
+    pub const IMPORT: Name = Name(19);
+    pub const IN: Name = Name(20);
+    pub const INSTANCEOF: Name = Name(21);
+    pub const NEW: Name = Name(22);
+    pub const NULL: Name = Name(23);
+    pub const RETURN: Name = Name(24);
+    pub const SUPER: Name = Name(25);
+    pub const SWITCH: Name = Name(26);
+    pub const THIS: Name = Name(27);
+    pub const THROW: Name = Name(28);
+    pub const TRUE: Name = Name(29);
+    pub const TRY: Name = Name(30);
+    pub const TYPEOF: Name = Name(31);
+    pub const VAR: Name = Name(32);
+    pub const VOID: Name = Name(33);
+    pub const WHILE: Name = Name(34);
+    pub const WITH: Name = Name(35);
+    pub const YIELD: Name = Name(36);
+    pub const AWAIT: Name = Name(37);
+    pub const LET: Name = Name(38);
+    pub const STATIC: Name = Name(39);
+    pub const ASYNC: Name = Name(46);
+    pub const OF: Name = Name(47);
+    pub const GET: Name = Name(48);
+    pub const SET: Name = Name(49);
+    pub const TARGET: Name = Name(50);
+    pub const META: Name = Name(51);
+    pub const AS: Name = Name(52);
+    pub const FROM: Name = Name(53);
+    pub const EVAL: Name = Name(54);
+    pub const ARGUMENTS: Name = Name(55);
+    pub const CONSTRUCTOR: Name = Name(56);
+    pub const PROTOTYPE: Name = Name(57);
+    pub const PROTO: Name = Name(58);
+}
+
+fn is_reserved_always(n: Name) -> bool {
+    n.0 <= kw::WITH.0
+}
+
+fn is_strict_reserved(n: Name) -> bool {
+    n == kw::YIELD || (kw::LET.0..=45).contains(&n.0)
+}
+
+/// Parameters of the grammar and other per-function state.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Ctx {
+    strict: bool,
+    in_function: bool,
+    /// `[Yield]`: `yield` is an operator.
+    yield_: bool,
+    /// `[Await]`: `await` is an operator.
+    await_: bool,
+    /// Parsing the formal parameters of a generator (yield expressions are errors).
+    gen_params: bool,
+    /// Parsing the formal parameters of an async function (await expressions are errors).
+    async_params: bool,
+    new_target: bool,
+    super_prop: bool,
+    super_call: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum LabelKind {
+    Loop,
+    Switch,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Label {
+    name: Option<Name>,
+    kind: LabelKind,
+    stmt_start: u32,
+}
+
+pub(crate) struct Parser<'s> {
+    lx: Lexer<'s>,
+    src: &'s str,
+    tok: Token,
+    peeked: Option<Token>,
+    prev_end: u32,
+    ast: Ast,
+    scratch: Vec<NodeId>,
+    ctx: Ctx,
+    depth: u32,
+    max_depth: u32,
+    module: bool,
+    labels: Vec<Label>,
+    scopes: Vec<scope::Scope>,
+    scope_pool: Vec<scope::Scope>,
+    /// A cover-grammar-only construct (`{a = 1}`, duplicate `__proto__`) that is an error
+    /// unless the enclosing literal becomes a destructuring pattern.
+    pending_cover: Option<(u32, &'static str)>,
+    /// First `yield` / `await` expression and `await` identifier since the last function or
+    /// cover boundary (arrow parameter checks).
+    yield_pos: Option<u32>,
+    await_pos: Option<u32>,
+    await_ident_pos: Option<u32>,
+    /// `[~In]`: `in` is not a binary operator (for-statement heads).
+    no_in: bool,
+    exported: std::collections::HashSet<Name>,
+    export_locals: Vec<(Name, u32)>,
+    bin_stack: Vec<(NodeId, expr::BinOp, u8, u32)>,
+    unary_stack: Vec<(expr::Prefix, u32)>,
+}
+
+pub(crate) fn parse(src: &str, limits: &ParseLimits, module: bool) -> Result<Ast, SyntaxError> {
+    if src.len() > limits.max_source_len {
+        return Err(SyntaxError::new(
+            src,
+            ErrorKind::SourceTooLong,
+            "source too long",
+            0,
+        ));
+    }
+    if u32::try_from(src.len()).is_err() {
+        return Err(SyntaxError::new(
+            src,
+            ErrorKind::SourceTooLong,
+            "source too long",
+            0,
+        ));
+    }
+    let mut lx = Lexer::new(src, limits, module);
+    for k in KEYWORDS {
+        lx.names.intern(k);
+    }
+    let dummy = Token {
+        kind: Tok::Eof,
+        start: 0,
+        end: 0,
+        newline_before: false,
+        flags: 0,
+        value: 0,
+        aux: 0,
+        num: 0.0,
+    };
+    let mut p = Parser {
+        lx,
+        src,
+        tok: dummy,
+        peeked: None,
+        prev_end: 0,
+        ast: Ast::new(module),
+        scratch: Vec::new(),
+        ctx: Ctx {
+            strict: module,
+            ..Ctx::default()
+        },
+        depth: 0,
+        max_depth: limits.max_nesting,
+        module,
+        labels: Vec::new(),
+        scopes: Vec::new(),
+        scope_pool: Vec::new(),
+        pending_cover: None,
+        yield_pos: None,
+        await_pos: None,
+        await_ident_pos: None,
+        no_in: false,
+        exported: Default::default(),
+        export_locals: Vec::new(),
+        bin_stack: Vec::new(),
+        unary_stack: Vec::new(),
+    };
+    p.next().and_then(|()| p.parse_program()).map_err(|e| *e)?;
+    p.ast.names = std::mem::take(&mut p.lx.names);
+    p.ast.strings = std::mem::take(&mut p.lx.strings);
+    Ok(p.ast)
+}
+
+impl<'s> Parser<'s> {
+    // ----- tokens -----
+
+    fn next(&mut self) -> PResult<()> {
+        self.prev_end = self.tok.end;
+        self.tok = match self.peeked.take() {
+            Some(t) => t,
+            None => self.lx.next_token()?,
+        };
+        Ok(())
+    }
+
+    fn peek(&mut self) -> PResult<Token> {
+        if let Some(t) = self.peeked {
+            return Ok(t);
+        }
+        let t = self.lx.next_token()?;
+        self.peeked = Some(t);
+        Ok(t)
+    }
+
+    /// The token after the peeked one (the lexer is rewound afterwards).
+    fn peek2(&mut self) -> PResult<Token> {
+        self.peek()?;
+        let save = self.lx.pos();
+        let t = self.lx.next_token();
+        self.lx.reset(save);
+        Ok(t?)
+    }
+
+    fn rescan_regex(&mut self) -> PResult<()> {
+        self.peeked = None;
+        let t = self.tok;
+        self.tok = self.lx.rescan_regex(&t)?;
+        Ok(())
+    }
+
+    fn rescan_template(&mut self) -> PResult<()> {
+        self.peeked = None;
+        let t = self.tok;
+        self.tok = self.lx.rescan_template(&t)?;
+        Ok(())
+    }
+
+    fn at(&self, k: Tok) -> bool {
+        self.tok.kind == k
+    }
+
+    fn eat(&mut self, k: Tok) -> PResult<bool> {
+        if self.tok.kind == k {
+            self.next()?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn expect(&mut self, k: Tok) -> PResult<()> {
+        if self.tok.kind == k {
+            self.next()
+        } else {
+            self.unexpected()
+        }
+    }
+
+    /// The current token is the unescaped keyword or contextual word `name`.
+    fn is_kw(&self, name: Name) -> bool {
+        self.tok.kind == Tok::Ident && self.tok.value == name.0 && !self.tok.has(F_ESCAPED)
+    }
+
+    fn tok_is_kw(t: &Token, name: Name) -> bool {
+        t.kind == Tok::Ident && t.value == name.0 && !t.has(F_ESCAPED)
+    }
+
+    fn eat_kw(&mut self, name: Name) -> PResult<bool> {
+        if self.is_kw(name) {
+            self.next()?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn expect_kw(&mut self, name: Name) -> PResult<()> {
+        if self.is_kw(name) {
+            self.next()
+        } else {
+            self.unexpected()
+        }
+    }
+
+    /// Automatic semicolon insertion (ECMA-262 §12.10).
+    fn semicolon(&mut self) -> PResult<()> {
+        if self.eat(Tok::Semi)? {
+            return Ok(());
+        }
+        if self.at(Tok::RBrace) || self.at(Tok::Eof) || self.tok.newline_before {
+            return Ok(());
+        }
+        self.unexpected()
+    }
+
+    /// The current token cannot be followed without a line break (ASI possible here).
+    fn can_insert_semicolon(&self) -> bool {
+        self.at(Tok::Semi) || self.at(Tok::RBrace) || self.at(Tok::Eof) || self.tok.newline_before
+    }
+
+    // ----- errors -----
+
+    fn err<T>(&self, msg: &'static str, at: u32) -> PResult<T> {
+        Err(Box::new(SyntaxError::new(
+            self.src,
+            ErrorKind::Syntax,
+            msg,
+            at,
+        )))
+    }
+
+    fn unexpected<T>(&self) -> PResult<T> {
+        let msg = match self.tok.kind {
+            Tok::Eof => "unexpected end of input",
+            _ => "unexpected token",
+        };
+        self.err(msg, self.tok.start)
+    }
+
+    fn enter(&mut self) -> PResult<()> {
+        self.depth += 1;
+        if self.depth > self.max_depth {
+            return Err(Box::new(SyntaxError::new(
+                self.src,
+                ErrorKind::NestingTooDeep,
+                "nesting too deep",
+                self.tok.start,
+            )));
+        }
+        Ok(())
+    }
+
+    fn leave(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+
+    // ----- nodes -----
+
+    fn span(&self, start: u32) -> Span {
+        Span {
+            start,
+            end: self.prev_end.max(start),
+        }
+    }
+
+    fn node(&mut self, kind: NodeKind, start: u32) -> NodeId {
+        let span = self.span(start);
+        self.ast.push(kind, span)
+    }
+
+    fn kind(&self, id: NodeId) -> NodeKind {
+        self.ast.node(id).kind
+    }
+
+    fn list_from(&mut self, mark: usize) -> crate::ast::ListId {
+        let l = self.ast.push_list(self.scratch.get(mark..).unwrap_or(&[]));
+        self.scratch.truncate(mark);
+        l
+    }
+
+    // ----- identifiers -----
+
+    /// Early errors of `IdentifierReference`, `LabelIdentifier` and the shared part of
+    /// `BindingIdentifier`.
+    fn check_ident_ref(&mut self, name: Name, at: u32) -> PResult<()> {
+        if is_reserved_always(name) {
+            return self.err("unexpected reserved word", at);
+        }
+        if self.ctx.strict && is_strict_reserved(name) {
+            return self.err("unexpected strict mode reserved word", at);
+        }
+        if name == kw::YIELD && (self.ctx.yield_ || self.ctx.gen_params) {
+            return self.err("yield is reserved in generators", at);
+        }
+        if name == kw::AWAIT {
+            if self.ctx.await_ || self.ctx.async_params || self.module {
+                return self.err("await is reserved here", at);
+            }
+            self.await_ident_pos.get_or_insert(at);
+        }
+        Ok(())
+    }
+
+    /// Early errors of `BindingIdentifier`.
+    fn check_binding(&mut self, name: Name, at: u32) -> PResult<()> {
+        self.check_ident_ref(name, at)?;
+        if self.ctx.strict && (name == kw::EVAL || name == kw::ARGUMENTS) {
+            return self.err("invalid binding name in strict mode", at);
+        }
+        Ok(())
+    }
+
+    /// Re-check a binding name after the code became strict (`"use strict"` in a body).
+    fn check_binding_strict(&self, name: Name, at: u32) -> PResult<()> {
+        if is_strict_reserved(name) || name == kw::EVAL || name == kw::ARGUMENTS {
+            return self.err("invalid binding name in strict mode", at);
+        }
+        Ok(())
+    }
+
+    fn parse_ident_ref(&mut self) -> PResult<NodeId> {
+        if !self.at(Tok::Ident) {
+            return self.unexpected();
+        }
+        let t = self.tok;
+        self.check_ident_ref(t.name(), t.start)?;
+        self.next()?;
+        Ok(self.node(NodeKind::Identifier { name: t.name() }, t.start))
+    }
+
+    fn parse_binding_ident(&mut self) -> PResult<NodeId> {
+        if !self.at(Tok::Ident) {
+            return self.unexpected();
+        }
+        let t = self.tok;
+        self.check_binding(t.name(), t.start)?;
+        self.next()?;
+        Ok(self.node(NodeKind::Identifier { name: t.name() }, t.start))
+    }
+
+    /// Any `IdentifierName` (property names after `.`, import/export names).
+    fn parse_ident_name(&mut self) -> PResult<Name> {
+        if !self.at(Tok::Ident) {
+            return self.unexpected();
+        }
+        let n = self.tok.name();
+        self.next()?;
+        Ok(n)
+    }
+
+    /// Strict-mode checks of literal tokens, done when the token is consumed.
+    fn check_literal(&self, t: &Token) -> PResult<()> {
+        if self.ctx.strict && t.has(F_OCTAL) {
+            return self.err(
+                match t.kind {
+                    Tok::Number => "legacy octal literal in strict mode",
+                    _ => "octal escape sequence in strict mode",
+                },
+                t.start,
+            );
+        }
+        Ok(())
+    }
+
+    // ----- program -----
+
+    fn parse_program(&mut self) -> PResult<()> {
+        self.enter_scope(scope::TOP);
+        let mark = self.scratch.len();
+        self.parse_directives(mark, true)?;
+        while !self.at(Tok::Eof) {
+            let s = if self.module {
+                self.parse_module_item()?
+            } else {
+                self.parse_statement_list_item()?
+            };
+            self.scratch.push(s);
+        }
+        if self.module {
+            self.check_exports()?;
+        }
+        self.exit_scope();
+        self.ast.strict = self.ctx.strict;
+        let body = self.list_from(mark);
+        let root = self.ast.push(
+            NodeKind::Program { body },
+            Span {
+                start: 0,
+                end: self.src.len() as u32,
+            },
+        );
+        self.ast.root = Some(root);
+        Ok(())
+    }
+
+    /// Parse the directive prologue of a script or function body into the scratch list.
+    /// Returns whether a `"use strict"` directive made the code strict.
+    fn parse_directives(&mut self, _mark: usize, simple_params: bool) -> PResult<bool> {
+        let mut octal_at: Option<u32> = None;
+        let mut became = false;
+        while self.at(Tok::String) {
+            let t = self.tok;
+            let stmt = self.parse_statement_list_item()?;
+            self.scratch.push(stmt);
+            let is_directive = match self.kind(stmt) {
+                NodeKind::ExpressionStatement { expr, .. } => {
+                    let e = self.ast.node(expr);
+                    matches!(e.kind, NodeKind::String(_))
+                        && !e.parenthesized
+                        && e.span.start == t.start
+                        && e.span.end == t.end
+                }
+                _ => false,
+            };
+            if !is_directive {
+                break;
+            }
+            if let NodeKind::ExpressionStatement { directive, .. } = self.ast.kind_mut(stmt) {
+                *directive = true;
+            }
+            let raw = self
+                .src
+                .get(t.start as usize + 1..(t.end as usize).saturating_sub(1))
+                .unwrap_or("");
+            if raw == "use strict" {
+                if !simple_params {
+                    return self.err(
+                        "\"use strict\" not allowed in function with non-simple parameters",
+                        t.start,
+                    );
+                }
+                if let Some(at) = octal_at {
+                    return self.err("octal escape sequence in strict mode", at);
+                }
+                if !self.ctx.strict {
+                    self.ctx.strict = true;
+                    became = true;
+                }
+            } else if t.has(F_OCTAL) && octal_at.is_none() {
+                octal_at = Some(t.start);
+            }
+        }
+        Ok(became)
+    }
+}

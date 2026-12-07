@@ -1,0 +1,19 @@
+[package]
+name = "patina-script"
+description = "PatinaScript front-end: ES2020 lexer and parser (phase-2 design §10)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-common.workspace = true
+
+[dev-dependencies]
+patina-testutil.workspace = true
+
+[lints]
+workspace = true

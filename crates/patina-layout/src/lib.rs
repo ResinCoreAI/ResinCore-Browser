@@ -1,0 +1,200 @@
+//! Block and inline layout producing a flat fragment tree (phase-2 design §7).
+//!
+//! # Pipeline
+//!
+//! 1. **Box tree** ([`LayoutState::new`]): one iterative walk over the DOM builds boxes with
+//!    CSS 2.1 anonymous boxes, `display: none`, white-space processing, list markers, and one
+//!    inline formatting context per block container with inline content. Text is shaped and
+//!    its break opportunities found here, once.
+//! 2. **Geometry** ([`LayoutState::layout_at`], [`relayout_width`]): an explicit frame stack
+//!    (no recursion over box depth) lays out block formatting contexts, margin collapsing,
+//!    floats and clearance, line boxes, and relative/absolute positioning; then a breadth-first
+//!    pass emits the [`FragmentTree`]. Only this stage depends on the width, so
+//!    [`relayout_width`] reuses all shaping and segmentation.
+//!
+//! # Adapters
+//!
+//! Layout depends on `patina-css` and `patina-text` only through three traits. The real
+//! implementations are in [`adapters`]:
+//!
+//! | Trait | Real implementation |
+//! |---|---|
+//! | [`StyleSource`] | [`adapters::CssStyles`] over `patina_css::Styles`: the layout [`StyleId`] is the css group index; every group is converted once (`line-height: <number>` resolved to px per group, `display` outside the phase-2 set → `Block`, `font-family` lists interned into [`FontQuery::family`]) |
+//! | [`Shaper`] | [`adapters::TextShaper`] over `patina_text::FontSet` + `shape_with_stats`: per-character font fallback, metrics from `Font::metrics` at `size / 64` px, long runs shaped in pieces cut at break opportunities, Thai clusters coarsened to Thai Character Clusters, glyph offsets returned **y up** |
+//! | [`LineBreaker`] | [`adapters::TextBreaker`]: `patina_text::line_breaks` over the whole paragraph |
+//!
+//! The test implementations are in [`fixtures`].
+//!
+//! # Known approximations (phase 2)
+//!
+//! - `vertical-align` is always `baseline`; tables are laid out as nested blocks; `<img>` is a
+//!   replaced box sized by its `width`/`height` attributes or its alt text.
+//! - Preserved tabs advance a fixed 8 spaces (no tab stops).
+//! - An absolutely positioned box whose nearest positioned ancestor is an inline box uses
+//!   the nearest block container instead (CSS 2.1 §10.1 item 4 wants the inline's box).
+//! - The walk that collapses a box's top margin with its first descendants stops after
+//!   4,096 boxes (deeper margins are ignored; pathological inputs only).
+//! - Shaping runs longer than 256 KiB are shaped in pieces cut after a space.
+//!
+//! # Limits and safety
+//!
+//! No `unsafe`, no panics on any input, no recursion over input depth; every structure is
+//! bounded by [`LayoutLimits`]. Adapter output is sanitized before use.
+
+pub mod adapters;
+mod boxtree;
+pub mod fixtures;
+mod flow;
+mod fragment;
+mod geom;
+mod inline;
+mod measure;
+mod style;
+mod text;
+
+use patina_dom::Document;
+
+pub use fragment::{Decoration, Fragment, FragmentKind, FragmentTree};
+pub use geom::{Edges, MAX_COORD, PX, Point, Rect};
+pub use style::{
+    BorderStyle, BoxSizing, Clear, DecorationLines, Display, Float, FontQuery, LayoutStyle, Length,
+    LineBreakStrictness, LineHeight, ListStyleType, Overflow, OverflowWrap, Position, Rgba,
+    StyleId, StyleSource, TextAlign, Visibility, WhiteSpace, WordBreak,
+};
+pub use text::{
+    BreakKind, FontId, FontMetrics, GlyphRun, LineBreakOptions, LineBreaker, MAX_GLYPHS_PER_RUN,
+    Shaper, sanitize_breaks, sanitize_run, sanitize_spans,
+};
+
+/// Input of [`layout`] (phase-2 design §7, with the adapters of the crate docs in place of
+/// `&Styles` / `&FontSet`).
+#[derive(Clone, Copy)]
+pub struct LayoutInput<'a> {
+    /// The document.
+    pub doc: &'a Document,
+    /// Computed styles.
+    pub styles: &'a dyn StyleSource,
+    /// Fonts and shaping.
+    pub fonts: &'a dyn Shaper,
+    /// Break opportunities (addition: `line_breaks` is a free function in `patina-text`).
+    pub breaks: &'a dyn LineBreaker,
+    /// Viewport width in 1/64 px.
+    pub viewport_width: i32,
+    /// Viewport height in 1/64 px (addition: the initial containing block's height, for
+    /// percentage heights and `position: absolute/fixed` against the viewport).
+    pub viewport_height: i32,
+}
+
+/// Limits of one layout (phase-2 design §13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayoutLimits {
+    /// Boxes in the box tree; more is [`LayoutError::TooManyBoxes`]. Default 4,000,000.
+    pub max_boxes: u32,
+    /// Depth of the box tree; deeper elements get no box and their content is laid out flat
+    /// in the deepest box. Default 1,024.
+    pub max_depth: u32,
+    /// Fragments in the output; the rest is dropped and the tree marked truncated.
+    /// Default 16,000,000.
+    pub max_fragments: u32,
+    /// Bytes of paragraph text over all inline formatting contexts; the rest is dropped and
+    /// the tree marked truncated. Default 256 MiB.
+    pub max_text_bytes: usize,
+}
+
+impl Default for LayoutLimits {
+    fn default() -> Self {
+        Self {
+            max_boxes: 4_000_000,
+            max_depth: 1_024,
+            max_fragments: 16_000_000,
+            max_text_bytes: 256 << 20,
+        }
+    }
+}
+
+/// Why layout failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LayoutError {
+    /// The box tree would exceed [`LayoutLimits::max_boxes`].
+    TooManyBoxes,
+}
+
+impl core::fmt::Display for LayoutError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            LayoutError::TooManyBoxes => f.write_str("layout box limit exceeded"),
+        }
+    }
+}
+
+impl std::error::Error for LayoutError {}
+
+/// The box tree with all shaped text and break opportunities (owned: it borrows neither the
+/// document nor the adapters), plus the cached intrinsic widths. Lay it out again at another
+/// width with [`relayout_width`].
+#[derive(Clone, Debug)]
+pub struct LayoutState {
+    st: boxtree::State,
+    intrinsic: Vec<Option<(i32, i32)>>,
+    limits: LayoutLimits,
+    viewport_width: i32,
+    viewport_height: i32,
+}
+
+impl LayoutState {
+    /// Build the box tree and prepare text (addition: §7 has no constructor for the state).
+    pub fn new(input: &LayoutInput<'_>, limits: &LayoutLimits) -> Result<LayoutState, LayoutError> {
+        let st = boxtree::build(input.doc, input.styles, input.fonts, input.breaks, limits)?;
+        let n = st.boxes.len();
+        Ok(LayoutState {
+            st,
+            intrinsic: vec![None; n],
+            limits: *limits,
+            viewport_width: input.viewport_width.clamp(0, MAX_COORD),
+            viewport_height: input.viewport_height.clamp(0, MAX_COORD),
+        })
+    }
+
+    /// Lay out at viewport width `width` (1/64 px), keeping the viewport height.
+    pub fn layout_at(&mut self, width: i32) -> FragmentTree {
+        self.viewport_width = width.clamp(0, MAX_COORD);
+        flow::run(
+            &self.st,
+            &mut self.intrinsic,
+            &self.limits,
+            self.viewport_width,
+            self.viewport_height,
+        )
+    }
+
+    /// Change the viewport height used by the next layout (addition).
+    pub fn set_viewport_height(&mut self, height: i32) {
+        self.viewport_height = height.clamp(0, MAX_COORD);
+    }
+
+    /// The width of the last layout.
+    pub fn viewport_width(&self) -> i32 {
+        self.viewport_width
+    }
+
+    /// Number of boxes in the box tree (the initial containing block included).
+    pub fn box_count(&self) -> usize {
+        self.st.boxes.len()
+    }
+
+    /// Text was dropped while building (a limit was hit).
+    pub fn truncated(&self) -> bool {
+        self.st.truncated
+    }
+}
+
+/// Lay out a document (phase-2 design §7).
+pub fn layout(input: &LayoutInput<'_>, limits: &LayoutLimits) -> Result<FragmentTree, LayoutError> {
+    let mut state = LayoutState::new(input, limits)?;
+    Ok(state.layout_at(input.viewport_width))
+}
+
+/// Lay out again at `new_width` (1/64 px) without reshaping or re-segmenting text.
+pub fn relayout_width(tree: &mut LayoutState, new_width: i32) -> FragmentTree {
+    tree.layout_at(new_width)
+}

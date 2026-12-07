@@ -8,3 +8,5 @@
 *.pk8
 *.pk8.b64
 /keys
+# pixels-10 review images: about 20 MB, reproducible exactly (PATINA_BLESS=1, hash-pinned)
+/tests/data/pixels-10/pending

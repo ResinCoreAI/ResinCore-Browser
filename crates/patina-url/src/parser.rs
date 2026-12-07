@@ -261,10 +261,13 @@ fn err(kind: ParseErrorKind) -> ParseError {
 /// Run the basic URL parser on `input` with an optional `base`.
 pub(crate) fn parse(input: &str, base: Option<&Record>) -> Result<Record, ParseError> {
     let trimmed = input.trim_matches(|c: char| c <= ' ');
-    let input: Vec<char> = trimmed
-        .chars()
-        .filter(|&c| !matches!(c, '\t' | '\n' | '\r'))
-        .collect();
+    // One allocation each: a URL has at most as many code points as bytes.
+    let mut input: Vec<char> = Vec::with_capacity(trimmed.len());
+    input.extend(
+        trimmed
+            .chars()
+            .filter(|&c| !matches!(c, '\t' | '\n' | '\r')),
+    );
     let len = input.len() as isize;
     // Code point at `p`, or `None` for EOF.
     let at = |p: isize| -> Option<char> {
@@ -282,7 +285,7 @@ pub(crate) fn parse(input: &str, base: Option<&Record>) -> Result<Record, ParseE
 
     let mut url = Record::new();
     let mut state = State::SchemeStart;
-    let mut buffer = String::new();
+    let mut buffer = String::with_capacity(trimmed.len());
     let mut at_sign_seen = false;
     let mut inside_brackets = false;
     let mut password_token_seen = false;
@@ -305,7 +308,9 @@ pub(crate) fn parse(input: &str, base: Option<&Record>) -> Result<Record, ParseE
                     buffer.push(ch.to_ascii_lowercase());
                 }
                 Some(':') => {
-                    url.scheme = std::mem::take(&mut buffer);
+                    // A copy of the right size; the buffer keeps its capacity.
+                    url.scheme = buffer.clone();
+                    buffer.clear();
                     if url.scheme == "file" {
                         state = State::File;
                     } else if url.is_special() && base.is_some_and(|b| b.scheme == url.scheme) {
