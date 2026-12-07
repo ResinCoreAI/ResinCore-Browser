@@ -7,9 +7,13 @@ copied unmodified, keeping their upstream paths.
 |---|---|
 | everything in this directory except `SOURCE.md` and `MANIFEST.sha256` | `77889c948cfaee768a59a901275acebc3f0ff3fe` |
 
-Fetched 2026-12-07 from
-`https://raw.githubusercontent.com/web-platform-tests/wpt/77889c948cfaee768a59a901275acebc3f0ff3fe/<path>`,
-one request per file listed below.
+Fetched 2026-12-07. The file list came from the GitHub git trees API
+(`https://api.github.com/repos/web-platform-tests/wpt/git/trees/<sha>`: the commit's tree, then
+the `css/css-position` and `css/css-overflow` subtrees);
+every candidate file under `css/css-position/` and `css/css-overflow/` was then fetched from
+`https://raw.githubusercontent.com/web-platform-tests/wpt/77889c948cfaee768a59a901275acebc3f0ff3fe/<path>`
+to apply the selection rule below, together with the shared references and `LICENSE.md`. Only the
+files listed at the end were kept.
 
 ## Selection
 
@@ -35,7 +39,7 @@ the shared reference pages they link to.
 Runner: `crates/patina-render/tests/wpt_position.rs`. Each test and its reference are rendered at
 800 x 600 and compared pixel for pixel (within the test's `<meta name="fuzzy">`, if any).
 
-Result at the time of vendoring: 31 of 33 pass (94 %). The two failures are listed in the
+Result at the time of vendoring: 31 of 33 pass (93.9 %). The two failures are listed in the
 runner's `KNOWN_FAILURES` with the reason:
 
 - `css/css-position/position-absolute-fit-content.html`: `max-height: fit-content` is computed
