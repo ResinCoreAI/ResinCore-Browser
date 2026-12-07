@@ -55,6 +55,7 @@ mod flex;
 mod flow;
 mod fragment;
 mod geom;
+mod grid;
 mod incremental;
 mod inline;
 mod measure;
@@ -73,6 +74,9 @@ pub use fragment::{
     ScrollInfo, StickyInfo,
 };
 pub use geom::{Edges, MAX_COORD, PX, Point, Rect};
+pub use grid::spec::{
+    GridAreas, GridLine, GridSpec, RepeatCount, TrackBreadth, TrackEntry, TrackSize,
+};
 pub use incremental::IncrementalStats;
 pub use replaced::{NoReplaced, ReplacedContent, ReplacedSource};
 pub use style::{

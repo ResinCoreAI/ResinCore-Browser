@@ -475,7 +475,19 @@ pub(crate) fn parse_longhand(
         P::BorderSpacing => return border_spacing(items, s, e),
         P::AspectRatio => return aspect_ratio(items, s, e),
         P::Cursor => return cursor(items, s, e),
-        P::AlignItems | P::AlignSelf | P::AlignContent => {
+        P::GridTemplateColumns
+        | P::GridTemplateRows
+        | P::GridTemplateAreas
+        | P::GridAutoColumns
+        | P::GridAutoRows
+        | P::GridAutoFlow
+        | P::GridRowStart
+        | P::GridRowEnd
+        | P::GridColumnStart
+        | P::GridColumnEnd => {
+            return valid_grid(p, items, s, e).then(|| Value::Tokens(data.push_items(items, s, e)));
+        }
+        P::AlignItems | P::AlignSelf | P::AlignContent | P::JustifyItems | P::JustifySelf => {
             if let Some(v) = two_word_baseline(items, s, e) {
                 return Some(v);
             }
@@ -485,6 +497,36 @@ pub(crate) fn parse_longhand(
     let k = single(items, s, e)?;
     let it = items.get(k)?;
     longhand_component(data, p, items, k, it)
+}
+
+/// Type check of a `<length-percentage>` inside a grid value: the sign of the length (the
+/// actual value is computed later), or `None`.
+fn grid_len_check(items: &[Item], k: usize) -> Option<crate::values::Length> {
+    use crate::values::Length;
+    if crate::calc::is_math(items, k) {
+        return crate::calc::valid_length(items, k, true).then_some(Length::Px(0));
+    }
+    match length_token(items.get(k)?, true, false)? {
+        Value::Len(v, _) => Some(Length::Px(if v < 0.0 { -1 } else { 0 })),
+        _ => None,
+    }
+}
+
+/// `true` if `s..e` is a valid value of grid longhand `p` (see [`crate::grid`]).
+fn valid_grid(p: PropId, items: &[Item], s: usize, e: usize) -> bool {
+    use crate::grid;
+    use PropId as P;
+    match p {
+        P::GridTemplateColumns | P::GridTemplateRows => {
+            grid::parse_tracks(items, s, e, &grid_len_check).is_some()
+        }
+        P::GridTemplateAreas => grid::parse_areas(items, s, e).is_some(),
+        P::GridAutoColumns | P::GridAutoRows => {
+            grid::parse_auto_tracks(items, s, e, &grid_len_check).is_some()
+        }
+        P::GridAutoFlow => grid::parse_auto_flow(items, s, e).is_some(),
+        _ => grid::parse_line(items, s, e).is_some(),
+    }
 }
 
 /// Parse one component as a value of longhand `p` (used by shorthands too).
@@ -512,7 +554,9 @@ fn longhand_component(
         P::Width | P::Height | P::MinWidth | P::MinHeight => {
             kw_in(it, SIZE_KW).or_else(|| length(data, items, k, true, true))
         }
-        P::MaxWidth | P::MaxHeight => kw_in(it, MAX_SIZE_KW).or_else(|| length(data, items, k, true, true)),
+        P::MaxWidth | P::MaxHeight => {
+            kw_in(it, MAX_SIZE_KW).or_else(|| length(data, items, k, true, true))
+        }
         P::PaddingTop | P::PaddingRight | P::PaddingBottom | P::PaddingLeft => {
             length(data, items, k, true, true)
         }
@@ -561,7 +605,9 @@ fn longhand_component(
             Item::Token(Token::Percentage(n)) => Some(Value::Num(clampf(n.value / 100.0))),
             _ => None,
         },
-        P::VerticalAlign => kw_in(it, VERTICAL_ALIGN).or_else(|| length(data, items, k, true, false)),
+        P::VerticalAlign => {
+            kw_in(it, VERTICAL_ALIGN).or_else(|| length(data, items, k, true, false))
+        }
         P::TextDecorationColor => color_value(items, k),
         P::FlexDirection => kw_in(it, FLEX_DIRECTION),
         P::FlexWrap => kw_in(it, FLEX_WRAP),
@@ -574,15 +620,34 @@ fn longhand_component(
         P::AlignItems => kw_in(it, ALIGN_ITEMS),
         P::AlignSelf => kw_in(it, &[Kw::Auto]).or_else(|| kw_in(it, ALIGN_ITEMS)),
         P::AlignContent => kw_in(it, ALIGN_CONTENT),
-        P::RowGap | P::ColumnGap => kw_in(it, &[Kw::Normal]).or_else(|| length(data, items, k, true, true)),
+        P::RowGap | P::ColumnGap => {
+            kw_in(it, &[Kw::Normal]).or_else(|| length(data, items, k, true, true))
+        }
         P::BorderCollapse => kw_in(it, &[Kw::Separate, Kw::Collapse]),
         P::TableLayout => kw_in(it, &[Kw::Auto, Kw::Fixed]),
         P::CaptionSide => kw_in(it, &[Kw::Top, Kw::Bottom]),
         P::EmptyCells => kw_in(it, &[Kw::Show, Kw::Hide]),
         P::PointerEvents => kw_in(it, &[Kw::Auto, Kw::None]),
-        P::FontFamily | P::TextDecorationLine | P::BorderSpacing | P::AspectRatio | P::Cursor => {
-            None
-        }
+        P::JustifyItems => kw_in(it, ALIGN_ITEMS)
+            .or_else(|| kw_in(it, &[Kw::Left, Kw::Right, Kw::SelfStart, Kw::SelfEnd])),
+        P::JustifySelf => kw_in(it, &[Kw::Auto])
+            .or_else(|| kw_in(it, ALIGN_ITEMS))
+            .or_else(|| kw_in(it, &[Kw::Left, Kw::Right, Kw::SelfStart, Kw::SelfEnd])),
+        P::FontFamily
+        | P::TextDecorationLine
+        | P::BorderSpacing
+        | P::AspectRatio
+        | P::Cursor
+        | P::GridTemplateColumns
+        | P::GridTemplateRows
+        | P::GridTemplateAreas
+        | P::GridAutoColumns
+        | P::GridAutoRows
+        | P::GridAutoFlow
+        | P::GridRowStart
+        | P::GridRowEnd
+        | P::GridColumnStart
+        | P::GridColumnEnd => None,
     }
 }
 
@@ -828,7 +893,12 @@ fn box_values(
 }
 
 /// `<line-width> || <line-style> || <color>`.
-fn border_parts(data: &mut SheetData, items: &[Item], s: usize, e: usize) -> Option<[Option<Value>; 3]> {
+fn border_parts(
+    data: &mut SheetData,
+    items: &[Item],
+    s: usize,
+    e: usize,
+) -> Option<[Option<Value>; 3]> {
     let c = comps(items, s, e);
     if c.is_empty() || c.len() > 3 {
         return None;
@@ -843,7 +913,9 @@ fn border_parts(data: &mut SheetData, items: &[Item], s: usize, e: usize) -> Opt
             }
         }
         if parts[0].is_none() {
-            if let Some(v) = kw_in(it, BORDER_WIDTH_KW).or_else(|| length(data, items, k, false, true)) {
+            if let Some(v) =
+                kw_in(it, BORDER_WIDTH_KW).or_else(|| length(data, items, k, false, true))
+            {
                 parts[0] = Some(v);
                 continue;
             }
@@ -921,7 +993,8 @@ pub(crate) fn parse_shorthand(
             let Some(&size_k) = c.get(i) else {
                 return false;
             };
-            let Some(size) = longhand_component(data, P::FontSize, items, size_k, &items[size_k]) else {
+            let Some(size) = longhand_component(data, P::FontSize, items, size_k, &items[size_k])
+            else {
                 return false;
             };
             i += 1;
@@ -933,7 +1006,8 @@ pub(crate) fn parse_shorthand(
                 let Some(&lk) = c.get(i + 1) else {
                     return false;
                 };
-                let Some(lh) = longhand_component(data, P::LineHeight, items, lk, &items[lk]) else {
+                let Some(lh) = longhand_component(data, P::LineHeight, items, lk, &items[lk])
+                else {
                     return false;
                 };
                 line_height = Some(lh);
@@ -1049,6 +1123,97 @@ pub(crate) fn parse_shorthand(
             true
         }
         Sh::Flex => flex_shorthand(data, items, s, e, out),
+        Sh::GridRow | Sh::GridColumn | Sh::GridArea => {
+            let max = if sh == Sh::GridArea { 4 } else { 2 };
+            let Some(parts) = crate::grid::slash_parts(items, s, e, max) else {
+                return false;
+            };
+            let mut vals: Vec<(Value, bool)> = Vec::new();
+            for &(a, b) in &parts {
+                let Some(line) = crate::grid::parse_line(items, a, b) else {
+                    return false;
+                };
+                let named = matches!(line, crate::grid::GridLine::Area(_));
+                vals.push((Value::Tokens(data.push_items(items, a, b)), named));
+            }
+            // Omitted lines copy an area name from their counterpart, else `auto`
+            // (CSS Grid 1 §8.4): for `grid-area` the column start copies the row start, the
+            // row end the row start, the column end the column start.
+            let copy = |v: &(Value, bool)| {
+                if v.1 {
+                    *v
+                } else {
+                    (Value::Kw(Kw::Auto), false)
+                }
+            };
+            while vals.len() < longs.len() {
+                let n = vals.len();
+                let from = if sh == Sh::GridArea { n % 2 } else { 0 };
+                let src = vals[from.min(n - 1)];
+                let src = if sh == Sh::GridArea && n == 1 {
+                    vals[0]
+                } else {
+                    src
+                };
+                vals.push(copy(&src));
+            }
+            for (&p, (v, _)) in longs.iter().zip(vals) {
+                out.push((p, v));
+            }
+            true
+        }
+        Sh::GridTemplate => {
+            let c = comps(items, s, e);
+            if let [k] = c.as_slice() {
+                if matches!(ident_kw(&items[*k]), Some(Kw::None)) {
+                    for &p in longs {
+                        out.push((p, Value::Tokens(data.push_items(items, s, e))));
+                    }
+                    return true;
+                }
+            }
+            let Some(parts) = crate::grid::slash_parts(items, s, e, 2) else {
+                return false;
+            };
+            let [(a, b), (c1, d)] = parts.as_slice() else {
+                return false;
+            };
+            if !valid_grid(P::GridTemplateRows, items, *a, *b)
+                || !valid_grid(P::GridTemplateColumns, items, *c1, *d)
+            {
+                return false;
+            }
+            out.push((
+                P::GridTemplateRows,
+                Value::Tokens(data.push_items(items, *a, *b)),
+            ));
+            out.push((
+                P::GridTemplateColumns,
+                Value::Tokens(data.push_items(items, *c1, *d)),
+            ));
+            out.push((P::GridTemplateAreas, init));
+            true
+        }
+        Sh::PlaceItems | Sh::PlaceSelf | Sh::PlaceContent => {
+            let c = comps(items, s, e);
+            let (a, b) = match c.as_slice() {
+                [a] => (*a, *a),
+                [a, b] => (*a, *b),
+                _ => return false,
+            };
+            let (Some(&la), Some(&lb)) = (longs.first(), longs.get(1)) else {
+                return false;
+            };
+            let (Some(va), Some(vb)) = (
+                longhand_component(data, la, items, a, &items[a]),
+                longhand_component(data, lb, items, b, &items[b]),
+            ) else {
+                return false;
+            };
+            out.push((la, va));
+            out.push((lb, vb));
+            true
+        }
         Sh::ListStyle => {
             let c = comps(items, s, e);
             let mut ty = None;

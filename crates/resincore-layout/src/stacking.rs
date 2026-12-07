@@ -89,7 +89,7 @@ fn flex_items(st: &State, parent: &[u32]) -> Vec<bool> {
         .map(|i| {
             let p = parent.get(i).copied().unwrap_or(NONE);
             p != NONE
-                && crate::flex::is_flex_container(st, p)
+                && (crate::flex::is_flex_container(st, p) || crate::grid::is_grid_container(st, p))
                 && st
                     .bx(i as u32)
                     .is_some_and(|b| !matches!(b.placement, Placement::Absolute | Placement::Fixed))
@@ -134,7 +134,9 @@ fn order_ranks(st: &State, parent: &[u32], flex_item: &[bool]) -> Option<Vec<u32
         }
     }
     for p in 0..n {
-        if crate::flex::is_flex_container(st, p as u32) {
+        if crate::flex::is_flex_container(st, p as u32)
+            || crate::grid::is_grid_container(st, p as u32)
+        {
             let (a, b) = (start[p] as usize, start[p + 1] as usize);
             if let Some(list) = kids.get_mut(a..b) {
                 list.sort_by_key(|&c| key(c as usize));

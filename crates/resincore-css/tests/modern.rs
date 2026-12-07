@@ -36,7 +36,10 @@ fn px(v: f64) -> Length {
 
 #[test]
 fn calc_lengths() {
-    assert_eq!(child("width: calc(100% - 20px)").width, Length::Calc(-20 * PX, 6400));
+    assert_eq!(
+        child("width: calc(100% - 20px)").width,
+        Length::Calc(-20 * PX, 6400)
+    );
     assert_eq!(child("width: calc(2em + 1rem)").width, px(50.0));
     assert_eq!(child("width: calc(50%)").width, Length::Percent(50 * 64));
     assert_eq!(child("width: calc(10vw / 2)").width, px(50.0));
@@ -51,12 +54,24 @@ fn calc_lengths() {
 fn comparison_functions() {
     assert_eq!(child("width: min(1500px, 100vw)").width, px(1000.0));
     assert_eq!(child("width: max(10px, 2em)").width, px(40.0));
-    assert_eq!(child("font-size: clamp(22px, 3vw, 34px)").font_size, 30 * PX);
-    assert_eq!(child("font-size: clamp(22px, 1vw, 34px)").font_size, 22 * PX);
-    assert_eq!(child("max-height: min(760px, 100dvh - 40px)").max_height, px(460.0));
+    assert_eq!(
+        child("font-size: clamp(22px, 3vw, 34px)").font_size,
+        30 * PX
+    );
+    assert_eq!(
+        child("font-size: clamp(22px, 1vw, 34px)").font_size,
+        22 * PX
+    );
+    assert_eq!(
+        child("max-height: min(760px, 100dvh - 40px)").max_height,
+        px(460.0)
+    );
     // `em` in `font-size` is the parent's font size; percentages fold into px.
     assert_eq!(child("font-size: calc(1em + 50%)").font_size, 30 * PX);
-    assert_eq!(child("line-height: calc(1em + 10%)").line_height, resincore_css::LineHeight::Px(22 * PX));
+    assert_eq!(
+        child("line-height: calc(1em + 10%)").line_height,
+        resincore_css::LineHeight::Px(22 * PX)
+    );
 }
 
 #[test]
@@ -104,3 +119,72 @@ fn nested_math_is_bounded() {
     assert_eq!(c.width, px(3.0));
 }
 
+// ---------------------------------------------------------------- grid
+
+use resincore_css::AlignItems;
+use resincore_css::grid::{GridLine, RepeatCount, TrackBreadth, TrackEntry, TrackSize};
+
+#[test]
+fn grid_template_columns_compute_lengths() {
+    let c = child("grid-template-columns: 2em minmax(0, 1fr) repeat(2, calc(10vw - 1rem))");
+    assert_eq!(
+        &*c.grid_template_columns,
+        &[
+            TrackEntry::Single(TrackSize {
+                min: TrackBreadth::Length(px(40.0)),
+                max: TrackBreadth::Length(px(40.0))
+            }),
+            TrackEntry::Single(TrackSize {
+                min: TrackBreadth::Length(px(0.0)),
+                max: TrackBreadth::Fr(1024)
+            }),
+            TrackEntry::Repeat(
+                RepeatCount::Count(2),
+                std::sync::Arc::from(vec![TrackSize {
+                    min: TrackBreadth::Length(px(90.0)),
+                    max: TrackBreadth::Length(px(90.0))
+                }])
+            ),
+        ]
+    );
+    let c = child("grid-template-columns: 1px; grid-template-columns: repeat(auto-fill, 1fr)");
+    assert_eq!(c.grid_template_columns.len(), 1, "invalid value dropped");
+    let c = child("--n: 3; grid-template-columns: repeat(var(--n), 1fr)");
+    assert!(matches!(
+        &c.grid_template_columns[0],
+        TrackEntry::Repeat(RepeatCount::Count(3), _)
+    ));
+}
+
+#[test]
+fn grid_placement_shorthands() {
+    let c = child("grid-column: 1 / -1; grid-row: span 2");
+    assert_eq!(c.grid_column, (GridLine::Line(1), GridLine::Line(-1)));
+    assert_eq!(c.grid_row, (GridLine::Span(2), GridLine::Auto));
+    let c = child("grid-area: 1 / 1 / 3");
+    assert_eq!(c.grid_row, (GridLine::Line(1), GridLine::Line(3)));
+    assert_eq!(c.grid_column, (GridLine::Line(1), GridLine::Auto));
+    let c = child("grid-area: hero");
+    let hero = GridLine::Area(std::sync::Arc::from("hero"));
+    assert_eq!(c.grid_row, (hero.clone(), hero.clone()));
+    assert_eq!(c.grid_column, (hero.clone(), hero));
+    let c = child("grid-template-areas: 'a b' 'c c'");
+    let areas = c.grid_template_areas.expect("areas");
+    assert_eq!((areas.rows, areas.columns), (2, 2));
+}
+
+#[test]
+fn place_shorthands() {
+    let c = child("place-items: center");
+    assert_eq!(
+        (c.align_items, c.justify_items),
+        (AlignItems::Center, AlignItems::Center)
+    );
+    let c = child("place-self: end start");
+    assert_eq!(
+        (c.align_self, c.justify_self),
+        (Some(AlignItems::End), Some(AlignItems::Start))
+    );
+    let c = child("justify-items: right");
+    assert_eq!(c.justify_items, AlignItems::End);
+}

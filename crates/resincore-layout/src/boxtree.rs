@@ -215,9 +215,16 @@ pub(crate) struct State {
     /// Relatively positioned inline boxes around a block-level box inside them, outermost
     /// first: their offset moves the block too (CSS 2.1 §9.2.1.1, WP-L1).
     pub inline_rel: HashMap<u32, Vec<u32>>,
+    /// Grid properties per style index, for the styles that set any (modern-css design §4).
+    pub grids: HashMap<u32, std::sync::Arc<crate::GridSpec>>,
 }
 
 impl State {
+    /// The grid properties of style index `s` (all initial when `None`).
+    pub(crate) fn grid_at(&self, s: u32) -> Option<&crate::GridSpec> {
+        self.grids.get(&s).map(|g| &**g)
+    }
+
     pub(crate) fn style(&self, bx: u32) -> &LayoutStyle {
         let s = self.boxes.get(bx as usize).map_or(0, |b| b.style);
         self.style_at(s)
@@ -324,6 +331,7 @@ pub(crate) fn build(
             replaced: HashMap::new(),
             propagated: Vec::new(),
             inline_rel: HashMap::new(),
+            grids: HashMap::new(),
         },
         style_map: HashMap::new(),
         anon_map: HashMap::new(),
@@ -405,6 +413,9 @@ impl Builder<'_> {
         let s = self.st.styles.len() as u32;
         self.st.styles.push(sanitize_style(style));
         self.st.style_ids.push(id);
+        if let Some(g) = self.src.grid_spec(id) {
+            self.st.grids.insert(s, g);
+        }
         self.style_map.insert(id, s);
         Some(s)
     }
@@ -659,6 +670,7 @@ impl Builder<'_> {
                     || (!propagated && crate::overflow::makes_bfc(&style))
                     || flex_item
                     || style.display_inside == DisplayInside::Flex
+                    || style.display_inside == DisplayInside::Grid
                 {
                     self.st.boxes[bx as usize].bfc_root = true;
                 }
@@ -721,12 +733,17 @@ impl Builder<'_> {
         }
     }
 
-    /// Container entry `ci` is a flex container (its in-flow children are flex items).
+    /// Container entry `ci` is a flex or grid container (its in-flow children are flex or
+    /// grid items, which get the same box tree: blockified, each an independent formatting
+    /// context, runs of text wrapped in anonymous items).
     fn is_flex_container(&self, ci: usize) -> bool {
         let bx = self.container_box(ci);
         self.st.boxes.get(bx as usize).is_some_and(|b| {
             b.kind != BoxKind::Replaced
-                && self.st.style_at(b.style).display_inside == DisplayInside::Flex
+                && matches!(
+                    self.st.style_at(b.style).display_inside,
+                    DisplayInside::Flex | DisplayInside::Grid
+                )
         })
     }
 

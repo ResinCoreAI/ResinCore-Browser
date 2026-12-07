@@ -47,6 +47,7 @@ mod calc;
 mod cascade;
 pub mod color;
 mod computed;
+pub mod grid;
 mod media;
 mod presentational;
 mod props;

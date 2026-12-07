@@ -820,6 +820,7 @@ fn wait_tag(w: Waiting) -> u8 {
         Waiting::Indep => 2,
         Waiting::Abs { .. } => 3,
         Waiting::Flex => 4,
+        Waiting::Grid => 5,
     }
 }
 

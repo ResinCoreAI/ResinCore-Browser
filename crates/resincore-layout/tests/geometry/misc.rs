@@ -8,7 +8,12 @@ pub const CASES: &[Case] = &[
         "misc-details-closed",
         800,
         r#"<details style="display:block"><summary id=s style="display:block">ab</summary><p id=p>cd</p>ef<summary id=t>gh</summary></details><div id=after style="display:block">x</div>"#,
-        ["s = 0 0 800 16", "p.count = 0", "t.count = 0", "after = 0 16 800 16"]
+        [
+            "s = 0 0 800 16",
+            "p.count = 0",
+            "t.count = 0",
+            "after = 0 16 800 16"
+        ]
     ),
     case!(
         "misc-details-open",

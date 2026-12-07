@@ -54,8 +54,20 @@ pub(crate) fn is_math(items: &[Item], k: usize) -> bool {
 
 /// Evaluate the math function at `items[k]`. `to_px` converts a dimension to CSS pixels
 /// (`None` for a unit that is not a length).
-pub(crate) fn eval(items: &[Item], k: usize, to_px: &dyn Fn(f64, Unit) -> Option<f64>) -> Option<Calc> {
-    function(items, k, &Env { to_px, check: false }, 0)
+pub(crate) fn eval(
+    items: &[Item],
+    k: usize,
+    to_px: &dyn Fn(f64, Unit) -> Option<f64>,
+) -> Option<Calc> {
+    function(
+        items,
+        k,
+        &Env {
+            to_px,
+            check: false,
+        },
+        0,
+    )
 }
 
 /// Evaluation settings.
@@ -80,12 +92,7 @@ pub(crate) fn valid_length(items: &[Item], k: usize, pct: bool) -> bool {
     }
 }
 
-fn function(
-    items: &[Item],
-    k: usize,
-    env: &Env<'_>,
-    depth: u32,
-) -> Option<Calc> {
+fn function(items: &[Item], k: usize, env: &Env<'_>, depth: u32) -> Option<Calc> {
     if depth >= MAX_DEPTH {
         return None;
     }
@@ -165,9 +172,17 @@ fn fold(vals: &[Calc], f: fn(f64, f64) -> f64, mixed_ok: bool) -> Option<Calc> {
                 pct_acc = Some(pct_acc.map_or(*pct, |a| f(a, *pct)));
             }
             if all_px {
-                Calc::Len { px: px_acc?, pct: 0.0 }.finite()
+                Calc::Len {
+                    px: px_acc?,
+                    pct: 0.0,
+                }
+                .finite()
             } else if all_pct {
-                Calc::Len { px: 0.0, pct: pct_acc? }.finite()
+                Calc::Len {
+                    px: 0.0,
+                    pct: pct_acc?,
+                }
+                .finite()
             } else if mixed_ok {
                 // Type checking: keep a non-zero percentage part so a `<length>`-only
                 // property rejects it.
@@ -180,13 +195,7 @@ fn fold(vals: &[Calc], f: fn(f64, f64) -> f64, mixed_ok: bool) -> Option<Calc> {
 }
 
 /// `<calc-sum>` over the siblings `s..e`.
-fn sum(
-    items: &[Item],
-    s: usize,
-    e: usize,
-    env: &Env<'_>,
-    depth: u32,
-) -> Option<Calc> {
+fn sum(items: &[Item], s: usize, e: usize, env: &Env<'_>, depth: u32) -> Option<Calc> {
     // Split into operands and operators; whitespace is significant around `+` and `-`.
     let mut parts: Vec<usize> = Vec::new();
     let mut i = s;
@@ -248,15 +257,13 @@ fn sum(
     }
 }
 
-fn value(
-    items: &[Item],
-    k: usize,
-    env: &Env<'_>,
-    depth: u32,
-) -> Option<Calc> {
+fn value(items: &[Item], k: usize, env: &Env<'_>, depth: u32) -> Option<Calc> {
     match items.get(k)? {
         Item::Token(Token::Number(n)) => Some(Calc::Num(n.value)),
-        Item::Token(Token::Percentage(n)) => Some(Calc::Len { px: 0.0, pct: n.value }),
+        Item::Token(Token::Percentage(n)) => Some(Calc::Len {
+            px: 0.0,
+            pct: n.value,
+        }),
         Item::Token(Token::Dimension(n, u)) => {
             let unit = Unit::from_name(u)?;
             if unit == Unit::Percent {

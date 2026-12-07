@@ -15,6 +15,7 @@
 #   num     a <number> (a percentage becomes a number) or keywords
 #   pair    one or two non-negative lengths (`border-spacing`)
 #   ratio   `auto || <ratio>` (`aspect-ratio`)
+#   tokens  kept as component values and parsed when computed (grid); keywords only in UA
 # The order of longhands is the order of `PropId` and the order the cascade computes them in.
 
 longhand display              no   kw
@@ -97,6 +98,20 @@ longhand aspect-ratio         no   ratio
 longhand cursor               yes  kw
 longhand pointer-events       yes  kw
 
+# Modern CSS (modern-css design §4): CSS Grid
+longhand grid-template-columns no  tokens
+longhand grid-template-rows    no  tokens
+longhand grid-template-areas   no  tokens
+longhand grid-auto-columns     no  tokens
+longhand grid-auto-rows        no  tokens
+longhand grid-auto-flow        no  tokens
+longhand grid-row-start        no  tokens
+longhand grid-row-end          no  tokens
+longhand grid-column-start     no  tokens
+longhand grid-column-end       no  tokens
+longhand justify-items         no  kw
+longhand justify-self          no  kw
+
 shorthand margin        margin-top margin-right margin-bottom margin-left
 shorthand padding       padding-top padding-right padding-bottom padding-left
 shorthand inset         top right bottom left
@@ -116,6 +131,13 @@ shorthand flex-flow     flex-direction flex-wrap
 shorthand flex          flex-grow flex-shrink flex-basis
 shorthand gap           row-gap column-gap
 shorthand list-style    list-style-type
+shorthand grid-row      grid-row-start grid-row-end
+shorthand grid-column   grid-column-start grid-column-end
+shorthand grid-area     grid-row-start grid-column-start grid-row-end grid-column-end
+shorthand grid-template grid-template-rows grid-template-columns grid-template-areas
+shorthand place-items   align-items justify-items
+shorthand place-self    align-self justify-self
+shorthand place-content align-content justify-content
 
 alias word-wrap overflow-wrap
 alias grid-row-gap row-gap

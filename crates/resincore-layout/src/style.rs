@@ -774,6 +774,10 @@ pub struct LayoutStyle {
     /// An absolutely positioned box that was block-level before blockification: its static
     /// position is that of a block box (phase 3, WP-L2b).
     pub static_block_level: bool,
+    /// `justify-items` (grid containers; modern-css design §4).
+    pub justify_items: AlignItems,
+    /// `justify-self`: `None` is `auto` (grid items).
+    pub justify_self: Option<AlignItems>,
 }
 
 impl Default for LayoutStyle {
@@ -839,6 +843,8 @@ impl Default for LayoutStyle {
             aspect_ratio: AspectRatio::default(),
             size_keywords: SizeKeywords::default(),
             static_block_level: false,
+            justify_items: AlignItems::Normal,
+            justify_self: None,
         }
     }
 }
@@ -909,4 +915,10 @@ pub trait StyleSource {
     fn style_id(&self, node: NodeId) -> Option<StyleId>;
     /// The phase-2 properties of group `id`; `None` = not rendered.
     fn layout_style(&self, id: StyleId) -> Option<LayoutStyle>;
+    /// The grid properties of group `id` (modern-css design §4), `None` when they all have
+    /// their initial values.
+    fn grid_spec(&self, id: StyleId) -> Option<std::sync::Arc<crate::GridSpec>> {
+        let _ = id;
+        None
+    }
 }

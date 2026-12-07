@@ -44,6 +44,7 @@ enum Kind {
     Num,
     Pair,
     Ratio,
+    Tokens,
 }
 
 struct Longhand {
@@ -186,6 +187,7 @@ fn parse_properties(text: &str, mut t: Tables) -> Result<Tables> {
                     "num" => Kind::Num,
                     "pair" => Kind::Pair,
                     "ratio" => Kind::Ratio,
+                    "tokens" => Kind::Tokens,
                     k => return Err(format!("{PROPERTIES}:{n}: unknown kind `{k}`")),
                 };
                 if t.longhand(name).is_some() {
@@ -609,7 +611,7 @@ fn typed(t: &Tables, kind: Kind, tok: &Tok) -> Result<ValueT> {
         (Kind::Len | Kind::LenNum, Tok::Pct(v)) => Ok(ValueT::Len(*v, "%".into())),
         (Kind::Len, Tok::Num(v)) if *v == 0.0 => Ok(ValueT::Len(0.0, "px".into())),
         (Kind::LenNum, Tok::Num(v)) => Ok(ValueT::Num(*v)),
-        (Kind::Int | Kind::Num | Kind::Ratio, Tok::Ident(n)) => kw(n),
+        (Kind::Int | Kind::Num | Kind::Ratio | Kind::Tokens, Tok::Ident(n)) => kw(n),
         (Kind::Int, Tok::Num(v)) if v.fract() == 0.0 => {
             Ok(ValueT::Int(v.clamp(i32::MIN as f64, i32::MAX as f64) as i32))
         }

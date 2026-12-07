@@ -762,10 +762,7 @@ fn box_len(v: Value, em: i32, ctx: &Ctx<'_>) -> Option<Length> {
 fn len_value(v: Value, em: i32, ctx: &Ctx<'_>) -> Option<Length> {
     match v {
         Value::Len(x, u) => Some(compute_len(x, u, em, ctx)),
-        Value::Mix(px, pct) => Some(Length::Calc(
-            to_fixed(px as f64),
-            to_fixed(pct as f64),
-        )),
+        Value::Mix(px, pct) => Some(Length::Calc(to_fixed(px as f64), to_fixed(pct as f64))),
         _ => None,
     }
 }
@@ -775,8 +772,8 @@ fn len_value(v: Value, em: i32, ctx: &Ctx<'_>) -> Option<Length> {
 /// Properties that take no negative values clamp to 0. A value that does not evaluate is
 /// invalid at computed-value time: `unset`.
 fn calc_value(p: PropId, toks: &[crate::syntax::Item], s: &ComputedStyle, ctx: &Ctx<'_>) -> Value {
-    use PropId as P;
     use crate::calc::{self, Calc};
+    use PropId as P;
     let em = if p == P::FontSize {
         ctx.parent.font_size
     } else {
@@ -993,6 +990,129 @@ fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId) {
         P::AspectRatio => dst.aspect_ratio = src.aspect_ratio,
         P::Cursor => dst.cursor = src.cursor,
         P::PointerEvents => dst.pointer_events = src.pointer_events,
+        P::GridTemplateColumns => dst.grid_template_columns = src.grid_template_columns.clone(),
+        P::GridTemplateRows => dst.grid_template_rows = src.grid_template_rows.clone(),
+        P::GridTemplateAreas => dst.grid_template_areas = src.grid_template_areas.clone(),
+        P::GridAutoColumns => dst.grid_auto_columns = src.grid_auto_columns.clone(),
+        P::GridAutoRows => dst.grid_auto_rows = src.grid_auto_rows.clone(),
+        P::GridAutoFlow => dst.grid_auto_flow = src.grid_auto_flow,
+        P::GridRowStart => dst.grid_row.0 = src.grid_row.0.clone(),
+        P::GridRowEnd => dst.grid_row.1 = src.grid_row.1.clone(),
+        P::GridColumnStart => dst.grid_column.0 = src.grid_column.0.clone(),
+        P::GridColumnEnd => dst.grid_column.1 = src.grid_column.1.clone(),
+        P::JustifyItems => dst.justify_items = src.justify_items,
+        P::JustifySelf => dst.justify_self = src.justify_self,
+    }
+}
+
+/// A `<length-percentage>` inside a grid value at `items[k]`, computed: a dimension, a
+/// percentage, `0` or a math function.
+fn grid_len(items: &[crate::syntax::Item], k: usize, em: i32, ctx: &Ctx<'_>) -> Option<Length> {
+    use crate::syntax::{Item, Token};
+    if crate::calc::is_math(items, k) {
+        let to_px = |v: f64, u: Unit| match compute_len(v as f32, u, em, ctx) {
+            Length::Px(x) => Some(x as f64 / PX as f64),
+            _ => None,
+        };
+        let crate::calc::Calc::Len { px, pct } = crate::calc::eval(items, k, &to_px)? else {
+            return None;
+        };
+        let (px, pct) = (to_fixed(px), to_fixed(pct));
+        return Some(match (px, pct) {
+            (v, 0) => Length::Px(v),
+            (0, p) => Length::Percent(p),
+            (v, p) => Length::Calc(v, p),
+        });
+    }
+    match items.get(k)? {
+        Item::Token(Token::Dimension(n, u)) => {
+            let unit = Unit::from_name(u)?;
+            Some(compute_len(n.value as f32, unit, em, ctx))
+        }
+        Item::Token(Token::Percentage(n)) => {
+            Some(compute_len(n.value as f32, Unit::Percent, em, ctx))
+        }
+        Item::Token(Token::Number(n)) if n.value == 0.0 => Some(Length::Px(0)),
+        _ => None,
+    }
+}
+
+/// Compute one grid longhand (its value is kept as items, see [`crate::grid`]). The keyword
+/// `auto` comes from a placement shorthand's omitted part.
+fn apply_grid(
+    s: &mut ComputedStyle,
+    p: PropId,
+    v: Value,
+    view: &SheetView<'_>,
+    em: i32,
+    ctx: &Ctx<'_>,
+) {
+    use crate::grid;
+    use PropId as P;
+    let line = |v: Value| match v {
+        Value::Kw(Kw::Auto) => Some(grid::GridLine::Auto),
+        Value::Tokens(r) => {
+            let t = view.tokens(r);
+            grid::parse_line(t, 0, t.len())
+        }
+        _ => None,
+    };
+    if matches!(
+        p,
+        P::GridRowStart | P::GridRowEnd | P::GridColumnStart | P::GridColumnEnd
+    ) {
+        if let Some(l) = line(v) {
+            match p {
+                P::GridRowStart => s.grid_row.0 = l,
+                P::GridRowEnd => s.grid_row.1 = l,
+                P::GridColumnStart => s.grid_column.0 = l,
+                _ => s.grid_column.1 = l,
+            }
+        }
+        return;
+    }
+    let Value::Tokens(r) = v else { return };
+    let t = view.tokens(r);
+    let len = |items: &[crate::syntax::Item], k: usize| grid_len(items, k, em, ctx);
+    match p {
+        P::GridTemplateColumns | P::GridTemplateRows => {
+            if let Some(list) = grid::parse_tracks(t, 0, t.len(), &len) {
+                if p == P::GridTemplateColumns {
+                    s.grid_template_columns = list;
+                } else {
+                    s.grid_template_rows = list;
+                }
+            }
+        }
+        P::GridTemplateAreas => {
+            if let Some(a) = grid::parse_areas(t, 0, t.len()) {
+                s.grid_template_areas = a.map(Arc::new);
+            }
+        }
+        P::GridAutoColumns | P::GridAutoRows => {
+            if let Some(list) = grid::parse_auto_tracks(t, 0, t.len(), &len) {
+                if p == P::GridAutoColumns {
+                    s.grid_auto_columns = list;
+                } else {
+                    s.grid_auto_rows = list;
+                }
+            }
+        }
+        P::GridAutoFlow => {
+            if let Some(f) = grid::parse_auto_flow(t, 0, t.len()) {
+                s.grid_auto_flow = f;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `justify-items` / `justify-self` keyword (no `legacy`; `left`/`right` → `start`/`end`).
+fn justify_kw(k: Kw) -> AlignItems {
+    match k {
+        Kw::Left => AlignItems::Start,
+        Kw::Right => AlignItems::End,
+        k => align_items(k),
     }
 }
 
@@ -1572,6 +1692,26 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
                 s.cursor = cursor_kw(k);
             }
         }
+        P::GridTemplateColumns
+        | P::GridTemplateRows
+        | P::GridTemplateAreas
+        | P::GridAutoColumns
+        | P::GridAutoRows
+        | P::GridAutoFlow
+        | P::GridRowStart
+        | P::GridRowEnd
+        | P::GridColumnStart
+        | P::GridColumnEnd => apply_grid(s, p, v, view, em, ctx),
+        P::JustifyItems => {
+            if let Some(k) = kw {
+                s.justify_items = justify_kw(k);
+            }
+        }
+        P::JustifySelf => {
+            if let Some(k) = kw {
+                s.justify_self = (k != Kw::Auto).then(|| justify_kw(k));
+            }
+        }
         P::PointerEvents => {
             if let Some(k) = kw {
                 s.pointer_events = match k {
@@ -1840,6 +1980,30 @@ mod tests {
         };
         parent.cursor = Cursor::Pointer;
         parent.pointer_events = PointerEvents::None;
+        {
+            use crate::grid::*;
+            let one = TrackSize {
+                min: TrackBreadth::Auto,
+                max: TrackBreadth::Fr(1),
+            };
+            parent.grid_template_columns = Arc::from(vec![TrackEntry::Single(one)]);
+            parent.grid_template_rows = Arc::from(vec![TrackEntry::Single(one)]);
+            parent.grid_template_areas = Some(Arc::new(GridAreas {
+                rows: 1,
+                columns: 1,
+                areas: Arc::from(Vec::new()),
+            }));
+            parent.grid_auto_columns = Arc::from(vec![one]);
+            parent.grid_auto_rows = Arc::from(vec![one]);
+            parent.grid_auto_flow = GridAutoFlow {
+                column: true,
+                dense: true,
+            };
+            parent.grid_row = (GridLine::Line(1), GridLine::Span(2));
+            parent.grid_column = (GridLine::Line(1), GridLine::Span(2));
+            parent.justify_items = AlignItems::Center;
+            parent.justify_self = Some(AlignItems::End);
+        }
         let mut child = ComputedStyle::initial();
         child.inherit_from(&parent);
         let init = ComputedStyle::initial();

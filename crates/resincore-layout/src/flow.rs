@@ -234,6 +234,8 @@ pub(crate) enum Phase {
     Done,
     /// A flex container lays out its items (`flex`, WP-L2).
     Flex,
+    /// A grid container lays out its items (`grid`, modern-css design §4).
+    Grid,
     /// A table waiting for its cells and captions (`table::step`, WP-L3).
     Table,
     /// An anonymous table cell around a run of sibling boxes (`table::step_anon`, WP-L3).
@@ -254,6 +256,8 @@ pub(crate) enum Waiting {
     },
     /// A flex item of the container in this frame (`flex`, WP-L2).
     Flex,
+    /// A grid item of the container in this frame (`grid`).
+    Grid,
 }
 
 #[derive(Clone, Debug)]
@@ -342,6 +346,8 @@ pub(crate) struct Engine<'s> {
     pub abs_by_cb: HashMap<u32, Vec<u32>>,
     /// State of the flex containers being laid out (WP-L2).
     pub flex: crate::flex::FlexData,
+    /// State of the grid containers being laid out (modern-css design §4).
+    pub grid: crate::grid::GridData,
     /// Tables being laid out, innermost last (WP-L3).
     pub tables: Vec<crate::table::Run>,
     /// Positioned, overflow, replaced and stacking data of this pass (WP-L1).
@@ -394,6 +400,7 @@ pub(crate) fn run<'s>(
         top_walk: Vec::new(),
         abs_by_cb: HashMap::new(),
         flex: Default::default(),
+        grid: Default::default(),
         tables: Vec::new(),
         ext: crate::positioned::Ext::new(scroll),
         inc: crate::incremental::Pass::new(inc, st, vw, vh),
@@ -505,6 +512,7 @@ impl Engine<'_> {
                 Phase::Abs => self.step_abs(fi),
                 Phase::Done => self.pop_frame(),
                 Phase::Flex => crate::flex::step(self, fi),
+                Phase::Grid => crate::grid::step(self, fi),
                 Phase::Table => crate::table::step(self, fi),
                 Phase::TableAnon => crate::table::step_anon(self, fi),
             }
@@ -541,6 +549,11 @@ impl Engine<'_> {
             Route::Flex => {
                 note_dispatch(DISPATCH_FLEX);
                 if crate::flex::layout(self, fi) {
+                    return;
+                }
+            }
+            Route::Grid => {
+                if crate::grid::layout(self, fi) {
                     return;
                 }
             }
@@ -1303,6 +1316,7 @@ impl Engine<'_> {
             }
             Waiting::Abs { entry } => self.place_abs(pi, entry, &f, fr_h),
             Waiting::Flex => crate::flex::item_done(self, pi, &f),
+            Waiting::Grid => crate::grid::item_done(self, pi, &f),
             Waiting::None => {}
         }
         if f.own_bfc {
@@ -1596,6 +1610,8 @@ pub(crate) enum Route {
     Flow,
     /// A flex container (`flex`, WP-L2).
     Flex,
+    /// A grid container (`grid`, modern-css design §4).
+    Grid,
     /// A table (`table`, WP-L3).
     Table,
 }
@@ -1608,6 +1624,7 @@ pub(crate) fn route(s: &LayoutStyle) -> Route {
     }
     match s.display_inside {
         DisplayInside::Flex => Route::Flex,
+        DisplayInside::Grid => Route::Grid,
         DisplayInside::Table => Route::Table,
         _ => Route::Flow,
     }

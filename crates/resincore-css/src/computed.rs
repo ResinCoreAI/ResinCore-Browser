@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::grid::{GridAreas, GridAutoFlow, GridLine, TrackEntry, TrackSize};
 use crate::values::{Length, PX, Rgba};
 
 /// Per-side values in CSS order (top, right, bottom, left).
@@ -864,6 +865,28 @@ pub struct ComputedStyle {
     /// An absolutely positioned box whose `display` before blockification was block-level:
     /// its static position is that of a block box (CSS 2.1 §10.3.7), not of an inline one.
     pub static_block_level: bool,
+
+    // ---------------------------------------------------------------- modern CSS (grid)
+    /// `grid-template-columns` (empty = `none`), lengths computed.
+    pub grid_template_columns: Arc<[TrackEntry]>,
+    /// `grid-template-rows` (empty = `none`).
+    pub grid_template_rows: Arc<[TrackEntry]>,
+    /// `grid-template-areas` (`None` = `none`).
+    pub grid_template_areas: Option<Arc<GridAreas>>,
+    /// `grid-auto-columns`.
+    pub grid_auto_columns: Arc<[TrackSize]>,
+    /// `grid-auto-rows`.
+    pub grid_auto_rows: Arc<[TrackSize]>,
+    /// `grid-auto-flow`.
+    pub grid_auto_flow: GridAutoFlow,
+    /// `grid-row-start`, `grid-row-end`.
+    pub grid_row: (GridLine, GridLine),
+    /// `grid-column-start`, `grid-column-end`.
+    pub grid_column: (GridLine, GridLine),
+    /// `justify-items` (`legacy` is not supported; `left`/`right` compute to `start`/`end`).
+    pub justify_items: AlignItems,
+    /// `justify-self`: `None` is `auto` (use the parent's `justify-items`).
+    pub justify_self: Option<AlignItems>,
 }
 
 /// Initial `font-size` (`medium`) in 1/64 px.
@@ -945,6 +968,16 @@ impl ComputedStyle {
             pointer_events: PointerEvents::Auto,
             size_keywords: SizeKeywords::default(),
             static_block_level: false,
+            grid_template_columns: crate::grid::no_tracks(),
+            grid_template_rows: crate::grid::no_tracks(),
+            grid_template_areas: None,
+            grid_auto_columns: crate::grid::auto_tracks(),
+            grid_auto_rows: crate::grid::auto_tracks(),
+            grid_auto_flow: GridAutoFlow::default(),
+            grid_row: (GridLine::Auto, GridLine::Auto),
+            grid_column: (GridLine::Auto, GridLine::Auto),
+            justify_items: AlignItems::Normal,
+            justify_self: None,
         }
     }
 
