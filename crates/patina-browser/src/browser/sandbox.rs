@@ -6,7 +6,7 @@
 use patina_ipc::net::{FromNet, NetError};
 use patina_ipc::types::{RendererId, ReqId};
 
-use super::{Browser, NetPurpose, TabContent};
+use super::{Browser, ErrorKind, NetPurpose, TabContent};
 use crate::event::ShellEffect;
 
 impl Browser {
@@ -28,9 +28,11 @@ impl Browser {
         self.renderer_gone(id);
         if let (Some(ti), Some(url)) = (self.tab_index(tab), url) {
             if let Some(t) = self.tabs.get_mut(ti) {
+                // `Address`, not `Network`: retrying cannot help until the sandbox works.
                 t.content = TabContent::Error {
                     url,
                     reason: reason.to_owned(),
+                    kind: ErrorKind::Address,
                 };
             }
             if ti == self.active {
