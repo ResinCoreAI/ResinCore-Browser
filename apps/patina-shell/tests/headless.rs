@@ -169,23 +169,36 @@ fn fetch_tls_failure() {
     assert_eq!(code(&out), 5, "stderr: {}", stderr(&out));
 }
 
-/// Only `open.rs` names `winit`: the other commands cannot initialise it.
+/// Only `open.rs` and the window module (`src/window/`, design §15) name `winit`: the other
+/// commands and the child roles cannot initialise it.
 #[test]
 fn winit_only_in_open() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    for entry in std::fs::read_dir(&src).expect("src") {
-        let path = entry.expect("entry").path();
-        let text = std::fs::read_to_string(&path).expect("read");
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let uses = text
-            .lines()
-            .any(|l| !l.trim_start().starts_with("//") && l.contains("winit::"));
-        assert_eq!(uses, name == "open.rs", "{name}");
-        assert!(
-            !text.contains("#![windows_subsystem"),
-            "{name}: no windows_subsystem (it hides the CLI output)"
-        );
+    let mut dirs = vec![src.clone()];
+    let mut seen = false;
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).expect("src") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("read");
+            let rel = path.strip_prefix(&src).expect("under src");
+            let name = rel.to_string_lossy().replace('\\', "/");
+            let uses = text
+                .lines()
+                .any(|l| !l.trim_start().starts_with("//") && l.contains("winit::"));
+            let allowed = name == "open.rs" || name.starts_with("window/");
+            seen |= uses;
+            assert!(!uses || allowed, "{name} names winit");
+            assert!(
+                !text.contains("#![windows_subsystem"),
+                "{name}: no windows_subsystem (it hides the CLI output)"
+            );
+        }
     }
+    assert!(seen, "no source names winit: update this test");
 }
 
 /// On Linux with no display, `open` fails cleanly with exit code 9 instead of panicking.
