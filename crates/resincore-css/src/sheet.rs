@@ -179,6 +179,12 @@ pub(crate) enum Value {
     Pair(f32, Unit, f32, Unit),
     /// `aspect-ratio`: width / height, and whether `auto` was given too.
     Ratio(f32, f32, bool),
+    /// A math function (`calc()`, `min()`, `max()`, `clamp()`): its items in the token store,
+    /// evaluated when the value is computed (see [`crate::calc`]).
+    Calc(R32),
+    /// A computed math function with both parts: CSS px plus percent (exists only while a
+    /// value is applied; never stored in a sheet).
+    Mix(f32, f32),
     /// Contains `var()`: substitute, then parse as the shorthand (or the longhand itself).
     Pending {
         shorthand: Option<Sh>,

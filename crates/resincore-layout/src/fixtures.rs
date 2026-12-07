@@ -358,6 +358,7 @@ fn font_size(v: &str, parent: i32) -> Option<i32> {
     match length(v, parent)? {
         Length::Px(p) => Some(p.max(0)),
         Length::Percent(p) => Some(crate::geom::mul_div(parent, p, 6400).max(0)),
+        Length::Calc(v, p) => Some(crate::geom::add(v, crate::geom::mul_div(parent, p, 6400)).max(0)),
         Length::Auto => None,
     }
 }

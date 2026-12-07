@@ -25,6 +25,8 @@ pub enum Length {
     Px(i32),
     /// Percentage in 1/64 percent (`6400` = 100%).
     Percent(i32),
+    /// `calc()` with both parts: 1/64 px plus 1/64 percent.
+    Calc(i32, i32),
     /// `auto` (for `max-width`/`max-height`: `none`; for `min-*`: 0).
     #[default]
     Auto,
@@ -46,6 +48,7 @@ impl Length {
         match self {
             Length::Px(v) => Some(v),
             Length::Percent(p) => Some(mul_div(base, p, 6400)),
+            Length::Calc(v, p) => Some(crate::geom::add(v, mul_div(base, p, 6400))),
             Length::Auto => None,
         }
     }
@@ -60,6 +63,7 @@ impl Length {
         match (self, base) {
             (Length::Px(v), _) => Some(v),
             (Length::Percent(p), Some(b)) => Some(mul_div(b, p, 6400)),
+            (Length::Calc(v, p), Some(b)) => Some(crate::geom::add(v, mul_div(b, p, 6400))),
             _ => None,
         }
     }

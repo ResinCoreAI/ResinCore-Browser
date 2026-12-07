@@ -178,8 +178,25 @@ fn clampf(v: f64) -> f32 {
     v.clamp(-MAX_NUMBER, MAX_NUMBER) as f32
 }
 
-/// A `<length>` (or `<length-percentage>` when `pct`), optionally non-negative.
-fn length(it: &Item, pct: bool, nonneg: bool) -> Option<Value> {
+/// A `<length>` (or `<length-percentage>` when `pct`) at `items[k]`, optionally non-negative:
+/// a dimension, a percentage, `0`, or a math function (kept as items, see [`crate::calc`];
+/// a negative result is clamped when the value is computed).
+fn length(
+    data: &mut SheetData,
+    items: &[Item],
+    k: usize,
+    pct: bool,
+    nonneg: bool,
+) -> Option<Value> {
+    if crate::calc::is_math(items, k) {
+        return crate::calc::valid_length(items, k, pct)
+            .then(|| Value::Calc(data.push_items(items, k, syntax::next_sibling(items, k))));
+    }
+    length_token(items.get(k)?, pct, nonneg)
+}
+
+/// A `<length>` (or `<length-percentage>` when `pct`) token, optionally non-negative.
+fn length_token(it: &Item, pct: bool, nonneg: bool) -> Option<Value> {
     match it {
         Item::Token(Token::Dimension(n, u)) => {
             let unit = Unit::from_name(u)?;
@@ -467,11 +484,17 @@ pub(crate) fn parse_longhand(
     }
     let k = single(items, s, e)?;
     let it = items.get(k)?;
-    longhand_component(p, items, k, it)
+    longhand_component(data, p, items, k, it)
 }
 
 /// Parse one component as a value of longhand `p` (used by shorthands too).
-fn longhand_component(p: PropId, items: &[Item], k: usize, it: &Item) -> Option<Value> {
+fn longhand_component(
+    data: &mut SheetData,
+    p: PropId,
+    items: &[Item],
+    k: usize,
+    it: &Item,
+) -> Option<Value> {
     use PropId as P;
     match p {
         P::Display => kw_in(it, DISPLAY),
@@ -485,16 +508,16 @@ fn longhand_component(p: PropId, items: &[Item], k: usize, it: &Item) -> Option<
         | P::MarginTop
         | P::MarginRight
         | P::MarginBottom
-        | P::MarginLeft => kw_in(it, &[Kw::Auto]).or_else(|| length(it, true, false)),
+        | P::MarginLeft => kw_in(it, &[Kw::Auto]).or_else(|| length(data, items, k, true, false)),
         P::Width | P::Height | P::MinWidth | P::MinHeight => {
-            kw_in(it, SIZE_KW).or_else(|| length(it, true, true))
+            kw_in(it, SIZE_KW).or_else(|| length(data, items, k, true, true))
         }
-        P::MaxWidth | P::MaxHeight => kw_in(it, MAX_SIZE_KW).or_else(|| length(it, true, true)),
+        P::MaxWidth | P::MaxHeight => kw_in(it, MAX_SIZE_KW).or_else(|| length(data, items, k, true, true)),
         P::PaddingTop | P::PaddingRight | P::PaddingBottom | P::PaddingLeft => {
-            length(it, true, true)
+            length(data, items, k, true, true)
         }
         P::BorderTopWidth | P::BorderRightWidth | P::BorderBottomWidth | P::BorderLeftWidth => {
-            kw_in(it, BORDER_WIDTH_KW).or_else(|| length(it, false, true))
+            kw_in(it, BORDER_WIDTH_KW).or_else(|| length(data, items, k, false, true))
         }
         P::BorderTopStyle | P::BorderRightStyle | P::BorderBottomStyle | P::BorderLeftStyle => {
             kw_in(it, BORDER_STYLE)
@@ -506,7 +529,7 @@ fn longhand_component(p: PropId, items: &[Item], k: usize, it: &Item) -> Option<
         | P::Color
         | P::BackgroundColor => color_value(items, k),
         P::BoxSizing => kw_in(it, BOX_SIZING),
-        P::FontSize => kw_in(it, FONT_SIZE_KW).or_else(|| length(it, true, true)),
+        P::FontSize => kw_in(it, FONT_SIZE_KW).or_else(|| length(data, items, k, true, true)),
         P::FontWeight => kw_in(it, FONT_WEIGHT_KW).or_else(|| match it {
             Item::Token(Token::Number(n)) if (1.0..=1000.0).contains(&n.value) => {
                 Some(Value::Num(n.value as f32))
@@ -521,9 +544,9 @@ fn longhand_component(p: PropId, items: &[Item], k: usize, it: &Item) -> Option<
                 }
                 _ => None,
             })
-            .or_else(|| length(it, true, true)),
+            .or_else(|| length(data, items, k, true, true)),
         P::TextAlign => kw_in(it, TEXT_ALIGN),
-        P::TextIndent => length(it, true, false),
+        P::TextIndent => length(data, items, k, true, false),
         P::WhiteSpace => kw_in(it, WHITE_SPACE),
         P::WordBreak => kw_in(it, WORD_BREAK),
         P::OverflowWrap => kw_in(it, OVERFLOW_WRAP),
@@ -538,7 +561,7 @@ fn longhand_component(p: PropId, items: &[Item], k: usize, it: &Item) -> Option<
             Item::Token(Token::Percentage(n)) => Some(Value::Num(clampf(n.value / 100.0))),
             _ => None,
         },
-        P::VerticalAlign => kw_in(it, VERTICAL_ALIGN).or_else(|| length(it, true, false)),
+        P::VerticalAlign => kw_in(it, VERTICAL_ALIGN).or_else(|| length(data, items, k, true, false)),
         P::TextDecorationColor => color_value(items, k),
         P::FlexDirection => kw_in(it, FLEX_DIRECTION),
         P::FlexWrap => kw_in(it, FLEX_WRAP),
@@ -546,12 +569,12 @@ fn longhand_component(p: PropId, items: &[Item], k: usize, it: &Item) -> Option<
             Item::Token(Token::Number(n)) if n.value >= 0.0 => Some(Value::Num(clampf(n.value))),
             _ => None,
         },
-        P::FlexBasis => kw_in(it, FLEX_BASIS_KW).or_else(|| length(it, true, true)),
+        P::FlexBasis => kw_in(it, FLEX_BASIS_KW).or_else(|| length(data, items, k, true, true)),
         P::JustifyContent => kw_in(it, JUSTIFY_CONTENT),
         P::AlignItems => kw_in(it, ALIGN_ITEMS),
         P::AlignSelf => kw_in(it, &[Kw::Auto]).or_else(|| kw_in(it, ALIGN_ITEMS)),
         P::AlignContent => kw_in(it, ALIGN_CONTENT),
-        P::RowGap | P::ColumnGap => kw_in(it, &[Kw::Normal]).or_else(|| length(it, true, true)),
+        P::RowGap | P::ColumnGap => kw_in(it, &[Kw::Normal]).or_else(|| length(data, items, k, true, true)),
         P::BorderCollapse => kw_in(it, &[Kw::Separate, Kw::Collapse]),
         P::TableLayout => kw_in(it, &[Kw::Auto, Kw::Fixed]),
         P::CaptionSide => kw_in(it, &[Kw::Top, Kw::Bottom]),
@@ -592,7 +615,7 @@ fn two_word_baseline(items: &[Item], s: usize, e: usize) -> Option<Value> {
 /// `border-spacing`: one or two non-negative lengths (no percentages).
 fn border_spacing(items: &[Item], s: usize, e: usize) -> Option<Value> {
     let c = comps(items, s, e);
-    let len = |k: usize| match length(&items[k], false, true)? {
+    let len = |k: usize| match length_token(&items[k], false, true)? {
         Value::Len(v, u) => Some((v, u)),
         _ => None,
     };
@@ -774,6 +797,7 @@ fn families(data: &mut SheetData, items: &[Item], s: usize, e: usize) -> Option<
 
 /// Expand `top [right [bottom [left]]]` onto four longhands.
 fn box_values(
+    data: &mut SheetData,
     items: &[Item],
     s: usize,
     e: usize,
@@ -786,7 +810,7 @@ fn box_values(
     }
     let mut vals = Vec::new();
     for (n, &k) in c.iter().enumerate() {
-        match longhand_component(longs[n], items, k, &items[k]) {
+        match longhand_component(data, longs[n], items, k, &items[k]) {
             Some(v) => vals.push(v),
             None => return false,
         }
@@ -804,7 +828,7 @@ fn box_values(
 }
 
 /// `<line-width> || <line-style> || <color>`.
-fn border_parts(items: &[Item], s: usize, e: usize) -> Option<[Option<Value>; 3]> {
+fn border_parts(data: &mut SheetData, items: &[Item], s: usize, e: usize) -> Option<[Option<Value>; 3]> {
     let c = comps(items, s, e);
     if c.is_empty() || c.len() > 3 {
         return None;
@@ -819,7 +843,7 @@ fn border_parts(items: &[Item], s: usize, e: usize) -> Option<[Option<Value>; 3]
             }
         }
         if parts[0].is_none() {
-            if let Some(v) = kw_in(it, BORDER_WIDTH_KW).or_else(|| length(it, false, true)) {
+            if let Some(v) = kw_in(it, BORDER_WIDTH_KW).or_else(|| length(data, items, k, false, true)) {
                 parts[0] = Some(v);
                 continue;
             }
@@ -853,9 +877,9 @@ pub(crate) fn parse_shorthand(
         | Sh::Inset
         | Sh::BorderWidth
         | Sh::BorderStyle
-        | Sh::BorderColor => box_values(items, s, e, longs, out),
+        | Sh::BorderColor => box_values(data, items, s, e, longs, out),
         Sh::BorderTop | Sh::BorderRight | Sh::BorderBottom | Sh::BorderLeft | Sh::Border => {
-            let Some(parts) = border_parts(items, s, e) else {
+            let Some(parts) = border_parts(data, items, s, e) else {
                 return false;
             };
             let n = longs.len() / 3;
@@ -897,7 +921,7 @@ pub(crate) fn parse_shorthand(
             let Some(&size_k) = c.get(i) else {
                 return false;
             };
-            let Some(size) = longhand_component(P::FontSize, items, size_k, &items[size_k]) else {
+            let Some(size) = longhand_component(data, P::FontSize, items, size_k, &items[size_k]) else {
                 return false;
             };
             i += 1;
@@ -909,7 +933,7 @@ pub(crate) fn parse_shorthand(
                 let Some(&lk) = c.get(i + 1) else {
                     return false;
                 };
-                let Some(lh) = longhand_component(P::LineHeight, items, lk, &items[lk]) else {
+                let Some(lh) = longhand_component(data, P::LineHeight, items, lk, &items[lk]) else {
                     return false;
                 };
                 line_height = Some(lh);
@@ -967,7 +991,7 @@ pub(crate) fn parse_shorthand(
                         Some(v) if color.is_none() => color = Some(v),
                         Some(_) => return false,
                         None => {
-                            if length(it, true, false).is_none() {
+                            if length(data, items, k, true, false).is_none() {
                                 return false;
                             }
                         }
@@ -989,8 +1013,8 @@ pub(crate) fn parse_shorthand(
                 return false;
             };
             let (Some(va), Some(vb)) = (
-                longhand_component(la, items, a, &items[a]),
-                longhand_component(lb, items, b, &items[b]),
+                longhand_component(data, la, items, a, &items[a]),
+                longhand_component(data, lb, items, b, &items[b]),
             ) else {
                 return false;
             };
@@ -1024,7 +1048,7 @@ pub(crate) fn parse_shorthand(
             out.push((P::FlexWrap, wrap.unwrap_or(init)));
             true
         }
-        Sh::Flex => flex_shorthand(items, s, e, out),
+        Sh::Flex => flex_shorthand(data, items, s, e, out),
         Sh::ListStyle => {
             let c = comps(items, s, e);
             let mut ty = None;
@@ -1054,7 +1078,13 @@ pub(crate) fn parse_shorthand(
 
 /// `flex: none | [ <'flex-grow'> <'flex-shrink'>? || <'flex-basis'> ]` (CSS Flexbox 1 §7.2):
 /// omitted factors are 1, an omitted basis is 0; `auto` is `1 1 auto`.
-fn flex_shorthand(items: &[Item], s: usize, e: usize, out: &mut Vec<(PropId, Value)>) -> bool {
+fn flex_shorthand(
+    data: &mut SheetData,
+    items: &[Item],
+    s: usize,
+    e: usize,
+    out: &mut Vec<(PropId, Value)>,
+) -> bool {
     use PropId as P;
     let c = comps(items, s, e);
     if let [k] = c.as_slice() {
@@ -1096,7 +1126,7 @@ fn flex_shorthand(items: &[Item], s: usize, e: usize, out: &mut Vec<(PropId, Val
         if basis.is_some() {
             return false;
         }
-        match longhand_component(P::FlexBasis, items, k, it) {
+        match longhand_component(data, P::FlexBasis, items, k, it) {
             Some(v) => basis = Some(v),
             None => return false,
         }

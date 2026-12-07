@@ -754,8 +754,70 @@ fn box_len(v: Value, em: i32, ctx: &Ctx<'_>) -> Option<Length> {
         Value::Kw(Kw::Auto | Kw::None | Kw::MinContent | Kw::MaxContent | Kw::FitContent) => {
             Some(Length::Auto)
         }
+        v => len_value(v, em, ctx),
+    }
+}
+
+/// A `<length-percentage>` value (a length, a percentage or a computed math function).
+fn len_value(v: Value, em: i32, ctx: &Ctx<'_>) -> Option<Length> {
+    match v {
         Value::Len(x, u) => Some(compute_len(x, u, em, ctx)),
+        Value::Mix(px, pct) => Some(Length::Calc(
+            to_fixed(px as f64),
+            to_fixed(pct as f64),
+        )),
         _ => None,
+    }
+}
+
+/// Evaluate the math function `toks` for property `p` (CSS Values 4 §10.12): every unit but
+/// `%` folds into px; percentages of the font size (`font-size`, `line-height`) fold too.
+/// Properties that take no negative values clamp to 0. A value that does not evaluate is
+/// invalid at computed-value time: `unset`.
+fn calc_value(p: PropId, toks: &[crate::syntax::Item], s: &ComputedStyle, ctx: &Ctx<'_>) -> Value {
+    use PropId as P;
+    use crate::calc::{self, Calc};
+    let em = if p == P::FontSize {
+        ctx.parent.font_size
+    } else {
+        s.font_size
+    };
+    let to_px = |v: f64, u: Unit| match compute_len(v as f32, u, em, ctx) {
+        Length::Px(x) => Some(x as f64 / PX as f64),
+        _ => None,
+    };
+    let Some(Calc::Len { mut px, mut pct }) = calc::eval(toks, 0, &to_px) else {
+        return Value::Wide(Wide::Unset);
+    };
+    if matches!(p, P::FontSize | P::LineHeight) {
+        px += pct / 100.0 * em as f64 / PX as f64;
+        pct = 0.0;
+    }
+    let nonneg = !matches!(
+        p,
+        P::Top
+            | P::Right
+            | P::Bottom
+            | P::Left
+            | P::MarginTop
+            | P::MarginRight
+            | P::MarginBottom
+            | P::MarginLeft
+            | P::TextIndent
+            | P::VerticalAlign
+    );
+    // CSS Values 4 §10.12: clamp a result outside the property's range. With a percentage
+    // part the sign is known only at used-value time; layout clamps sizes there.
+    if nonneg && pct == 0.0 {
+        px = px.max(0.0);
+    }
+    let f = |v: f64| v.clamp(-1e9, 1e9) as f32;
+    if pct == 0.0 {
+        Value::Len(f(px), Unit::Px)
+    } else if px == 0.0 {
+        Value::Len(f(pct), Unit::Percent)
+    } else {
+        Value::Mix(f(px), f(pct))
     }
 }
 
@@ -937,6 +999,10 @@ fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId) {
 /// Apply one cascaded value of `p` to `s`.
 fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>, ctx: &Ctx<'_>) {
     use PropId as P;
+    let v = match v {
+        Value::Calc(r) => calc_value(p, view.tokens(r), s, ctx),
+        v => v,
+    };
     let wide = match v {
         Value::Wide(w) => Some(w),
         _ => None,
@@ -1060,8 +1126,7 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
             }
         }
         P::PaddingTop | P::PaddingRight | P::PaddingBottom | P::PaddingLeft => {
-            if let Value::Len(x, u) = v {
-                let l = compute_len(x, u, em, ctx);
+            if let Some(l) = len_value(v, em, ctx) {
                 match p {
                     P::PaddingTop => s.padding.top = l,
                     P::PaddingRight => s.padding.right = l,
@@ -1206,8 +1271,8 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
             }
         }
         P::TextIndent => {
-            if let Value::Len(x, u) = v {
-                s.text_indent = compute_len(x, u, em, ctx);
+            if let Some(l) = len_value(v, em, ctx) {
+                s.text_indent = l;
             }
         }
         P::TextDecorationLine => {
@@ -1327,8 +1392,10 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
                     _ => VerticalAlign::Baseline,
                 }
             }
-            Value::Len(x, u) => {
-                s.vertical_align = VerticalAlign::Length(compute_len(x, u, em, ctx))
+            v @ (Value::Len(..) | Value::Mix(..)) => {
+                if let Some(l) = len_value(v, em, ctx) {
+                    s.vertical_align = VerticalAlign::Length(l);
+                }
             }
             _ => {}
         },
@@ -1376,10 +1443,11 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
                     _ => FlexBasis::Auto,
                 }
             }
-            Value::Len(x, u) => {
-                let l = match compute_len(x, u, em, ctx) {
-                    Length::Px(v) => Length::Px(v.max(0)),
-                    l => l,
+            v @ (Value::Len(..) | Value::Mix(..)) => {
+                let l = match len_value(v, em, ctx) {
+                    Some(Length::Px(v)) => Length::Px(v.max(0)),
+                    Some(l) => l,
+                    None => Length::Auto,
                 };
                 s.flex_basis = FlexBasis::Length(l);
             }
@@ -1434,10 +1502,10 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
         P::RowGap | P::ColumnGap => {
             let g = match v {
                 Value::Kw(Kw::Normal) => Some(Length::Auto),
-                Value::Len(x, u) => Some(match compute_len(x, u, em, ctx) {
-                    Length::Px(v) => Length::Px(v.max(0)),
+                v @ (Value::Len(..) | Value::Mix(..)) => match len_value(v, em, ctx) {
+                    Some(Length::Px(v)) => Some(Length::Px(v.max(0))),
                     l => l,
-                }),
+                },
                 _ => None,
             };
             if let Some(g) = g {

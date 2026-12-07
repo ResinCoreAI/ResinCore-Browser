@@ -3,6 +3,19 @@
 use crate::{Case, case};
 
 pub const CASES: &[Case] = &[
+    // ---- closed <details>: only the first summary is rendered (HTML §15.5.4)
+    case!(
+        "misc-details-closed",
+        800,
+        r#"<details style="display:block"><summary id=s style="display:block">ab</summary><p id=p>cd</p>ef<summary id=t>gh</summary></details><div id=after style="display:block">x</div>"#,
+        ["s = 0 0 800 16", "p.count = 0", "t.count = 0", "after = 0 16 800 16"]
+    ),
+    case!(
+        "misc-details-open",
+        800,
+        r#"<details open style="display:block"><summary id=s style="display:block">ab</summary><p id=p style="display:block">cd</p></details>"#,
+        ["s = 0 0 800 16", "p = 0 16 800 16"]
+    ),
     // ---- list markers (disc: 5/16 em square left of the content box, centered on x-height)
     case!(
         "misc-list-disc",

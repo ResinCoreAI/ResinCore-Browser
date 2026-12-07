@@ -43,6 +43,7 @@
 #[rustfmt::skip]
 mod generated;
 
+mod calc;
 mod cascade;
 pub mod color;
 mod computed;

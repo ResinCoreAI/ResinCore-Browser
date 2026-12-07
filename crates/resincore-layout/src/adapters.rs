@@ -118,6 +118,7 @@ fn length(l: css::Length) -> Length {
         css::Length::Auto => Length::Auto,
         css::Length::Px(v) => Length::Px(v),
         css::Length::Percent(p) => Length::Percent(p),
+        css::Length::Calc(v, p) => Length::Calc(v, p),
     }
 }
 

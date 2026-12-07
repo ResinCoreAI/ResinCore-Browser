@@ -488,6 +488,13 @@ impl Builder<'_> {
     /// Returns `true` when the children of `node` should be walked. Every element pushes one
     /// entry; text pushes none.
     fn enter(&mut self, node: NodeRef<'_>) -> Result<bool, LayoutError> {
+        if hidden_in_closed_details(node) {
+            if node.kind() == NodeKind::Element {
+                let top = self.top();
+                self.push(EntryKind::Leaf, top.deco, top.cb, 0);
+            }
+            return Ok(false);
+        }
         match node.kind() {
             NodeKind::Text => {
                 let text = node.text().unwrap_or("");
@@ -1141,11 +1148,45 @@ fn parse_int(s: &str) -> Option<i32> {
     Some(v.clamp(-(1 << 24), 1 << 24) as i32)
 }
 
+/// A child of a closed `<details>` other than its first `<summary>`: the details element's
+/// content slot is not rendered (HTML §15.5.4), whatever the child's `display`.
+fn hidden_in_closed_details(node: NodeRef<'_>) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    let html = |n: NodeRef<'_>, name| {
+        n.kind() == NodeKind::Element
+            && n.namespace() == resincore_dom::Namespace::Html
+            && n.name() == name
+    };
+    if !html(parent, atoms::DETAILS) || parent.attr(atoms::OPEN).is_some() {
+        return false;
+    }
+    if !html(node, atoms::SUMMARY) {
+        return true;
+    }
+    // Only the first summary child is the summary; later ones are content. The scan is
+    // bounded: a summary after 4,096 siblings counts as content.
+    let mut k = parent.first_child();
+    for _ in 0..4096 {
+        let Some(c) = k else { break };
+        if html(c, atoms::SUMMARY) {
+            return c.id() != node.id();
+        }
+        k = c.next_sibling();
+    }
+    true
+}
+
 /// Clamp every length of an adapter-provided style into the coordinate range.
 fn sanitize_style(mut s: LayoutStyle) -> LayoutStyle {
     let fix = |l: Length| match l {
         Length::Px(v) => Length::Px(v.clamp(-MAX_COORD, MAX_COORD)),
         Length::Percent(p) => Length::Percent(p.clamp(-6400 * 10_000, 6400 * 10_000)),
+        Length::Calc(v, p) => Length::Calc(
+            v.clamp(-MAX_COORD, MAX_COORD),
+            p.clamp(-6400 * 10_000, 6400 * 10_000),
+        ),
         Length::Auto => Length::Auto,
     };
     for v in s.inset.iter_mut().chain(s.margin.iter_mut()) {
@@ -1155,12 +1196,15 @@ fn sanitize_style(mut s: LayoutStyle) -> LayoutStyle {
         *v = match fix(*v) {
             Length::Px(p) => Length::Px(p.max(0)),
             Length::Percent(p) => Length::Percent(p.max(0)),
+            // A negative result is clamped where it is resolved.
+            l @ Length::Calc(..) => l,
             Length::Auto => Length::Px(0),
         };
     }
     let nonneg = |l: Length| match fix(l) {
         Length::Px(v) => Length::Px(v.max(0)),
         Length::Percent(p) => Length::Percent(p.max(0)),
+        l @ Length::Calc(..) => l,
         Length::Auto => Length::Auto,
     };
     s.width = nonneg(s.width);
@@ -1202,6 +1246,7 @@ fn nonzero(l: Length) -> bool {
     match l {
         Length::Px(v) => v != 0,
         Length::Percent(p) => p != 0,
+        Length::Calc(v, p) => v != 0 || p != 0,
         Length::Auto => false,
     }
 }
