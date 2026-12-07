@@ -1,8 +1,11 @@
-# Runs only when started by hand (Actions tab -> CI -> Run workflow), because
-# CI minutes cost money. Day-to-day checks run locally with `cargo xtask ci`.
+# Runs on every pull request, on pushes to main, and by hand (Actions tab ->
+# CI -> Run workflow). `cargo xtask ci` runs the same checks locally.
 name: CI
 
 on:
+  pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -29,6 +32,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: generated tables are up to date
+        run: cargo xtask gen all --check
 
   test:
     name: test (${{ matrix.os }})
@@ -43,6 +48,8 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: vendored test data is byte-exact after checkout
+        run: cargo xtask vendor-check
       - run: cargo test --workspace
 
   deny:
@@ -106,12 +113,12 @@ jobs:
       - run: cargo build --release -p patina-shell
       - name: Cold-start budget (300 ms median)
         shell: bash
-        run: cargo xtask bench-startup --bin target/release/patina --runs 30 --max-ms 300 -- --version
-      - name: Binary size budget (4 MiB)
+        run: cargo xtask bench-startup --bin target/release/resincore --runs 30 --max-ms 300 -- --version
+      - name: Binary size budget (5 MiB)
         shell: bash
         run: |
-          bin=target/release/patina
-          [ -f "$bin" ] || bin=target/release/patina.exe
+          bin=target/release/resincore
+          [ -f "$bin" ] || bin=target/release/resincore.exe
           size=$(wc -c < "$bin")
           echo "release binary: $size bytes"
-          [ "$size" -le 4194304 ] || { echo "::error::binary is $size bytes (budget 4 MiB)"; exit 1; }
+          [ "$size" -le 5242880 ] || { echo "::error::binary is $size bytes (budget 5 MiB)"; exit 1; }

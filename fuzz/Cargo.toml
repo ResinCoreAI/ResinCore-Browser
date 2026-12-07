@@ -12,6 +12,15 @@ libfuzzer-sys = "0.4"
 patina-url = { path = "../crates/patina-url" }
 patina-net = { path = "../crates/patina-net" }
 patina-update = { path = "../crates/patina-update" }
+patina-common = { path = "../crates/patina-common" }
+patina-encoding = { path = "../crates/patina-encoding" }
+patina-dom = { path = "../crates/patina-dom", features = ["invariants"] }
+patina-html = { path = "../crates/patina-html" }
+patina-dump = { path = "../crates/patina-dump" }
+patina-inflate = { path = "../crates/patina-inflate" }
+# Reference decoder for the `inflate_diff` differential target only (ADR 0011 build/test tool,
+# ADR 0013); never a dependency of any shipped crate.
+miniz_oxide = "0.8"
 
 [[bin]]
 name = "url_parse"
@@ -37,6 +46,97 @@ bench = false
 [[bin]]
 name = "github_release"
 path = "fuzz_targets/github_release.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "encoding_decode"
+path = "fuzz_targets/encoding_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "encoding_sniff"
+path = "fuzz_targets/encoding_sniff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "html_tokenizer"
+path = "fuzz_targets/html_tokenizer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "html_tree"
+path = "fuzz_targets/html_tree.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "html_fragment"
+path = "fuzz_targets/html_fragment.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dom_mutation"
+path = "fuzz_targets/dom_mutation.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dump_render"
+path = "fuzz_targets/dump_render.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "inflate"
+path = "fuzz_targets/inflate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "inflate_diff"
+path = "fuzz_targets/inflate_diff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_response_seq"
+path = "fuzz_targets/http_response_seq.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "content_decode"
+path = "fuzz_targets/content_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "url_idna"
+path = "fuzz_targets/url_idna.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mime_content_type"
+path = "fuzz_targets/mime_content_type.rs"
 test = false
 doc = false
 bench = false

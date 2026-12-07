@@ -1,6 +1,6 @@
 [package]
 name = "patina-shell"
-description = "The Patina web browser"
+description = "ResinCore Browser"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,13 +10,20 @@ authors.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "patina"
+name = "resincore"
 path = "src/main.rs"
 
 [dependencies]
+patina-dump.workspace = true
+patina-encoding.workspace = true
+patina-html.workspace = true
 patina-net.workspace = true
 patina-update.workspace = true
 patina-url.workspace = true
+
+[dev-dependencies]
+patina-inflate.workspace = true
+patina-testutil.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "patina-encoding"
+description = "WHATWG Encoding Standard: labels, decoders and HTML encoding sniffing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+patina-testutil.workspace = true
+
+[lints]
+workspace = true

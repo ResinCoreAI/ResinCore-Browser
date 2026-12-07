@@ -1,6 +1,6 @@
 # Design — เฟส 0: Foundation
 
-> สถานะ: ใช้งาน (โค้ดกำลังเขียนตามเอกสารนี้) · ผู้ดูแล: Patina core team
+> สถานะ: ใช้งาน (โค้ดกำลังเขียนตามเอกสารนี้) · ผู้ดูแล: ResinCore core team
 > ขอบเขต: workspace, `patina-url`, `patina-net`, CLI `patina fetch`, CI, fuzzing, startup benchmark
 > ระบบอัปเดตมีเอกสารแยก: [auto-update.md](auto-update.md)
 > Acceptance criteria: [ROADMAP เฟส 0](../ROADMAP.md#เฟส-0--foundation)
@@ -101,7 +101,7 @@ let mut body = resp.into_body();                 // impl std::io::Read, streamin
 ### 4.3 Request
 
 - เมธอด: `GET`, `HEAD` (เฟส 0)
-- Header ที่ส่งเสมอ: `Host` (รวม port ถ้าไม่ใช่ default), `User-Agent: Patina/<version>`, `Accept: */*`, `Accept-Encoding: identity`, `Connection: close`
+- Header ที่ส่งเสมอ: `Host` (รวม port ถ้าไม่ใช่ default), `User-Agent: ResinCore/<version>`, `Accept: */*`, `Accept-Encoding: identity`, `Connection: close`
 - Request target: origin-form (`path?query`); fragment ไม่ถูกส่ง
 - Header จากผู้เรียก: ชื่อต้องเป็น token ตาม RFC 9110, ค่าห้ามมี CR/LF/NUL — ผิด = error ก่อนเปิด connection (กัน header injection)
 - Userinfo ใน URL (`user:pass@`) ไม่ถูกแปลงเป็น `Authorization` ในเฟส 0 และถูกตัดออกจาก `Host`

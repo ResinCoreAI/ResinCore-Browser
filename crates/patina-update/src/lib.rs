@@ -5,7 +5,7 @@
 //! GitHub (and the network) is treated as untrusted transport. A release is
 //! installed only if:
 //!
-//! 1. its `patina-update.json` manifest carries a valid ed25519 signature from
+//! 1. its `resincore-update.json` manifest carries a valid ed25519 signature from
 //!    a key compiled into this binary ([`keys::TRUSTED_KEYS`]);
 //! 2. the manifest version equals the release tag and is strictly newer than
 //!    the running version (no downgrades, no replay of old manifests);
@@ -37,7 +37,7 @@ pub use state::UpdateState;
 pub use version::Version;
 
 /// The GitHub repository releases are published to.
-pub const REPOSITORY: &str = "luraselenehalo/Patina-browser";
+pub const REPOSITORY: &str = "ResinCoreAI/ResinCore-Browser";
 /// GitHub REST API base URL.
 pub const API_BASE: &str = "https://api.github.com";
 /// The only hosts the updater will talk to (including redirect targets).
@@ -154,21 +154,29 @@ pub trait Fetch: Send + Sync {
     fn get(&self, url: &str, max_bytes: usize, accept: &str) -> Result<Vec<u8>, Error>;
 }
 
+/// The updater's HTTP client: HTTPS only, [`ALLOWED_HOSTS`] only, and no
+/// content codings (`Accept-Encoding: identity`, bodies never decoded), so
+/// the update path does not run the decompressor at all.
+fn net_client(max_bytes: usize) -> patina_net::Client {
+    let limits = patina_net::Limits {
+        max_body_bytes: max_bytes,
+        ..Default::default()
+    };
+    patina_net::Client::new()
+        .https_only(true)
+        .allowed_hosts(ALLOWED_HOSTS.iter().copied())
+        .accept_compressed(false)
+        .limits(limits)
+        .timeout(Duration::from_secs(60))
+}
+
 /// [`Fetch`] over `patina-net`: HTTPS only, [`ALLOWED_HOSTS`] only.
 #[derive(Debug, Default)]
 pub struct NetFetch;
 
 impl Fetch for NetFetch {
     fn get(&self, url: &str, max_bytes: usize, accept: &str) -> Result<Vec<u8>, Error> {
-        let limits = patina_net::Limits {
-            max_body_bytes: max_bytes,
-            ..Default::default()
-        };
-        let client = patina_net::Client::new()
-            .https_only(true)
-            .allowed_hosts(ALLOWED_HOSTS.iter().copied())
-            .limits(limits)
-            .timeout(Duration::from_secs(60));
+        let client = net_client(max_bytes);
         let url = patina_url::Url::parse(url)
             .map_err(|e| Error::Net(patina_net::Error::InvalidUrl(e)))?;
         let request = patina_net::Request::get(url)
@@ -296,22 +304,32 @@ impl Updater {
                 .map(|a| a.browser_download_url.clone())
                 .ok_or_else(|| Error::MissingAsset(name.to_owned()))
         };
-        // A release whose assets are still uploading (or that predates the
-        // updater) is "no update yet", not a hard error.
-        if release.asset(manifest::MANIFEST_NAME).is_none()
-            || release.asset(manifest::SIGNATURE_NAME).is_none()
-        {
-            return Ok(None);
-        }
+        // Prefer the current manifest name; fall back to the pre-rename name for
+        // releases published before the product became ResinCore Browser.
+        let has = |m: &str, s: &str| release.asset(m).is_some() && release.asset(s).is_some();
+        let (manifest_name, signature_name) =
+            if has(manifest::MANIFEST_NAME, manifest::SIGNATURE_NAME) {
+                (manifest::MANIFEST_NAME, manifest::SIGNATURE_NAME)
+            } else if has(
+                manifest::LEGACY_MANIFEST_NAME,
+                manifest::LEGACY_SIGNATURE_NAME,
+            ) {
+                (
+                    manifest::LEGACY_MANIFEST_NAME,
+                    manifest::LEGACY_SIGNATURE_NAME,
+                )
+            } else {
+                // A release whose assets are still uploading (or that predates the
+                // updater) is "no update yet", not a hard error.
+                return Ok(None);
+            };
         let octets = "application/octet-stream";
-        let manifest_bytes = self.fetch.get(
-            &asset_url(manifest::MANIFEST_NAME)?,
-            MAX_MANIFEST_BYTES,
-            octets,
-        )?;
+        let manifest_bytes =
+            self.fetch
+                .get(&asset_url(manifest_name)?, MAX_MANIFEST_BYTES, octets)?;
         let signature = self
             .fetch
-            .get(&asset_url(manifest::SIGNATURE_NAME)?, 4 * 1024, octets)?;
+            .get(&asset_url(signature_name)?, 4 * 1024, octets)?;
         let keys: Vec<&str> = self.keys.iter().map(String::as_str).collect();
         let manifest = Manifest::verify_and_parse(&manifest_bytes, &signature, &keys)?;
 
@@ -436,7 +454,7 @@ pub fn spawn_background_check(
         return None;
     }
     let spawned = std::thread::Builder::new()
-        .name("patina-update-check".into())
+        .name("resincore-update-check".into())
         .spawn(move || {
             let result = updater.check();
             if let Ok(found) = &result {
@@ -457,6 +475,14 @@ mod tests {
     use std::sync::Mutex;
 
     const T: &str = "test-target";
+
+    /// The update path must keep sending `Accept-Encoding: identity` and
+    /// never decode bodies. `patina-net` maps `accepts_compressed() ==
+    /// false` to exactly that (tested there against a local server).
+    #[test]
+    fn updater_client_requests_identity() {
+        assert!(!net_client(1024).accepts_compressed());
+    }
 
     #[derive(Default)]
     struct Stub {
@@ -487,9 +513,9 @@ mod tests {
         };
         format!(
             r#"{{"tag_name":"{tag}","html_url":"https://github.com/r","prerelease":{prerelease},"assets":[{},{},{}]}}"#,
-            a("patina-update.json"),
-            a("patina-update.json.sig"),
-            a(&format!("patina-{T}"))
+            a("resincore-update.json"),
+            a("resincore-update.json.sig"),
+            a(&format!("resincore-{T}"))
         )
     }
 
@@ -506,12 +532,14 @@ mod tests {
             format!("{API_BASE}/repos/{REPOSITORY}/releases?per_page=10"),
             format!("[{}]", release_json(tag, true)).into_bytes(),
         );
+        stub.routes.insert(
+            "https://dl/resincore-update.json.sig".into(),
+            key.sign(&json),
+        );
         stub.routes
-            .insert("https://dl/patina-update.json.sig".into(), key.sign(&json));
+            .insert("https://dl/resincore-update.json".into(), json);
         stub.routes
-            .insert("https://dl/patina-update.json".into(), json);
-        stub.routes
-            .insert(format!("https://dl/patina-{T}"), bin.clone());
+            .insert(format!("https://dl/resincore-{T}"), bin.clone());
         Fixture { key, stub, bin }
     }
 
@@ -525,6 +553,32 @@ mod tests {
         (u, f.bin)
     }
 
+    /// Releases published before the rename only carry `patina-update.json`.
+    fn legacy_fixture(tag: &str, version: &str) -> Fixture {
+        let mut f = fixture(tag, version, "stable");
+        let routes = std::mem::take(&mut f.stub.routes);
+        for (url, body) in routes {
+            let url = url.replace("resincore-update.json", "patina-update.json");
+            let body = if url.contains("/releases") {
+                String::from_utf8(body)
+                    .unwrap()
+                    .replace("resincore-update.json", "patina-update.json")
+                    .into_bytes()
+            } else {
+                body
+            };
+            f.stub.routes.insert(url, body);
+        }
+        f
+    }
+
+    #[test]
+    fn falls_back_to_pre_rename_manifest_name() {
+        let (u, _) = updater(legacy_fixture("v0.2.0", "0.2.0"), "0.1.0", Channel::Stable);
+        let update = u.check().unwrap().expect("update via legacy manifest name");
+        assert_eq!(update.version.to_string(), "0.2.0");
+    }
+
     #[test]
     fn finds_downloads_and_installs_update() {
         let (u, bin) = updater(
@@ -535,7 +589,7 @@ mod tests {
         let update = u.check().unwrap().expect("update available");
         assert_eq!(update.version.to_string(), "0.2.0");
         let dir = tempfile::tempdir().unwrap();
-        let exe = dir.path().join("patina");
+        let exe = dir.path().join("resincore");
         std::fs::write(&exe, b"OLD").unwrap();
         u.install_with(&update, &exe, |_| Ok(())).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), bin);
@@ -590,7 +644,7 @@ mod tests {
         let mut f = fixture("v0.2.0", "0.2.0", "stable");
         f.stub
             .routes
-            .insert(format!("https://dl/patina-{T}"), b"EVIL-BINARY".to_vec());
+            .insert(format!("https://dl/resincore-{T}"), b"EVIL-BINARY".to_vec());
         let (u, _) = updater(f, "0.1.0", Channel::Stable);
         let update = u.check().unwrap().unwrap();
         // Oversized: refused by the transport's size cap before reaching us.
@@ -601,7 +655,7 @@ mod tests {
         let mut f = fixture("v0.2.0", "0.2.0", "stable");
         f.stub
             .routes
-            .insert(format!("https://dl/patina-{T}"), b"EVIL-BINAR".to_vec());
+            .insert(format!("https://dl/resincore-{T}"), b"EVIL-BINAR".to_vec());
         let (u, _) = updater(f, "0.1.0", Channel::Stable);
         let update = u.check().unwrap().unwrap();
         assert!(matches!(u.download(&update), Err(Error::ChecksumMismatch)));

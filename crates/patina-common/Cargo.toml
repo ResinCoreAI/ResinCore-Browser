@@ -1,0 +1,18 @@
+[package]
+name = "patina-common"
+description = "Shared engine primitives for Patina: atoms, generational arenas, bounded buffers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+patina-testutil.workspace = true
+
+[lints]
+workspace = true

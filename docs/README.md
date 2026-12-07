@@ -1,7 +1,9 @@
-# เอกสารของ Patina
+# เอกสารของ ResinCore Browser
 
-Patina คือ web browser ที่เขียนใหม่ทั้งหมดด้วย Rust: engine ของเราเอง, เปิดเร็ว, กินแรมน้อย, ปลอดภัย, และรองรับภาษาไทยดีเยี่ยม
-เจ้าของโปรเจกต์: Mrgunshi (ResinCore / Mrgunshi Studio) · ผู้ดูแลเอกสาร: Patina core team
+ResinCore Browser คือ web browser ที่เขียนใหม่ทั้งหมดด้วย Rust: engine ของเราเอง, เปิดเร็ว, กินแรมน้อย, ปลอดภัย, และรองรับภาษาไทยดีเยี่ยม
+เจ้าของโปรเจกต์: Mrgunshi (ResinCore / Mrgunshi Studio) · ผู้ดูแลเอกสาร: ResinCore core team
+
+> **ชื่อ:** ผลิตภัณฑ์ชื่อ **ResinCore Browser** (binary `resincore`, repo `ResinCoreAI/ResinCore-Browser`) · **Patina** คือชื่อรหัสของ engine และ codebase — crate ทั้งหมดยังขึ้นต้นด้วย `patina-` และ JavaScript engine ชื่อ PatinaScript · เอกสารที่เขียนก่อน 2026-12-06 อาจเรียกผลิตภัณฑ์ว่า Patina
 
 ## เริ่มอ่านที่ไหน
 
@@ -11,7 +13,7 @@ Patina คือ web browser ที่เขียนใหม่ทั้งห
 | รู้ว่าตอนนี้ทำอะไร ต่อไปทำอะไร และ "เสร็จ" วัดอย่างไร | [ROADMAP.md](ROADMAP.md) |
 | รู้ว่า browser จะมีฟีเจอร์อะไร เมื่อไร | [FEATURES.md](FEATURES.md) |
 | รู้ว่าอะไรอาจทำให้โปรเจกต์พลาด และรับมืออย่างไร | [RISKS.md](RISKS.md) |
-| เขียนโค้ดของเฟสปัจจุบัน | [design/phase-0.md](design/phase-0.md), [design/auto-update.md](design/auto-update.md) |
+| เขียนโค้ดของเฟสปัจจุบัน | [design/phase-1.md](design/phase-1.md) (เฟส 0: [design/phase-0.md](design/phase-0.md), [design/auto-update.md](design/auto-update.md)) |
 | รู้ว่าทำไมตัดสินใจแบบนี้ | [decisions/](decisions/) |
 
 ## เป้าหมายที่ห้ามละเมิด
@@ -32,6 +34,7 @@ Patina คือ web browser ที่เขียนใหม่ทั้งห
 |---|---|---|
 | [phase-0.md](design/phase-0.md) | URL parser, HTTP/1.1 client บน rustls, CLI `patina fetch`, CI, fuzzing, startup benchmark | ใช้งาน |
 | [auto-update.md](design/auto-update.md) | `patina-update`: GitHub Releases, manifest ลงนาม ed25519, การติดตั้งและ rollback | ใช้งาน (มีคำถามเปิดใน §10) |
+| [phase-1.md](design/phase-1.md) | Text Browser: atom/arena, Encoding Standard, HTML tokenizer + tree builder, arena DOM, `patina dump`, gzip/deflate, connection pool, UTS #46, work package | ใช้งาน |
 
 ## Architecture Decision Records (`decisions/`)
 
@@ -47,10 +50,13 @@ Patina คือ web browser ที่เขียนใหม่ทั้งห
 | [0006](decisions/0006-allocator.md) | Allocator: system เป็นค่าเริ่มต้น, ตัดสินใหม่ด้วยผลวัด | Accepted (เฟส 0–1) |
 | [0007](decisions/0007-idna-uts46-scope.md) | ขอบเขต IDNA/UTS #46 ใน `patina-url` | Accepted |
 | [0008](decisions/0008-lean-process-model-and-software-first-rendering.md) | Lean process model และ software-first rendering | **Proposed** |
-| [0009](decisions/0009-compression-codecs.md) | Compression codec | **Proposed** |
+| [0009](decisions/0009-compression-codecs.md) | Compression codec (เหลือเฉพาะ brotli/zstd) | **Proposed** |
 | [0010](decisions/0010-patinascript-constraints.md) | ข้อจำกัดเชิงออกแบบของ PatinaScript | **Proposed** |
 | [0011](decisions/0011-dependency-and-unsafe-policy.md) | นโยบาย dependency และ `unsafe` | Accepted |
 | [0012](decisions/0012-measurement-definitions.md) | นิยามการวัด startup และ RAM | **Proposed** |
+| [0013](decisions/0013-inflate-in-house.md) | gzip/deflate: เขียน inflate เองในเฟส 1 | Accepted |
+| [0014](decisions/0014-atom-table-per-document.md) | Dynamic atom อยู่ใน `AtomTable` ของเอกสาร | Accepted |
+| [0015](decisions/0015-external-data-and-test-crates.md) | ข้อมูลภายนอก (vendor/lock) และ crate สำหรับ test/วัดผล | Accepted |
 
 ADR ที่เป็น **Proposed** รอการยืนยันจากเจ้าของโปรเจกต์ เพราะเปลี่ยนจากร่างแรกของแผนหรือเป็นการตีความ non-negotiable
 

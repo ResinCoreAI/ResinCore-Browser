@@ -1,0 +1,3353 @@
+#document
+| <!DOCTYPE html>
+| <html>
+|   lang="th"
+|   <head>
+|     "
+"
+|     <meta>
+|       charset="UTF-8"
+|     "
+"
+|     <meta>
+|       content="width=device-width, initial-scale=1"
+|       name="viewport"
+|     "
+"
+|     <title>
+|       "คู่มือ Example Weather API v2 — เอกสารสำหรับนักพัฒนา"
+|     "
+"
+|     <link>
+|       href="/docs/assets/theme.css"
+|       rel="stylesheet"
+|     "
+"
+|     <style>
+|       "
+pre { background: #f6f8fa; padding: 12px; overflow-x: auto; tab-size: 4 }
+code { font-family: "Sarabun Mono", Menlo, monospace }
+table.data td.num { text-align: right; font-variant-numeric: tabular-nums }
+details > summary { cursor: pointer; font-weight: 600 }
+"
+|     "
+"
+|   "
+"
+|   <body>
+|     "
+"
+|     <header>
+|       class="docs-header"
+|       "
+  "
+|       <a>
+|         class="brand"
+|         href="/docs/"
+|         "Example Weather "
+|         <span>
+|           lang="en"
+|           "Developer"
+|       "
+  "
+|       <nav>
+|         aria-label="ผลิตภัณฑ์"
+|         <a>
+|           href="/docs/api/"
+|           "API"
+|         " "
+|         <a>
+|           href="/docs/sdk/"
+|           "SDK"
+|         " "
+|         <a>
+|           href="/status/"
+|           "สถานะระบบ"
+|         " "
+|         <a>
+|           href="/pricing/"
+|           "ราคา"
+|       "
+  "
+|       <form>
+|         action="/docs/search"
+|         role="search"
+|         <input>
+|           aria-label="ค้นหาในเอกสาร"
+|           name="q"
+|           placeholder="ค้นหาในเอกสาร"
+|           type="search"
+|       "
+"
+|     "
+"
+|     <div>
+|       class="docs-layout"
+|       "
+"
+|       <nav>
+|         aria-label="สารบัญ"
+|         class="docs-toc"
+|         "
+"
+|         <p>
+|           class="toc-title"
+|           "ในหน้านี้"
+|         "
+"
+|         <ol>
+|           "
+  "
+|           <li>
+|             <a>
+|               href="#overview"
+|               "ภาพรวม"
+|           "
+  "
+|           <li>
+|             <a>
+|               href="#getting-started"
+|               "เริ่มต้นใช้งาน"
+|             "
+    "
+|             <ol>
+|               <li>
+|                 <a>
+|                   href="#api-key"
+|                   "การขอคีย์ API"
+|               <li>
+|                 <a>
+|                   href="#auth"
+|                   "การยืนยันตัวตน"
+|           "
+  "
+|           <li>
+|             <a>
+|               href="#endpoints"
+|               "Endpoint"
+|             "
+    "
+|             <ol>
+|               <li>
+|                 <a>
+|                   href="#current"
+|                   <code>
+|                     "GET /v2/current"
+|               <li>
+|                 <a>
+|                   href="#forecast"
+|                   <code>
+|                     "GET /v2/forecast"
+|               <li>
+|                 <a>
+|                   href="#stations-ep"
+|                   <code>
+|                     "GET /v2/stations"
+|           "
+  "
+|           <li>
+|             <a>
+|               href="#errors"
+|               "รหัสข้อผิดพลาด"
+|           "
+  "
+|           <li>
+|             <a>
+|               href="#rate-limit"
+|               "การจำกัดอัตรา"
+|           "
+  "
+|           <li>
+|             <a>
+|               href="#samples"
+|               "ตัวอย่างโค้ด"
+|           "
+  "
+|           <li>
+|             <a>
+|               href="#stations"
+|               "รายชื่อสถานี"
+|           "
+  "
+|           <li>
+|             <a>
+|               href="#faq"
+|               "คำถามที่พบบ่อย"
+|           "
+  "
+|           <li>
+|             <a>
+|               href="#changelog"
+|               "ประวัติการเปลี่ยนแปลง"
+|           "
+"
+|         "
+"
+|       "
+"
+|       <main>
+|         class="docs-content"
+|         "
+"
+|         <h1>
+|           "คู่มือการใช้งาน Example Weather API เวอร์ชัน 2"
+|         "
+"
+|         <p>
+|           class="lead"
+|           "เอกสารนี้อธิบายวิธีเรียกใช้ "
+|           <abbr>
+|             title="Application Programming Interface"
+|             "API"
+|           " สำหรับดึงข้อมูลสภาพอากาศปัจจุบันและพยากรณ์ล่วงหน้าเจ็ดวันของสถานีตรวจวัดทั่วประเทศ เหมาะสำหรับนักพัฒนาที่คุ้นเคยกับ "
+|           <abbr>
+|             title="Hypertext Transfer Protocol"
+|             "HTTP"
+|           " และรูปแบบข้อมูล "
+|           <abbr>
+|             title="JavaScript Object Notation"
+|             "JSON"
+|           " เบื้องต้น"
+|         "
+"
+|         <p>
+|           class="meta"
+|           "ปรับปรุงล่าสุด "
+|           <time>
+|             datetime="2026-11-20"
+|             "20 พฤศจิกายน 2569"
+|           " · เวอร์ชันเอกสาร 2.4.1"
+|         "
+
+"
+|         <h2>
+|           id="overview"
+|           "ภาพรวม"
+|         "
+"
+|         <p>
+|           "Example Weather API เป็นบริการแบบ "
+|           <span>
+|             lang="en"
+|             "REST"
+|           " ที่ตอบกลับเป็น JSON เข้ารหัส UTF-8 ทุกครั้ง ทุกคำขอต้องส่งผ่าน HTTPS ไปยังโฮสต์ "
+|           <code>
+|             "api.example.co.th"
+|           " เท่านั้น คำขอที่ส่งผ่าน HTTP ธรรมดาจะถูกปฏิเสธด้วยรหัส "
+|           <code>
+|             "403"
+|           " ข้อมูลอุณหภูมิใช้หน่วยองศาเซลเซียส ความเร็วลมใช้หน่วยกิโลเมตรต่อชั่วโมง และเวลาทั้งหมดเป็นรูปแบบ "
+|           <a>
+|             href="https://www.example.org/iso8601"
+|             "ISO 8601"
+|           " ในเขตเวลา "
+|           <code>
+|             "+07:00"
+|           " เว้นแต่จะระบุพารามิเตอร์ "
+|           <var>
+|             "tz"
+|         "
+"
+|         <p>
+|           "ข้อความภาษาไทยในผลลัพธ์ เช่น ชื่อสถานีและคำอธิบายสภาพอากาศ จะส่งกลับตามลำดับอักขระแบบยูนิโคดมาตรฐาน หากแอปพลิเคชันของคุณต้องการแสดงผลเป็นภาษาอังกฤษ ให้ส่งส่วนหัว "
+|           <code>
+|             "Accept-Language: en"
+|           " มาด้วย"
+|         "
+
+"
+|         <h2>
+|           id="getting-started"
+|           "เริ่มต้นใช้งาน"
+|         "
+"
+|         <h3>
+|           id="api-key"
+|           "การขอคีย์ API"
+|         "
+"
+|         <p>
+|           "สมัครบัญชีนักพัฒนาที่ "
+|           <a>
+|             href="/console/"
+|             "คอนโซล"
+|           " แล้วเลือกเมนู "
+|           <b>
+|             "โครงการ"
+|           " → "
+|           <b>
+|             "สร้างคีย์ใหม่"
+|           " ระบบจะแสดงคีย์เพียงครั้งเดียว ให้คัดลอกเก็บไว้ในที่ปลอดภัยทันที หากทำคีย์หายต้องสร้างคีย์ใหม่และยกเลิกคีย์เดิม คีย์มีรูปแบบดังนี้"
+|         "
+"
+|         <pre>
+|           <code>
+|             "ewk_live_"
+|             <var>
+|               "XXXXXXXXXXXXXXXXXXXXXXXX"
+|         "
+"
+|         <p>
+|           "คีย์ที่ขึ้นต้นด้วย "
+|           <code>
+|             "ewk_test_"
+|           " ใช้กับสภาพแวดล้อมทดสอบ ซึ่งคืนข้อมูลจำลองและไม่นับโควตา"
+|         "
+"
+|         <h3>
+|           id="auth"
+|           "การยืนยันตัวตน"
+|         "
+"
+|         <p>
+|           "แนบคีย์ไปกับทุกคำขอในส่วนหัว "
+|           <code>
+|             "Authorization"
+|           " ตามรูปแบบ "
+|           <span>
+|             lang="en"
+|             "Bearer token"
+|         "
+"
+|         <h4>
+|           "ส่วนหัว Authorization"
+|         "
+"
+|         <pre>
+|           "Authorization: Bearer ewk_live_"
+|           <var>
+|             "คีย์ของคุณ"
+|           "
+Accept: application/json
+Accept-Language: th
+"
+|         "
+"
+|         <h5>
+|           "ข้อควรระวังเรื่องความปลอดภัย"
+|         "
+"
+|         <p>
+|           "อย่าฝังคีย์ไว้ในโค้ดฝั่งเบราว์เซอร์หรือแอปมือถือที่ผู้ใช้ถอดรหัสได้ ให้เรียก API ผ่านเซิร์ฟเวอร์ของคุณเองแล้วส่งเฉพาะข้อมูลที่จำเป็นต่อไปยังไคลเอนต์"
+|         "
+"
+|         <h6>
+|           "หมายเหตุ"
+|         "
+"
+|         <p>
+|           <small>
+|             "คีย์ที่ไม่ได้ใช้งานติดต่อกันเกินหนึ่งร้อยแปดสิบวันจะถูกระงับโดยอัตโนมัติ และจะมีอีเมลแจ้งเตือนล่วงหน้าสิบสี่วัน"
+|         "
+
+"
+|         <h2>
+|           id="endpoints"
+|           "Endpoint"
+|         "
+"
+|         <h3>
+|           id="current"
+|           <code>
+|             "GET /v2/current"
+|         "
+"
+|         <p>
+|           "ดึงสภาพอากาศปัจจุบันของสถานีเดียว ข้อมูลอัปเดตทุกสิบนาที"
+|         "
+"
+|         <h4>
+|           "พารามิเตอร์"
+|         "
+"
+|         <dl>
+|           class="params"
+|           "
+  "
+|           <dt>
+|             <code>
+|               "station"
+|             " "
+|             <span>
+|               class="type"
+|               "string"
+|             " "
+|             <span>
+|               class="req"
+|               "จำเป็น"
+|           "
+  "
+|           <dd>
+|             "รหัสสถานี เช่น "
+|             <code>
+|               "TH-WX-0001"
+|             " ดูรายชื่อได้ที่ "
+|             <a>
+|               href="#stations"
+|               "ตารางสถานี"
+|           "
+  "
+|           <dt>
+|             <code>
+|               "units"
+|             " "
+|             <span>
+|               class="type"
+|               "string"
+|             " "
+|             <span>
+|               class="req"
+|               "ไม่จำเป็น"
+|           "
+  "
+|           <dd>
+|             <code>
+|               "metric"
+|             " (ค่าเริ่มต้น) หรือ "
+|             <code>
+|               "imperial"
+|           "
+  "
+|           <dt>
+|             <code>
+|               "tz"
+|             " "
+|             <span>
+|               class="type"
+|               "string"
+|             " "
+|             <span>
+|               class="req"
+|               "ไม่จำเป็น"
+|           "
+  "
+|           <dd>
+|             "เขตเวลาของผลลัพธ์ เช่น "
+|             <code>
+|               "Asia/Bangkok"
+|             " หรือ "
+|             <code>
+|               "UTC"
+|           "
+"
+|         "
+"
+|         <h4>
+|           "ตัวอย่างคำขอ"
+|         "
+"
+|         <pre>
+|           <code>
+|             class="language-shell"
+|             "curl -s "https://api.example.co.th/v2/current?station=TH-WX-0014" \
+  -H "Authorization: Bearer $EWK_KEY" \
+  -H "Accept-Language: th""
+|         "
+"
+|         <h4>
+|           "ตัวอย่างผลลัพธ์"
+|         "
+"
+|         <pre>
+|           <code>
+|             class="language-json"
+|             "{
+  "station": "TH-WX-0014",
+  "name": "เชียงใหม่",
+  "observed_at": "2026-11-20T09:40:00+07:00",
+  "temperature": 21.4,
+  "humidity": 78,
+  "wind": { "speed": 6.5, "direction": "NE" },
+  "condition": { "code": 801, "text": "มีเมฆบางส่วน" },
+  "pm25": 31
+}"
+|         "
+"
+|         <h3>
+|           id="forecast"
+|           <code>
+|             "GET /v2/forecast"
+|         "
+"
+|         <p>
+|           "พยากรณ์รายวันล่วงหน้าสูงสุดเจ็ดวัน"
+|         "
+"
+|         <h4>
+|           "พารามิเตอร์"
+|         "
+"
+|         <dl>
+|           class="params"
+|           "
+  "
+|           <dt>
+|             <code>
+|               "station"
+|             " "
+|             <span>
+|               class="type"
+|               "string"
+|             " "
+|             <span>
+|               class="req"
+|               "จำเป็น"
+|           "
+  "
+|           <dd>
+|             "รหัสสถานี"
+|           "
+  "
+|           <dt>
+|             <code>
+|               "days"
+|             " "
+|             <span>
+|               class="type"
+|               "integer"
+|             " "
+|             <span>
+|               class="req"
+|               "ไม่จำเป็น"
+|           "
+  "
+|           <dd>
+|             "จำนวนวัน 1–7 ค่าเริ่มต้นคือ 3"
+|           "
+  "
+|           <dt>
+|             <code>
+|               "fields"
+|             " "
+|             <span>
+|               class="type"
+|               "string"
+|             " "
+|             <span>
+|               class="req"
+|               "ไม่จำเป็น"
+|           "
+  "
+|           <dd>
+|             "รายชื่อฟิลด์คั่นด้วยจุลภาค เช่น "
+|             <code>
+|               "tmin,tmax,rain"
+|             " เพื่อลดขนาดผลลัพธ์"
+|           "
+"
+|         "
+"
+|         <h4>
+|           "ตัวอย่างคำขอ"
+|         "
+"
+|         <pre>
+|           <code>
+|             class="language-shell"
+|             "curl -s "https://api.example.co.th/v2/forecast?station=TH-WX-0014" \
+  -H "Authorization: Bearer $EWK_KEY" \
+  -H "Accept-Language: th""
+|         "
+"
+|         <h4>
+|           "ตัวอย่างผลลัพธ์"
+|         "
+"
+|         <pre>
+|           <code>
+|             class="language-json"
+|             "{
+  "station": "TH-WX-0001",
+  "days": [
+    { "date": "2026-11-21", "tmin": 24.0, "tmax": 33.5, "rain": 20, "text": "ฝนฟ้าคะนองบางแห่ง" },
+    { "date": "2026-11-22", "tmin": 23.5, "tmax": 33.0, "rain": 10, "text": "มีเมฆมาก" }
+  ]
+}"
+|         "
+"
+|         <h3>
+|           id="stations-ep"
+|           <code>
+|             "GET /v2/stations"
+|         "
+"
+|         <p>
+|           "รายชื่อสถานีทั้งหมด รองรับการแบ่งหน้าด้วย "
+|           <var>
+|             "cursor"
+|         "
+"
+|         <h4>
+|           "พารามิเตอร์"
+|         "
+"
+|         <dl>
+|           class="params"
+|           "
+  "
+|           <dt>
+|             <code>
+|               "region"
+|             " "
+|             <span>
+|               class="type"
+|               "string"
+|             " "
+|             <span>
+|               class="req"
+|               "ไม่จำเป็น"
+|           "
+  "
+|           <dd>
+|             "กรองตามภาค เช่น "
+|             <code>
+|               "north"
+|             ", "
+|             <code>
+|               "south"
+|           "
+  "
+|           <dt>
+|             <code>
+|               "cursor"
+|             " "
+|             <span>
+|               class="type"
+|               "string"
+|             " "
+|             <span>
+|               class="req"
+|               "ไม่จำเป็น"
+|           "
+  "
+|           <dd>
+|             "ค่าที่ได้จากฟิลด์ "
+|             <code>
+|               "next"
+|             " ของหน้าก่อนหน้า"
+|           "
+  "
+|           <dt>
+|             <code>
+|               "limit"
+|             " "
+|             <span>
+|               class="type"
+|               "integer"
+|             " "
+|             <span>
+|               class="req"
+|               "ไม่จำเป็น"
+|           "
+  "
+|           <dd>
+|             "จำนวนรายการต่อหน้า สูงสุด 100"
+|           "
+"
+|         "
+"
+|         <h4>
+|           "ตัวอย่างคำขอ"
+|         "
+"
+|         <pre>
+|           <code>
+|             class="language-shell"
+|             "curl -s "https://api.example.co.th/v2/stations?region=north&limit=2" \
+  -H "Authorization: Bearer $EWK_KEY" \
+  -H "Accept-Language: th""
+|         "
+"
+|         <h4>
+|           "ตัวอย่างผลลัพธ์"
+|         "
+"
+|         <pre>
+|           <code>
+|             class="language-json"
+|             "{
+  "items": [ { "id": "TH-WX-0001", "name": "กรุงเทพมหานคร" } ],
+  "next": "eyJvZmZzZXQiOjEwMH0"
+}"
+|         "
+"
+|         <h2>
+|           id="errors"
+|           "รหัสข้อผิดพลาด"
+|         "
+"
+|         <p>
+|           "เมื่อเกิดข้อผิดพลาด API จะตอบกลับด้วยรหัสสถานะ HTTP ที่เหมาะสม และเนื้อหาเป็น JSON ที่มีฟิลด์ "
+|           <code>
+|             "error.code"
+|           " กับ "
+|           <code>
+|             "error.message"
+|           " เสมอ ข้อความใน "
+|           <code>
+|             "message"
+|           " เป็นภาษาไทยหรืออังกฤษตามส่วนหัว "
+|           <code>
+|             "Accept-Language"
+|         "
+"
+|         <table>
+|           class="data"
+|           "
+"
+|           <caption>
+|             "รหัสข้อผิดพลาดที่พบบ่อย"
+|           "
+"
+|           <thead>
+|             <tr>
+|               <th>
+|                 scope="col"
+|                 "HTTP"
+|               <th>
+|                 scope="col"
+|                 <code>
+|                   "error.code"
+|               <th>
+|                 scope="col"
+|                 "ความหมาย"
+|               <th>
+|                 scope="col"
+|                 "วิธีแก้"
+|           "
+"
+|           <tbody>
+|             "
+"
+|             <tr>
+|               <td>
+|                 class="num"
+|                 "400"
+|               <td>
+|                 <code>
+|                   "invalid_parameter"
+|               <td>
+|                 "พารามิเตอร์ไม่ถูกต้องหรือขาดหาย"
+|               <td>
+|                 "ตรวจสอบชื่อและชนิดของพารามิเตอร์"
+|             "
+"
+|             <tr>
+|               <td>
+|                 class="num"
+|                 "401"
+|               <td>
+|                 <code>
+|                   "missing_key"
+|               <td>
+|                 "ไม่ได้แนบคีย์ API"
+|               <td>
+|                 "เพิ่มส่วนหัว "
+|                 <code>
+|                   "Authorization"
+|             "
+"
+|             <tr>
+|               <td>
+|                 class="num"
+|                 "401"
+|               <td>
+|                 <code>
+|                   "invalid_key"
+|               <td>
+|                 "คีย์ไม่ถูกต้องหรือถูกยกเลิก"
+|               <td>
+|                 "สร้างคีย์ใหม่ในคอนโซล"
+|             "
+"
+|             <tr>
+|               <td>
+|                 class="num"
+|                 "403"
+|               <td>
+|                 <code>
+|                   "insecure_transport"
+|               <td>
+|                 "เรียกผ่าน HTTP ธรรมดา"
+|               <td>
+|                 "เปลี่ยนเป็น HTTPS"
+|             "
+"
+|             <tr>
+|               <td>
+|                 class="num"
+|                 "403"
+|               <td>
+|                 <code>
+|                   "plan_restricted"
+|               <td>
+|                 "แผนบริการไม่รองรับ endpoint นี้"
+|               <td>
+|                 "อัปเกรดแผนหรือใช้ endpoint อื่น"
+|             "
+"
+|             <tr>
+|               <td>
+|                 class="num"
+|                 "404"
+|               <td>
+|                 <code>
+|                   "station_not_found"
+|               <td>
+|                 "ไม่พบรหัสสถานี"
+|               <td>
+|                 "ดูรายชื่อสถานีจาก "
+|                 <code>
+|                   "/v2/stations"
+|             "
+"
+|             <tr>
+|               <td>
+|                 class="num"
+|                 "409"
+|               <td>
+|                 <code>
+|                   "duplicate_webhook"
+|               <td>
+|                 "ลงทะเบียน webhook ซ้ำ"
+|               <td>
+|                 "ลบรายการเดิมก่อน"
+|             "
+"
+|             <tr>
+|               <td>
+|                 class="num"
+|                 "422"
+|               <td>
+|                 <code>
+|                   "date_out_of_range"
+|               <td>
+|                 "ช่วงวันที่เกินกว่าที่รองรับ"
+|               <td>
+|                 "ใช้ค่า "
+|                 <var>
+|                   "days"
+|                 " ไม่เกิน 7"
+|             "
+"
+|             <tr>
+|               <td>
+|                 class="num"
+|                 "429"
+|               <td>
+|                 <code>
+|                   "rate_limited"
+|               <td>
+|                 "เรียกเกินอัตราที่กำหนด"
+|               <td>
+|                 "รอตามค่าในส่วนหัว "
+|                 <code>
+|                   "Retry-After"
+|             "
+"
+|             <tr>
+|               <td>
+|                 class="num"
+|                 "500"
+|               <td>
+|                 <code>
+|                   "internal_error"
+|               <td>
+|                 "ข้อผิดพลาดภายในระบบ"
+|               <td>
+|                 "ลองใหม่ภายหลัง หากยังพบให้แจ้งทีมสนับสนุน"
+|             "
+"
+|             <tr>
+|               <td>
+|                 class="num"
+|                 "503"
+|               <td>
+|                 <code>
+|                   "maintenance"
+|               <td>
+|                 "ปิดปรับปรุงระบบชั่วคราว"
+|               <td>
+|                 "ดูกำหนดการที่หน้าสถานะระบบ"
+|             "
+"
+|           "
+"
+|         "
+"
+|         <p>
+|           "ตัวอย่างเนื้อหาเมื่อเกิดข้อผิดพลาด:"
+|         "
+"
+|         <pre>
+|           <code>
+|             class="language-json"
+|             "{
+  "error": {
+    "code": "station_not_found",
+    "message": "ไม่พบสถานีรหัส TH-WX-9999",
+    "docs": "https://example.co.th/docs/api/#errors"
+  }
+}"
+|         "
+
+"
+|         <h2>
+|           id="rate-limit"
+|           "การจำกัดอัตรา"
+|         "
+"
+|         <p>
+|           "แต่ละแผนบริการมีโควตาต่างกัน ทุกคำตอบจะมีส่วนหัว "
+|           <code>
+|             "X-RateLimit-Remaining"
+|           " บอกจำนวนคำขอที่เหลือในช่วงเวลาปัจจุบัน เมื่อเกินโควตาจะได้รหัส "
+|           <code>
+|             "429"
+|           " พร้อมส่วนหัว "
+|           <code>
+|             "Retry-After"
+|           " เป็นจำนวนวินาทีที่ต้องรอ"
+|         "
+"
+|         <table>
+|           class="data"
+|           "
+"
+|           <thead>
+|             <tr>
+|               <th>
+|                 "แผน"
+|               <th>
+|                 "คำขอต่อนาที"
+|               <th>
+|                 "คำขอต่อวัน"
+|               <th>
+|                 "ข้อมูลย้อนหลัง"
+|               <th>
+|                 "ราคา (บาท/เดือน)"
+|           "
+"
+|           <tbody>
+|             "
+"
+|             <tr>
+|               <td>
+|                 "ฟรี"
+|               <td>
+|                 class="num"
+|                 "30"
+|               <td>
+|                 class="num"
+|                 "1,000"
+|               <td>
+|                 "ไม่มี"
+|               <td>
+|                 class="num"
+|                 "0"
+|             "
+"
+|             <tr>
+|               <td>
+|                 "เริ่มต้น"
+|               <td>
+|                 class="num"
+|                 "120"
+|               <td>
+|                 class="num"
+|                 "20,000"
+|               <td>
+|                 "30 วัน"
+|               <td>
+|                 class="num"
+|                 "490"
+|             "
+"
+|             <tr>
+|               <td>
+|                 "มืออาชีพ"
+|               <td>
+|                 class="num"
+|                 "600"
+|               <td>
+|                 class="num"
+|                 "200,000"
+|               <td>
+|                 "1 ปี"
+|               <td>
+|                 class="num"
+|                 "2,900"
+|             "
+"
+|             <tr>
+|               <td>
+|                 "องค์กร"
+|               <td>
+|                 colspan="3"
+|                 "ตามข้อตกลง"
+|               <td>
+|                 "ติดต่อฝ่ายขาย"
+|             "
+"
+|           "
+"
+|         "
+"
+|         <p>
+|           "เคล็ดลับ: เก็บผลลัพธ์ไว้ในแคชอย่างน้อยสิบนาที เพราะข้อมูลปัจจุบันอัปเดตทุกสิบนาทีอยู่แล้ว การเรียกถี่กว่านั้นไม่ได้ข้อมูลใหม่"
+|         "
+
+"
+|         <h2>
+|           id="samples"
+|           "ตัวอย่างโค้ด"
+|         "
+"
+|         <p>
+|           "ตัวอย่างต่อไปนี้เรียก "
+|           <code>
+|             "/v2/current"
+|           " แล้วพิมพ์อุณหภูมิ ผู้อ่านควรเปลี่ยนรหัสสถานีและอ่านคีย์จากตัวแปรสภาพแวดล้อม "
+|           <code>
+|             "EWK_KEY"
+|         "
+"
+|         <h3>
+|           "Python"
+|         "
+"
+|         <pre>
+|           <code>
+|             class="language-python"
+|             "import os
+import json
+import urllib.request
+
+req = urllib.request.Request(
+	"https://api.example.co.th/v2/current?station=TH-WX-0014",
+	headers={"Authorization": "Bearer " + os.environ["EWK_KEY"]},
+)
+with urllib.request.urlopen(req) as resp:
+	data = json.load(resp)
+print(f"{data['name']}: {data['temperature']} °C")   # เชียงใหม่: 21.4 °C
+"
+|         "
+"
+|         <h3>
+|           "Rust"
+|         "
+"
+|         <pre>
+|           <code>
+|             class="language-rust"
+|             "// ใช้ไลบรารี HTTP ใดก็ได้ ตัวอย่างนี้ละการจัดการข้อผิดพลาดไว้
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let key = std::env::var("EWK_KEY")?;
+    let body = http_get(
+        "https://api.example.co.th/v2/current?station=TH-WX-0014",
+        &[("Authorization", &format!("Bearer {key}"))],
+    )?;
+    if body.len() < 2 && !body.is_empty() {
+        eprintln!("ผลลัพธ์สั้นผิดปกติ");
+    }
+    println!("{body}");
+    Ok(())
+}
+"
+|         "
+"
+|         <h3>
+|           "HTML (แสดงผลในหน้าเว็บ)"
+|         "
+"
+|         <p>
+|           "ถ้าจะแสดงข้อมูลในหน้าเว็บ ให้ escape ข้อความทุกครั้ง เช่น ชื่อสถานีที่มีอักขระ "
+|           <code>
+|             "<"
+|           " หรือ "
+|           <code>
+|             "&"
+|           " ตัวอย่างโครง HTML:"
+|         "
+"
+|         <pre>
+|           <code>
+|             class="language-html"
+|             "<div class="weather-card">
+  <h2>เชียงใหม่</h2>
+  <p class="temp">21.4&nbsp;°C</p>
+  <p>มีเมฆบางส่วน &middot; ความชื้น 78%</p>
+</div>"
+|         "
+"
+|         <p>
+|           "คีย์ลัดในคอนโซล: กด "
+|           <kbd>
+|             <kbd>
+|               "Ctrl"
+|             "+"
+|             <kbd>
+|               "K"
+|           " เพื่อค้นหา และกด "
+|           <kbd>
+|             "Esc"
+|           " เพื่อปิดหน้าต่าง ผลลัพธ์ของคำสั่ง "
+|           <code>
+|             "ewk ping"
+|           " ควรเป็น "
+|           <samp>
+|             "pong (12 ms)"
+|         "
+
+"
+|         <h2>
+|           id="stations"
+|           "รายชื่อสถานี"
+|         "
+"
+|         <p>
+|           "ตารางต่อไปนี้แสดงสถานีหลักประจำจังหวัด "
+|           <strong>
+|             "ค่าพิกัดและสถิติเป็นข้อมูลสมมติสำหรับทดสอบเท่านั้น"
+|           " ไม่ควรนำไปใช้อ้างอิงจริง"
+|         "
+"
+|         <table>
+|           class="data stations"
+|           "
+"
+|           <caption>
+|             "สถานีตรวจวัดหลัก 77 แห่ง"
+|           "
+"
+|           <thead>
+|             "
+"
+|             <tr>
+|               <th>
+|                 scope="col"
+|                 "รหัส"
+|               <th>
+|                 scope="col"
+|                 "จังหวัด"
+|               <th>
+|                 scope="col"
+|                 "ภาค"
+|               <th>
+|                 scope="col"
+|                 "ละติจูด"
+|               <th>
+|                 scope="col"
+|                 "ลองจิจูด"
+|               <th>
+|                 scope="col"
+|                 "ความสูง (ม.)"
+|               <th>
+|                 scope="col"
+|                 "อุณหภูมิเฉลี่ย (°C)"
+|               <th>
+|                 scope="col"
+|                 "ฝนรายปี (มม.)"
+|             "
+"
+|           "
+"
+|           <tbody>
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0001"
+|               <td>
+|                 "กรุงเทพมหานคร"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "6.6692"
+|               <td>
+|                 class="num"
+|                 "100.5386"
+|               <td>
+|                 class="num"
+|                 "34"
+|               <td>
+|                 class="num"
+|                 "28.5"
+|               <td>
+|                 class="num"
+|                 "979"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0002"
+|               <td>
+|                 "กระบี่"
+|               <td>
+|                 "ใต้"
+|               <td>
+|                 class="num"
+|                 "10.0417"
+|               <td>
+|                 class="num"
+|                 "102.1749"
+|               <td>
+|                 class="num"
+|                 "435"
+|               <td>
+|                 class="num"
+|                 "28.7"
+|               <td>
+|                 class="num"
+|                 "2,183"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0003"
+|               <td>
+|                 "กาญจนบุรี"
+|               <td>
+|                 "ตะวันตก"
+|               <td>
+|                 class="num"
+|                 "6.2595"
+|               <td>
+|                 class="num"
+|                 "105.3454"
+|               <td>
+|                 class="num"
+|                 "872"
+|               <td>
+|                 class="num"
+|                 "26.8"
+|               <td>
+|                 class="num"
+|                 "2,191"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0004"
+|               <td>
+|                 "กาฬสินธุ์"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "20.1683"
+|               <td>
+|                 class="num"
+|                 "103.0660"
+|               <td>
+|                 class="num"
+|                 "397"
+|               <td>
+|                 class="num"
+|                 "26.3"
+|               <td>
+|                 class="num"
+|                 "2,026"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0005"
+|               <td>
+|                 "กำแพงเพชร"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "14.4700"
+|               <td>
+|                 class="num"
+|                 "103.4603"
+|               <td>
+|                 class="num"
+|                 "211"
+|               <td>
+|                 class="num"
+|                 "25.5"
+|               <td>
+|                 class="num"
+|                 "1,024"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0006"
+|               <td>
+|                 "ขอนแก่น"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "9.5191"
+|               <td>
+|                 class="num"
+|                 "101.8609"
+|               <td>
+|                 class="num"
+|                 "567"
+|               <td>
+|                 class="num"
+|                 "26.4"
+|               <td>
+|                 class="num"
+|                 "1,422"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0007"
+|               <td>
+|                 "จันทบุรี"
+|               <td>
+|                 "ตะวันออก"
+|               <td>
+|                 class="num"
+|                 "11.4540"
+|               <td>
+|                 class="num"
+|                 "105.1810"
+|               <td>
+|                 class="num"
+|                 "703"
+|               <td>
+|                 class="num"
+|                 "28.8"
+|               <td>
+|                 class="num"
+|                 "1,054"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0008"
+|               <td>
+|                 "ฉะเชิงเทรา"
+|               <td>
+|                 "ตะวันออก"
+|               <td>
+|                 class="num"
+|                 "11.3325"
+|               <td>
+|                 class="num"
+|                 "100.3719"
+|               <td>
+|                 class="num"
+|                 "3"
+|               <td>
+|                 class="num"
+|                 "26.1"
+|               <td>
+|                 class="num"
+|                 "2,196"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0009"
+|               <td>
+|                 "ชลบุรี"
+|               <td>
+|                 "ตะวันออก"
+|               <td>
+|                 class="num"
+|                 "8.9542"
+|               <td>
+|                 class="num"
+|                 "104.9441"
+|               <td>
+|                 class="num"
+|                 "808"
+|               <td>
+|                 class="num"
+|                 "29.1"
+|               <td>
+|                 class="num"
+|                 "2,046"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0010"
+|               <td>
+|                 "ชัยนาท"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "6.5784"
+|               <td>
+|                 class="num"
+|                 "100.1886"
+|               <td>
+|                 class="num"
+|                 "707"
+|               <td>
+|                 class="num"
+|                 "29.0"
+|               <td>
+|                 class="num"
+|                 "1,446"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0011"
+|               <td>
+|                 "ชัยภูมิ"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "18.2175"
+|               <td>
+|                 class="num"
+|                 "103.3100"
+|               <td>
+|                 class="num"
+|                 "719"
+|               <td>
+|                 class="num"
+|                 "28.4"
+|               <td>
+|                 class="num"
+|                 "2,157"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0012"
+|               <td>
+|                 "ชุมพร"
+|               <td>
+|                 "ใต้"
+|               <td>
+|                 class="num"
+|                 "12.3807"
+|               <td>
+|                 class="num"
+|                 "100.5961"
+|               <td>
+|                 class="num"
+|                 "282"
+|               <td>
+|                 class="num"
+|                 "26.5"
+|               <td>
+|                 class="num"
+|                 "2,011"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0013"
+|               <td>
+|                 "เชียงราย"
+|               <td>
+|                 "เหนือ"
+|               <td>
+|                 class="num"
+|                 "18.0773"
+|               <td>
+|                 class="num"
+|                 "105.5057"
+|               <td>
+|                 class="num"
+|                 "283"
+|               <td>
+|                 class="num"
+|                 "26.2"
+|               <td>
+|                 class="num"
+|                 "2,871"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0014"
+|               <td>
+|                 "เชียงใหม่"
+|               <td>
+|                 "เหนือ"
+|               <td>
+|                 class="num"
+|                 "18.8821"
+|               <td>
+|                 class="num"
+|                 "103.0587"
+|               <td>
+|                 class="num"
+|                 "107"
+|               <td>
+|                 class="num"
+|                 "24.4"
+|               <td>
+|                 class="num"
+|                 "2,969"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0015"
+|               <td>
+|                 "ตรัง"
+|               <td>
+|                 "ใต้"
+|               <td>
+|                 class="num"
+|                 "6.5202"
+|               <td>
+|                 class="num"
+|                 "99.9295"
+|               <td>
+|                 class="num"
+|                 "806"
+|               <td>
+|                 class="num"
+|                 "29.3"
+|               <td>
+|                 class="num"
+|                 "1,003"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0016"
+|               <td>
+|                 "ตราด"
+|               <td>
+|                 "ตะวันออก"
+|               <td>
+|                 class="num"
+|                 "8.5847"
+|               <td>
+|                 class="num"
+|                 "105.3175"
+|               <td>
+|                 class="num"
+|                 "846"
+|               <td>
+|                 class="num"
+|                 "27.6"
+|               <td>
+|                 class="num"
+|                 "1,518"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0017"
+|               <td>
+|                 "ตาก"
+|               <td>
+|                 "ตะวันตก"
+|               <td>
+|                 class="num"
+|                 "12.0317"
+|               <td>
+|                 class="num"
+|                 "102.9851"
+|               <td>
+|                 class="num"
+|                 "404"
+|               <td>
+|                 class="num"
+|                 "27.1"
+|               <td>
+|                 class="num"
+|                 "2,736"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0018"
+|               <td>
+|                 "นครนายก"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "16.8609"
+|               <td>
+|                 class="num"
+|                 "103.1679"
+|               <td>
+|                 class="num"
+|                 "846"
+|               <td>
+|                 class="num"
+|                 "24.8"
+|               <td>
+|                 class="num"
+|                 "2,593"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0019"
+|               <td>
+|                 "นครปฐม"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "11.6290"
+|               <td>
+|                 class="num"
+|                 "100.0059"
+|               <td>
+|                 class="num"
+|                 "273"
+|               <td>
+|                 class="num"
+|                 "26.8"
+|               <td>
+|                 class="num"
+|                 "2,048"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0020"
+|               <td>
+|                 "นครพนม"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "9.5887"
+|               <td>
+|                 class="num"
+|                 "104.5049"
+|               <td>
+|                 class="num"
+|                 "868"
+|               <td>
+|                 class="num"
+|                 "28.0"
+|               <td>
+|                 class="num"
+|                 "2,568"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0021"
+|               <td>
+|                 "นครราชสีมา"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "10.5475"
+|               <td>
+|                 class="num"
+|                 "99.5670"
+|               <td>
+|                 class="num"
+|                 "123"
+|               <td>
+|                 class="num"
+|                 "25.8"
+|               <td>
+|                 class="num"
+|                 "2,168"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0022"
+|               <td>
+|                 "นครศรีธรรมราช"
+|               <td>
+|                 "ใต้"
+|               <td>
+|                 class="num"
+|                 "13.3710"
+|               <td>
+|                 class="num"
+|                 "97.5458"
+|               <td>
+|                 class="num"
+|                 "304"
+|               <td>
+|                 class="num"
+|                 "26.4"
+|               <td>
+|                 class="num"
+|                 "922"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0023"
+|               <td>
+|                 "นครสวรรค์"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "11.3891"
+|               <td>
+|                 class="num"
+|                 "97.9161"
+|               <td>
+|                 class="num"
+|                 "866"
+|               <td>
+|                 class="num"
+|                 "24.9"
+|               <td>
+|                 class="num"
+|                 "2,812"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0024"
+|               <td>
+|                 "นนทบุรี"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "16.9648"
+|               <td>
+|                 class="num"
+|                 "103.4232"
+|               <td>
+|                 class="num"
+|                 "838"
+|               <td>
+|                 class="num"
+|                 "25.9"
+|               <td>
+|                 class="num"
+|                 "1,935"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0025"
+|               <td>
+|                 "นราธิวาส"
+|               <td>
+|                 "ใต้"
+|               <td>
+|                 class="num"
+|                 "6.2052"
+|               <td>
+|                 class="num"
+|                 "101.3869"
+|               <td>
+|                 class="num"
+|                 "844"
+|               <td>
+|                 class="num"
+|                 "25.8"
+|               <td>
+|                 class="num"
+|                 "2,635"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0026"
+|               <td>
+|                 "น่าน"
+|               <td>
+|                 "เหนือ"
+|               <td>
+|                 class="num"
+|                 "15.8461"
+|               <td>
+|                 class="num"
+|                 "102.0487"
+|               <td>
+|                 class="num"
+|                 "849"
+|               <td>
+|                 class="num"
+|                 "27.3"
+|               <td>
+|                 class="num"
+|                 "2,000"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0027"
+|               <td>
+|                 "บึงกาฬ"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "11.1536"
+|               <td>
+|                 class="num"
+|                 "104.1834"
+|               <td>
+|                 class="num"
+|                 "857"
+|               <td>
+|                 class="num"
+|                 "28.3"
+|               <td>
+|                 class="num"
+|                 "1,255"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0028"
+|               <td>
+|                 "บุรีรัมย์"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "15.0320"
+|               <td>
+|                 class="num"
+|                 "100.3049"
+|               <td>
+|                 class="num"
+|                 "225"
+|               <td>
+|                 class="num"
+|                 "24.7"
+|               <td>
+|                 class="num"
+|                 "2,472"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0029"
+|               <td>
+|                 "ปทุมธานี"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "19.2211"
+|               <td>
+|                 class="num"
+|                 "97.6955"
+|               <td>
+|                 class="num"
+|                 "429"
+|               <td>
+|                 class="num"
+|                 "27.7"
+|               <td>
+|                 class="num"
+|                 "2,217"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0030"
+|               <td>
+|                 "ประจวบคีรีขันธ์"
+|               <td>
+|                 "ตะวันตก"
+|               <td>
+|                 class="num"
+|                 "20.1256"
+|               <td>
+|                 class="num"
+|                 "98.3715"
+|               <td>
+|                 class="num"
+|                 "325"
+|               <td>
+|                 class="num"
+|                 "25.4"
+|               <td>
+|                 class="num"
+|                 "1,307"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0031"
+|               <td>
+|                 "ปราจีนบุรี"
+|               <td>
+|                 "ตะวันออก"
+|               <td>
+|                 class="num"
+|                 "19.9570"
+|               <td>
+|                 class="num"
+|                 "100.0675"
+|               <td>
+|                 class="num"
+|                 "117"
+|               <td>
+|                 class="num"
+|                 "24.4"
+|               <td>
+|                 class="num"
+|                 "1,781"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0032"
+|               <td>
+|                 "ปัตตานี"
+|               <td>
+|                 "ใต้"
+|               <td>
+|                 class="num"
+|                 "19.5983"
+|               <td>
+|                 class="num"
+|                 "98.1317"
+|               <td>
+|                 class="num"
+|                 "586"
+|               <td>
+|                 class="num"
+|                 "26.0"
+|               <td>
+|                 class="num"
+|                 "2,982"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0033"
+|               <td>
+|                 "พระนครศรีอยุธยา"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "7.3908"
+|               <td>
+|                 class="num"
+|                 "98.5294"
+|               <td>
+|                 class="num"
+|                 "215"
+|               <td>
+|                 class="num"
+|                 "27.7"
+|               <td>
+|                 class="num"
+|                 "1,005"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0034"
+|               <td>
+|                 "พะเยา"
+|               <td>
+|                 "เหนือ"
+|               <td>
+|                 class="num"
+|                 "14.0350"
+|               <td>
+|                 class="num"
+|                 "102.8058"
+|               <td>
+|                 class="num"
+|                 "203"
+|               <td>
+|                 class="num"
+|                 "27.3"
+|               <td>
+|                 class="num"
+|                 "983"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0035"
+|               <td>
+|                 "พังงา"
+|               <td>
+|                 "ใต้"
+|               <td>
+|                 class="num"
+|                 "14.4748"
+|               <td>
+|                 class="num"
+|                 "102.3289"
+|               <td>
+|                 class="num"
+|                 "313"
+|               <td>
+|                 class="num"
+|                 "28.8"
+|               <td>
+|                 class="num"
+|                 "1,024"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0036"
+|               <td>
+|                 "พัทลุง"
+|               <td>
+|                 "ใต้"
+|               <td>
+|                 class="num"
+|                 "9.6558"
+|               <td>
+|                 class="num"
+|                 "99.2467"
+|               <td>
+|                 class="num"
+|                 "287"
+|               <td>
+|                 class="num"
+|                 "27.9"
+|               <td>
+|                 class="num"
+|                 "1,324"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0037"
+|               <td>
+|                 "พิจิตร"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "19.2925"
+|               <td>
+|                 class="num"
+|                 "105.3554"
+|               <td>
+|                 class="num"
+|                 "233"
+|               <td>
+|                 class="num"
+|                 "26.4"
+|               <td>
+|                 class="num"
+|                 "2,177"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0038"
+|               <td>
+|                 "พิษณุโลก"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "8.8428"
+|               <td>
+|                 class="num"
+|                 "103.8757"
+|               <td>
+|                 class="num"
+|                 "111"
+|               <td>
+|                 class="num"
+|                 "29.3"
+|               <td>
+|                 class="num"
+|                 "3,112"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0039"
+|               <td>
+|                 "เพชรบุรี"
+|               <td>
+|                 "ตะวันตก"
+|               <td>
+|                 class="num"
+|                 "14.5313"
+|               <td>
+|                 class="num"
+|                 "99.4184"
+|               <td>
+|                 class="num"
+|                 "219"
+|               <td>
+|                 class="num"
+|                 "27.5"
+|               <td>
+|                 class="num"
+|                 "1,407"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0040"
+|               <td>
+|                 "เพชรบูรณ์"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "14.2895"
+|               <td>
+|                 class="num"
+|                 "104.8167"
+|               <td>
+|                 class="num"
+|                 "358"
+|               <td>
+|                 class="num"
+|                 "26.6"
+|               <td>
+|                 class="num"
+|                 "3,023"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0041"
+|               <td>
+|                 "แพร่"
+|               <td>
+|                 "เหนือ"
+|               <td>
+|                 class="num"
+|                 "20.0850"
+|               <td>
+|                 class="num"
+|                 "100.9723"
+|               <td>
+|                 class="num"
+|                 "366"
+|               <td>
+|                 class="num"
+|                 "24.6"
+|               <td>
+|                 class="num"
+|                 "2,385"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0042"
+|               <td>
+|                 "ภูเก็ต"
+|               <td>
+|                 "ใต้"
+|               <td>
+|                 class="num"
+|                 "14.6379"
+|               <td>
+|                 class="num"
+|                 "102.8066"
+|               <td>
+|                 class="num"
+|                 "135"
+|               <td>
+|                 class="num"
+|                 "24.7"
+|               <td>
+|                 class="num"
+|                 "1,429"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0043"
+|               <td>
+|                 "มหาสารคาม"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "8.7603"
+|               <td>
+|                 class="num"
+|                 "104.8404"
+|               <td>
+|                 class="num"
+|                 "22"
+|               <td>
+|                 class="num"
+|                 "24.3"
+|               <td>
+|                 class="num"
+|                 "2,294"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0044"
+|               <td>
+|                 "มุกดาหาร"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "8.0339"
+|               <td>
+|                 class="num"
+|                 "104.6649"
+|               <td>
+|                 class="num"
+|                 "440"
+|               <td>
+|                 class="num"
+|                 "26.0"
+|               <td>
+|                 class="num"
+|                 "2,044"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0045"
+|               <td>
+|                 "แม่ฮ่องสอน"
+|               <td>
+|                 "เหนือ"
+|               <td>
+|                 class="num"
+|                 "15.5883"
+|               <td>
+|                 class="num"
+|                 "98.8896"
+|               <td>
+|                 class="num"
+|                 "23"
+|               <td>
+|                 class="num"
+|                 "24.3"
+|               <td>
+|                 class="num"
+|                 "2,375"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0046"
+|               <td>
+|                 "ยโสธร"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "19.6637"
+|               <td>
+|                 class="num"
+|                 "100.0744"
+|               <td>
+|                 class="num"
+|                 "396"
+|               <td>
+|                 class="num"
+|                 "25.6"
+|               <td>
+|                 class="num"
+|                 "1,941"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0047"
+|               <td>
+|                 "ยะลา"
+|               <td>
+|                 "ใต้"
+|               <td>
+|                 class="num"
+|                 "12.5924"
+|               <td>
+|                 class="num"
+|                 "99.9370"
+|               <td>
+|                 class="num"
+|                 "890"
+|               <td>
+|                 class="num"
+|                 "27.5"
+|               <td>
+|                 class="num"
+|                 "2,154"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0048"
+|               <td>
+|                 "ร้อยเอ็ด"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "13.7050"
+|               <td>
+|                 class="num"
+|                 "98.7773"
+|               <td>
+|                 class="num"
+|                 "619"
+|               <td>
+|                 class="num"
+|                 "25.2"
+|               <td>
+|                 class="num"
+|                 "2,340"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0049"
+|               <td>
+|                 "ระนอง"
+|               <td>
+|                 "ใต้"
+|               <td>
+|                 class="num"
+|                 "8.1391"
+|               <td>
+|                 class="num"
+|                 "98.5021"
+|               <td>
+|                 class="num"
+|                 "792"
+|               <td>
+|                 class="num"
+|                 "26.8"
+|               <td>
+|                 class="num"
+|                 "2,505"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0050"
+|               <td>
+|                 "ระยอง"
+|               <td>
+|                 "ตะวันออก"
+|               <td>
+|                 class="num"
+|                 "7.8197"
+|               <td>
+|                 class="num"
+|                 "97.6802"
+|               <td>
+|                 class="num"
+|                 "812"
+|               <td>
+|                 class="num"
+|                 "24.2"
+|               <td>
+|                 class="num"
+|                 "1,002"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0051"
+|               <td>
+|                 "ราชบุรี"
+|               <td>
+|                 "ตะวันตก"
+|               <td>
+|                 class="num"
+|                 "6.1683"
+|               <td>
+|                 class="num"
+|                 "97.6294"
+|               <td>
+|                 class="num"
+|                 "279"
+|               <td>
+|                 class="num"
+|                 "27.5"
+|               <td>
+|                 class="num"
+|                 "1,532"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0052"
+|               <td>
+|                 "ลพบุรี"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "13.8124"
+|               <td>
+|                 class="num"
+|                 "104.7906"
+|               <td>
+|                 class="num"
+|                 "332"
+|               <td>
+|                 class="num"
+|                 "25.6"
+|               <td>
+|                 class="num"
+|                 "2,473"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0053"
+|               <td>
+|                 "ลำปาง"
+|               <td>
+|                 "เหนือ"
+|               <td>
+|                 class="num"
+|                 "6.3649"
+|               <td>
+|                 class="num"
+|                 "103.0844"
+|               <td>
+|                 class="num"
+|                 "352"
+|               <td>
+|                 class="num"
+|                 "26.7"
+|               <td>
+|                 class="num"
+|                 "1,035"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0054"
+|               <td>
+|                 "ลำพูน"
+|               <td>
+|                 "เหนือ"
+|               <td>
+|                 class="num"
+|                 "11.6368"
+|               <td>
+|                 class="num"
+|                 "98.3044"
+|               <td>
+|                 class="num"
+|                 "436"
+|               <td>
+|                 class="num"
+|                 "27.8"
+|               <td>
+|                 class="num"
+|                 "2,543"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0055"
+|               <td>
+|                 "เลย"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "15.2035"
+|               <td>
+|                 class="num"
+|                 "104.5340"
+|               <td>
+|                 class="num"
+|                 "358"
+|               <td>
+|                 class="num"
+|                 "27.7"
+|               <td>
+|                 class="num"
+|                 "1,702"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0056"
+|               <td>
+|                 "ศรีสะเกษ"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "7.5313"
+|               <td>
+|                 class="num"
+|                 "101.9006"
+|               <td>
+|                 class="num"
+|                 "285"
+|               <td>
+|                 class="num"
+|                 "28.9"
+|               <td>
+|                 class="num"
+|                 "2,501"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0057"
+|               <td>
+|                 "สกลนคร"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "18.9473"
+|               <td>
+|                 class="num"
+|                 "102.1681"
+|               <td>
+|                 class="num"
+|                 "298"
+|               <td>
+|                 class="num"
+|                 "27.7"
+|               <td>
+|                 class="num"
+|                 "1,762"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0058"
+|               <td>
+|                 "สงขลา"
+|               <td>
+|                 "ใต้"
+|               <td>
+|                 class="num"
+|                 "15.0673"
+|               <td>
+|                 class="num"
+|                 "105.4265"
+|               <td>
+|                 class="num"
+|                 "856"
+|               <td>
+|                 class="num"
+|                 "27.9"
+|               <td>
+|                 class="num"
+|                 "1,344"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0059"
+|               <td>
+|                 "สตูล"
+|               <td>
+|                 "ใต้"
+|               <td>
+|                 class="num"
+|                 "13.2025"
+|               <td>
+|                 class="num"
+|                 "98.8704"
+|               <td>
+|                 class="num"
+|                 "445"
+|               <td>
+|                 class="num"
+|                 "26.5"
+|               <td>
+|                 class="num"
+|                 "3,138"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0060"
+|               <td>
+|                 "สมุทรปราการ"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "15.8151"
+|               <td>
+|                 class="num"
+|                 "101.2798"
+|               <td>
+|                 class="num"
+|                 "55"
+|               <td>
+|                 class="num"
+|                 "25.0"
+|               <td>
+|                 class="num"
+|                 "1,563"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0061"
+|               <td>
+|                 "สมุทรสงคราม"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "8.8232"
+|               <td>
+|                 class="num"
+|                 "103.8771"
+|               <td>
+|                 class="num"
+|                 "267"
+|               <td>
+|                 class="num"
+|                 "24.3"
+|               <td>
+|                 class="num"
+|                 "2,072"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0062"
+|               <td>
+|                 "สมุทรสาคร"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "13.7886"
+|               <td>
+|                 class="num"
+|                 "103.6745"
+|               <td>
+|                 class="num"
+|                 "367"
+|               <td>
+|                 class="num"
+|                 "25.7"
+|               <td>
+|                 class="num"
+|                 "1,539"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0063"
+|               <td>
+|                 "สระแก้ว"
+|               <td>
+|                 "ตะวันออก"
+|               <td>
+|                 class="num"
+|                 "8.9801"
+|               <td>
+|                 class="num"
+|                 "99.7180"
+|               <td>
+|                 class="num"
+|                 "122"
+|               <td>
+|                 class="num"
+|                 "27.8"
+|               <td>
+|                 class="num"
+|                 "2,445"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0064"
+|               <td>
+|                 "สระบุรี"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "7.2259"
+|               <td>
+|                 class="num"
+|                 "104.8745"
+|               <td>
+|                 class="num"
+|                 "211"
+|               <td>
+|                 class="num"
+|                 "26.7"
+|               <td>
+|                 class="num"
+|                 "1,150"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0065"
+|               <td>
+|                 "สิงห์บุรี"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "19.5514"
+|               <td>
+|                 class="num"
+|                 "105.2507"
+|               <td>
+|                 class="num"
+|                 "392"
+|               <td>
+|                 class="num"
+|                 "25.3"
+|               <td>
+|                 class="num"
+|                 "1,327"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0066"
+|               <td>
+|                 "สุโขทัย"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "18.7893"
+|               <td>
+|                 class="num"
+|                 "104.8367"
+|               <td>
+|                 class="num"
+|                 "440"
+|               <td>
+|                 class="num"
+|                 "24.0"
+|               <td>
+|                 class="num"
+|                 "1,325"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0067"
+|               <td>
+|                 "สุพรรณบุรี"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "12.2179"
+|               <td>
+|                 class="num"
+|                 "104.9872"
+|               <td>
+|                 class="num"
+|                 "849"
+|               <td>
+|                 class="num"
+|                 "24.4"
+|               <td>
+|                 class="num"
+|                 "2,387"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0068"
+|               <td>
+|                 "สุราษฎร์ธานี"
+|               <td>
+|                 "ใต้"
+|               <td>
+|                 class="num"
+|                 "12.3756"
+|               <td>
+|                 class="num"
+|                 "98.0378"
+|               <td>
+|                 class="num"
+|                 "217"
+|               <td>
+|                 class="num"
+|                 "27.6"
+|               <td>
+|                 class="num"
+|                 "3,168"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0069"
+|               <td>
+|                 "สุรินทร์"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "6.5809"
+|               <td>
+|                 class="num"
+|                 "104.5692"
+|               <td>
+|                 class="num"
+|                 "666"
+|               <td>
+|                 class="num"
+|                 "29.0"
+|               <td>
+|                 class="num"
+|                 "1,649"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0070"
+|               <td>
+|                 "หนองคาย"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "14.4775"
+|               <td>
+|                 class="num"
+|                 "100.5149"
+|               <td>
+|                 class="num"
+|                 "330"
+|               <td>
+|                 class="num"
+|                 "25.0"
+|               <td>
+|                 class="num"
+|                 "2,524"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0071"
+|               <td>
+|                 "หนองบัวลำภู"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "14.0399"
+|               <td>
+|                 class="num"
+|                 "99.7396"
+|               <td>
+|                 class="num"
+|                 "614"
+|               <td>
+|                 class="num"
+|                 "27.1"
+|               <td>
+|                 class="num"
+|                 "1,359"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0072"
+|               <td>
+|                 "อ่างทอง"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "17.3981"
+|               <td>
+|                 class="num"
+|                 "104.7805"
+|               <td>
+|                 class="num"
+|                 "401"
+|               <td>
+|                 class="num"
+|                 "26.9"
+|               <td>
+|                 class="num"
+|                 "949"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0073"
+|               <td>
+|                 "อำนาจเจริญ"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "8.9851"
+|               <td>
+|                 class="num"
+|                 "101.9820"
+|               <td>
+|                 class="num"
+|                 "656"
+|               <td>
+|                 class="num"
+|                 "27.1"
+|               <td>
+|                 class="num"
+|                 "1,441"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0074"
+|               <td>
+|                 "อุดรธานี"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "14.8211"
+|               <td>
+|                 class="num"
+|                 "103.7867"
+|               <td>
+|                 class="num"
+|                 "235"
+|               <td>
+|                 class="num"
+|                 "25.0"
+|               <td>
+|                 class="num"
+|                 "1,593"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0075"
+|               <td>
+|                 "อุตรดิตถ์"
+|               <td>
+|                 "เหนือ"
+|               <td>
+|                 class="num"
+|                 "20.2534"
+|               <td>
+|                 class="num"
+|                 "99.4022"
+|               <td>
+|                 class="num"
+|                 "741"
+|               <td>
+|                 class="num"
+|                 "27.7"
+|               <td>
+|                 class="num"
+|                 "2,790"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0076"
+|               <td>
+|                 "อุทัยธานี"
+|               <td>
+|                 "กลาง"
+|               <td>
+|                 class="num"
+|                 "10.5778"
+|               <td>
+|                 class="num"
+|                 "98.1206"
+|               <td>
+|                 class="num"
+|                 "775"
+|               <td>
+|                 class="num"
+|                 "27.5"
+|               <td>
+|                 class="num"
+|                 "2,621"
+|             "
+"
+|             <tr>
+|               <td>
+|                 <code>
+|                   "TH-WX-0077"
+|               <td>
+|                 "อุบลราชธานี"
+|               <td>
+|                 "ตะวันออกเฉียงเหนือ"
+|               <td>
+|                 class="num"
+|                 "10.7954"
+|               <td>
+|                 class="num"
+|                 "100.1756"
+|               <td>
+|                 class="num"
+|                 "173"
+|               <td>
+|                 class="num"
+|                 "27.8"
+|               <td>
+|                 class="num"
+|                 "2,483"
+|             "
+"
+|           "
+"
+|           <tfoot>
+|             <tr>
+|               <td>
+|                 colspan="8"
+|                 "ที่มา: ข้อมูลสมมติที่สร้างขึ้นสำหรับเอกสารนี้"
+|           "
+"
+|         "
+
+"
+|         <h2>
+|           id="faq"
+|           "คำถามที่พบบ่อย"
+|         "
+"
+|         <details>
+|           open=""
+|           "
+"
+|           <summary>
+|             "ข้อมูลอัปเดตบ่อยแค่ไหน?"
+|           "
+"
+|           <p>
+|             "ข้อมูลสภาพอากาศปัจจุบันอัปเดตทุกสิบนาที ส่วนพยากรณ์รายวันอัปเดตวันละสี่ครั้ง เวลา 01:00, 07:00, 13:00 และ 19:00 น."
+|           "
+"
+|         "
+"
+|         <details>
+|           "
+"
+|           <summary>
+|             "รองรับการเรียกจากเบราว์เซอร์โดยตรงหรือไม่?"
+|           "
+"
+|           <p>
+|             "รองรับ CORS เฉพาะโดเมนที่ลงทะเบียนไว้ในคอนโซล แต่ไม่แนะนำ เพราะจะเปิดเผยคีย์ API ต่อผู้ใช้"
+|           "
+"
+|         "
+"
+|         <details>
+|           "
+"
+|           <summary>
+|             "ทำไมชื่อสถานีภาษาไทยแสดงเป็นเครื่องหมายคำถาม?"
+|           "
+"
+|           <p>
+|             "แอปพลิเคชันของคุณอาจถอดรหัสผลลัพธ์ด้วย encoding อื่น เช่น TIS-620 ให้ถอดรหัสเป็น UTF-8 ตามส่วนหัว "
+|             <code>
+|               "Content-Type: application/json; charset=utf-8"
+|           "
+"
+|         "
+"
+|         <details>
+|           "
+"
+|           <summary>
+|             "ขอข้อมูลย้อนหลังเกินหนึ่งปีได้ไหม?"
+|           "
+"
+|           <p>
+|             "ได้ในแผนองค์กร โดยส่งคำขอผ่านฝ่ายขาย ข้อมูลจะส่งให้เป็นไฟล์ CSV บีบอัด"
+|           "
+"
+|         "
+"
+|         <details>
+|           "
+"
+|           <summary>
+|             "ค่า pm25 คืออะไร?"
+|           "
+"
+|           <p>
+|             "ความเข้มข้นของฝุ่นละอองขนาดไม่เกิน 2.5 ไมครอน หน่วยไมโครกรัมต่อลูกบาศก์เมตร (µg/m³) เฉลี่ยหนึ่งชั่วโมง"
+|           "
+"
+|         "
+"
+|         <details>
+|           "
+"
+|           <summary>
+|             "ยกเลิกแผนกลางเดือนได้หรือไม่?"
+|           "
+"
+|           <p>
+|             "ได้ ระบบจะคิดค่าบริการตามจำนวนวันที่ใช้จริงและคืนส่วนต่างในรอบบิลถัดไป"
+|           "
+"
+|         "
+"
+|         <details>
+|           "
+"
+|           <summary>
+|             "มี SDK ภาษาอะไรบ้าง?"
+|           "
+"
+|           <p>
+|             "ปัจจุบันมี SDK ทางการสำหรับ Python, JavaScript และ Go ส่วน Rust และ Kotlin เป็นโครงการของชุมชน"
+|           "
+"
+|         "
+"
+|         <details>
+|           "
+"
+|           <summary>
+|             "ถ้า API ล่มจะทราบได้อย่างไร?"
+|           "
+"
+|           <p>
+|             "ติดตามได้ที่หน้าสถานะระบบ หรือสมัครรับการแจ้งเตือนทางอีเมลและ webhook"
+|           "
+"
+|         "
+
+"
+|         <h2>
+|           id="changelog"
+|           "ประวัติการเปลี่ยนแปลง"
+|         "
+"
+|         <dl>
+|           class="changelog"
+|           "
+"
+|           <dt>
+|             "v2.4.1 "
+|             <time>
+|               datetime="2026-11-20"
+|               "2026-11-20"
+|           "
+"
+|           <dd>
+|             <ul>
+|               <li>
+|                 "แก้คำอธิบายพารามิเตอร์ "
+|                 <code>
+|                   "fields"
+|               <li>
+|                 "เพิ่มตัวอย่างโค้ด Rust"
+|           "
+"
+|           <dt>
+|             "v2.4.0 "
+|             <time>
+|               datetime="2026-09-02"
+|               "2026-09-02"
+|           "
+"
+|           <dd>
+|             <ul>
+|               <li>
+|                 "เพิ่มฟิลด์ "
+|                 <code>
+|                   "pm25"
+|                 " ในผลลัพธ์ปัจจุบัน"
+|               <li>
+|                 "รองรับ "
+|                 <code>
+|                   "Accept-Language: en"
+|           "
+"
+|           <dt>
+|             "v2.3.0 "
+|             <time>
+|               datetime="2026-05-15"
+|               "2026-05-15"
+|           "
+"
+|           <dd>
+|             <ul>
+|               <li>
+|                 "เพิ่ม endpoint "
+|                 <code>
+|                   "/v2/stations"
+|                 " แบบแบ่งหน้า"
+|               <li>
+|                 "เลิกใช้ "
+|                 <code>
+|                   "/v1/list"
+|                 " "
+|                 <del>
+|                   "(จะปิดใน 2026-12-31)"
+|                 " "
+|                 <ins>
+|                   "เลื่อนเป็น 2027-03-31"
+|           "
+"
+|           <dt>
+|             "v2.2.0 "
+|             <time>
+|               datetime="2026-01-10"
+|               "2026-01-10"
+|           "
+"
+|           <dd>
+|             <ul>
+|               <li>
+|                 "เพิ่มรหัสข้อผิดพลาด "
+|                 <code>
+|                   "date_out_of_range"
+|           "
+"
+|           <dt>
+|             "v2.0.0 "
+|             <time>
+|               datetime="2025-07-01"
+|               "2025-07-01"
+|           "
+"
+|           <dd>
+|             <ul>
+|               <li>
+|                 "เปิดตัวเวอร์ชัน 2: เปลี่ยนรูปแบบเวลาเป็น ISO 8601 ทั้งหมด"
+|               <li>
+|                 "ยกเลิกการยืนยันตัวตนผ่านพารามิเตอร์ใน URL"
+|           "
+"
+|         "
+"
+|         <hr>
+|         "
+"
+|         <p>
+|           class="feedback"
+|           "หน้านี้มีประโยชน์หรือไม่? "
+|           <a>
+|             href="/docs/feedback?page=api&v=yes"
+|             "มีประโยชน์"
+|           " · "
+|           <a>
+|             href="/docs/feedback?page=api&v=no"
+|             "ไม่มีประโยชน์"
+|           " · "
+|           <a>
+|             href="https://git.example.org/example-weather/docs/edit/main/api.md"
+|             "แก้ไขหน้านี้"
+|         "
+"
+|       "
+"
+|     "
+"
+|     <footer>
+|       class="docs-footer"
+|       "
+"
+|       <p>
+|         "© 2569 Example Weather · บริการและเอกสารนี้เป็นเรื่องสมมติที่เขียนขึ้นเพื่อใช้ทดสอบโปรแกรม · "
+|         <a>
+|           href="/terms/"
+|           "ข้อกำหนด"
+|         " · "
+|         <a>
+|           href="/privacy/"
+|           "ความเป็นส่วนตัว"
+|       "
+"
+|     "
+
+
+"

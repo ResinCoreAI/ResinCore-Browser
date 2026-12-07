@@ -1,6 +1,14 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/patina-common",
+    "crates/patina-encoding",
+    "crates/patina-dom",
+    "crates/patina-html",
+    "crates/patina-dump",
+    "crates/patina-inflate",
+    "crates/patina-testutil",
+    "crates/patina-bench",
     "crates/patina-url",
     "crates/patina-net",
     "crates/patina-update",
@@ -15,11 +23,18 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-only"
-repository = "https://github.com/luraselenehalo/Patina-browser"
+repository = "https://github.com/ResinCoreAI/ResinCore-Browser"
 authors = ["Mrgunshi Studio"]
 publish = false
 
 [workspace.dependencies]
+patina-common = { path = "crates/patina-common" }
+patina-encoding = { path = "crates/patina-encoding" }
+patina-dom = { path = "crates/patina-dom" }
+patina-html = { path = "crates/patina-html" }
+patina-dump = { path = "crates/patina-dump" }
+patina-inflate = { path = "crates/patina-inflate" }
+patina-testutil = { path = "crates/patina-testutil" }
 patina-url = { path = "crates/patina-url" }
 patina-net = { path = "crates/patina-net" }
 patina-update = { path = "crates/patina-update" }

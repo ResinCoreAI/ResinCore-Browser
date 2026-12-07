@@ -1,0 +1,46 @@
+# Phase 1 benchmark budgets (docs/design/phase-1.md §12.2), read by
+# `cargo xtask bench-phase1` (xtask/src/bench.rs). Change a value only in a PR that says why.
+#
+# Format: `"key" = number` under one of four sections. A key ending in `.*` applies to every
+# metric with that prefix. Metrics not named here are reported for information only.
+#   [max] / [min]          absolute limits on the gated value. Wall-clock metrics are gated on
+#                          the best of 9 runs (min time / max throughput) at 2x the R1 target.
+#   [above_baseline_pct]   deterministic metric may exceed benches/baselines/phase-1.json by at
+#                          most this many percent (the +5% regression catcher).
+#   [baseline_band_pct]    deterministic metric must stay within ± this many percent.
+
+[max]
+# M1.1
+"atoms.static_lookup_allocs" = 0
+# M1.3
+"tree.parse_1m_ms" = 60
+"dom.bytes_per_node.*" = 120
+"dom.node_size" = 48
+# M1.4
+"inflate.bomb_peak_live_bytes" = 2_097_152
+# M1.5. dump.rss_peak_bytes (20 MB, measured by xtask around `resincore dump`) is a gate on
+# Linux only: on Windows and macOS xtask drops this limit and reports the value.
+"dump.total_1m_ms" = 160
+"dump.peak_live_bytes" = 10_485_760
+"dump.rss_peak_bytes" = 20_000_000
+# Phase 0 budgets, measured on the release `resincore` binary (not with --no-shell).
+# `cargo xtask ci` still checks the same two values itself (MAX_BINARY_BYTES, --max-ms 300).
+"startup.version_ms" = 300
+"binary.size" = 5_242_880
+
+[min]
+# M1.2: 2x below the R1 target of 100 MB/s.
+"tok.mb_s" = 50
+
+[above_baseline_pct]
+"tok.allocs" = 5
+"tree.allocs" = 5
+"tree.alloc_bytes" = 5
+"tree.peak_live_bytes" = 5
+"dom.bytes_per_node.*" = 5
+"dump.peak_live_bytes" = 5
+# No more allocations than phase 0 on the ASCII host fast path.
+"idna.ascii_fast_path_allocs" = 0
+
+[baseline_band_pct]
+"tok.tokens" = 0

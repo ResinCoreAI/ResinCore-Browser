@@ -1,9 +1,11 @@
-# Patina
+# ResinCore Browser
 
-**Patina** คือเว็บเบราว์เซอร์ที่เขียนด้วย Rust ตั้งแต่ศูนย์ ทั้ง HTML, CSS, layout, paint, DOM และ JavaScript engine เป็นของเราเอง
+**ResinCore Browser** คือเว็บเบราว์เซอร์ที่เขียนด้วย Rust ตั้งแต่ศูนย์ ทั้ง HTML, CSS, layout, paint, DOM และ JavaScript engine เป็นของเราเอง
 ไม่ใช้ Servo, WebKit, Blink, Gecko, V8, SpiderMonkey, QuickJS หรือ webview ใด ๆ
 
-*Patina is a from-scratch web browser written in Rust: its own HTML/CSS/layout/paint/DOM and JavaScript engine, with no third-party browser engine or webview.*
+*ResinCore Browser is a from-scratch web browser written in Rust: its own HTML/CSS/layout/paint/DOM and JavaScript engine, with no third-party browser engine or webview.*
+
+> ชื่อรหัสของ engine และ codebase คือ **Patina** — crate ทั้งหมดขึ้นต้นด้วย `patina-` · *The engine's codename is Patina; crates are named `patina-*`.*
 
 ## เป้าหมายที่ห้ามละเมิด
 
@@ -18,12 +20,12 @@
 
 | ส่วน | สถานะ |
 |---|---|
-| `patina-url` | WHATWG URL parser เขียนเอง ไม่มี dependency · ผ่าน WPT `urltestdata.json` 915/915 · รองรับ domain ไทย (IDNA แบบลดรูป) |
+| `patina-url` | WHATWG URL parser เขียนเอง ไม่มี dependency · ผ่าน WPT `urltestdata.json` 915/915 · UTS #46 ครบ (Unicode 18.0.0, ผ่าน `IdnaTestV2.json` 2675/2675) รองรับ domain ไทย |
 | `patina-net` | HTTP/1.1 client บน rustls (TLS 1.3, post-quantum key exchange `X25519MLKEM768`) · chunked, redirect, เพดานขนาดทุกจุด |
 | `patina-update` | อัปเดตตัวเองจาก GitHub Releases · manifest ลงลายเซ็น ed25519 · ตรวจ SHA-256 · กันดาวน์เกรด · ทดสอบ binary ใหม่ก่อนสลับ |
-| `patina` CLI | `patina fetch <url>`, `patina update check/apply` |
+| `resincore` CLI | `resincore fetch <url>`, `resincore update check/apply` |
 
-ผลวัดล่าสุด (Windows, release build): `patina --version` median **16 ms**, binary **2.6 MB**
+ผลวัดล่าสุด (Windows, release build): `resincore --version` median **16 ms**, binary **2.6 MB**
 
 แผนทั้งหมดอยู่ใน [docs/ROADMAP.md](docs/ROADMAP.md)
 
@@ -33,10 +35,10 @@
 
 ```sh
 cargo build --release
-./target/release/patina fetch https://example.com/
-./target/release/patina fetch -i https://example.com/ -o page.html
-./target/release/patina update check
-./target/release/patina update apply
+./target/release/resincore fetch https://example.com/
+./target/release/resincore fetch -i https://example.com/ -o page.html
+./target/release/resincore update check
+./target/release/resincore update apply
 ```
 
 ตรวจทั้งชุดบนเครื่องก่อน push หรือออก release (fmt, clippy, test, cargo-deny, fuzz targets, release build, startup และขนาด binary):
@@ -45,14 +47,14 @@ cargo build --release
 cargo xtask ci
 ```
 
-GitHub CI (`.github/workflows/ci.yml`) ไม่รันอัตโนมัติเพื่อประหยัดค่า Actions ใช้กด *Run workflow* เองเมื่อต้องการตรวจบน Linux/macOS หรือรัน fuzz
+GitHub CI (`.github/workflows/ci.yml`) รันทุก pull request และทุก push เข้า `main` (fmt, clippy, test บน Windows/Linux/macOS, cargo-deny, cargo-audit, fuzz สั้น ๆ, startup และขนาด binary) และกด *Run workflow* เองได้
 
 ## ระบบอัปเดต
 
-Patina ตรวจและติดตั้งเวอร์ชันใหม่จาก [GitHub Releases](https://github.com/luraselenehalo/Patina-browser/releases) ของ repo นี้
+ResinCore Browser ตรวจและติดตั้งเวอร์ชันใหม่จาก [GitHub Releases](https://github.com/ResinCoreAI/ResinCore-Browser/releases) ของ repo นี้
 GitHub และเครือข่ายถือเป็นช่องทางที่ไม่ไว้ใจ ติดตั้งได้ก็ต่อเมื่อ:
 
-1. `patina-update.json` มีลายเซ็น ed25519 ที่ถูกต้องจาก key ที่ฝังไว้ใน binary
+1. `resincore-update.json` มีลายเซ็น ed25519 ที่ถูกต้องจาก key ที่ฝังไว้ใน binary
 2. เวอร์ชันใน manifest ตรงกับ tag และใหม่กว่าที่รันอยู่ (ห้ามดาวน์เกรด)
 3. ไฟล์ที่ดาวน์โหลดมีขนาดและ SHA-256 ตรงกับ manifest
 4. binary ใหม่รัน `--version` ได้จริงบนเครื่องนั้นก่อนสลับ

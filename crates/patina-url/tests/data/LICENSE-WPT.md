@@ -5,6 +5,7 @@ web-platform-tests project (https://github.com/web-platform-tests/wpt):
 
 - `urltestdata.json` — from `url/resources/urltestdata.json`
 - `toascii.json` — from `url/resources/toascii.json`
+- `IdnaTestV2.json` — from `url/resources/IdnaTestV2.json` (fetched 2026-12-06, master)
 
 They are used only by this crate's tests and are distributed under the
 web-platform-tests license reproduced below.

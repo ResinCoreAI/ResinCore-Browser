@@ -1,0 +1,60 @@
+# UTF-16LE / UTF-16BE decoder cases: lone surrogates, odd trailing bytes, valid pairs.
+#
+# Format: one case per line, `<LE|BE> <hex bytes> → <expected code points>` where bytes are
+# space-separated hex pairs and code points are space-separated hex scalar values (no `U+`).
+# An empty side means empty input / output. `#` starts a comment line.
+#
+# Derived from the Web Platform Tests encoding cases (encoding/textdecoder-utf16-surrogates.any.js:
+# lone surrogate lead/trail, unmatched surrogate lead/trail, swapped surrogate pair; and
+# encoding/textdecoder-fatal.any.js: "truncated code unit"). Expected output for the extra
+# cases was worked out by hand from the Encoding Standard's shared UTF-16 decoder (an
+# unpaired lead surrogate is one U+FFFD and the following code unit is processed again; at
+# end of stream a pending lead byte and/or lead surrogate give a single U+FFFD).
+# Decoded with `new_decoder()` (no BOM removal).
+
+# --- textdecoder-utf16-surrogates (UTF-16LE), mirrored for UTF-16BE
+LE 00 d8 → fffd
+LE 00 dc → fffd
+LE 00 d8 00 00 → fffd 0
+LE 00 dc 00 00 → fffd 0
+LE 00 dc 00 d8 → fffd fffd
+BE d8 00 → fffd
+BE dc 00 → fffd
+BE d8 00 00 00 → fffd 0
+BE dc 00 00 00 → fffd 0
+BE dc 00 d8 00 → fffd fffd
+
+# --- textdecoder-fatal: truncated code unit
+LE 00 → fffd
+BE 00 → fffd
+LE 61 00 62 → 61 fffd
+BE 00 61 00 → 61 fffd
+
+# --- pending lead surrogate at end of stream
+LE 00 d8 61 → fffd
+LE 3d d8 00 → fffd
+BE d8 3d de → fffd
+
+# --- lead surrogate followed by a non-trail unit
+LE 00 d8 41 00 → fffd 41
+LE 00 d8 00 d8 00 dc → fffd 10000
+BE d8 00 d8 00 dc 00 → fffd 10000
+LE 00 d8 00 dc 00 dc → 10000 fffd
+LE 41 00 00 dc 42 00 → 41 fffd 42
+
+# --- valid input (no replacement)
+LE  →
+BE  →
+LE 41 00 → 41
+BE 00 41 → 41
+LE 3d d8 00 de → 1f600
+BE d8 3d de 00 → 1f600
+LE 00 d8 00 dc → 10000
+LE ff db ff df → 10ffff
+BE db ff df ff → 10ffff
+LE ff d7 00 e0 → d7ff e000
+LE ff fe 41 00 → feff 41
+BE fe ff 00 41 → feff 41
+LE ff ff → ffff
+LE 2a 0e 27 0e 31 0e → e2a e27 e31
+BE 0e 2a 0e 27 0e 31 → e2a e27 e31

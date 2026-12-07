@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Where Does This Line End? Line Breaking Across Writing Systems | The Example Review</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="author" content="Eleanor Vance">
+<meta name="description" content="A tour of line breaking: greedy and optimal algorithms, Unicode line break classes, word segmentation for Thai, kinsoku rules, hyphenation, and terminal widths.">
+<link rel="canonical" href="https://www.example.com/essays/2026/where-does-this-line-end">
+<link rel="stylesheet" href="/static/review.css">
+<style>
+  body { font: 18px/1.6 Georgia, "Times New Roman", serif; max-width: 42em; margin: 0 auto; color: #222 }
+  header.site, footer.site { font-family: system-ui, sans-serif; font-size: 15px }
+  article h1 { font-size: 2.2em; line-height: 1.15; margin-bottom: .2em }
+  .dek { font-size: 1.2em; color: #555 }
+  sup.fn a { text-decoration: none; padding: 0 .1em }
+  figure.example blockquote { font-size: 1.4em; margin: .5em 0 }
+  aside.pullquote { float: right; width: 14em; margin: 0 0 1em 1.5em; font-size: 1.25em; font-style: italic; border-top: 3px solid #c33 }
+  section.footnotes { font-size: .9em; border-top: 1px solid #ccc; margin-top: 3em }
+  /* the next rule mentions </p> and <title> inside a comment: neither should end anything */
+  .comments li { margin-bottom: 1em }
+</style>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Article",
+  "headline": "Where Does This Line End? Line Breaking Across Writing Systems",
+  "author": { "@type": "Person", "name": "Eleanor Vance" },
+  "datePublished": "2026-11-29T09:00:00Z",
+  "wordCount": 3110,
+  "publisher": { "@type": "Organization", "name": "The Example Review" },
+  "description": "This JSON must never appear in rendered text, even though it contains <p>tags</p> and </div> sequences."
+}
+</script>
+</head>
+<body>
+<header class="site">
+  <a class="logo" href="/">The Example Review</a>
+  <nav aria-label="Sections">
+    <ul>
+      <li><a href="/essays/">Essays</a></li>
+      <li><a href="/reviews/">Reviews</a></li>
+      <li><a href="/interviews/">Interviews</a></li>
+      <li><a href="/archive/">Archive</a></li>
+      <li><a href="/about/">About</a></li>
+    </ul>
+  </nav>
+</header>
+<main>
+<article>
+<header>
+  <p class="kicker"><a href="/essays/typography/">Typography</a></p>
+  <h1>Where Does This Line End?</h1>
+  <p class="dek">Line breaking looks like the easiest problem in text layout. Across the world&rsquo;s writing systems it is one of the hardest.</p>
+  <p class="byline">By <a rel="author" href="/contributors/eleanor-vance">Eleanor Vance</a> &middot; <time datetime="2026-11-29">29 November 2026</time> &middot; about 3100 words</p>
+</header>
+<nav class="article-toc" aria-label="In this essay">
+<h2>In this essay</h2>
+<ol>
+  <li><a href="#greedy">Greedy is fast, but not always pretty</a></li>
+  <li><a href="#opportunities">Where is a line allowed to break?</a></li>
+  <li><a href="#nospaces">Writing without spaces</a></li>
+  <li><a href="#cjk">Chinese, Japanese, and the forbidden line starts</a></li>
+  <li><a href="#hyphenation">Hyphenation</a></li>
+  <li><a href="#authors">What authors can do</a></li>
+  <li><a href="#terminals">Columns in a terminal</a></li>
+  <li><a href="#history">A short history of the problem</a></li>
+  <li><a href="#measuring">Measuring text is not counting characters</a></li>
+  <li><a href="#bidi">Bidirectional text</a></li>
+  <li><a href="#justification">Justification without spaces</a></li>
+  <li><a href="#emoji">Emoji, flags, and the limits of the character</a></li>
+  <li><a href="#testing">Testing a line breaker</a></li>
+  <li><a href="#conclusion">Conclusion</a></li>
+</ol>
+</nav>
+<p class="editors-note"><em>Editor&rsquo;s note:</em> this essay was updated on 1 December 2026 to correct the date of Liang&rsquo;s dissertation and to add a section on emoji sequences. An earlier version also misattributed a quotation in the section on hyphenation; it has been removed.</p>
+<p>Every program that shows text to a human eventually has to answer a deceptively small question: <em>where does this line end?</em> A word processor answers it thousands of times while you type. A web browser answers it for every paragraph on every page, again whenever the window is resized. Even a humble terminal pager answers it, usually badly. The question looks trivial because, for English set in a fixed-width column, the obvious answer is good enough: fill the line with words until the next word does not fit, then start a new line. Yet the obvious answer stops being good enough almost as soon as you look at real text, real languages, and real readers.</p>
+<p>This essay is a tour of the problem. It is not a specification and it will not tell you how to write a production line breaker in an afternoon. It tries instead to explain <em>why</em> the problem is harder than it looks, which parts are settled engineering, and which parts still depend on judgement, dictionaries, and a certain amount of luck.</p>
+<h2 id="greedy">Greedy is fast, but not always pretty</h2>
+<p>The algorithm sketched above is called <dfn>first fit</dfn> or simply the greedy method. It looks at one line at a time, never reconsiders a decision, and runs in time proportional to the length of the text. For most screens and most paragraphs, it produces perfectly readable output. Its weakness shows in narrow columns of justified text, where one unlucky long word can leave a line with enormous gaps between its words, a phenomenon typesetters call a <q>river</q> when the gaps line up vertically across several lines.</p>
+<p>In 1981 Donald Knuth and Michael Plass published a method that treats the whole paragraph as one optimisation problem<sup class="fn" id="fnref1"><a href="#fn1" aria-describedby="footnotes-label">1</a></sup>. Each possible breakpoint is given a cost based on how much the spaces on the resulting line would have to stretch or shrink, plus penalties for things like hyphenating two lines in a row. The algorithm then chooses the set of breakpoints with the lowest total cost. A line that would look fine on its own may be made slightly worse so that the next line can be much better. The result is visibly more even, and it is the reason books typeset with TeX tend to look calmer than documents produced by many word processors.</p>
+<p>The price is complexity and, in a naive implementation, time. Browsers have historically preferred the greedy method for ordinary paragraphs because pages are long, layout must be fast, and readers on screens tolerate ragged right edges far better than readers of printed books tolerate rivers. Recent style sheet features such as <code>text-wrap: pretty</code> invite browsers to spend more effort, but they are hints, not promises.</p>
+<h2 id="opportunities">Where is a line allowed to break?</h2>
+<p>Before choosing among breakpoints, a program must know where breakpoints are permitted at all. In English the rough answer is <q>at spaces, and after hyphens</q>, but even English has exceptions. You should not break between a number and its unit in <q>10&nbsp;km</q>, nor after the opening quotation mark of a quote, nor before a closing parenthesis. A line that begins with a lone full stop looks broken because it is.</p>
+<p>The Unicode Standard collects these rules in Annex&nbsp;14, the Unicode Line Breaking Algorithm<sup class="fn" id="fnref2"><a href="#fn2" aria-describedby="footnotes-label">2</a></sup>. Every character is assigned a line breaking class, such as <code>AL</code> for ordinary alphabetic characters, <code>SP</code> for spaces, <code>OP</code> and <code>CL</code> for opening and closing punctuation, <code>NU</code> for digits, and <code>GL</code> for <q>glue</q> characters like the no-break space. A table of pair rules then says, for each pair of adjacent classes, whether a break is forbidden, allowed only when spaces intervene, or always allowed. The annex is long, but most of its length is the careful handling of cases that a naive implementation gets wrong: numbers with prefixes and suffixes, emoji sequences, quotation marks that may open or close depending on the language, and so on.</p>
+<p>One class in the annex is different from all the others. It is called <code>SA</code>, short for <q>South East Asian</q>, and the annex does not say where characters of this class may break. It says, in effect, that the answer depends on the words, and that the implementation must find the words some other way. This is where the problem stops being a matter of tables.</p>
+<h2 id="nospaces">Writing without spaces</h2>
+<p>Thai, Lao, Khmer and Burmese are among the scripts whose characters belong to class <code>SA</code>. They are written without spaces between words. Spaces do occur, but they mark the ends of phrases or sentences, much as a comma or full stop might in English. A Thai paragraph can therefore contain runs of dozens of words with no character that a simple algorithm would recognise as a place to break.</p>
+<figure class="example">
+<blockquote lang="th"><p>ภาษาไทยเขียนคำติดกันโดยไม่เว้นวรรคระหว่างคำ</p></blockquote>
+<figcaption>A short Thai sentence: <q>Thai writes words joined together without spaces between words.</q> It contains eight words and not a single space.</figcaption>
+</figure>
+<p>A program that treats such a run as one enormous word has two bad choices. It can let the run overflow the column, forcing the reader to scroll sideways, or it can break at an arbitrary character, which in Thai may separate a vowel sign or tone mark from the consonant it belongs to and will certainly split words in half. Neither is acceptable. What is needed is <dfn>word segmentation</dfn>: finding the word boundaries first, then treating them as break opportunities.</p>
+<p>The classic approach uses a dictionary. Starting at the beginning of the run, the segmenter looks for dictionary words that match the text and chooses a sequence of words that covers the whole run. When several sequences are possible, it prefers the one with the fewest words, or the one that a statistical model rates as most likely. Text that matches no dictionary word, such as a name or a new loanword, must be handled by fallback rules based on the structure of Thai syllables. Mature libraries such as ICU ship dictionaries of tens of thousands of words for exactly this purpose<sup class="fn" id="fnref3"><a href="#fn3" aria-describedby="footnotes-label">3</a></sup>.</p>
+<p>Ambiguity is real. The Thai string <span lang="th">ตากลม</span> can be read as <span lang="th">ตา</span> + <span lang="th">กลม</span>, <q>round eyes</q>, or as <span lang="th">ตาก</span> + <span lang="th">ลม</span>, <q>to sit out in the breeze</q>. A line breaker does not need to understand the sentence, but if it guesses wrong it will break in a place that a native reader finds jarring, rather like breaking <q>therapist</q> as <q>the-rapist</q>. In practice the errors of a good dictionary segmenter are rare enough that readers barely notice them, and they are far less disruptive than the alternatives.</p>
+<p>There is a subtler requirement. Thai text contains combining marks: vowels written above or below the consonant and tone marks written above the vowel. In memory these are separate characters, but on the screen they occupy no horizontal space of their own. A segmenter, a line breaker, a cursor, and a deletion command must all treat a consonant and its marks as one unit, which Unicode calls an <dfn>extended grapheme cluster</dfn><sup class="fn" id="fnref4"><a href="#fn4" aria-describedby="footnotes-label">4</a></sup>. A program that counts characters to decide how many fit on a line will think <span lang="th">ที่นี่</span> (<q>here</q>) is six characters wide, when on a terminal it occupies two columns.</p>
+<h2 id="cjk">Chinese, Japanese, and the forbidden line starts</h2>
+<p>Chinese and Japanese are also written without spaces, but their situation is in one way easier: a line may break between almost any two ideographs, because each ideograph is roughly a syllable and readers expect lines to end mid-word. The difficulty lies elsewhere. Certain characters must never begin a line, such as closing brackets, small kana, and the ideographic full stop, and certain characters must never end one, such as opening brackets. Japanese typesetting calls these rules <span lang="ja">禁則処理</span>, <i>kinsoku shori</i>. When a forbidden character would fall at the start of a line, the typesetter either pulls it back onto the previous line, squeezing that line slightly, or pushes the preceding character forward.</p>
+<p>Style sheets expose some of this through the <code>line-break</code> property, whose values such as <code>loose</code>, <code>normal</code> and <code>strict</code> select how many of the traditional rules apply. Korean, which does use spaces between words, sits in the middle: some publishers prefer breaking only at spaces, which the <code>word-break: keep-all</code> property requests, while others allow breaks between any two syllable blocks.</p>
+<h2 id="hyphenation">Hyphenation</h2>
+<p>Languages that do use spaces often have long words, and long words in narrow columns force a choice between ugly gaps and hyphenation. Good hyphenation also needs knowledge of the language. The widely used method, developed by Frank Liang for TeX, does not store a list of hyphenated words. Instead it learns a compact set of patterns from a hyphenated word list, each pattern saying how strongly a break is encouraged or discouraged between particular letters<sup class="fn" id="fnref5"><a href="#fn5" aria-describedby="footnotes-label">5</a></sup>. The patterns for one language fit in a few tens of kilobytes and correctly hyphenate most words, including many that were not in the training list.</p>
+<p>Authors can help or override the machine. The soft hyphen, written in HTML as <code>&amp;shy;</code>, marks a place where a word may be hyphenated; it is invisible unless the line actually breaks there. The no-break space, <code>&amp;nbsp;</code>, joins two words that should stay together, such as a title and a name. Neither character is new, and both are routinely misused by text pasted from word processors, which is one reason line breakers must handle them gracefully.</p>
+<h2 id="authors">What authors can do</h2>
+<p>For scripts without spaces, authors have two lightweight tools. The first is the zero width space, U+200B, which marks a break opportunity without drawing anything. The second is the <code>&lt;wbr&gt;</code> element, which does the same thing in markup. Both are useful for long technical strings such as URLs and file paths as well as for Thai words that a dictionary is likely to miss, such as personal names.</p>
+<p>Neither tool is a substitute for proper segmentation. A writer cannot be expected to insert a zero width space between every pair of Thai words, and text that has been through such treatment becomes awkward to search and edit, because the invisible characters break up words for search engines and confuse users who try to delete them. The right division of labour is for software to segment by default and for authors to correct the rare mistake.</p>
+<aside class="pullquote" aria-label="Pull quote"><p>A line breaker does not need to understand the sentence. It only needs to avoid insulting the reader.</p></aside>
+<h2 id="terminals">Columns in a terminal</h2>
+<p>Text-mode programs add one more layer. A terminal draws characters on a grid of cells, and each character occupies zero, one, or two cells. Combining marks occupy zero; most Latin, Greek, Cyrillic and Thai base characters occupy one; and characters with the East Asian Width property <q>Wide</q> or <q>Fullwidth</q>, such as most ideographs, occupy two<sup class="fn" id="fnref6"><a href="#fn6" aria-describedby="footnotes-label">6</a></sup>. A program that wraps text to eighty columns must therefore measure in cells, not in characters or bytes. A UTF-8 encoded Thai word may use eighteen bytes, six characters, and three cells; confusing those three numbers is one of the most common bugs in terminal software that claims to support Unicode.</p>
+<p>Terminals also have no notion of word boundaries. If a program sends a long Thai run without line breaks, the terminal will wrap it at whatever cell happens to be the last on the row. Sometimes that is exactly between two words; often it is not. A careful text-mode browser therefore does its own wrapping, and until it has a segmenter it may reasonably decide to leave very long runs alone rather than break them in the wrong place, accepting that the terminal's own wrapping will be imperfect.</p>
+<h2 id="history">A short history of the problem</h2>
+<p>Hand compositors solved line breaking with their eyes and fingers. Setting metal type into a composing stick, the compositor could see how full the line was becoming and decide, word by word, whether to squeeze in one more, to hyphenate, or to add thin spaces between words until the line was tight. The skill was respected, and a well-set page of a nineteenth-century book shows decisions about spacing that few modern programs would make. The hot-metal machines of the late nineteenth century mechanised the casting of type but kept the human decision: the operator watched an indicator that showed how much space remained and chose where to end each line.</p>
+<p>Phototypesetting and then digital typesetting moved the decision into software. Early systems used simple greedy rules with hyphenation dictionaries, and the uneven results were one of the frustrations that led Knuth to write TeX. Desktop publishing in the 1980s brought the problem to millions of people who had never heard the word <q>kerning</q>, and the word processor became the place where most of the world&rsquo;s text was broken into lines. Through all of this, the rules were mostly designed by and for European languages. Support for scripts without spaces arrived later, often as an afterthought, and in some software it is still missing.</p>
+<h2 id="measuring">Measuring text is not counting characters</h2>
+<p>A line breaker needs to know how wide each candidate line will be, and that requires the help of the font. In a proportional font, the letter <q>i</q> is narrow and <q>m</q> is wide, so the width of a word is the sum of the advances of its glyphs, adjusted by kerning between particular pairs. For many scripts, the mapping from characters to glyphs is itself complicated: Arabic letters change shape depending on their neighbours, Devanagari consonants combine into conjuncts, and Thai vowel and tone marks must be positioned so that they do not collide. This process is called <dfn>shaping</dfn>, and it must happen before the width of a word can be known.</p>
+<p>The interaction runs in both directions. Shaping depends on which characters are on the same line, because a ligature cannot span a line break; and the choice of line breaks depends on the widths that shaping produces. Practical implementations shape each run of text once, find the break opportunities, and then measure candidate lines by summing the widths of already shaped pieces, reshaping only at the edges where a break falls inside a sequence that would otherwise have joined. It is a compromise, but a good one.</p>
+<h2 id="bidi">Bidirectional text</h2>
+<p>Arabic and Hebrew are written from right to left, but numbers and embedded words in left-to-right scripts run the other way. The Unicode Bidirectional Algorithm determines the visual order of characters within a line, and its interaction with line breaking is a common source of bugs. The rule is that a paragraph is broken into lines in <em>logical</em> order, the order in which the text is stored, and only then is each line reordered for display. A program that reorders first and breaks afterwards will put the wrong words on the wrong lines. The distinction matters even in mostly left-to-right documents, because a single quoted Arabic phrase in an English paragraph is enough to trigger it.</p>
+<h2 id="justification">Justification without spaces</h2>
+<p>Justified text, where both edges of the column are straight, is usually produced by stretching the spaces between words. That strategy fails for scripts that have few spaces. Thai typesetters who want justified text may distribute the extra space between grapheme clusters instead, taking care never to separate a consonant from its marks. Arabic has a traditional alternative: the connecting strokes between letters can be lengthened, a technique called <i>kashida</i> or <i>tatweel</i>, so that a line becomes longer without any visible gaps. Chinese and Japanese text is commonly set on a grid where every ideograph occupies the same square, so justification adjusts mainly the spacing around punctuation.</p>
+<p>Each of these traditions has its own aesthetics, and a single global justification algorithm cannot satisfy all of them. Style sheets provide the <code>text-justify</code> property so that authors can choose between distributing space between words and between characters, but support varies, and many designers sensibly avoid justification on the web altogether. For a text-mode program the question hardly arises: a terminal cannot stretch a space by half a cell, so justification there would only make text harder to read.</p>
+<h2 id="emoji">Emoji, flags, and the limits of the character</h2>
+<p>Modern text contains sequences that look like one symbol but consist of several characters: a flag made of two regional indicator letters, a family emoji joined by zero width joiners, a hand with a skin tone modifier. Breaking a line inside such a sequence would display fragments that make no sense on their own. The line breaking and segmentation annexes therefore contain rules that keep these sequences together, and the rules have grown with each new version of the standard. A program that implemented line breaking ten years ago and never updated its tables will mishandle text written today, which is a quiet argument for generating such tables from the published data rather than writing them by hand.</p>
+<h2 id="testing">Testing a line breaker</h2>
+<p>Line breakers are pleasant to test because their output is easy to inspect and their mistakes are easy to see. The Unicode Consortium publishes test files listing thousands of short strings with the expected break opportunities marked, and any implementation of Annex&nbsp;14 should pass them. Word segmentation for Thai is harder to test exhaustively, because the correct answer depends on a dictionary and sometimes on judgement. A useful practice is to keep a corpus of real paragraphs, with breaks reviewed by native readers, and to treat any change in the output as a change that someone must look at.</p>
+<p>Rendering tests in a text-mode program add one more check: the number of terminal cells used by each output line must never exceed the target width, and no grapheme cluster may ever be split across two lines. Both properties can be checked mechanically on every page in a test set, and both catch bugs that a casual glance at English text will never reveal.</p>
+<h2 id="conclusion">Conclusion</h2>
+<p>Line breaking sits at the meeting point of typography, linguistics, and engineering. The parts that can be specified, such as which pairs of punctuation may be separated or how wide a character is, have been specified in admirable detail by the Unicode Consortium. The parts that cannot, such as where one Thai word ends and the next begins, require data and statistics and will never be perfect. A program that respects both halves of the problem, measuring in grapheme clusters and cells and consulting a dictionary where the script demands it, will produce text that readers simply read, without noticing the decisions behind every line. That invisibility is the whole goal.</p>
+<p><small>This article was written for a test page and does not describe any particular product. Corrections and additions are welcome through the contact form.</small></p>
+<section class="footnotes" aria-labelledby="footnotes-label">
+<h2 id="footnotes-label">Notes</h2>
+<ol>
+<li id="fn1"><p>Donald E. Knuth and Michael F. Plass, <cite>Breaking Paragraphs into Lines</cite>, Software&mdash;Practice and Experience 11 (1981). The method has been used by TeX since its early versions. <a href="#fnref1" class="back" aria-label="Back to reference 1">&#8617;&#xFE0E;</a></p></li>
+<li id="fn2"><p>Unicode Standard Annex #14, <cite>Unicode Line Breaking Algorithm</cite>. The annex is revised with each version of the Unicode Standard. <a href="#fnref2" class="back" aria-label="Back to reference 2">&#8617;&#xFE0E;</a></p></li>
+<li id="fn3"><p>International Components for Unicode (ICU) includes dictionary-based break iterators for Thai, Lao, Khmer and Burmese, and data-driven segmentation for Chinese and Japanese. <a href="#fnref3" class="back" aria-label="Back to reference 3">&#8617;&#xFE0E;</a></p></li>
+<li id="fn4"><p>Unicode Standard Annex #29, <cite>Unicode Text Segmentation</cite>, defines grapheme clusters, word boundaries and sentence boundaries. <a href="#fnref4" class="back" aria-label="Back to reference 4">&#8617;&#xFE0E;</a></p></li>
+<li id="fn5"><p>Franklin Mark Liang, <cite>Word Hy-phen-a-tion by Com-put-er</cite>, doctoral dissertation, Stanford University, 1983. <a href="#fnref5" class="back" aria-label="Back to reference 5">&#8617;&#xFE0E;</a></p></li>
+<li id="fn6"><p>Unicode Standard Annex #11, <cite>East Asian Width</cite>. Terminals disagree about characters marked <q>Ambiguous</q>, whose width depends on context. <a href="#fnref6" class="back" aria-label="Back to reference 6">&#8617;&#xFE0E;</a></p></li>
+</ol>
+</section>
+<footer class="article-foot">
+  <section class="bio">
+    <h2>About the author</h2>
+    <p><b>Eleanor Vance</b> is a fictional typographer invented for this test page. She writes about the history of printing, the design of fonts for small screens, and the stubborn details that make text readable.</p>
+  </section>
+  <p class="tags">Filed under: <a href="/tags/typography">typography</a>, <a href="/tags/unicode">Unicode</a>, <a href="/tags/thai">Thai</a>, <a href="/tags/software">software</a></p>
+</footer>
+</article>
+<section class="comments" aria-labelledby="comments-h">
+<h2 id="comments-h">Comments (12)</h2>
+<ol>
+<li><p class="who"><b>Margaret O.</b> <time datetime="2026-11-30T08:14:00Z">2026-11-30</time></p><p>Thank you for the clear explanation of the <code>SA</code> class. I had always wondered why my editor broke Thai text in such strange places.</p></li>
+<li><p class="who"><b>devon_k</b> <time datetime="2026-11-30T10:02:00Z">2026-11-30</time></p><p>One nit: <q>first fit</q> and <q>greedy</q> are not quite the same thing in every textbook, but the distinction does not matter for this article.</p></li>
+<li><p class="who"><b>Ploy</b> <time datetime="2026-11-30T13:47:00Z">2026-11-30</time></p><p>As a Thai reader I can confirm that bad breaks are very distracting. The <span lang="th">ตากลม</span> example is a classic one we learn at school.</p></li>
+<li><p class="who"><b>A. Reader</b> <time datetime="2026-12-01T02:20:00Z">2026-12-01</time></p><p>Would love a follow-up on bidirectional text. Line breaking and bidi interact in fun ways.</p></li>
+<li><p class="who"><b>typesetter_tom</b> <time datetime="2026-12-01T05:11:00Z">2026-12-01</time></p><p>The bit about hand compositors is lovely. My grandfather set type for a local paper and could justify a line by eye faster than I can type this comment.</p></li>
+<li><p class="who"><b>Kenji</b> <time datetime="2026-12-01T07:30:00Z">2026-12-01</time></p><p>Minor addition on kinsoku: some publishers also avoid ending a line with certain characters, not just starting one. Rules differ between houses.</p></li>
+<li><p class="who"><b>R. Okafor</b> <time datetime="2026-12-01T09:45:00Z">2026-12-01</time></p><p>I maintain a terminal emulator. Ambiguous-width characters are the bane of my existence. Thank you for mentioning them.</p></li>
+<li><p class="who"><b>lin</b> <time datetime="2026-12-01T12:03:00Z">2026-12-01</time></p><p>Does anyone know whether <code>text-wrap: pretty</code> is applied to the whole paragraph or only the last few lines? I have seen both claims.</p></li>
+<li><p class="who"><b>Eleanor Vance</b> <time datetime="2026-12-01T14:26:00Z">2026-12-01</time></p><p>Thanks, everyone. Several readers asked for a follow-up on bidirectional text; I will try to write one early next year.</p></li>
+<li><p class="who"><b>N. Chaiyasit</b> <time datetime="2026-12-01T16:52:00Z">2026-12-01</time></p><p>Good article. A practical tip for Thai authors: names of people and places are the words dictionaries miss most often, so a <code>&amp;lt;wbr&amp;gt;</code> there goes a long way.</p></li>
+<li><p class="who"><b>pedant42</b> <time datetime="2026-12-01T18:09:00Z">2026-12-01</time></p><p>&ldquo;Rivers&rdquo; strictly refers to gaps that align vertically across lines, which the article says. Carry on.</p></li>
+<li><p class="who"><b>Ines</b> <time datetime="2026-12-02T00:40:00Z">2026-12-02</time></p><p>Shared with my students in a typography course. The terminal section was new to most of them.</p></li>
+</ol>
+<p><a href="/login?next=/essays/2026/where-does-this-line-end%23comments">Sign in to comment</a></p>
+</section>
+<section class="related" aria-labelledby="related-h">
+<h2 id="related-h">More essays</h2>
+<ul>
+  <li><a href="/essays/2026/the-quiet-history-of-the-em-dash">The quiet history of the em dash</a></li>
+  <li><a href="/essays/2026/why-fonts-have-hinting">Why fonts once needed hinting, and why some still do</a></li>
+  <li><a href="/essays/2025/a-brief-guide-to-bidirectional-text">A brief guide to bidirectional text</a></li>
+  <li><a href="/essays/2025/ligatures-are-not-decoration">Ligatures are not decoration</a></li>
+  <li><a href="/essays/2025/the-case-for-ragged-right">The case for ragged right</a></li>
+</ul>
+</section>
+<section class="reading" aria-labelledby="reading-h">
+<h2 id="reading-h">Further reading</h2>
+<ul>
+  <li>Unicode Standard Annex #14, <cite>Unicode Line Breaking Algorithm</cite>.</li>
+  <li>Unicode Standard Annex #29, <cite>Unicode Text Segmentation</cite>.</li>
+  <li>Unicode Standard Annex #11, <cite>East Asian Width</cite>.</li>
+  <li>Unicode Standard Annex #9, <cite>Unicode Bidirectional Algorithm</cite>.</li>
+  <li>W3C, <cite>Requirements for Japanese Text Layout</cite>.</li>
+  <li>W3C, <cite>Thai Gap Analysis</cite> and related layout requirements documents.</li>
+  <li>CSS Text Module Level 3 and Level 4, sections on line breaking and word boundaries.</li>
+  <li>Donald E. Knuth, <cite>Digital Typography</cite>, a collection that includes the paper with Michael Plass.</li>
+</ul>
+</section>
+<nav class="archive" aria-label="Archive">
+<h2>From the archive</h2>
+<ul>
+  <li><a href="/archive/2026/12/">December 2026</a></li>
+  <li><a href="/archive/2026/11/">November 2026</a></li>
+  <li><a href="/archive/2026/10/">October 2026</a></li>
+  <li><a href="/archive/2026/09/">September 2026</a></li>
+  <li><a href="/archive/2026/08/">August 2026</a></li>
+  <li><a href="/archive/2026/07/">July 2026</a></li>
+  <li><a href="/archive/2026/06/">June 2026</a></li>
+  <li><a href="/archive/2026/05/">May 2026</a></li>
+  <li><a href="/archive/2026/04/">April 2026</a></li>
+  <li><a href="/archive/2026/03/">March 2026</a></li>
+  <li><a href="/archive/2026/02/">February 2026</a></li>
+  <li><a href="/archive/2026/01/">January 2026</a></li>
+  <li><a href="/archive/2025/12/">December 2025</a></li>
+  <li><a href="/archive/2025/11/">November 2025</a></li>
+  <li><a href="/archive/2025/10/">October 2025</a></li>
+  <li><a href="/archive/2025/09/">September 2025</a></li>
+  <li><a href="/archive/2025/08/">August 2025</a></li>
+  <li><a href="/archive/2025/07/">July 2025</a></li>
+  <li><a href="/archive/2025/06/">June 2025</a></li>
+  <li><a href="/archive/2025/05/">May 2025</a></li>
+  <li><a href="/archive/2025/04/">April 2025</a></li>
+  <li><a href="/archive/2025/03/">March 2025</a></li>
+  <li><a href="/archive/2025/02/">February 2025</a></li>
+  <li><a href="/archive/2025/01/">January 2025</a></li>
+</ul>
+</nav>
+</main>
+<footer class="site">
+  <p>&copy; 2026 The Example Review. A fictional publication used as test data.
+  <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a> &middot; <a href="/contact">Contact</a></p>
+</footer>
+</body>
+</html>

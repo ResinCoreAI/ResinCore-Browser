@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-06
-- **Deciders:** Patina core team
+- **Deciders:** ResinCore core team
 
 ## Context
 
@@ -25,7 +25,7 @@
 
 1. ไม่ใช่ engine หลักตามตาราง A
 2. มี ADR หรืออยู่ใต้ ADR ที่มีอยู่
-3. License ของ dependency เข้ากับ license ของ Patina คือ `AGPL-3.0-only` และอยู่ในรายการ allow ของ `deny.toml` (ตรวจด้วย `cargo-deny`)
+3. License ของ dependency เข้ากับ license ของ ResinCore Browser คือ `AGPL-3.0-only` และอยู่ในรายการ allow ของ `deny.toml` (ตรวจด้วย `cargo-deny`)
 4. Dependency แบบ transitive ที่เพิ่มมา: รายการและจำนวนอยู่ใน PR
 5. ผลต่อขนาด binary, เวลา build, และ startup ถูกวัด
 6. ไม่ต้องการ toolchain เพิ่มบนเครื่องนักพัฒนา (เช่น cmake, nasm, Perl) — ถ้าต้องการ ต้องมีเหตุผลใน ADR
@@ -35,6 +35,7 @@
 
 1. ค่า workspace: `unsafe_code = "forbid"`
 2. Crate ที่ยกเว้นได้ (ไม่รับ lint ของ workspace ในข้อนี้ และประกาศ `#![deny(unsafe_op_in_unsafe_fn)]`): `patina-ipc`, `patina-sandbox`, `patina-gfx`, `patina-platform` · เพิ่มรายการได้ด้วยการแก้ ADR นี้เท่านั้น
+   - เพิ่ม 2026-12-06 ([ADR 0015](0015-external-data-and-test-crates.md)): `patina-testutil` เฉพาะ module `alloc` (counting allocator ที่ห่อ `System`) — crate นี้เป็นเครื่องมือ test/วัดผล ห้ามอยู่ใน dependency ปกติของ binary ที่แจก (ตรวจใน `cargo xtask ci`)
 3. ใน crate ยกเว้น: `unsafe` อยู่ใน module ที่ตั้งชื่อชัด (`ffi`, `simd`, `shm`), ทุก block มี `// SAFETY:` ที่อธิบาย invariant, มี safe wrapper ที่เป็นทางเดียวที่ crate อื่นใช้, PR ที่แตะ module เหล่านี้ต้องมี review แยก
 4. Engine หลักทั้งหมด **ไม่มี `unsafe`** รวม `patina-script` ([ADR 0010](0010-patinascript-constraints.md)) และ `patina-text` — การ map ไฟล์ฟอนต์ทำใน `patina-platform` แล้วส่งเป็น `&[u8]`
 5. รายงานจำนวน `unsafe` ใน dependency tree (เครื่องมือประเภท `cargo-geiger`) ถูกสร้างทุก release เพื่อให้เห็นแนวโน้ม — เป็นข้อมูล ไม่ใช่ gate

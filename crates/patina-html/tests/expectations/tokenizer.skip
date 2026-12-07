@@ -1,0 +1,2 @@
+# case-id<TAB>reason — see docs/design/phase-1.md §11.2
+# Milestone M1.2 requires this list to be empty (test `budget` in tests/tokenizer.rs).

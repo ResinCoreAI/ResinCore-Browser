@@ -1,4 +1,4 @@
-//! The signed update manifest (`patina-update.json`) and its verification.
+//! The signed update manifest (`resincore-update.json`) and its verification.
 
 use std::collections::BTreeMap;
 
@@ -12,9 +12,19 @@ use crate::{Error, encoding};
 pub const SCHEMA: u32 = 1;
 
 /// File name of the manifest asset in a release.
-pub const MANIFEST_NAME: &str = "patina-update.json";
+pub const MANIFEST_NAME: &str = "resincore-update.json";
 /// File name of the detached signature asset in a release.
-pub const SIGNATURE_NAME: &str = "patina-update.json.sig";
+pub const SIGNATURE_NAME: &str = "resincore-update.json.sig";
+/// Manifest name used before the product was renamed to ResinCore Browser.
+///
+/// Builds up to 0.1.0 look only for this name, so every release also publishes the same
+/// signed manifest under it; this client falls back to it for releases that predate the rename.
+pub const LEGACY_MANIFEST_NAME: &str = "patina-update.json";
+/// Signature name that pairs with [`LEGACY_MANIFEST_NAME`].
+pub const LEGACY_SIGNATURE_NAME: &str = "patina-update.json.sig";
+
+/// Prefix of the per-target binary assets: `resincore-<target>[.exe]`.
+pub const BINARY_PREFIX: &str = "resincore-";
 
 /// The update manifest published with every release.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,7 +150,7 @@ pub(crate) mod tests {
             assets: BTreeMap::from([(
                 target.to_owned(),
                 AssetEntry {
-                    name: format!("patina-{target}"),
+                    name: format!("{BINARY_PREFIX}{target}"),
                     size: bin.len() as u64,
                     sha256: sha256_hex(bin),
                 },

@@ -1,0 +1,1183 @@
+Reference Tables: HTTP Status Codes, ASCII Controls, Units, Thai Characters & Rainfall | Example Handbook
+=========================================================================================================
+
+Example Handbook[1] › Reference[2]
+
+# Reference Tables
+
+This page collects several reference tables in one place. Tables 1, 2, 4 and 5
+describe published standards and definitions; Table 3 contains fictional
+measurements made up for this test page. Numbers are right-aligned, and every
+table has a caption.
+
+1. HTTP status codes[3]
+2. ASCII control characters[4]
+3. Monthly rainfall by station (fictional)[5]
+4. The Unicode Thai block[6]
+5. Unit conversions[7]
+6. Comparison with a nested table[8]
+
+## 1. HTTP status codes
+
+The codes most often seen in practice, grouped by class. The first digit of a
+status code defines its class; the reason phrase is informative only and clients
+must not depend on it.
+
+Table 1. Common HTTP status codes
+
+Code
+Reason phrase
+Meaning
+
+1xx Informational
+
+100
+Continue
+The client should continue with its request.
+
+101
+Switching Protocols
+The server agrees to switch protocols as requested in the Upgrade header.
+
+103
+Early Hints
+Preliminary headers sent before the final response.
+
+2xx Success
+
+200
+OK
+The request succeeded.
+
+201
+Created
+A new resource was created.
+
+202
+Accepted
+The request was accepted for processing, which has not finished.
+
+204
+No Content
+Success, with no body in the response.
+
+206
+Partial Content
+The response carries only the requested byte range.
+
+3xx Redirection
+
+301
+Moved Permanently
+The resource has a new permanent URL.
+
+302
+Found
+The resource is temporarily at another URL.
+
+303
+See Other
+Retrieve the result from another URL with GET.
+
+304
+Not Modified
+The cached copy is still valid.
+
+307
+Temporary Redirect
+Like 302, but the method and body must not change.
+
+308
+Permanent Redirect
+Like 301, but the method and body must not change.
+
+4xx Client error
+
+400
+Bad Request
+The request is malformed.
+
+401
+Unauthorized
+Authentication is required or has failed.
+
+403
+Forbidden
+The server refuses to fulfil the request.
+
+404
+Not Found
+No resource exists at this URL.
+
+405
+Method Not Allowed
+The method is not supported for this resource.
+
+408
+Request Timeout
+The server gave up waiting for the request.
+
+409
+Conflict
+The request conflicts with the current state of the resource.
+
+410
+Gone
+The resource existed but has been removed permanently.
+
+413
+Content Too Large
+The request body exceeds what the server accepts.
+
+415
+Unsupported Media Type
+The body is in a format the server does not support.
+
+429
+Too Many Requests
+The client has sent too many requests in a given time.
+
+5xx Server error
+
+500
+Internal Server Error
+An unexpected condition prevented the server from responding.
+
+501
+Not Implemented
+The server does not support the functionality required.
+
+502
+Bad Gateway
+An upstream server sent an invalid response.
+
+503
+Service Unavailable
+The server is temporarily unable to handle the request.
+
+504
+Gateway Timeout
+An upstream server did not respond in time.
+
+30 codes listed. Codes not listed here are either rarely used or reserved.
+
+## 2. ASCII control characters
+
+The 33 control characters of ASCII: code points 0 to 31 and 127. The caret
+notation is the traditional way of typing them on a terminal keyboard with the
+Control key. The escape column shows the C language escape sequence where one
+exists.
+
+Table 2. ASCII control characters
+Dec | Hex | Abbr. | Name                      | Caret | C escape
+----------------------------------------------------------------
+0   | 00  | NUL   | Null                      | ^@    | \0
+1   | 01  | SOH   | Start of Heading          | ^A    |
+2   | 02  | STX   | Start of Text             | ^B    |
+3   | 03  | ETX   | End of Text               | ^C    |
+4   | 04  | EOT   | End of Transmission       | ^D    |
+5   | 05  | ENQ   | Enquiry                   | ^E    |
+6   | 06  | ACK   | Acknowledge               | ^F    |
+7   | 07  | BEL   | Bell                      | ^G    | \a
+8   | 08  | BS    | Backspace                 | ^H    | \b
+9   | 09  | HT    | Horizontal Tab            | ^I    | \t
+10  | 0A  | LF    | Line Feed                 | ^J    | \n
+11  | 0B  | VT    | Vertical Tab              | ^K    | \v
+12  | 0C  | FF    | Form Feed                 | ^L    | \f
+13  | 0D  | CR    | Carriage Return           | ^M    | \r
+14  | 0E  | SO    | Shift Out                 | ^N    |
+15  | 0F  | SI    | Shift In                  | ^O    |
+16  | 10  | DLE   | Data Link Escape          | ^P    |
+17  | 11  | DC1   | Device Control 1          | ^Q    |
+18  | 12  | DC2   | Device Control 2          | ^R    |
+19  | 13  | DC3   | Device Control 3          | ^S    |
+20  | 14  | DC4   | Device Control 4          | ^T    |
+21  | 15  | NAK   | Negative Acknowledge      | ^U    |
+22  | 16  | SYN   | Synchronous Idle          | ^V    |
+23  | 17  | ETB   | End of Transmission Block | ^W    |
+24  | 18  | CAN   | Cancel                    | ^X    |
+25  | 19  | EM    | End of Medium             | ^Y    |
+26  | 1A  | SUB   | Substitute                | ^Z    |
+27  | 1B  | ESC   | Escape                    | ^[    |
+28  | 1C  | FS    | File Separator            | ^\    |
+29  | 1D  | GS    | Group Separator           | ^]    |
+30  | 1E  | RS    | Record Separator          | ^^    |
+31  | 1F  | US    | Unit Separator            | ^_    |
+127 | 7F  | DEL   | Delete                    | ^?    |
+
+## 3. Monthly rainfall by station
+
+This table is deliberately wide: fourteen numeric columns plus two label
+columns, far more than fits in an 80-column terminal. A text renderer must
+decide whether to wrap cells, shrink columns, or let the table overflow. All
+values are invented.
+
+Table 3. Monthly rainfall in millimetres, by station (fictional data, year 2025)
+
+Region
+Station
+Q1
+Q2
+Q3
+Q4
+Total
+Mean
+
+Jan
+Feb
+Mar
+Apr
+May
+Jun
+Jul
+Aug
+Sep
+Oct
+Nov
+Dec
+
+North
+Hillcrest
+101
+49
+41
+57
+159
+226
+167
+243
+200
+147
+64
+75
+1,529
+127.4
+
+Pine Ridge
+0
+106
+7
+45
+216
+197
+228
+232
+253
+220
+80
+38
+1,622
+135.2
+
+Upper Ford
+42
+94
+37
+94
+155
+173
+226
+259
+132
+254
+47
+0
+1,513
+126.1
+
+Cold Spring
+109
+41
+97
+114
+192
+199
+155
+150
+207
+212
+54
+78
+1,608
+134.0
+
+Central
+Riverside
+17
+63
+129
+35
+180
+224
+193
+211
+143
+247
+53
+55
+1,550
+129.2
+
+Old Mill
+113
+8
+130
+34
+260
+170
+195
+174
+293
+126
+70
+58
+1,631
+135.9
+
+Market Cross
+59
+59
+0
+51
+172
+185
+203
+226
+232
+145
+31
+40
+1,403
+116.9
+
+Kingsbridge
+128
+114
+36
+79
+162
+179
+152
+205
+145
+221
+42
+22
+1,485
+123.8
+
+Elm Park
+21
+59
+39
+0
+188
+246
+228
+232
+227
+219
+86
+77
+1,622
+135.2
+
+Coast
+Harbour Point
+66
+71
+14
+43
+246
+253
+174
+241
+214
+219
+50
+64
+1,655
+137.9
+
+Saltmarsh
+82
+33
+102
+74
+198
+237
+200
+195
+179
+101
+55
+42
+1,498
+124.8
+
+Lighthouse Hill
+64
+91
+87
+88
+206
+173
+159
+226
+212
+156
+0
+49
+1,511
+125.9
+
+Westbay
+66
+98
+30
+78
+163
+225
+224
+156
+169
+250
+67
+101
+1,627
+135.6
+
+Average
+66.8
+68.2
+57.6
+60.9
+192.1
+206.7
+192.6
+211.5
+200.5
+193.6
+53.8
+53.8
+1,558.0
+129.8
+
+## 4. The Unicode Thai block
+
+All assigned characters of the Thai block, U+0E00 to U+0E7F. Combining marks are
+shown on a dotted circle (U+25CC), as in the Unicode code charts. The general
+category column uses the Unicode abbreviations: Lo other letter, Lm modifier
+letter, Mn non-spacing mark, Nd decimal digit, Po other punctuation, Sc currency
+symbol. Character names are given without the common prefix "THAI CHARACTER",
+except where the name differs.
+
+Table 4. Characters of the Thai block
+
+Code point
+Glyph
+Name
+GC
+UTF-8
+TIS-620
+
+U+0E01
+ก
+KO KAI
+Lo
+E0 B8 81
+A1
+
+U+0E02
+ข
+KHO KHAI
+Lo
+E0 B8 82
+A2
+
+U+0E03
+ฃ
+KHO KHUAT
+Lo
+E0 B8 83
+A3
+
+U+0E04
+ค
+KHO KHWAI
+Lo
+E0 B8 84
+A4
+
+U+0E05
+ฅ
+KHO KHON
+Lo
+E0 B8 85
+A5
+
+U+0E06
+ฆ
+KHO RAKHANG
+Lo
+E0 B8 86
+A6
+
+U+0E07
+ง
+NGO NGU
+Lo
+E0 B8 87
+A7
+
+U+0E08
+จ
+CHO CHAN
+Lo
+E0 B8 88
+A8
+
+U+0E09
+ฉ
+CHO CHING
+Lo
+E0 B8 89
+A9
+
+U+0E0A
+ช
+CHO CHANG
+Lo
+E0 B8 8A
+AA
+
+U+0E0B
+ซ
+SO SO
+Lo
+E0 B8 8B
+AB
+
+U+0E0C
+ฌ
+CHO CHOE
+Lo
+E0 B8 8C
+AC
+
+U+0E0D
+ญ
+YO YING
+Lo
+E0 B8 8D
+AD
+
+U+0E0E
+ฎ
+DO CHADA
+Lo
+E0 B8 8E
+AE
+
+U+0E0F
+ฏ
+TO PATAK
+Lo
+E0 B8 8F
+AF
+
+U+0E10
+ฐ
+THO THAN
+Lo
+E0 B8 90
+B0
+
+U+0E11
+ฑ
+THO NANGMONTHO
+Lo
+E0 B8 91
+B1
+
+U+0E12
+ฒ
+THO PHUTHAO
+Lo
+E0 B8 92
+B2
+
+U+0E13
+ณ
+NO NEN
+Lo
+E0 B8 93
+B3
+
+U+0E14
+ด
+DO DEK
+Lo
+E0 B8 94
+B4
+
+U+0E15
+ต
+TO TAO
+Lo
+E0 B8 95
+B5
+
+U+0E16
+ถ
+THO THUNG
+Lo
+E0 B8 96
+B6
+
+U+0E17
+ท
+THO THAHAN
+Lo
+E0 B8 97
+B7
+
+U+0E18
+ธ
+THO THONG
+Lo
+E0 B8 98
+B8
+
+U+0E19
+น
+NO NU
+Lo
+E0 B8 99
+B9
+
+U+0E1A
+บ
+BO BAIMAI
+Lo
+E0 B8 9A
+BA
+
+U+0E1B
+ป
+PO PLA
+Lo
+E0 B8 9B
+BB
+
+U+0E1C
+ผ
+PHO PHUNG
+Lo
+E0 B8 9C
+BC
+
+U+0E1D
+ฝ
+FO FA
+Lo
+E0 B8 9D
+BD
+
+U+0E1E
+พ
+PHO PHAN
+Lo
+E0 B8 9E
+BE
+
+U+0E1F
+ฟ
+FO FAN
+Lo
+E0 B8 9F
+BF
+
+U+0E20
+ภ
+PHO SAMPHAO
+Lo
+E0 B8 A0
+C0
+
+U+0E21
+ม
+MO MA
+Lo
+E0 B8 A1
+C1
+
+U+0E22
+ย
+YO YAK
+Lo
+E0 B8 A2
+C2
+
+U+0E23
+ร
+RO RUA
+Lo
+E0 B8 A3
+C3
+
+U+0E24
+ฤ
+RU
+Lo
+E0 B8 A4
+C4
+
+U+0E25
+ล
+LO LING
+Lo
+E0 B8 A5
+C5
+
+U+0E26
+ฦ
+LU
+Lo
+E0 B8 A6
+C6
+
+U+0E27
+ว
+WO WAEN
+Lo
+E0 B8 A7
+C7
+
+U+0E28
+ศ
+SO SALA
+Lo
+E0 B8 A8
+C8
+
+U+0E29
+ษ
+SO RUSI
+Lo
+E0 B8 A9
+C9
+
+U+0E2A
+ส
+SO SUA
+Lo
+E0 B8 AA
+CA
+
+U+0E2B
+ห
+HO HIP
+Lo
+E0 B8 AB
+CB
+
+U+0E2C
+ฬ
+LO CHULA
+Lo
+E0 B8 AC
+CC
+
+U+0E2D
+อ
+O ANG
+Lo
+E0 B8 AD
+CD
+
+U+0E2E
+ฮ
+HO NOKHUK
+Lo
+E0 B8 AE
+CE
+
+U+0E2F
+ฯ
+PAIYANNOI
+Lo
+E0 B8 AF
+CF
+
+U+0E30
+ะ
+SARA A
+Lo
+E0 B8 B0
+D0
+
+U+0E31
+◌ั
+MAI HAN-AKAT
+Mn
+E0 B8 B1
+D1
+
+U+0E32
+า
+SARA AA
+Lo
+E0 B8 B2
+D2
+
+U+0E33
+ำ
+SARA AM
+Lo
+E0 B8 B3
+D3
+
+U+0E34
+◌ิ
+SARA I
+Mn
+E0 B8 B4
+D4
+
+U+0E35
+◌ี
+SARA II
+Mn
+E0 B8 B5
+D5
+
+U+0E36
+◌ึ
+SARA UE
+Mn
+E0 B8 B6
+D6
+
+U+0E37
+◌ื
+SARA UEE
+Mn
+E0 B8 B7
+D7
+
+U+0E38
+◌ุ
+SARA U
+Mn
+E0 B8 B8
+D8
+
+U+0E39
+◌ู
+SARA UU
+Mn
+E0 B8 B9
+D9
+
+U+0E3A
+◌ฺ
+PHINTHU
+Mn
+E0 B8 BA
+DA
+
+U+0E3F
+฿
+THAI CURRENCY SYMBOL BAHT
+Sc
+E0 B8 BF
+DF
+
+U+0E40
+เ
+SARA E
+Lo
+E0 B9 80
+E0
+
+U+0E41
+แ
+SARA AE
+Lo
+E0 B9 81
+E1
+
+U+0E42
+โ
+SARA O
+Lo
+E0 B9 82
+E2
+
+U+0E43
+ใ
+SARA AI MAIMUAN
+Lo
+E0 B9 83
+E3
+
+U+0E44
+ไ
+SARA AI MAIMALAI
+Lo
+E0 B9 84
+E4
+
+U+0E45
+ๅ
+LAKKHANGYAO
+Lo
+E0 B9 85
+E5
+
+U+0E46
+ๆ
+MAIYAMOK
+Lm
+E0 B9 86
+E6
+
+U+0E47
+◌็
+MAITAIKHU
+Mn
+E0 B9 87
+E7
+
+U+0E48
+◌่
+MAI EK
+Mn
+E0 B9 88
+E8
+
+U+0E49
+◌้
+MAI THO
+Mn
+E0 B9 89
+E9
+
+U+0E4A
+◌๊
+MAI TRI
+Mn
+E0 B9 8A
+EA
+
+U+0E4B
+◌๋
+MAI CHATTAWA
+Mn
+E0 B9 8B
+EB
+
+U+0E4C
+◌์
+THANTHAKHAT
+Mn
+E0 B9 8C
+EC
+
+U+0E4D
+◌ํ
+NIKHAHIT
+Mn
+E0 B9 8D
+ED
+
+U+0E4E
+◌๎
+YAMAKKAN
+Mn
+E0 B9 8E
+EE
+
+U+0E4F
+๏
+FONGMAN
+Po
+E0 B9 8F
+EF
+
+U+0E50
+๐
+THAI DIGIT ZERO
+Nd
+E0 B9 90
+F0
+
+U+0E51
+๑
+THAI DIGIT ONE
+Nd
+E0 B9 91
+F1
+
+U+0E52
+๒
+THAI DIGIT TWO
+Nd
+E0 B9 92
+F2
+
+U+0E53
+๓
+THAI DIGIT THREE
+Nd
+E0 B9 93
+F3
+
+U+0E54
+๔
+THAI DIGIT FOUR
+Nd
+E0 B9 94
+F4
+
+U+0E55
+๕
+THAI DIGIT FIVE
+Nd
+E0 B9 95
+F5
+
+U+0E56
+๖
+THAI DIGIT SIX
+Nd
+E0 B9 96
+F6
+
+U+0E57
+๗
+THAI DIGIT SEVEN
+Nd
+E0 B9 97
+F7
+
+U+0E58
+๘
+THAI DIGIT EIGHT
+Nd
+E0 B9 98
+F8
+
+U+0E59
+๙
+THAI DIGIT NINE
+Nd
+E0 B9 99
+F9
+
+U+0E5A
+๚
+THAI CHARACTER ANGKHANKHU
+Po
+E0 B9 9A
+FA
+
+U+0E5B
+๛
+THAI CHARACTER KHOMUT
+Po
+E0 B9 9B
+FB
+
+87 assigned code points. U+0E00, U+0E3B–U+0E3E and U+0E5C–U+0E7F are unassigned.
+
+## 5. Unit conversions
+
+Conversion factors to SI units. Every factor in this table is exact by
+definition. The Thai land units rai, ngan and square wa are still used in
+property records.
+
+Table 5. Exact conversion factors
+Quantity         | Unit      | Symbol           | Equals          | Status
+--------------------------------------------------------------------------
+Length           | inch      | in               | 25.4 mm         | exact
+foot             | ft        | 0.3048 m         | exact           |
+yard             | yd        | 0.9144 m         | exact           |
+mile             | mi        | 1.609344 km      | exact           |
+nautical mile    | nmi       | 1852 m           | exact           |
+wa (Thai)        | –         | 2 m              | exact           |
+Area             | acre      | ac               | 4046.8564224 m² | exact
+hectare          | ha        | 10 000 m²        | exact           |
+rai (Thai)       | –         | 1600 m²          | exact           |
+ngan (Thai)      | –         | 400 m²           | exact           |
+square wa (Thai) | –         | 4 m²             | exact           |
+Mass             | pound     | lb               | 0.45359237 kg   | exact
+ounce            | oz        | 28.349523125 g   | exact           |
+stone            | st        | 6.35029318 kg    | exact           |
+tonne            | t         | 1000 kg          | exact           |
+Volume           | US gallon | gal              | 3.785411784 L   | exact
+imperial gallon  | gal       | 4.54609 L        | exact           |
+US fluid ounce   | fl oz     | 29.5735295625 mL | exact           |
+litre            | L         | 1 dm³            | exact           |
+
+## 6. Comparison with a nested table
+
+Some reference pages place a small table inside a cell of a larger one. Text
+renderers often handle this poorly; the nested table below lists encodings that
+each plan supports.
+
+Table 6. Feature comparison of three imaginary document formats
+
+Feature
+Format A
+Format B
+Format C
+
+Maximum file size
+2 GiB
+4 GiB
+unlimited
+
+Compression
+deflate
+none
+deflate, zstd
+
+Text encodings
+
+Encoding     | A         | B
+------------------------------------
+UTF-8        | yes       | yes
+UTF-16       | yes       | no
+windows-874  | no        | read only
+windows-1252 | read only | read only
+
+UTF-8 only
+
+Embedded fonts
+yes
+subset only
+
+Digital signatures
+planned for all three formats
+
+Licence
+open
+proprietary
+open
+
+An empty cell (Format B, embedded fonts) means the feature is not documented.
+
+Example Handbook reference section · Last reviewed 15 November 2026 · Table 3
+and Table 6 contain fictional data for testing.
+
+Links:
+[1] /handbook/
+[2] /handbook/reference/
+[3] #t-http
+[4] #t-ascii
+[5] #t-rain
+[6] #t-thai
+[7] #t-units
+[8] #t-compare

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-06
-- **Deciders:** Patina core team
+- **Deciders:** ResinCore core team
 - **รายละเอียดเต็ม:** [design/auto-update.md](../design/auto-update.md)
 
 ## Context
@@ -17,11 +17,11 @@ Browser ที่ไม่อัปเดตตัวเองคือ browser 
 ## Decision
 
 1. **Crate `patina-update`** — ใช้โดย CLI (`patina update check`, `patina update apply`, `--channel stable|beta`) และ shell UI ภายหลัง
-2. **แหล่งความจริง:** GitHub Releases ของ `luraselenehalo/Patina-browser`
-   - stable: `GET https://api.github.com/repos/luraselenehalo/Patina-browser/releases/latest`
+2. **แหล่งความจริง:** GitHub Releases ของ `ResinCoreAI/ResinCore-Browser`
+   - stable: `GET https://api.github.com/repos/ResinCoreAI/ResinCore-Browser/releases/latest`
    - beta: `GET .../releases?per_page=10` (รวม prerelease)
    - ใช้ `patina-net` บน `rustls`; ตาม redirect; HTTPS เท่านั้น; host allowlist: `api.github.com`, `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`; มีเพดานขนาด response
-3. **Asset ต่อ release:** binary ดิบต่อ target `patina-<target-triple>[.exe]` + `patina-update.json` (manifest) + `patina-update.json.sig`
+3. **Asset ต่อ release:** binary ดิบต่อ target `resincore-<target-triple>[.exe]` + `resincore-update.json` (manifest) + `resincore-update.json.sig`
 4. **Manifest:** `{"schema":1,"version":"0.1.0","channel":"stable","published_at":"<RFC3339>","assets":{"<target>":{"name":"…","size":N,"sha256":"<hex>"}}}`
 5. **ลายเซ็น:** base64 ของลายเซ็น ed25519 บน **byte ของ manifest ตามที่เป็น** ตรวจด้วย `aws-lc-rs` กับ public key ที่ compile เข้า binary (เป็น list เพื่อรองรับการ rotate) · private key อยู่ใน GitHub Actions secret `PATINA_UPDATE_SIGNING_KEY` เท่านั้น (PKCS#8, base64) · เครื่องมือ: `cargo xtask keygen`, `cargo xtask sign-manifest` (ใช้ `aws-lc-rs` เช่นกัน — [ADR 0002](0002-tls-rustls-aws-lc-rs.md))
 6. **การตรวจฝั่ง client (ต้องผ่านทุกข้อ):** ลายเซ็นถูกต้อง → version ใน manifest **มากกว่า** version ที่รันอยู่อย่างเคร่งครัด → version ใน manifest เท่ากับ tag ของ release → มี asset ของ target ที่รันอยู่ → ขนาดและ SHA-256 ของไฟล์ที่ดาวน์โหลดตรงกับ manifest

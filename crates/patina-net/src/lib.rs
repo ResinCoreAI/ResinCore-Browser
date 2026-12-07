@@ -4,8 +4,14 @@
 //! the `aws-lc-rs` provider, hybrid post-quantum key exchange preferred,
 //! and the Mozilla root store from `webpki-roots`), with
 //! `Content-Length`, `chunked` and read-until-close framing, redirects, and
-//! hard limits on every peer-controlled size. One connection per request
-//! (`Connection: close`); blocking I/O, no async runtime (see ADR 0003).
+//! hard limits on every peer-controlled size. Blocking I/O, no async
+//! runtime and no background threads (see ADR 0003).
+//!
+//! Phase 1 adds keep-alive (idle connections are kept in a small pool
+//! shared by clones of one [`Client`], see [`PoolConfig`]), `gzip` and
+//! `deflate` content decoding with decompression-bomb limits (see
+//! [`Client::accept_compressed`] and [`decode_content`]), and
+//! [`mime::parse_content_type`] for `Content-Type` values.
 //!
 //! ```no_run
 //! let client = patina_net::Client::new();
@@ -14,18 +20,31 @@
 //! ```
 
 mod conn;
+mod content;
 pub mod http1;
+pub mod mime;
+mod pool;
 
 use std::fmt;
-use std::io::{self, BufReader, Write};
+use std::io::{self, BufRead, Write};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use patina_url::{Host, Url};
 
+pub use content::decode_content;
 pub use http1::Limits;
+pub use pool::PoolConfig;
+
+use http1::{Framing, ResponseHead};
+use pool::{Conn, Pool, PoolKey};
+
+/// Redirect bodies up to this size are read and discarded so that the
+/// connection can be reused; larger ones close the connection instead.
+const REDIRECT_DRAIN_LIMIT: usize = 64 * 1024;
 
 /// The default `User-Agent`.
-pub const DEFAULT_USER_AGENT: &str = concat!("Patina/", env!("CARGO_PKG_VERSION"));
+pub const DEFAULT_USER_AGENT: &str = concat!("ResinCore/", env!("CARGO_PKG_VERSION"));
 
 /// Request methods supported so far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -42,6 +61,14 @@ impl Method {
         match self {
             Method::Get => "GET",
             Method::Head => "HEAD",
+        }
+    }
+
+    /// Whether the method is idempotent (RFC 9110 §9.2.2), so a request
+    /// that failed before any response arrived may be sent again.
+    pub fn is_idempotent(self) -> bool {
+        match self {
+            Method::Get | Method::Head => true,
         }
     }
 }
@@ -169,10 +196,15 @@ pub struct Response {
     pub reason: String,
     /// Response headers.
     pub headers: Headers,
-    /// Decoded body (transfer coding removed; content coding untouched).
+    /// Body with the transfer coding removed. Content codings are removed
+    /// only when [`content_decoded`](Response::content_decoded) is `true`.
     pub body: Vec<u8>,
     /// URLs visited before `url`, in order.
     pub redirects: Vec<Url>,
+    /// Whether the client removed a `Content-Encoding` from `body`.
+    /// `headers` always stay as the server sent them, including
+    /// `Content-Encoding` and `Content-Length`.
+    pub content_decoded: bool,
 }
 
 impl Response {
@@ -217,6 +249,9 @@ pub enum Error {
     TooManyRedirects,
     /// A redirect response had no usable `Location`.
     BadRedirect,
+    /// Content decoding exceeded [`Limits::max_decompression_ratio`] (past
+    /// [`Limits::decompression_ratio_floor`]): a likely decompression bomb.
+    DecompressionLimit,
 }
 
 impl fmt::Display for Error {
@@ -235,13 +270,21 @@ impl fmt::Display for Error {
             Error::BodyTooLarge => f.write_str("response body too large"),
             Error::TooManyRedirects => f.write_str("too many redirects"),
             Error::BadRedirect => f.write_str("redirect without a valid Location"),
+            Error::DecompressionLimit => {
+                f.write_str("decompressed body exceeds the size ratio limit")
+            }
         }
     }
 }
 
 impl std::error::Error for Error {}
 
-/// A configurable HTTP client. Cheap to create; holds no connections.
+/// A configurable HTTP client.
+///
+/// Cheap to create: it opens no connection until the first request, and
+/// its keep-alive pool holds nothing until the first connection is
+/// returned to it. Clones share the pool; separately created clients do
+/// not.
 #[derive(Clone, Debug)]
 pub struct Client {
     user_agent: String,
@@ -250,6 +293,30 @@ pub struct Client {
     timeout: Duration,
     https_only: bool,
     allowed_hosts: Option<Vec<String>>,
+    accept_compressed: bool,
+    /// `None` = no keep-alive (`Connection: close` on every request).
+    pool: Option<Arc<Mutex<Pool>>>,
+}
+
+/// Where a failed exchange stopped.
+enum Failure {
+    /// Nothing of the response arrived: the write failed, or the
+    /// connection reported EOF or an error before the first byte.
+    BeforeResponse(Error),
+    /// At least one byte of the response arrived.
+    AfterFirstByte(Error),
+}
+
+/// Errors that mean a reused connection had already been closed by the
+/// server (RFC 9112 §9.3.1 lets it do that at any time).
+fn is_stale_connection(e: &Error) -> bool {
+    matches!(e, Error::Io(io) if matches!(
+        io.kind(),
+        io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::BrokenPipe
+    ))
 }
 
 impl Default for Client {
@@ -268,7 +335,38 @@ impl Client {
             timeout: Duration::from_secs(30),
             https_only: false,
             allowed_hosts: None,
+            accept_compressed: true,
+            pool: Some(Arc::new(Mutex::new(Pool::new(PoolConfig::default())))),
         }
+    }
+
+    /// Keep connections alive with a new pool configured by `config`.
+    /// Clones made after this call share that pool.
+    pub fn pool(mut self, config: PoolConfig) -> Self {
+        self.pool = Some(Arc::new(Mutex::new(Pool::new(config))));
+        self
+    }
+
+    /// Disable keep-alive: every request opens a new connection and sends
+    /// `Connection: close` (the phase 0 behaviour).
+    pub fn no_pool(mut self) -> Self {
+        self.pool = None;
+        self
+    }
+
+    /// Whether to ask servers for compressed bodies and decode them.
+    /// Defaults to `true`.
+    ///
+    /// `true`: requests send `Accept-Encoding: gzip, deflate`, and a
+    /// response body in `gzip`, `x-gzip` or `deflate` is decoded (see
+    /// [`decode_content`] for the rules and limits), setting
+    /// [`Response::content_decoded`]. `false`: requests send
+    /// `Accept-Encoding: identity` and bodies are returned exactly as
+    /// received, whatever `Content-Encoding` says (the updater and
+    /// `patina fetch --raw` use this).
+    pub fn accept_compressed(mut self, yes: bool) -> Self {
+        self.accept_compressed = yes;
+        self
     }
 
     /// Set the `User-Agent` header value.
@@ -327,8 +425,7 @@ impl Client {
         let mut redirects = Vec::new();
         loop {
             let (head, body) = self.exchange(&request)?;
-            let is_redirect = matches!(head.status, 301 | 302 | 303 | 307 | 308);
-            if is_redirect && self.max_redirects > 0 {
+            if self.follows_redirect(head.status) {
                 if redirects.len() >= usize::from(self.max_redirects) {
                     return Err(Error::TooManyRedirects);
                 }
@@ -341,6 +438,19 @@ impl Client {
                 redirects.push(previous);
                 continue;
             }
+            // Responses without a body (HEAD, 1xx, 204, 304) are never
+            // decoded; neither is anything when compression was not asked for.
+            let decodable = self.accept_compressed
+                && request.method != Method::Head
+                && !matches!(head.status, 100..=199 | 204 | 304);
+            let (body, content_decoded) = if decodable {
+                match decode_content(&head.headers, &body, &self.limits)? {
+                    Some(decoded) => (decoded, true),
+                    None => (body, false),
+                }
+            } else {
+                (body, false)
+            };
             return Ok(Response {
                 url: request.url,
                 status: head.status,
@@ -348,7 +458,28 @@ impl Client {
                 headers: head.headers,
                 body,
                 redirects,
+                content_decoded,
             });
+        }
+    }
+
+    /// Whether this client asks for and decodes compressed bodies (see
+    /// [`Client::accept_compressed`]).
+    pub fn accepts_compressed(&self) -> bool {
+        self.accept_compressed
+    }
+
+    /// Whether a response with `status` is a redirect this client follows.
+    fn follows_redirect(&self, status: u16) -> bool {
+        self.max_redirects > 0 && matches!(status, 301 | 302 | 303 | 307 | 308)
+    }
+
+    /// The `Accept-Encoding` request value.
+    fn accept_encoding(&self) -> &'static str {
+        if self.accept_compressed {
+            content::ACCEPT_COMPRESSED
+        } else {
+            "identity"
         }
     }
 
@@ -371,37 +502,142 @@ impl Client {
         Ok((host.to_owned(), port, tls))
     }
 
-    fn exchange(&self, request: &Request) -> Result<(http1::ResponseHead, Vec<u8>), Error> {
+    /// One request/response exchange (no redirect handling), on a pooled
+    /// connection when one is available.
+    fn exchange(&self, request: &Request) -> Result<(ResponseHead, Vec<u8>), Error> {
         let url = &request.url;
+        // Policy is checked before any checkout: a refused target can never
+        // obtain a pooled connection.
         let (host_str, port, tls) = self.check_target(url)?;
         let host = url.host().ok_or(Error::Protocol("URL has no host"))?;
+        let head = self.request_head(request, &host_str);
+        let key = PoolKey {
+            tls,
+            host: host_str.to_ascii_lowercase(),
+            port,
+        };
+        let pool = self.pool.as_deref();
 
+        let mut retried = false;
+        loop {
+            let pooled = match pool {
+                Some(p) if !retried => pool::checkout(p, &key),
+                _ => None,
+            };
+            let reused = pooled.is_some();
+            let mut conn = match pooled {
+                Some(c) => {
+                    if c.reader.get_ref().set_timeouts(self.timeout).is_err() {
+                        continue; // drop it and look for another
+                    }
+                    c
+                }
+                None => Conn::new(conn::connect(host, port, tls, self.timeout)?),
+            };
+            match self.round_trip(&mut conn, &head, request.method) {
+                Ok((response, body, reusable)) => {
+                    if let (true, Some(p)) = (reusable, pool) {
+                        let server_timeout = http1::keep_alive_timeout(&response.headers);
+                        pool::checkin(p, key, conn, server_timeout);
+                    }
+                    return Ok((response, body));
+                }
+                // RFC 9110 §9.2.2 / RFC 9112 §9.3.1: a reused connection the
+                // server already closed fails before any response byte; an
+                // idempotent request is sent once more on a new connection.
+                Err(Failure::BeforeResponse(e))
+                    if reused
+                        && !retried
+                        && request.method.is_idempotent()
+                        && is_stale_connection(&e) =>
+                {
+                    retried = true;
+                }
+                Err(Failure::BeforeResponse(e) | Failure::AfterFirstByte(e)) => return Err(e),
+            }
+        }
+    }
+
+    /// Write `head` and read the response. Returns the head, the body (empty
+    /// for a redirect this client follows) and whether the connection may be
+    /// returned to the pool.
+    fn round_trip(
+        &self,
+        conn: &mut Conn,
+        head: &[u8],
+        method: Method,
+    ) -> Result<(ResponseHead, Vec<u8>, bool), Failure> {
+        let before = |e| Failure::BeforeResponse(Error::Io(e));
+        let stream = conn.reader.get_mut();
+        stream.write_all(head).map_err(before)?;
+        stream.flush().map_err(before)?;
+        match conn.reader.fill_buf() {
+            Ok([]) => {
+                return Err(before(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "connection closed before the response",
+                )));
+            }
+            Ok(_) => {}
+            Err(e) => return Err(before(e)),
+        }
+
+        let after = Failure::AfterFirstByte;
+        let response = http1::read_final_head(&mut conn.reader, &self.limits).map_err(after)?;
+        let framing = http1::framing(&response, method).map_err(after)?;
+        let mut reusable = http1::reusable(&response, framing);
+        let body = if self.follows_redirect(response.status) {
+            // The body is never shown. Drain a small one so the connection
+            // can be reused; otherwise just close it.
+            let small = match framing {
+                Framing::NoBody | Framing::Chunked => true,
+                Framing::ContentLength(n) => n <= REDIRECT_DRAIN_LIMIT as u64,
+                Framing::UntilClose => false,
+            };
+            let limits = Limits {
+                max_body_bytes: self.limits.max_body_bytes.min(REDIRECT_DRAIN_LIMIT),
+                ..self.limits
+            };
+            reusable =
+                reusable && small && http1::read_body(&mut conn.reader, framing, &limits).is_ok();
+            Vec::new()
+        } else {
+            http1::read_body(&mut conn.reader, framing, &self.limits).map_err(after)?
+        };
+        conn.requests = conn.requests.saturating_add(1);
+        // Bytes after the response belong to no request: never reuse then.
+        let reusable = reusable
+            && self.pool.is_some()
+            && conn.reader.buffer().is_empty()
+            && conn.reader.get_mut().tls_drained();
+        Ok((response, body, reusable))
+    }
+
+    /// Serialize the request head for `request`.
+    fn request_head(&self, request: &Request, host_str: &str) -> Vec<u8> {
+        let url = &request.url;
         let mut headers = Headers::new();
         headers.push_unchecked("User-Agent".into(), self.user_agent.clone());
         if !request.headers.contains("accept") {
             headers.push_unchecked("Accept".into(), "*/*".into());
         }
-        headers.push_unchecked("Accept-Encoding".into(), "identity".into());
-        headers.push_unchecked("Connection".into(), "close".into());
+        headers.push_unchecked("Accept-Encoding".into(), self.accept_encoding().into());
+        if self.pool.is_none() {
+            headers.push_unchecked("Connection".into(), "close".into());
+        }
         for (n, v) in request.headers.iter() {
             headers.push_unchecked(n.to_owned(), v.to_owned());
         }
         let host_header = match url.port() {
             Some(p) => format!("{host_str}:{p}"),
-            None => host_str.clone(),
+            None => host_str.to_owned(),
         };
         // Origin-form request-target: path + query, never the fragment.
         let mut target = url.path_and_query().to_owned();
         if target.is_empty() {
             target.insert(0, '/');
         }
-        let head = http1::write_request_head(request.method, &target, &host_header, &headers);
-
-        let mut stream = conn::connect(host, port, tls, self.timeout)?;
-        stream.write_all(&head).map_err(Error::Io)?;
-        stream.flush().map_err(Error::Io)?;
-        let mut reader = BufReader::with_capacity(16 * 1024, stream);
-        http1::read_response(&mut reader, request.method, &self.limits)
+        http1::write_request_head(request.method, &target, &host_header, &headers)
     }
 }
 

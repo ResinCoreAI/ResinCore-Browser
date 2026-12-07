@@ -3,6 +3,12 @@
 version = 4
 
 [[package]]
+name = "adler2"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -138,25 +144,79 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "miniz_oxide"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
+dependencies = [
+ "adler2",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "patina-common"
+version = "0.1.0"
+
+[[package]]
+name = "patina-dom"
+version = "0.1.0"
+dependencies = [
+ "patina-common",
+]
+
+[[package]]
+name = "patina-dump"
+version = "0.1.0"
+dependencies = [
+ "patina-common",
+ "patina-dom",
+ "patina-url",
+]
+
+[[package]]
+name = "patina-encoding"
+version = "0.1.0"
+
+[[package]]
 name = "patina-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
+ "miniz_oxide",
+ "patina-common",
+ "patina-dom",
+ "patina-dump",
+ "patina-encoding",
+ "patina-html",
+ "patina-inflate",
  "patina-net",
  "patina-update",
  "patina-url",
 ]
 
 [[package]]
+name = "patina-html"
+version = "0.1.0"
+dependencies = [
+ "patina-common",
+ "patina-dom",
+ "patina-encoding",
+]
+
+[[package]]
+name = "patina-inflate"
+version = "0.1.0"
+
+[[package]]
 name = "patina-net"
 version = "0.1.0"
 dependencies = [
+ "patina-inflate",
  "patina-url",
  "rustls",
  "webpki-roots",

@@ -1,0 +1,21 @@
+[package]
+name = "patina-dump"
+description = "Text renderer for Patina documents (patina dump)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-common.workspace = true
+patina-dom.workspace = true
+patina-url.workspace = true
+
+[dev-dependencies]
+patina-testutil.workspace = true
+
+[lints]
+workspace = true

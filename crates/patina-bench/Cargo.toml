@@ -1,0 +1,23 @@
+[package]
+name = "patina-bench"
+description = "Phase measurement tool for Patina: prints deterministic and wall-clock metrics as JSON"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+patina-common.workspace = true
+patina-encoding.workspace = true
+patina-dom.workspace = true
+patina-html.workspace = true
+patina-dump.workspace = true
+patina-inflate.workspace = true
+patina-url.workspace = true
+patina-testutil.workspace = true
+
+[lints]
+workspace = true

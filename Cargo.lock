@@ -156,9 +156,74 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "patina-bench"
+version = "0.1.0"
+dependencies = [
+ "patina-common",
+ "patina-dom",
+ "patina-dump",
+ "patina-encoding",
+ "patina-html",
+ "patina-inflate",
+ "patina-testutil",
+ "patina-url",
+]
+
+[[package]]
+name = "patina-common"
+version = "0.1.0"
+dependencies = [
+ "patina-testutil",
+]
+
+[[package]]
+name = "patina-dom"
+version = "0.1.0"
+dependencies = [
+ "patina-common",
+ "patina-testutil",
+]
+
+[[package]]
+name = "patina-dump"
+version = "0.1.0"
+dependencies = [
+ "patina-common",
+ "patina-dom",
+ "patina-testutil",
+ "patina-url",
+]
+
+[[package]]
+name = "patina-encoding"
+version = "0.1.0"
+dependencies = [
+ "patina-testutil",
+]
+
+[[package]]
+name = "patina-html"
+version = "0.1.0"
+dependencies = [
+ "patina-common",
+ "patina-dom",
+ "patina-encoding",
+ "patina-testutil",
+]
+
+[[package]]
+name = "patina-inflate"
+version = "0.1.0"
+dependencies = [
+ "patina-testutil",
+]
+
+[[package]]
 name = "patina-net"
 version = "0.1.0"
 dependencies = [
+ "patina-inflate",
+ "patina-testutil",
  "patina-url",
  "rustls",
  "webpki-roots",
@@ -168,10 +233,19 @@ dependencies = [
 name = "patina-shell"
 version = "0.1.0"
 dependencies = [
+ "patina-dump",
+ "patina-encoding",
+ "patina-html",
+ "patina-inflate",
  "patina-net",
+ "patina-testutil",
  "patina-update",
  "patina-url",
 ]
+
+[[package]]
+name = "patina-testutil"
+version = "0.1.0"
 
 [[package]]
 name = "patina-update"
@@ -471,6 +545,9 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
+ "patina-common",
+ "patina-net",
+ "patina-testutil",
  "patina-update",
  "serde_json",
 ]

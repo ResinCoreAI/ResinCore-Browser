@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (ข้อ 1 ปรับตาม implementation จริง 2026-12-06)
 - **Date:** 2026-12-06
-- **Deciders:** Patina core team
+- **Deciders:** ResinCore core team
 
 ## Context
 

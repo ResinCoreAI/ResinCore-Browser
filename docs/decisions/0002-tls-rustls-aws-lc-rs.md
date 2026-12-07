@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-06
-- **Deciders:** Patina core team
+- **Deciders:** ResinCore core team
 
 ## Context
 
@@ -30,7 +30,7 @@
 - (+) `webpki-roots` เป็นข้อมูล static: ไม่มี I/O ตอน startup, พฤติกรรมเหมือนกันทุก OS, test ทำซ้ำได้
 - (−) `aws-lc-rs` เป็นโค้ด C/assembly ขนาดใหญ่: ต้องมี C compiler ตอน build, เวลา build และขนาด binary มากกว่า `ring` — ขนาด binary ของเฟส 0 วัดได้ 2.6 MB (Windows) และมี gate ใน CI (ดู design/phase-0.md §8)
 - (−) การ build บน target ใหม่ (เช่น Windows on ARM, musl) ต้องตรวจว่า `aws-lc-rs` build ได้โดยไม่ต้องมี toolchain เพิ่ม ก่อนเพิ่ม target นั้นใน release matrix
-- (−) Root store ที่ฝังมา **ไม่เห็น CA ที่องค์กรติดตั้งเอง** (proxy ตรวจ TLS ในบริษัท/สถานศึกษา) และ **อัปเดตได้ผ่านการออก release ใหม่เท่านั้น** — การถอน CA ต้องรอ release ของ Patina จึงต้องอัปเดต `webpki-roots` ทุก release (ตรวจด้วย `cargo-deny`/`cargo-audit`)
+- (−) Root store ที่ฝังมา **ไม่เห็น CA ที่องค์กรติดตั้งเอง** (proxy ตรวจ TLS ในบริษัท/สถานศึกษา) และ **อัปเดตได้ผ่านการออก release ใหม่เท่านั้น** — การถอน CA ต้องรอ release ของ ResinCore Browser จึงต้องอัปเดต `webpki-roots` ทุก release (ตรวจด้วย `cargo-deny`/`cargo-audit`)
 - (−) ไม่มีการตรวจ revocation (OCSP/CRL) ในเฟส 0 — บันทึกเป็นช่องว่างที่รู้ ทบทวนพร้อม platform verifier
 - `aws-lc-rs` มี `unsafe`/FFI ภายใน: เป็นข้อยกเว้นที่แผนอนุญาตโดยชัดแจ้ง ([ADR 0011](0011-dependency-and-unsafe-policy.md))
 

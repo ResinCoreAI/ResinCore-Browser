@@ -8,7 +8,7 @@
 //!   base64) and print its public key for `crates/patina-update/src/keys.rs`.
 //! - `pubkey [--key-env <VAR>]`: print the public key of the signing key in `$VAR`.
 //! - `make-manifest --version <v> --channel <stable|beta> --dist <dir> --out <file>`:
-//!   write `patina-update.json` listing every `patina-<target>[.exe]` in `dir`.
+//!   write `resincore-update.json` listing every `resincore-<target>[.exe]` in `dir`.
 //! - `sign-manifest --manifest <file> [--key-env <VAR>]`: sign with the
 //!   base64 PKCS#8 key in `$VAR` (default `PATINA_UPDATE_SIGNING_KEY`) and
 //!   write `<file>.sig`. Refuses keys that this build would not trust.
@@ -16,6 +16,13 @@
 //!   compiled-in trusted keys.
 //! - `bench-startup --bin <exe> [--runs N] [--max-ms M] [-- args...]`: median
 //!   wall-clock time to run the binary to exit; fails above `M` ms.
+//! - `gen <atoms|entities|encoding|idna|width|all> [--check]`: generate static tables.
+//! - `vendor-check [--write]`: verify (or rewrite) `MANIFEST.sha256` of vendored test data.
+//! - `fetch-data [--only <name>]`: download the files of `xtask/data-sources.lock` into
+//!   `target/data-cache/` and check their SHA-256 (the only command that uses the network).
+//! - `verify-unicode`: run the whole cached `NormalizationTest.txt` against `patina-url`.
+//! - `bench-phase1 [--check] [--update-baseline] [--json] ...`: phase 1 benchmarks and
+//!   budget gates (`benches/budgets.toml`, `benches/baselines/phase-1.json`); see `bench.rs`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -29,7 +36,20 @@ use patina_update::encoding::{base64_decode, base64_encode};
 use patina_update::manifest::{self, AssetEntry, Manifest, SCHEMA};
 use patina_update::{Version, keys::TRUSTED_KEYS};
 
+mod bench;
+#[path = "gen/mod.rs"]
+mod codegen;
+mod data;
+mod vendor;
+
 type Result<T> = std::result::Result<T, String>;
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -41,7 +61,12 @@ fn main() -> ExitCode {
         Some("sign-manifest") => sign_manifest(&args[1..]),
         Some("verify-manifest") => verify_manifest(&args[1..]),
         Some("bench-startup") => bench_startup(&args[1..]),
-        _ => Err("usage: cargo xtask <ci|keygen|pubkey|make-manifest|sign-manifest|verify-manifest|bench-startup> [options]".into()),
+        Some("gen") => codegen::run(&workspace_root(), &args[1..]),
+        Some("vendor-check") => vendor::run(&workspace_root(), &args[1..]),
+        Some("fetch-data") => data::fetch(&workspace_root(), &args[1..]),
+        Some("verify-unicode") => data::verify_unicode(&workspace_root(), &args[1..]),
+        Some("bench-phase1") => bench::run(&workspace_root(), &args[1..]),
+        _ => Err("usage: cargo xtask <ci|gen|vendor-check|fetch-data|verify-unicode|bench-phase1|keygen|pubkey|make-manifest|sign-manifest|verify-manifest|bench-startup> [options]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -64,8 +89,8 @@ fn req<'a>(args: &'a [String], name: &str) -> Result<&'a str> {
     opt(args, name).ok_or_else(|| format!("missing {name}"))
 }
 
-/// Release binary size budget, matching the manual CI workflow.
-const MAX_BINARY_BYTES: u64 = 4 * 1024 * 1024;
+/// Release binary size budget, matching the CI workflow (5 MiB: the Linux build is the largest).
+const MAX_BINARY_BYTES: u64 = 5 * 1024 * 1024;
 
 fn ci() -> Result<()> {
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".into());
@@ -92,6 +117,21 @@ fn ci() -> Result<()> {
     };
     let started = Instant::now();
     run("format", &["fmt", "--all", "--check"])?;
+    println!(
+        "
+=== generated tables up to date"
+    );
+    codegen::run(&root, &["all".into(), "--check".into()])?;
+    println!(
+        "
+=== vendored data integrity"
+    );
+    vendor::run(&root, &[])?;
+    println!(
+        "
+=== shipped binary has no test-only dependencies"
+    );
+    shell_deps_clean(&cargo, &root)?;
     run(
         "clippy",
         &[
@@ -127,7 +167,20 @@ fn ci() -> Result<()> {
         &["build", "--release", "-p", "patina-shell"],
     )?;
 
-    let mut bin = root.join("target/release/patina");
+    println!(
+        "
+=== phase-1 benchmark gates (deterministic gates fail; wall-clock gates only warn)"
+    );
+    bench::run(
+        &root,
+        &[
+            "--check".into(),
+            "--wall-advisory".into(),
+            "--no-shell".into(),
+        ],
+    )?;
+
+    let mut bin = root.join("target/release/resincore");
     if !bin.is_file() {
         bin.set_extension("exe");
     }
@@ -166,6 +219,38 @@ all checks passed in {:.0} s{}",
             " (cargo-deny skipped)"
         }
     );
+    Ok(())
+}
+
+/// `patina-testutil` (and its unsafe allocator) must never reach the shipped binary.
+fn shell_deps_clean(cargo: &str, root: &Path) -> Result<()> {
+    let out = Command::new(cargo)
+        .args([
+            "tree",
+            "-p",
+            "patina-shell",
+            "-e",
+            "normal",
+            "--prefix",
+            "none",
+        ])
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("cargo tree: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "cargo tree failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let tree = String::from_utf8_lossy(&out.stdout);
+    if tree
+        .lines()
+        .any(|l| l.starts_with("patina-testutil") || l.starts_with("patina-bench"))
+    {
+        return Err("patina-shell depends on a test-only crate".into());
+    }
+    println!("ok");
     Ok(())
 }
 
@@ -209,7 +294,7 @@ fn make_manifest(args: &[String]) -> Result<()> {
         let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
             continue;
         };
-        let Some(target) = name.strip_prefix("patina-") else {
+        let Some(target) = name.strip_prefix(manifest::BINARY_PREFIX) else {
             continue;
         };
         let target = target.strip_suffix(".exe").unwrap_or(target);
@@ -228,7 +313,10 @@ fn make_manifest(args: &[String]) -> Result<()> {
         println!("  {target}: {name} ({} bytes)", bytes.len());
     }
     if assets.is_empty() {
-        return Err(format!("no patina-<target> binaries in {}", dist.display()));
+        return Err(format!(
+            "no resincore-<target> binaries in {}",
+            dist.display()
+        ));
     }
     let m = Manifest {
         schema: SCHEMA,

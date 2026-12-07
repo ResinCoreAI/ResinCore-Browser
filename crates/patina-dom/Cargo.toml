@@ -1,0 +1,23 @@
+[package]
+name = "patina-dom"
+description = "Arena DOM for the Patina browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[features]
+# `Document::check_invariants()`: full structural self-check for tests and fuzzing.
+invariants = []
+
+[dependencies]
+patina-common.workspace = true
+
+[dev-dependencies]
+patina-testutil.workspace = true
+
+[lints]
+workspace = true

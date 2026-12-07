@@ -1,0 +1,256 @@
+Account Settings & Kitchen-Sink Form – Example Services
+=======================================================
+
+Example Services[1]
+
+Account[2] | Billing[3] | Help[4] | Sign out[5]
+
+This page works without JavaScript. Some conveniences, such as live validation
+hints, are unavailable.
+
+# Account settings
+
+Every kind of form control, plus a few unusual elements
+
+Fields marked * are required. Your changes are saved only when you press Save
+changes. See the miscellaneous section[6] for SVG, MathML, ruby and other
+elements.
+
+Profile
+
+Full name * [_____]
+
+Display name [alex & co]
+
+E-mail * [_____]
+
+Password [_____] At least 12 characters.
+
+Website [_____]
+
+Phone [_____]
+
+About you
+
+The first newline after the start tag is ignored.
+Text here is RCDATA: <b>this is not bold</b> & this ampersand is decoded,
+and a fake end tag like </textare> does not close the element.
+
+Profile picture [_____]
+
+Theme colour [#3366cc]
+
+Location & time
+
+Country [Thailand ▾]
+
+Time zone [UTC+07:00 Bangkok ▾]
+
+Languages you read [English ▾]
+
+City [_____]
+
+Date of birth [_____]
+
+Wake-up time [06:30]
+
+Next meeting [_____]
+
+Billing month [_____]
+
+Holiday week [_____]
+
+Preferences
+
+Age [30]
+
+Notification volume [7] 7
+
+Search history [_____]
+
+Newsletter ( ) Daily (*) Weekly ( ) Never
+
+Topics [x] Technology [ ] Travel [x] Food [x] ภาษาไทย [ ] I accept the terms[7]
+*
+
+Beta features (unavailable) [ ] Offline mode [ ] Smart replies
+
+Storage used: 72% 7.2 GB of 10 GB
+
+Password strength: 58 out of 100
+
+Addresses
+
+Shipping address
+
+Address line 1 [_____]
+
+Address line 2 [_____]
+
+City or district [_____]
+
+Postal code [_____]
+
+Delivery notes
+
+[_____]
+
+Billing address
+
+Address line 1 [_____]
+
+Address line 2 [_____]
+
+City or district [_____]
+
+Postal code [_____]
+
+Delivery notes
+
+[_____]
+
+[x] Billing address is the same as shipping
+
+Notifications
+
+Choose how we contact you about each event
+Event                              | E-mail | SMS | Push | Never
+----------------------------------------------------------------
+New sign-in from an unknown device | [x]    | [ ] | [ ]  | ( )
+Password changed                   | [ ]    | [ ] | [x]  | ( )
+Payment received                   | [ ]    | [x] | [ ]  | ( )
+Payment failed                     | [x]    | [ ] | [ ]  | ( )
+Invoice available                  | [ ]    | [ ] | [x]  | ( )
+Storage almost full                | [ ]    | [x] | [ ]  | ( )
+Shared file updated                | [x]    | [ ] | [ ]  | ( )
+Comment on your document           | [ ]    | [ ] | [x]  | ( )
+Someone mentions you               | [ ]    | [x] | [ ]  | ( )
+Weekly activity summary            | [x]    | [ ] | [ ]  | ( )
+Product news                       | [ ]    | [ ] | [x]  | ( )
+Scheduled maintenance              | [ ]    | [x] | [ ]  | ( )
+
+Devices
+
+Signed-in devices
+Device           | Last seen | Keep?
+------------------------------------
+Laptop (Firefox) | yesterday | [x]
+Phone            | today     | [x]
+Old tablet       | last year | [ ]
+
+[ Save changes ] [ Undo all ] [ Export (soon) ] [ Save and exit ] [ Reset form ]
+[ Does nothing ] [ Save (image button) ]
+
+A form start tag nested inside another form is ignored by the parser.
+
+Type "DELETE" to remove your account: [_____]
+
+[ Delete my account ] [ outer button ][ inner button closes the outer one ]
+
+An input outside its form, associated by the form attribute: [still submitted
+with settings]
+
+## Miscellaneous elements
+
+### Inline SVG
+
+A chart drawn in SVG, with a foreignObject that contains HTML. The attribute
+viewbox is written in lowercase in the source and the parser must correct it to
+viewBox.
+
+[svg]
+
+The next SVG contains an HTML b element, which breaks out of foreign content:
+the svg element is closed early and the bold text becomes an HTML sibling.
+
+[svg]bold text that escapes the SVG
+
+### MathML
+
+The quadratic formula:
+
+x= −b±b2−4ac 2a
+
+Inline maths with an HTML integration point: an=2na_n = 2^n, and an mtext with
+HTML inside: area in square metres=πr2.
+
+### Ruby annotations
+
+Japanese with fallback parentheses: 漢(かん)字(じ). Grouped bases with a text
+container: 東京とうきょう. Thai with a romanised reading: สุนทรภู่ (Sunthon Phu).
+Unclosed rt elements: 明めい日にち.
+
+### Text-level semantics
+
+Old price 990 baht now 790 baht. Removed sentence. Highlighted, fine print,
+H_2O, E = mc^2, The Example Review, a definition, HTML, 2 December, product
+8851234567890, Ctrl+S, Saved., n, printf(), "a short quote", an annotation, an
+idiomatic phrase, keywords, stress, importance.
+
+Bidirectional text: user إيان scored 90 points; user Alex scored 85. This text
+is forced right to left. Hebrew in a sentence: שלום עולם.
+
+Line break opportunities: Supercalifragilisticexpialidocious, and a very long
+URL https://example.com/a/very/long/path/that/keeps/going/and/going/index.html.
+A soft hyphen: inter­nation­al­isation.
+
+Example Services Ltd, 1 Sample Street, Exampletown. help@example.com[8]
+
+### Embedded content
+
+[Our support team at the summer picnic] [An image tag spelled image, which the
+parser renames to img]
+
+Your browser cannot play this video. Download it[9] instead.
+
+[audio] Canvas fallback: a sparkline of daily visits, rising from 40 to 95.
+
+Object fallback: read the manual (PDF)[10].
+
+[iframe]
+
+[Office floor plan]
+
+### Raw text and legacy elements
+
+The xmp element is raw text: <b>tags</b> and &amp; entities stay as written.
+
+listing behaves like pre,
+and drops one leading newline.
+
+### Interactive elements
+
+What happens to my data when I delete my account?
+
+It is removed from our servers within 30 days. Backups are overwritten within 90
+days.
+
+Can I change my e-mail address?
+
+Yes. A confirmation message is sent to both the old and the new address.
+
+This is an open dialog element with a form that closes it.
+
+[ OK ]
+
+* [ Copy ]
+* [ Paste ]
+
+Search help [_____][ Go ]
+
+© 2026 Example Services. A fictional company; this page is test data.
+Privacy[11] · Accessibility[12]
+
+Links:
+[1] /
+[2] /account/
+[3] /billing/
+[4] /help/
+[5] /logout
+[6] #misc
+[7] /terms
+[8] mailto:help@example.com
+[9] /video/intro.mp4
+[10] /docs/manual.pdf
+[11] /privacy
+[12] /accessibility

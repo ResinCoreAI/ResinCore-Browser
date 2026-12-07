@@ -2,7 +2,7 @@
 
 - **Status:** Proposed — ต้องการการยืนยันจาก Mrgunshi ก่อนเริ่มเฟส 2 (ต่างจากแผนภาพในร่างแรกและย้อนกลับยากหลังเฟส 3)
 - **Date:** 2026-12-06
-- **Deciders:** Patina core team, Mrgunshi
+- **Deciders:** ResinCore core team, Mrgunshi
 
 ## Context
 

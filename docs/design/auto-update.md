@@ -1,6 +1,6 @@
 # Design — Auto-update
 
-> สถานะ: ใช้งาน (กำลัง implement) · ผู้ดูแล: Patina core team
+> สถานะ: ใช้งาน (กำลัง implement) · ผู้ดูแล: ResinCore core team
 > การตัดสินใจ: [ADR 0004](../decisions/0004-auto-update-github-releases.md) · Crypto: [ADR 0002](../decisions/0002-tls-rustls-aws-lc-rs.md) · JSON: [ADR 0005](../decisions/0005-serde-json-scope.md)
 >
 > §1–§9 บันทึกสิ่งที่ตกลงแล้วและกำลังเขียนโค้ด · §10 คือคำถามเปิดและข้อเสนอที่ **ยังไม่ได้ตัดสิน** — ห้ามถือว่าเป็นส่วนของ spec จนกว่าจะย้ายขึ้นมา
@@ -60,8 +60,8 @@ Exit code (ช่วง 10–19 ตาม [phase-0.md §5](phase-0.md#5-cli)):
 
 | ช่อง | Request |
 |---|---|
-| stable | `GET https://api.github.com/repos/luraselenehalo/Patina-browser/releases/latest` |
-| beta | `GET https://api.github.com/repos/luraselenehalo/Patina-browser/releases?per_page=10` (รวม prerelease) |
+| stable | `GET https://api.github.com/repos/ResinCoreAI/ResinCore-Browser/releases/latest` |
+| beta | `GET https://api.github.com/repos/ResinCoreAI/ResinCore-Browser/releases?per_page=10` (รวม prerelease) |
 
 Policy ของทุก request ใน updater (บังคับที่ `patina-net` ผ่าน `RedirectPolicy`/`Limits`):
 
@@ -72,11 +72,11 @@ Policy ของทุก request ใน updater (บังคับที่ `p
 | Response | เพดาน |
 |---|---|
 | GitHub API (JSON) | 4 MiB |
-| `patina-update.json` | 64 KiB |
-| `patina-update.json.sig` | 1 KiB |
+| `resincore-update.json` | 64 KiB |
+| `resincore-update.json.sig` | 1 KiB |
 | Binary | 256 MiB **และ** ต้องเท่ากับ `size` ใน manifest พอดี |
 
-- Header: `User-Agent: Patina/<version>` (GitHub API ปฏิเสธ request ที่ไม่มี `User-Agent`), `Accept: application/vnd.github+json` สำหรับ API · **ไม่ส่งตัวระบุผู้ใช้/เครื่องใด ๆ** และไม่ส่ง token
+- Header: `User-Agent: ResinCore/<version>` (GitHub API ปฏิเสธ request ที่ไม่มี `User-Agent`), `Accept: application/vnd.github+json` สำหรับ API · **ไม่ส่งตัวระบุผู้ใช้/เครื่องใด ๆ** และไม่ส่ง token
 - Endpoint และ allowlist เป็นค่าคงที่ตอน compile — **ไม่มี environment variable/flag ที่เปลี่ยนได้ใน release build** (กันการชี้ updater ไป server อื่น) · test ใช้ transport ที่ inject ผ่าน trait ภายใน crate
 - HTTP 403/429 (rate limit) → code 10 พร้อมข้อความ; ไม่ retry รัว
 
@@ -84,7 +84,7 @@ Policy ของทุก request ใน updater (บังคับที่ `p
 
 - stable: release ที่ API คืนจาก `/releases/latest` (GitHub ไม่รวม draft/prerelease)
 - beta: จาก 10 รายการ ตัด draft ออก เลือกตัวที่ **version สูงสุด** ตามกฎเทียบ version (§6) — ไม่ใช่ตัวแรกของ list
-- จาก release ที่เลือก: ใช้ `tag_name` และ URL ดาวน์โหลดของ asset ชื่อ `patina-update.json`, `patina-update.json.sig`, และ (ตอน `apply`) asset ที่ชื่อตรงกับ `assets.<target>.name` ใน manifest
+- จาก release ที่เลือก: ใช้ `tag_name` และ URL ดาวน์โหลดของ asset ชื่อ `resincore-update.json`, `resincore-update.json.sig`, และ (ตอน `apply`) asset ที่ชื่อตรงกับ `assets.<target>.name` ใน manifest
 - ข้อมูลจาก GitHub API **ไม่ได้ลงนาม**: ใช้เพื่อ "หาไฟล์" เท่านั้น ทุกการตัดสินใจมาจาก manifest ที่ตรวจลายเซ็นแล้ว
 
 ## 5. Asset, manifest, ลายเซ็น
@@ -92,13 +92,17 @@ Policy ของทุก request ใน updater (บังคับที่ `p
 Asset ของแต่ละ release:
 
 ```
-patina-x86_64-pc-windows-msvc.exe
-patina-x86_64-unknown-linux-gnu
-patina-aarch64-apple-darwin
+resincore-x86_64-pc-windows-msvc.exe
+resincore-x86_64-unknown-linux-gnu
+resincore-aarch64-apple-darwin
 …(target อื่นเมื่อเพิ่มใน matrix)
-patina-update.json
+resincore-update.json
+resincore-update.json.sig
+patina-update.json        (สำเนาไบต์เดียวกัน สำหรับ build ≤ 0.1.0)
 patina-update.json.sig
 ```
+
+> **ชื่อเดิม:** ก่อน 2026-12-06 ผลิตภัณฑ์ชื่อ Patina — build ≤ 0.1.0 มองหาเฉพาะ `patina-update.json` / `.sig` · ทุก release จึงเผยแพร่ manifest ที่ลงลายเซ็นเดียวกันภายใต้ชื่อเดิมด้วย (workflow `release.yml` คัดลอกหลังลงลายเซ็น) และ client รุ่นใหม่ถอยไปอ่านชื่อเดิมเมื่อ release นั้นไม่มีชื่อใหม่ (`manifest::LEGACY_MANIFEST_NAME`) · binary ที่ติดตั้งแล้วถูกแทนที่ในตำแหน่งเดิม จึงยังชื่อ `patina.exe` บนเครื่องที่อัปเดตมาจาก 0.1.0
 
 Manifest:
 
@@ -110,7 +114,7 @@ Manifest:
   "published_at": "2026-12-06T12:00:00Z",
   "assets": {
     "x86_64-pc-windows-msvc": {
-      "name": "patina-x86_64-pc-windows-msvc.exe",
+      "name": "resincore-x86_64-pc-windows-msvc.exe",
       "size": 1234567,
       "sha256": "<hex 64 ตัว>"
     }
@@ -128,7 +132,7 @@ Manifest:
 
 ลายเซ็น:
 
-- `patina-update.json.sig` = base64 (มาตรฐาน, มี padding) ของลายเซ็น ed25519 ขนาด 64 byte บน **byte ของไฟล์ manifest ตามที่ดาวน์โหลดมา** — ไม่ canonicalize, ไม่ parse ก่อน
+- `resincore-update.json.sig` = base64 (มาตรฐาน, มี padding) ของลายเซ็น ed25519 ขนาด 64 byte บน **byte ของไฟล์ manifest ตามที่ดาวน์โหลดมา** — ไม่ canonicalize, ไม่ parse ก่อน
 - Client: ตัด whitespace ท้ายไฟล์ `.sig` → decode base64 → ต้องได้ 64 byte พอดี → ตรวจด้วย `aws-lc-rs` กับ public key แต่ละตัวใน list ที่ compile เข้า binary; ผ่านตัวใดตัวหนึ่ง = ผ่าน
 - **ลำดับสำคัญ:** ตรวจลายเซ็นบน byte ดิบ **ก่อน** ส่งเข้า JSON parser — parser ไม่เคยเห็น manifest ที่ไม่ได้ลงนาม
 - Public key: array ของ key ed25519 ดิบ 32 byte ในซอร์ส (`patina-update`) พร้อม comment วันที่เริ่มใช้ของแต่ละ key
@@ -186,7 +190,7 @@ Manifest:
 
 **ทุกกรณีล้มเหลว:** ลบไฟล์ `.new-*` ที่สร้าง · ตอนเริ่มโปรแกรม: เก็บกวาด `.new-*` ที่ค้าง (นอกเส้นทาง startup)
 
-หลังสำเร็จ: พิมพ์/แจ้งว่า "ติดตั้งแล้ว จะมีผลเมื่อเปิด Patina ครั้งถัดไป" — ไม่ restart ให้เอง
+หลังสำเร็จ: พิมพ์/แจ้งว่า "ติดตั้งแล้ว จะมีผลเมื่อเปิด ResinCore Browser ครั้งถัดไป" — ไม่ restart ให้เอง
 
 ## 8. การตรวจเบื้องหลัง
 
@@ -198,9 +202,9 @@ Manifest:
 
 | OS | State dir |
 |---|---|
-| Windows | `%LOCALAPPDATA%\Patina\state\` |
-| Linux | `$XDG_STATE_HOME/patina/` (ค่าเริ่ม `~/.local/state/patina/`) |
-| macOS | `~/Library/Application Support/Patina/state/` |
+| Windows | `%LOCALAPPDATA%\ResinCore\state\` |
+| Linux | `$XDG_STATE_HOME/resincore/` (ค่าเริ่ม `~/.local/state/resincore/`) |
+| macOS | `~/Library/Application Support/ResinCore/state/` |
 
 เนื้อหา state (เขียนแบบ atomic: temp + rename): `last_check`, `last_result`, `available_version`, `channel`, ตัวเลือก `auto_check` · state file เสียหาย/อ่านไม่ได้ = ถือว่าไม่มี (ไม่ error)
 
@@ -209,10 +213,10 @@ Manifest:
 Workflow `release.yml` ทำงานเมื่อ push tag `v*`:
 
 1. **ตรวจ:** tag = `v` + version ใน `Cargo.toml` ของ workspace (ไม่ตรง = fail) · tag ที่มี prerelease (`-beta.N`) → channel `beta` + GitHub prerelease; ไม่งั้น `stable`
-2. **Build matrix:** `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin` ด้วย release profile → ตั้งชื่อ `patina-<target>[.exe]`
+2. **Build matrix:** `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-apple-darwin` ด้วย release profile → ตั้งชื่อ `resincore-<target>[.exe]`
 3. **Test:** รัน test suite บนแต่ละ target ก่อน (release ไม่ออกถ้า test ไม่ผ่าน)
-4. **Manifest:** job เดียวรวม artifact ทั้งหมด → คำนวณขนาด + SHA-256 → เขียน `patina-update.json`
-5. **Sign:** `cargo xtask sign-manifest` ด้วย secret `PATINA_UPDATE_SIGNING_KEY` → `patina-update.json.sig` → ตรวจลายเซ็นกลับ
+4. **Manifest:** job เดียวรวม artifact ทั้งหมด → คำนวณขนาด + SHA-256 → เขียน `resincore-update.json`
+5. **Sign:** `cargo xtask sign-manifest` ด้วย secret `PATINA_UPDATE_SIGNING_KEY` → `resincore-update.json.sig` → ตรวจลายเซ็นกลับ
 6. **Publish:** สร้าง GitHub Release พร้อม asset ทั้งหมดในครั้งเดียว (ถ้าทำได้ สร้างเป็น draft → อัป asset ครบ → publish เพื่อไม่ให้ client เห็น release ที่ asset ยังไม่ครบ)
 
 ข้อกำหนดความปลอดภัยของ workflow: secret ถูกอ่านเฉพาะใน job `sign`; job นั้นไม่รันโค้ดจาก PR; action pin ด้วย SHA; `permissions: contents: write` เฉพาะ job publish
@@ -227,7 +231,7 @@ Workflow `release.yml` ทำงานเมื่อ push tag `v*`:
 > - ข้อ 4 smoke test: **ทำแล้วบางส่วน** — ก่อนสลับ รัน `<ไฟล์ใหม่> --version` (timeout 10 วินาที) และต้องพบ `manifest.version` ในผลลัพธ์; `.old` ถูกลบตอนเริ่มครั้งถัดไป · ยังไม่มี `patina update rollback` และ Unix ยังไม่เก็บ `.old`
 > - ข้อ 5 portability: **ทำแล้ว** — Linux build บน `ubuntu-22.04`, Windows ใช้ static CRT (`.cargo/config.toml`)
 > - ข้อ 9 key: **ทำแล้วบางส่วน** — ฝัง public key สำรองแบบ offline ตั้งแต่ release แรก (private key ไม่อยู่ใน CI) · การย้าย secret ไปไว้ใน GitHub Environment ที่ต้องมีผู้อนุมัติ รอผู้ดูแลตัดสิน
-> - ข้อ 12 release ไม่ครบ: **ทำแล้ว** — release ที่ไม่มี `patina-update.json` หรือ `.sig` ถือเป็น "ยังไม่มีอัปเดต"
+> - ข้อ 12 release ไม่ครบ: **ทำแล้ว** — release ที่ไม่มี `resincore-update.json` หรือ `.sig` ถือเป็น "ยังไม่มีอัปเดต"
 > - HTTP 403/429 แสดงข้อความ rate limit; 404 ของ `releases/latest` (ยังไม่มี release) ถือเป็น "ล่าสุดแล้ว"
 >
 > **ส่วนที่โค้ดต่างจาก §3 และ §7 (งานถัดไป):** ไฟล์ staging ชื่อ `<stem>.new[.exe]` (ไม่ใช่ `.new-<สุ่ม>` และไม่ได้เปิดแบบ create-new) · ยังไม่มี lock file กัน `apply` ซ้อน · ยังไม่ตรวจสิทธิ์เขียนตั้งแต่ `check` · CLI คืน exit code 1 ทุกกรณีล้มเหลว (ยังไม่ใช้ code 10–19) · binary ถูกดาวน์โหลดเข้าหน่วยความจำก่อนเขียน (ยังไม่ streaming)
@@ -248,7 +252,7 @@ Workflow `release.yml` ทำงานเมื่อ push tag `v*`:
 
 8. **Process ลูกหลัง apply (เฟส 3)** — browser ที่ยังรันอยู่จะ spawn renderer จาก path เดิมซึ่งตอนนี้เป็น binary ใหม่ → build id ไม่ตรง, IPC handshake ล้ม **ข้อเสนอ:** เก็บ binary เก่าไว้เป็น `.old` บนทุก OS และให้ browser ที่รันอยู่ spawn process ลูกจาก `.old` จนกว่าจะ restart (Linux ใช้ `/proc/self/exe` ได้ด้วย) พร้อมแถบ "restart เพื่อเสร็จสิ้นการอัปเดต"
 9. **Key online ตัวเดียวใน CI** — ถูกยึด = ลงนามได้ทุกอย่าง และการถอน key ทำได้ผ่าน release ที่ลงนามด้วย key ที่ยังเชื่อได้เท่านั้น **ข้อเสนอ:** (ก) ทันที: secret อยู่ใน GitHub Environment `release` ที่ต้องมีผู้อนุมัติ + tag protection + 2FA; (ข) ภายหลัง: root key แบบ offline ที่ลงนามรับรอง key ของ CI ซึ่งมีวันหมดอายุ (ต้องเพิ่ม field ใน manifest → `schema: 2`); (ค) เขียนขั้นตอนฉุกเฉินเมื่อ key รั่ว: ออก release ที่ถอด key เก่าออกจาก list โดยลงนามด้วย key สำรองที่ฝังไว้ล่วงหน้า — **จึงควรฝัง public key สำรอง (ที่ private key เก็บ offline) ตั้งแต่ release แรก**
-10. **ทางเลือกที่ไม่ใช้ GitHub API สำหรับ stable** — `https://github.com/luraselenehalo/Patina-browser/releases/latest/download/patina-update.json` redirect ไปไฟล์โดยตรง: ไม่ติด rate limit ของ API, ไม่ต้อง parse JSON ของ API (ลดพื้นที่ parse ของ input ที่ไม่ได้ลงนาม) แต่จะไม่มี `tag_name` ให้ทำข้อ 4 ของ §6 ตรง ๆ (ต้องอ่านจาก URL ปลายทางของ redirect หรือดาวน์โหลด binary ด้วย URL ที่สร้างจาก `manifest.version`) **ข้อเสนอ:** ใช้เป็น fallback เมื่อ API ตอบ 403/429
+10. **ทางเลือกที่ไม่ใช้ GitHub API สำหรับ stable** — `https://github.com/ResinCoreAI/ResinCore-Browser/releases/latest/download/resincore-update.json` redirect ไปไฟล์โดยตรง: ไม่ติด rate limit ของ API, ไม่ต้อง parse JSON ของ API (ลดพื้นที่ parse ของ input ที่ไม่ได้ลงนาม) แต่จะไม่มี `tag_name` ให้ทำข้อ 4 ของ §6 ตรง ๆ (ต้องอ่านจาก URL ปลายทางของ redirect หรือดาวน์โหลด binary ด้วย URL ที่สร้างจาก `manifest.version`) **ข้อเสนอ:** ใช้เป็น fallback เมื่อ API ตอบ 403/429
 11. **ความเป็นส่วนตัว** — การตรวจเปิดเผย IP + version (ใน `User-Agent`) ต่อ GitHub **ข้อเสนอ:** บันทึกในเอกสารความเป็นส่วนตัว; พิจารณาตัด version ออกจาก `User-Agent` ของ updater
 12. **Release ที่ asset ยังไม่ครบ** — ถ้า publish ก่อนอัป asset ครบ client จะเจอ release ที่ไม่มี manifest → ต้องถือเป็น "ยังไม่มีอัปเดต" ไม่ใช่ error ถาวร (และ CI ควรใช้ draft → publish)
 13. **macOS** — binary ที่ดาวน์โหลดโดย updater เองไม่ติด quarantine และ binary `aarch64` ถูก ad-hoc sign โดย linker อยู่แล้ว จึงรันได้; แต่การติดตั้งครั้งแรกผ่าน browser อื่นจะเจอ Gatekeeper จนกว่าจะมี notarization (งานอนาคต)

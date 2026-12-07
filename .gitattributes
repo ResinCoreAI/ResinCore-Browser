@@ -1,3 +1,8 @@
 * text=auto eol=lf
 *.png binary
 *.ico binary
+# Test data and generator inputs must stay byte-exact (CR/CRLF cases, windows-874 pages).
+tests/data/** -text
+crates/*/tests/data/** -text
+crates/*/data/** -text
+*.gz binary

@@ -1,0 +1,20 @@
+# External data files that are not vendored (phase-1 design §11.4, ADR 0015).
+#
+# `cargo xtask fetch-data` downloads every entry into target/data-cache/<name> and
+# refuses a file whose SHA-256 differs. Generators read the cache; generated files
+# record the same hashes in their header so `gen --check` can verify them offline.
+#
+# One file per line, fields separated by whitespace:
+#   <name> <version> <sha256> <license> <url>
+# <name> is the path under target/data-cache/. Only https URLs are accepted.
+#
+# Unicode version: pinned to the one `crates/patina-url/tests/data/IdnaTestV2.json`
+# (WPT url/resources, "Update IDNA Test JSON to Unicode 18.0.0") was generated from.
+
+unicode-18.0.0/idna/IdnaMappingTable.txt 18.0.0 a03b1eb38032268c696406a83f0972d6a815acd2c8d4151d42ec0fda70ffced1 Unicode-3.0 https://www.unicode.org/Public/18.0.0/idna/IdnaMappingTable.txt
+unicode-18.0.0/ucd/UnicodeData.txt 18.0.0 0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950 Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/UnicodeData.txt
+unicode-18.0.0/ucd/DerivedNormalizationProps.txt 18.0.0 98ac7f67d985fe781e317f6182e885e94cabb0c314769e6dd73e48b226931ccd Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/DerivedNormalizationProps.txt
+unicode-18.0.0/ucd/extracted/DerivedBidiClass.txt 18.0.0 d9e23222522551348ea1ccfbb4f62efbf98982afb95840f8959c08ed992c5607 Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedBidiClass.txt
+unicode-18.0.0/ucd/extracted/DerivedJoiningType.txt 18.0.0 e2408ff2c92b175b0f7bf62c989bbb54c7b077528fe31f8d69b96fa09e7d61ed Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedJoiningType.txt
+unicode-18.0.0/ucd/NormalizationTest.txt 18.0.0 25a50d816764b04abfb4a646d3eb2b2a803284c3873d9a06757b94fe4513dde3 Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/NormalizationTest.txt
+unicode-18.0.0/ucd/EastAsianWidth.txt 18.0.0 a0cf29eacd00cfcaec4381c6b7c281685f18dbb4e7ff82b4076ccb342ca839aa Unicode-3.0 https://www.unicode.org/Public/18.0.0/ucd/EastAsianWidth.txt

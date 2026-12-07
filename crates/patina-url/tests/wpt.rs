@@ -1,13 +1,14 @@
 //! Data-driven tests from the Web Platform Tests files
-//! `url/resources/urltestdata.json` and `url/resources/toascii.json`
-//! (vendored in `tests/data/`).
+//! `url/resources/urltestdata.json`, `url/resources/toascii.json` and
+//! `url/resources/IdnaTestV2.json` (vendored in `tests/data/`).
 //!
 //! For `urltestdata.json`, each case is parsed (optionally against a base)
 //! and every component is compared with the expected value. For
-//! `toascii.json`, each input is used as the host of `https://<input>/x` and
-//! the resulting host (or failure) is compared.
+//! `toascii.json` and `IdnaTestV2.json`, each input is used as the host of
+//! `https://<input>/x` and the resulting host (or failure) is compared, as in
+//! WPT's `toascii.window.js` and `IdnaTestV2.any.js`.
 //!
-//! Cases listed in [`SKIP`] / [`SKIP_TOASCII`] are known gaps with a
+//! Cases listed in [`SKIP`] / [`SKIP_TOASCII`] / [`SKIP_IDNA`] are known gaps with a
 //! documented reason; they are reported but do not fail the test. A skipped
 //! case that starts passing *does* fail the test, so the lists stay accurate.
 
@@ -19,33 +20,12 @@ use std::collections::BTreeMap;
 const SKIP: &[(&str, &str)] = &[];
 
 /// `toascii.json` inputs that are expected to fail, with the reason.
-const SKIP_TOASCII: &[(&str, &str)] = &[
-    // CheckBidi (the RFC 5893 Bidi rule) is not implemented.
-    ("\u{64a}a", "needs the UTS #46 Bidi rule"),
-    ("look\u{5be}out.net", "needs the UTS #46 Bidi rule"),
-    // NFC normalization is not implemented.
-    ("=\u{338}", "needs NFC normalization"),
-    ("<\u{338}", "needs NFC normalization"),
-    (">\u{338}", "needs NFC normalization"),
-    ("=\u{ad}\u{338}", "needs NFC normalization"),
-    ("<\u{ad}\u{338}", "needs NFC normalization"),
-    (">\u{ad}\u{338}", "needs NFC normalization"),
-    ("look\u{341}out.net", "needs NFC normalization"),
-    ("\u{2f868}.com", "needs NFC normalization"),
-    ("\u{9dc}.com", "needs NFC normalization"),
-    ("foo\u{300}.bar.com", "needs NFC normalization"),
-    // Mappings from the full UTS #46 table that are not carried.
-    (
-        "www\u{2025}lookout.net",
-        "needs the full UTS #46 mapping table",
-    ),
-    (
-        "www.lookout.net\u{2a74}80",
-        "needs the full UTS #46 mapping table",
-    ),
-    // Unassigned code points are not detected.
-    ("\u{378}.net", "needs Unicode unassigned code point data"),
-];
+/// Currently empty: every case passes.
+const SKIP_TOASCII: &[(&str, &str)] = &[];
+
+/// `IdnaTestV2.json` inputs that are expected to fail, with the reason.
+/// Currently empty: every case passes.
+const SKIP_IDNA: &[(&str, &str)] = &[];
 
 // ---------------------------------------------------------------------------
 // A tiny JSON reader (test-only).
@@ -378,11 +358,10 @@ fn wpt_urltestdata() {
     assert_eq!(passed + skipped.len(), total);
 }
 
-#[test]
-fn wpt_toascii() {
-    let text = include_str!("data/toascii.json");
+/// Runs a host-to-ASCII data file (`toascii.json` or `IdnaTestV2.json`).
+fn run_host_cases(name: &str, text: &str, skip_list: &[(&str, &str)]) {
     let Json::Array(items) = parse_json(text) else {
-        panic!("toascii.json is not an array");
+        panic!("{name} is not an array");
     };
 
     let mut total = 0;
@@ -395,18 +374,27 @@ fn wpt_toascii() {
         let Json::Object(case) = item else {
             continue; // comment strings
         };
-        total += 1;
         let input = get(case, "input").expect("case without input");
+        if input.is_empty() {
+            continue; // cannot be tested through a URL (as in WPT)
+        }
+        total += 1;
         let expected = get(case, "output"); // None means failure
-        let actual = Url::parse(&format!("https://{input}/x"))
-            .ok()
-            .map(|u| u.host_str().unwrap_or("").to_owned());
+        let actual = Url::parse(&format!("https://{input}/x")).ok().map(|u| {
+            let host = u.host_str().unwrap_or("").to_owned();
+            // As in WPT, the path and the whole serialization are checked too.
+            if u.path() == "/x" && u.as_str() == format!("https://{host}/x") {
+                host
+            } else {
+                format!("<serialized as {:?}>", u.as_str())
+            }
+        });
         let outcome = if actual.as_deref() == expected {
             Ok(())
         } else {
             Err(format!("expected {expected:?}, got {actual:?}"))
         };
-        let skip = SKIP_TOASCII.iter().find(|(i, _)| *i == input);
+        let skip = skip_list.iter().find(|(i, _)| *i == input);
         let shown: String = input
             .chars()
             .map(|c| {
@@ -429,7 +417,7 @@ fn wpt_toascii() {
     }
 
     println!(
-        "WPT toascii: {passed}/{total} passed, {} skipped",
+        "WPT {name}: {passed}/{total} passed, {} skipped",
         skipped.len()
     );
     for s in &skipped {
@@ -439,7 +427,7 @@ fn wpt_toascii() {
         println!("  FAILED {f}");
     }
     for u in &unexpected_passes {
-        println!("  unexpectedly passed (remove from SKIP_TOASCII): {u}");
+        println!("  unexpectedly passed (remove from the skip list): {u}");
     }
     assert!(
         failures.is_empty() && unexpected_passes.is_empty(),
@@ -448,4 +436,18 @@ fn wpt_toascii() {
         unexpected_passes.len()
     );
     assert_eq!(passed + skipped.len(), total);
+}
+
+#[test]
+fn wpt_toascii() {
+    run_host_cases("toascii", include_str!("data/toascii.json"), SKIP_TOASCII);
+}
+
+#[test]
+fn wpt_idna_test_v2() {
+    run_host_cases(
+        "IdnaTestV2",
+        include_str!("data/IdnaTestV2.json"),
+        SKIP_IDNA,
+    );
 }
