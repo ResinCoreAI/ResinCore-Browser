@@ -1,6 +1,6 @@
 //! The browser ↔ network contract (phase-3 design §4.5).
 
-use crate::codec::{BoundedString, BoundedVec};
+use crate::codec::{BoundedString, BoundedVec, wire_enum};
 use crate::renderer::{Bytes, IpcUrl, MAX_FORM_BODY};
 use crate::types::{BodyId, ReqId};
 
@@ -163,3 +163,83 @@ pub enum FromNet {
         total: Option<u64>,
     },
 }
+
+/// Largest shared-memory body chunk the browser accepts from the network process (bytes).
+pub const MAX_SHARED_CHUNK: u32 = 16 << 20;
+
+// ---- Wire form (design §12.1). The `u16` tag of a message is its frame message id. ----
+
+wire_enum!(Destination: u8 {
+    0 => Document,
+    1 => Stylesheet,
+    2 => Image,
+    3 => Font,
+    4 => Download,
+});
+
+wire_enum!(Credentials: u8 {
+    0 => Omit,
+    1 => SameOrigin,
+    2 => Include,
+});
+
+wire_enum!(NetMethod: u8 {
+    0 => Get,
+    1 => Head,
+    2 => Post,
+});
+
+wire_enum!(NetError: u8 {
+    0 => Dns,
+    1 => Connect,
+    2 => Tls,
+    3 => Certificate,
+    4 => Timeout,
+    5 => TooLarge,
+    6 => Blocked,
+    7 => Protocol,
+    8 => Cancelled,
+});
+
+wire_enum!(DataKind: u8 {
+    0 => Cookies,
+    1 => Cache,
+    2 => Hsts,
+});
+
+wire_enum!(ToNet: u16 {
+    1 => Fetch {
+        req,
+        url,
+        method,
+        headers,
+        body,
+        destination,
+        top_level_site,
+        initiator_site,
+        credentials
+    },
+    2 => Cancel(req),
+    3 => ClearData { kind, since },
+});
+
+wire_enum!(FromNet: u16 {
+    1 => Response { req, url, status, headers, body, orb_blocked },
+    2 => BodyChunk { body, bytes },
+    3 => BodyEnd { body },
+    4 => Failed { req, error },
+    5 => DownloadProgress { req, received, total },
+});
+
+impl ToNet {
+    /// Highest message id; ids run from 1 to this.
+    pub const MAX_ID: u16 = 3;
+}
+
+impl FromNet {
+    /// Highest message id; ids run from 1 to this.
+    pub const MAX_ID: u16 = 5;
+}
+
+crate::transport::impl_message!(ToNet, crate::transport::Interface::Net);
+crate::transport::impl_message!(FromNet, crate::transport::Interface::Net);

@@ -1,12 +1,24 @@
 //! Values shared by every interface. Geometry is 1/64 CSS px fixed point, like layout.
 
-use crate::codec::BoundedString;
+use crate::codec::{BoundedString, Decode, DecodeError, Encode, Reader, wire_enum, wire_struct};
 
 macro_rules! id_type {
     ($($(#[$m:meta])* $name:ident),* $(,)?) => {$(
         $(#[$m])*
         #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
         pub struct $name(pub u32);
+
+        impl Encode for $name {
+            fn encode(&self, out: &mut Vec<u8>) {
+                self.0.encode(out);
+            }
+        }
+
+        impl Decode for $name {
+            fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+                Ok(Self(u32::decode(r)?))
+            }
+        }
     )*};
 }
 
@@ -292,4 +304,244 @@ pub enum EditCommand {
     Undo,
     /// Redo in the focused control.
     Redo,
+}
+
+// ---- Wire form (design §12.1). Nested enums carry a `u8` tag. ----
+
+impl Encode for BuildId {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.0);
+    }
+}
+
+impl Decode for BuildId {
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Self(r.take_array()?))
+    }
+}
+
+wire_struct!(IpcPoint { x, y });
+
+impl Encode for IpcRect {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.x.encode(out);
+        self.y.encode(out);
+        self.width.encode(out);
+        self.height.encode(out);
+    }
+}
+
+impl Decode for IpcRect {
+    /// A negative width or height is [`DecodeError::BadValue`].
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let rect = IpcRect {
+            x: Fixed::decode(r)?,
+            y: Fixed::decode(r)?,
+            width: Fixed::decode(r)?,
+            height: Fixed::decode(r)?,
+        };
+        if rect.width < 0 || rect.height < 0 {
+            return Err(DecodeError::BadValue);
+        }
+        Ok(rect)
+    }
+}
+
+impl Modifiers {
+    /// Every defined modifier bit.
+    pub const ALL: u8 = Self::SHIFT | Self::CTRL | Self::ALT | Self::META;
+}
+
+impl Encode for Modifiers {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.0.encode(out);
+    }
+}
+
+impl Decode for Modifiers {
+    /// Bits outside [`Modifiers::ALL`] are [`DecodeError::BadValue`].
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let bits = u8::decode(r)?;
+        if bits & !Self::ALL != 0 {
+            return Err(DecodeError::BadValue);
+        }
+        Ok(Self(bits))
+    }
+}
+
+wire_enum!(MouseButton: u8 {
+    0 => Primary,
+    1 => Middle,
+    2 => Secondary,
+    3 => Back,
+    4 => Forward,
+});
+
+impl NamedKey {
+    /// Highest function key number carried by [`NamedKey::F`].
+    pub const MAX_F: u8 = 12;
+}
+
+wire_enum!(@fields_only NamedKey: u8 {
+    0 => Enter,
+    1 => Tab,
+    2 => Space,
+    3 => Backspace,
+    4 => Delete,
+    5 => Escape,
+    6 => ArrowLeft,
+    7 => ArrowRight,
+    8 => ArrowUp,
+    9 => ArrowDown,
+    10 => Home,
+    11 => End,
+    12 => PageUp,
+    13 => PageDown,
+    14 => Insert,
+    15 => ContextMenu,
+    16 => F(n),
+});
+
+impl Encode for NamedKey {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.wire_tag().encode(out);
+        self.encode_fields(out);
+    }
+}
+
+impl Decode for NamedKey {
+    /// A function key outside 1–[`NamedKey::MAX_F`] is [`DecodeError::BadValue`].
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let key = Self::decode_fields(u8::decode(r)?, r)?;
+        if let NamedKey::F(n) = key
+            && !(1..=Self::MAX_F).contains(&n)
+        {
+            return Err(DecodeError::BadValue);
+        }
+        Ok(key)
+    }
+}
+
+wire_enum!(Key: u8 {
+    0 => Character(s),
+    1 => Named(k),
+    2 => Unidentified,
+});
+
+wire_enum!(WheelMode: u8 {
+    0 => Pixel,
+    1 => Line,
+});
+
+wire_enum!(InputEvent: u8 {
+    0 => PointerMove { pos, buttons, mods },
+    1 => PointerDown { pos, button, click_count, mods },
+    2 => PointerUp { pos, button, mods },
+    3 => Wheel { pos, delta_x, delta_y, mode, mods },
+    4 => KeyDown { key, repeat, mods },
+    5 => KeyUp { key, mods },
+    6 => Text(s),
+    7 => FocusIn,
+    8 => FocusOut,
+});
+
+wire_enum!(CursorKind: u8 {
+    0 => Default,
+    1 => Pointer,
+    2 => Text,
+    3 => NotAllowed,
+    4 => Progress,
+});
+
+wire_enum!(Lifecycle: u8 {
+    0 => Active,
+    1 => Background,
+    2 => Frozen,
+});
+
+wire_enum!(Disposition: u8 {
+    0 => CurrentTab,
+    1 => NewTab,
+    2 => Download,
+});
+
+wire_enum!(NavMethod: u8 {
+    0 => Get,
+    1 => PostUrlEncoded,
+});
+
+wire_enum!(ResourceKind: u8 {
+    0 => Stylesheet,
+    1 => Image,
+    2 => Font,
+});
+
+wire_enum!(EditCommand: u8 {
+    0 => Copy,
+    1 => Cut,
+    2 => SelectAll,
+    3 => Paste(s),
+    4 => Undo,
+    5 => Redo,
+});
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codec::{decode_exact, encode_to_vec};
+
+    #[test]
+    fn scalar_types_round_trip() {
+        let v = IpcRect {
+            x: -64,
+            y: 3,
+            width: 0,
+            height: i32::MAX,
+        };
+        assert_eq!(decode_exact::<IpcRect>(&encode_to_vec(&v)), Ok(v));
+        let b = BuildId([7; 32]);
+        assert_eq!(decode_exact::<BuildId>(&encode_to_vec(&b)), Ok(b));
+        let m = Modifiers(Modifiers::ALL);
+        assert_eq!(decode_exact::<Modifiers>(&encode_to_vec(&m)), Ok(m));
+        for n in 1..=NamedKey::MAX_F {
+            let k = NamedKey::F(n);
+            assert_eq!(decode_exact::<NamedKey>(&encode_to_vec(&k)), Ok(k));
+        }
+    }
+
+    #[test]
+    fn invalid_values_are_rejected() {
+        let neg = IpcRect {
+            width: -1,
+            ..IpcRect::default()
+        };
+        assert_eq!(
+            decode_exact::<IpcRect>(&encode_to_vec(&neg)),
+            Err(DecodeError::BadValue)
+        );
+        assert_eq!(
+            decode_exact::<Modifiers>(&[0x10]),
+            Err(DecodeError::BadValue)
+        );
+        assert_eq!(
+            decode_exact::<NamedKey>(&[16, 0]),
+            Err(DecodeError::BadValue)
+        );
+        assert_eq!(
+            decode_exact::<NamedKey>(&[16, 13]),
+            Err(DecodeError::BadValue)
+        );
+        assert_eq!(
+            decode_exact::<NamedKey>(&[17]),
+            Err(DecodeError::BadTag(17))
+        );
+        assert_eq!(
+            decode_exact::<MouseButton>(&[5]),
+            Err(DecodeError::BadTag(5))
+        );
+        assert_eq!(
+            decode_exact::<InputEvent>(&[9]),
+            Err(DecodeError::BadTag(9))
+        );
+    }
 }

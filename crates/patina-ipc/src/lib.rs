@@ -7,18 +7,20 @@
 //! - [`types`]: values shared by every interface (ids, [`InputEvent`], geometry in 1/64 px).
 //! - [`renderer`]: the browser ↔ renderer contract ([`ToRenderer`], [`FromRenderer`]).
 //! - [`net`]: the browser ↔ network contract ([`ToNet`], [`FromNet`]).
-//! - [`transport`]: frames and the [`Transport`] trait; [`Loopback`](transport::Loopback) runs
-//!   both ends in one process through real encoding.
+//! - [`transport`]: frames, the [`Message`] trait, the [`Transport`] trait, the zero-allocation
+//!   frame path ([`encode_frame`], [`FrameRef`]), [`Loopback`] (both ends in one process through
+//!   real encoding) and [`Channel`] (typed messages over a transport).
+//! - [`handshake`]: `Hello`/`Ready` with build ids (§12.2).
 //! - [`state`]: the trusted side's per-channel state machines. A renderer is always treated as
 //!   hostile: every message passes [`RendererChannelState::accept`] before the browser acts.
 //!
 //! This crate has no `unsafe` and depends on no engine crate. OS handles live in
 //! `patina-platform`; here a shared-memory region is only a channel-local [`ShmId`].
-//!
-//! P0 status: types are fixed; encoding of the message enums, the loopback transport and the
-//! state machines are filled in by WP-IP.
 
 pub mod codec;
+#[doc(hidden)]
+pub mod fuzzing;
+pub mod handshake;
 pub mod net;
 pub mod renderer;
 pub mod state;
@@ -26,10 +28,14 @@ pub mod transport;
 pub mod types;
 
 pub use codec::{BoundedString, BoundedVec, Decode, DecodeError, Encode, Reader};
+pub use handshake::{HandshakeError, HelloInfo, browser_handshake, renderer_handshake};
 pub use net::{FromNet, ToNet};
 pub use renderer::{FromRenderer, ToRenderer};
-pub use state::{BadMessage, RendererChannelState};
-pub use transport::{Frame, Interface, MAX_FRAME_PAYLOAD, Transport, TransportError};
+pub use state::{BadMessage, NetChannelState, RendererChannelState, RendererLimits, SendRefused};
+pub use transport::{
+    Channel, ChannelError, FRAME_HEADER_LEN, Frame, FrameHeader, FrameRef, Interface, Loopback,
+    MAX_FRAME_PAYLOAD, Message, Transport, TransportError, decode_frame, encode_frame,
+};
 pub use types::{
     BodyId, BuildId, Fixed, InputEvent, IpcPoint, IpcRect, Key, Modifiers, MouseButton, NamedKey,
     NavId, RendererId, ReqId, ShmId, TileId,
