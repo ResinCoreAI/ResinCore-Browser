@@ -135,7 +135,10 @@ fn click(page: &mut Page, (x, y): (i32, i32), clicks: u8, mods: u8) -> Vec<PageO
     out
 }
 
-fn navigations(out: &[PageOutput]) -> Vec<(String, NavMethod, Option<Vec<u8>>, Disposition, bool)> {
+/// A navigation: URL, method, body, disposition, user gesture.
+type Nav = (String, NavMethod, Option<Vec<u8>>, Disposition, bool);
+
+fn navigations(out: &[PageOutput]) -> Vec<Nav> {
     out.iter()
         .filter_map(|o| match o {
             PageOutput::Navigate {
