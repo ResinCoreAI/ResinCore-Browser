@@ -54,6 +54,8 @@
 # WP-IP: frame encode/decode of fixed-size messages allocates nothing; one in-process round trip.
 "ipc.frame_alloc" = 0
 "ipc.roundtrip_us" = 100  # R1 < 50
+# WP-L2: flex-static.html (32 KB, 616 elements) layout; same gate as layout.static10_ms.
+"layout.flex_static_ms" = 60  # R1 < 30
 
 [min]
 # M1.2: 2x below the R1 target of 100 MB/s.
