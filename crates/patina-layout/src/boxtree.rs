@@ -17,8 +17,8 @@ use patina_dom::{Document, NodeId, NodeKind, NodeRef};
 
 use crate::geom::{MAX_COORD, PX};
 use crate::style::{
-    Display, Float, LayoutStyle, Length, ListStyleType, Position, Rgba, StyleId, StyleSource,
-    WhiteSpace,
+    Display, DisplayInside, Float, LayoutStyle, Length, ListStyleType, Position, Rgba, StyleId,
+    StyleSource, WhiteSpace,
 };
 use crate::text::{
     BreakKind, FontId, FontMetrics, GlyphRun, LineBreakOptions, LineBreaker, Shaper,
@@ -499,6 +499,9 @@ impl Builder<'_> {
             return Ok(true);
         }
         let replaced = is_html && name == atoms::IMG;
+        // Children of a flex container are flex items (WP-L2): `float` does not apply to them
+        // (CSS Flexbox 1 §3) and each establishes an independent formatting context.
+        let flex_item = self.is_flex_container(top.container);
         let placement = if style.is_out_of_flow_positioned() {
             if style.position == Position::Fixed {
                 Placement::Fixed
@@ -507,6 +510,7 @@ impl Builder<'_> {
             }
         } else {
             match style.float {
+                _ if flex_item => Placement::InFlow,
                 Float::Left => Placement::FloatLeft,
                 Float::Right => Placement::FloatRight,
                 Float::None => Placement::InFlow,
@@ -540,6 +544,20 @@ impl Builder<'_> {
             } else {
                 top.cb
             };
+            if flex_item {
+                // An absolutely positioned child of a flex container is not a flex item: it
+                // joins the child list, where flex layout gives it its static position.
+                let parent = self.container_box(ci);
+                self.append_child(parent, bx);
+                return self.open_container(
+                    node,
+                    bx,
+                    style_idx,
+                    replaced,
+                    own_deco(fresh),
+                    cb_here(bx),
+                );
+            }
             let target = self.ensure_target(ci)?;
             let item = if placement.is_float() {
                 ItemKind::Float(bx)
@@ -563,7 +581,14 @@ impl Builder<'_> {
                 let parent = self.container_box(ci);
                 let bx = self.new_box(BoxKind::Block, style_idx, Some(node.id()), placement)?;
                 self.append_child(parent, bx);
-                if self.st.boxes[parent as usize].kind == BoxKind::Viewport || style.clips() {
+                if self.st.boxes[parent as usize].kind == BoxKind::Viewport
+                    || style.clips()
+                    || flex_item
+                    || matches!(
+                        style.display_inside,
+                        DisplayInside::Flex | DisplayInside::FlowRoot
+                    )
+                {
                     self.st.boxes[bx as usize].bfc_root = true;
                 }
                 if style.display == Display::ListItem {
@@ -617,6 +642,15 @@ impl Builder<'_> {
                 Ok(true)
             }
         }
+    }
+
+    /// Container entry `ci` is a flex container (its in-flow children are flex items).
+    fn is_flex_container(&self, ci: usize) -> bool {
+        let bx = self.container_box(ci);
+        self.st.boxes.get(bx as usize).is_some_and(|b| {
+            b.kind != BoxKind::Replaced
+                && self.st.style_at(b.style).display_inside == DisplayInside::Flex
+        })
     }
 
     fn container_style_for(&self, ci: usize) -> u32 {
@@ -722,10 +756,14 @@ impl Builder<'_> {
         if target != NONE {
             return Ok(target);
         }
-        let new_target = if has_block_children {
+        // Each run of inline content in a flex container is wrapped in an anonymous block, an
+        // anonymous flex item (CSS Flexbox 1 §4).
+        let flex = self.is_flex_container(ci);
+        let new_target = if has_block_children || flex {
             let style = self.st.boxes[bx as usize].style;
             let anon_style = self.anon_style(style);
             let anon = self.new_box(BoxKind::Anon, anon_style, None, Placement::InFlow)?;
+            self.st.boxes[anon as usize].bfc_root = flex;
             self.append_child(bx, anon);
             anon
         } else {

@@ -211,6 +211,8 @@ pub(crate) enum Phase {
     Finish,
     Abs,
     Done,
+    /// A flex container lays out its items (`flex`, WP-L2).
+    Flex,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -219,6 +221,8 @@ pub(crate) enum Waiting {
     Block { y: i32, ct: bool, m_top: Margin },
     Indep,
     Abs { entry: usize },
+    /// A flex item of the container in this frame (`flex`, WP-L2).
+    Flex,
 }
 
 #[derive(Clone, Debug)]
@@ -303,6 +307,8 @@ pub(crate) struct Engine<'s> {
     pub top_walk: Vec<(u32, i32, Margin)>,
     /// Indices into `abs` per containing-block box, in queue order.
     pub abs_by_cb: HashMap<u32, Vec<u32>>,
+    /// State of the flex containers being laid out (WP-L2).
+    pub flex: crate::flex::FlexData,
 }
 
 /// Run the geometry pass at viewport `vw` × `vh`.
@@ -336,6 +342,7 @@ pub(crate) fn run(
         top_memo: HashMap::new(),
         top_walk: Vec::new(),
         abs_by_cb: HashMap::new(),
+        flex: Default::default(),
     };
     if st.boxes.is_empty() {
         return FragmentTree::empty(vw, vh);
@@ -437,6 +444,7 @@ impl Engine<'_> {
                 Phase::Finish => self.finish_size(fi),
                 Phase::Abs => self.step_abs(fi),
                 Phase::Done => self.pop_frame(),
+                Phase::Flex => crate::flex::step(self, fi),
             }
         }
     }
@@ -1179,6 +1187,7 @@ impl Engine<'_> {
                 }
             }
             Waiting::Abs { entry } => self.place_abs(pi, entry, &f, fr_h),
+            Waiting::Flex => crate::flex::item_done(self, pi, &f),
             Waiting::None => {}
         }
         if f.own_bfc {
@@ -1565,7 +1574,7 @@ mod dispatch_tests {
     }
 
     #[test]
-    fn flex_and_table_route_to_their_stubs_and_fall_back_to_flow() {
+    fn flex_and_table_route_to_their_modules() {
         let flex = r#"<body style="margin:0"><div style="display:flex;width:300px"><span>one</span><span>two</span></div><p style="display:inline-flex">x</p>"#;
         let block = r#"<body style="margin:0"><div style="display:block;width:300px"><span style="display:block">one</span><span style="display:block">two</span></div><p style="display:inline-block">x</p>"#;
         let (a, calls) = lay(flex);
@@ -1575,10 +1584,11 @@ mod dispatch_tests {
         );
         assert_eq!(calls[DISPATCH_TABLE], 0);
         let (b, _) = lay(block);
-        assert_eq!(
-            a, b,
-            "the flex stub keeps block layout (items are blockified)"
-        );
+        // WP-L2: the flex items sit side by side, where block layout stacks them.
+        // MonoShaper: 8 px per character, so "two" is 24 px wide and starts after "one".
+        let two = Rect::new(24 * PX, 0, 24 * PX, 16 * PX);
+        assert!(a.contains(&two), "second item beside the first: {a:?}");
+        assert!(!b.contains(&two), "block layout stacks them");
 
         let table = r#"<body style="margin:0"><table><tr><td>a</td><td>b</td></tr></table><span style="display:inline-table">t</span>"#;
         let (_, calls) = lay(table);

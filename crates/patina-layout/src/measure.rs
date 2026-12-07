@@ -192,6 +192,9 @@ pub(crate) fn outer(st: &State, cache: &mut [Option<(i32, i32)>], bx: u32) -> (i
 
 fn compute_content(st: &State, cache: &mut [Option<(i32, i32)>], b: u32) -> (i32, i32) {
     let Some(lb) = st.bx(b) else { return (0, 0) };
+    if let Some(v) = crate::flex::intrinsic_content(st, cache, b) {
+        return v; // a flex container (WP-L2)
+    }
     let mut min = 0;
     let mut max = 0;
     let mut c = lb.first_child;
