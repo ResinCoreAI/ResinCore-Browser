@@ -15,7 +15,7 @@ use patina_layout::{FontId, FragmentKind, GlyphRun, Length, PX, Shaper};
 use patina_paint::{GlyphInstance, Item, Rect, Rgba};
 
 use super::forms::{Kind, default_label};
-use super::hit::{offset_at_x, stops, x_at_offset};
+use super::hit::{cluster_bounds, offset_at_x, stops, stops_with, x_at_offset};
 use crate::page::{Page, PxRect};
 
 /// Selection highlight.
@@ -287,14 +287,34 @@ impl Page {
     fn highlight_rects(&self) -> HashMap<u32, Vec<(Rect, Rgba)>> {
         let mut out: HashMap<u32, Vec<(Rect, Rgba)>> = HashMap::new();
         let idx = &self.interact.layout;
+        // Cluster bounds per node and caret stops per fragment are computed once, and a
+        // range only visits the fragments that can overlap it, so many matches in one long
+        // text node stay linear.
+        let mut bounds: HashMap<patina_dom::NodeId, Vec<u32>> = HashMap::new();
+        let mut stop_cache: HashMap<u32, Vec<(u32, i32)>> = HashMap::new();
+        let mut in_order: HashMap<patina_dom::NodeId, bool> = HashMap::new();
         let mut add = |page: &Page, node: patina_dom::NodeId, s: u32, e: u32, color: Rgba| {
             let Some(list) = idx.by_node.get(&node) else {
                 return;
             };
             let data = page.doc.get(node).and_then(|n| n.text()).unwrap_or("");
-            for &k in list {
+            let starts = |k: &u32| idx.text(*k).map_or(0, |t| t.start);
+            let sorted = *in_order
+                .entry(node)
+                .or_insert_with(|| list.windows(2).all(|w| starts(&w[0]) <= starts(&w[1])));
+            let (from, to) = if sorted {
+                let a = list.partition_point(|k| starts(k) <= s).saturating_sub(1);
+                let b = list.partition_point(|k| starts(k) < e);
+                (a, b.max(a))
+            } else {
+                (0, list.len())
+            };
+            for &k in list.get(from..to).unwrap_or(&[]) {
                 let Some(t) = idx.text(k) else { continue };
-                let st = stops(page, t, data);
+                let b = bounds.entry(node).or_insert_with(|| cluster_bounds(data));
+                let st = stop_cache
+                    .entry(k)
+                    .or_insert_with(|| stops_with(page, t, data, b));
                 let (Some(first), Some(last)) = (st.first(), st.last()) else {
                     continue;
                 };
@@ -303,8 +323,8 @@ impl Page {
                 if a >= b {
                     continue;
                 }
-                let x0 = x_at_offset(&st, a).unwrap_or(t.x);
-                let x1 = x_at_offset(&st, b).unwrap_or(t.x + t.width);
+                let x0 = x_at_offset(st, a).unwrap_or(t.x);
+                let x1 = x_at_offset(st, b).unwrap_or(t.x + t.width);
                 if x1 <= x0 {
                     continue;
                 }

@@ -269,30 +269,29 @@ impl TextModel {
         let all = &self.blocks.get(block as usize)?.segs;
         let end = (s1 as usize).min(all.len());
         let segs = all.get((s0 as usize).min(end)..end)?;
-        let mut best = segs.first().map(|s| s.at)?;
-        for s in segs {
-            if off < s.dom {
-                break;
-            }
-            best = s.at + (off - s.dom).min(s.len);
-        }
+        let first = segs.first()?;
+        let i = segs.partition_point(|s| s.dom <= off);
+        let best = match i.checked_sub(1).and_then(|j| segs.get(j)) {
+            Some(s) => s.at + (off - s.dom).min(s.len),
+            None => first.at,
+        };
         Some(ModelPos { block, off: best })
     }
 
     /// DOM position of model position `p`: the segment containing it, or the nearest one.
     pub fn to_dom(&self, p: ModelPos) -> Option<(NodeId, u32)> {
-        let b = self.blocks.get(p.block as usize)?;
-        let mut last = None;
-        for s in &b.segs {
-            if p.off < s.at {
-                return Some(last.unwrap_or((s.node, s.dom)));
-            }
-            if p.off <= s.at + s.len {
-                return Some((s.node, s.dom + (p.off - s.at)));
-            }
-            last = Some((s.node, s.dom + s.len));
+        let segs = &self.blocks.get(p.block as usize)?.segs;
+        // Segments are in order and do not overlap: the first that ends at or after `p`.
+        let i = segs.partition_point(|s| s.at + s.len < p.off);
+        let prev = i
+            .checked_sub(1)
+            .and_then(|j| segs.get(j))
+            .map(|s| (s.node, s.dom + s.len));
+        match segs.get(i) {
+            Some(s) if p.off < s.at => Some(prev.unwrap_or((s.node, s.dom))),
+            Some(s) => Some((s.node, s.dom + (p.off - s.at))),
+            None => prev,
         }
-        last
     }
 
     /// Text between two model positions (`a <= b`), blocks joined by newlines, at most

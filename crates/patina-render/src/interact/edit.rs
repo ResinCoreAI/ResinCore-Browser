@@ -252,6 +252,10 @@ impl Page {
         if kind == Kind::Number {
             t.retain(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'));
         }
+        if t.is_empty() && !text.is_empty() {
+            // Nothing insertable (a newline into a single-line field): keep the selection.
+            return Vec::new();
+        }
         let max = self
             .doc
             .get(node)
@@ -267,11 +271,15 @@ impl Page {
                             + c.edit.value().get(e..).unwrap_or("").encode_utf16().count();
                     let room = max.saturating_sub(kept_units);
                     let b = bounds(&t);
-                    let mut cut = 0usize;
+                    let (mut cut, mut prev, mut units) = (0usize, 0usize, 0usize);
                     for &x in &b {
-                        if t.get(..x as usize).map_or(0, |p| p.encode_utf16().count()) <= room {
-                            cut = x as usize;
+                        let x = x as usize;
+                        units += t.get(prev..x).map_or(0, |p| p.encode_utf16().count());
+                        if units > room {
+                            break;
                         }
+                        cut = x;
+                        prev = x;
                     }
                     t.truncate(cut);
                 }

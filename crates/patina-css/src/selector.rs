@@ -1128,11 +1128,11 @@ mod tests {
     const STATE_TREE: &str = r#"<!DOCTYPE html><body><div id=o><a id=a href="/x">t</a></div>
         <form id=f><input id=c type=checkbox checked><input id=t></form>"#;
 
+    /// Sets up an element state for a document.
+    type Setup<'a> = &'a dyn Fn(&Document, &mut ElementState);
+
     /// Ids of elements `sel` matches under `state`, and the engine's dynamic mask.
-    fn matched_with(
-        sel: &str,
-        state: Option<&dyn Fn(&Document, &mut ElementState)>,
-    ) -> (Vec<String>, u8) {
+    fn matched_with(sel: &str, state: Option<Setup<'_>>) -> (Vec<String>, u8) {
         let doc =
             patina_html::parse_str(STATE_TREE, &patina_html::ParseOptions::default()).document;
         let mut engine = crate::StyleEngine::new(crate::Viewport::from_px(800, 600));

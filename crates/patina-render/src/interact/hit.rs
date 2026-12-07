@@ -59,13 +59,22 @@ pub(crate) fn cluster_bounds(text: &str) -> Vec<u32> {
 /// Caret stops of a text fragment: `(DOM offset, x)` pairs in increasing order, on allowed
 /// positions only. `text` is the node's data.
 pub(crate) fn stops(page: &Page, tf: &TextFrag, text: &str) -> Vec<(u32, i32)> {
+    stops_with(page, tf, text, &cluster_bounds(text))
+}
+
+/// [`stops`] with the node's [`cluster_bounds`] already computed.
+pub(crate) fn stops_with(
+    page: &Page,
+    tf: &TextFrag,
+    text: &str,
+    bounds: &[u32],
+) -> Vec<(u32, i32)> {
     let Some(f) = page.tree.tree().fragments.get(tf.frag as usize) else {
         return Vec::new();
     };
     let FragmentKind::Text { run, .. } = &f.kind else {
         return Vec::new();
     };
-    let bounds = cluster_bounds(text);
     let next_bound = |after: u32| -> u32 {
         let i = bounds.partition_point(|&b| b <= after);
         bounds.get(i).copied().unwrap_or(text.len() as u32)

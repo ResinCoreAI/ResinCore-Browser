@@ -61,7 +61,16 @@ impl Page {
                 self.pointer_up(x, y, *button, *mods)
             }
             InputEvent::KeyDown { key, mods, .. } => self.key_down(key, *mods),
-            InputEvent::Text(t) => self.control_insert(t.as_str()),
+            InputEvent::Text(t) => {
+                // Enter, Tab and Backspace act through `KeyDown`; their control characters
+                // in typed text are dropped so a key never acts twice.
+                let typed: String = t.as_str().chars().filter(|c| !c.is_control()).collect();
+                if typed.is_empty() {
+                    Vec::new()
+                } else {
+                    self.control_insert(&typed)
+                }
+            }
             InputEvent::FocusOut => {
                 self.interact.pointer.down = None;
                 if self.interact.active.take().is_some() {

@@ -269,9 +269,13 @@ impl Page {
                 viewport.width,
                 viewport.height,
             ));
-            self.styles = self.engine.style_document(&self.doc);
+            // Keep hover / focus / checked state (WP-IX).
+            self.styles = self
+                .engine
+                .style_document_with_state(&self.doc, Some(&self.interact.css_state));
             let (state, tree, shape) =
                 build_layout(&self.doc, &self.styles, &self.fonts, viewport, &self.limits);
+            self.interact.epoch = self.interact.epoch.wrapping_add(1);
             self.state = state;
             self.tree = tree;
             self.viewport = viewport;
@@ -296,6 +300,8 @@ impl Page {
         fill_disc_markers(&mut tree, &self.fonts);
         self.tree = LayoutTree::new(tree);
         self.viewport.width = width;
+        // New fragments: interaction indexes are stale (WP-IX).
+        self.interact.epoch = self.interact.epoch.wrapping_add(1);
         self.stats.fragments = self.tree.tree().fragments.len();
     }
 

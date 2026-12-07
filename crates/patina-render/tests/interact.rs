@@ -488,6 +488,23 @@ fn form_submission_windows_874_post_by_clicking_submit() {
 }
 
 #[test]
+fn form_submission_utf8_post_body() {
+    let html = FORM.replace("method=get", "method=post");
+    let mut page = load(&html);
+    fill(&mut page);
+    let go = by_id(&page, "go");
+    let at = centre(box_of(&page, go));
+    let navs = navigations(&click(&mut page, at, 1, 0));
+    assert_eq!(navs.len(), 1, "{navs:?}");
+    assert_eq!(navs[0].0, "https://example.test/search?old=1#frag");
+    assert_eq!(navs[0].1, NavMethod::PostUrlEncoded);
+    assert_eq!(
+        String::from_utf8(navs[0].2.clone().expect("body")).expect("ascii"),
+        "q=%E0%B8%81+%C3%A9%26&c=on&h=x+y&pw=hunter2&t=a%0D%0Ab&go=Go"
+    );
+}
+
+#[test]
 fn form_submission_windows_874_get() {
     let mut page = Page::load_bytes(
         FORM.as_bytes(),
@@ -589,6 +606,23 @@ fn password_never_appears_in_form_state() {
         fresh.control_value(by_id(&fresh, "pw")).as_deref(),
         Some("markupsecret")
     );
+}
+
+#[test]
+fn untouched_markup_password_is_not_in_form_state() {
+    let html = FORM.replace(
+        r#"<input id=pw type=password name=pw"#,
+        r#"<input id=pw type=password name=pw value="markupsecret""#,
+    );
+    let mut page = load(&html);
+    let q = by_id(&page, "q");
+    // Touch the controls (scan them) without editing the password.
+    assert_eq!(page.control_value(q).as_deref(), Some(""));
+    let pw = by_id(&page, "pw");
+    assert_eq!(page.control_value(pw).as_deref(), Some("markupsecret"));
+    let state = page.form_state();
+    assert!(state.len() > 4, "the other controls are recorded");
+    assert!(!state.windows(12).any(|w| w == b"markupsecret"));
 }
 
 #[test]
@@ -762,4 +796,108 @@ fn controls_draw_their_values_on_first_paint() {
         .collect();
     // "abc", then one bullet per character of "secret" (never the characters).
     assert_eq!(runs, vec![3, 6]);
+}
+
+#[test]
+fn control_intrinsic_sizes() {
+    use patina_layout::ReplacedSource;
+    let html = r#"<body><input id=t size=10><input id=c type=checkbox>
+        <textarea id=a cols=4 rows=3></textarea><input id=h type=hidden><div id=d></div></body>"#;
+    let page = load(html);
+    let src = patina_render::interact::ControlSource::new(page.document(), page.styles());
+    let size = |id: &str| src.replaced(by_id(&page, id)).and_then(|r| r.intrinsic);
+    // 16 px font: 0.5 em per character, 1.25 em per line.
+    assert_eq!(size("t"), Some((80 * PX, 20 * PX)));
+    assert_eq!(size("c"), Some((13 * PX, 13 * PX)));
+    assert_eq!(size("a"), Some((32 * PX, 60 * PX)));
+    assert_eq!(size("h"), Some((0, 0)));
+    assert_eq!(size("d"), None);
+}
+
+#[test]
+fn many_matches_in_one_long_text_node_stay_fast() {
+    // One text node of about 200 KB that wraps over thousands of lines.
+    let body = "ab ".repeat(70_000);
+    let html = format!("<body><p>{body}</p></body>");
+    let mut page = load(&html);
+    let t = std::time::Instant::now();
+    let out = page.find("a", FindOptions::default());
+    let find_ms = t.elapsed().as_millis();
+    assert!(out.contains(&PageOutput::FindResult {
+        matches: 70_000,
+        current: 1
+    }));
+    let t = std::time::Instant::now();
+    let list = page.display_list(0, 0);
+    let paint_ms = t.elapsed().as_millis();
+    let highlights = list
+        .items
+        .iter()
+        .filter(|i| matches!(i, Item::SelectionHighlight { .. }))
+        .count();
+    assert_eq!(highlights, 70_000);
+    // Clear the find, then measure the plain list and a select-all over the same text.
+    let _ = page.find("", FindOptions::default());
+    let t = std::time::Instant::now();
+    let plain = page.display_list(0, 0);
+    let plain_ms = t.elapsed().as_millis();
+    assert!(
+        !plain
+            .items
+            .iter()
+            .any(|i| matches!(i, Item::SelectionHighlight { .. }))
+    );
+    page.select_all();
+    let t = std::time::Instant::now();
+    let _ = page.display_list(0, 0);
+    let select_ms = t.elapsed().as_millis();
+    let t = std::time::Instant::now();
+    for i in 0..20 {
+        let _ = page.hit_test(10 + i * 30, 100, 0);
+    }
+    let hit_ms = t.elapsed().as_millis() / 20;
+    eprintln!(
+        "find {find_ms} ms, find highlights {paint_ms} ms, plain list {plain_ms} ms, \
+         select-all highlights {select_ms} ms, one hit test {hit_ms} ms"
+    );
+    // Generous bounds (debug builds): the point is linear, not quadratic, work.
+    assert!(find_ms < 5_000 && paint_ms < 5_000 && select_ms < 5_000 && hit_ms < 1_000);
+}
+
+#[test]
+fn control_characters_in_typed_text_never_act_twice() {
+    let html = r#"<body><form action="/s"><input id=q name=q maxlength=5>
+        <textarea id=t name=t></textarea></form></body>"#;
+    let mut page = load(html);
+    let (q, t) = (by_id(&page, "q"), by_id(&page, "t"));
+    page.handle_input(&key(NamedKey::Tab, 0), 0);
+    page.handle_input(&text("abc"), 0);
+    page.handle_input(&key(NamedKey::Home, Modifiers::SHIFT), 0);
+    // A stray "\r" (or "\t", "\u{8}") as text neither replaces the selection nor submits.
+    for s in ["\r", "\t", "\u{8}", "\n"] {
+        assert!(page.handle_input(&text(s), 0).is_empty());
+    }
+    assert_eq!(page.control_value(q).as_deref(), Some("abc"));
+    // maxlength cuts a long paste on a cluster, counting UTF-16 units.
+    page.handle_input(&key(NamedKey::End, 0), 0);
+    let paste = "กี่".repeat(100_000);
+    page.edit(&EditCommand::Paste(
+        BoundedString::new(paste).expect("1 MiB"),
+    ));
+    assert_eq!(
+        page.control_value(q).as_deref(),
+        Some("abc"),
+        "กี่ is 3 units, 2 left"
+    );
+    page.edit(&EditCommand::Paste(
+        BoundedString::new("xyz").expect("short"),
+    ));
+    assert_eq!(page.control_value(q).as_deref(), Some("abcxy"));
+    // In a textarea, Enter is the only newline.
+    page.handle_input(&key(NamedKey::Tab, 0), 0);
+    page.handle_input(&text("a"), 0);
+    page.handle_input(&key(NamedKey::Enter, 0), 0);
+    page.handle_input(&text("\r"), 0);
+    page.handle_input(&text("b"), 0);
+    assert_eq!(page.control_value(t).as_deref(), Some("a\nb"));
 }
