@@ -1,4 +1,4 @@
-//! Windows: every call into `kernel32`/`user32` that the crate makes.
+//! Windows: every call into `kernel32`/`user32`/`advapi32`/`userenv` that the crate makes.
 //!
 //! Each function takes and returns safe types (`OwnedHandle`, slices, `io::Result`); the raw
 //! handle values never leave this module except as plain integers for command-line tokens.
@@ -7,21 +7,48 @@ use std::ffi::OsStr;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+use std::path::Path;
 use std::ptr;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_BROKEN_PIPE,
-    ERROR_INSUFFICIENT_BUFFER, ERROR_NO_DATA, GetHandleInformation, GlobalFree, HANDLE,
-    HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_INSUFFICIENT_BUFFER, ERROR_NO_DATA, GENERIC_ALL, GENERIC_EXECUTE, GENERIC_READ,
+    GetHandleInformation, GlobalFree, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, LocalFree,
+    SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
-use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
-use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
+use windows_sys::Win32::Security::Authorization::{
+    EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT,
+    SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP,
+    TRUSTEE_W,
+};
+use windows_sys::Win32::Security::Isolation::{
+    CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
+};
+use windows_sys::Win32::Security::{
+    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
+    DACL_SECURITY_INFORMATION, EqualSid, FreeSid, GetAce, GetAclInformation, INHERIT_ONLY_ACE,
+    NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, ReadFile, WriteFile,
+};
 use windows_sys::Win32::System::Console::{
     GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
 };
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+};
+use windows_sys::Win32::System::JobObjects::{
+    CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_UILIMIT_DESKTOP,
+    JOB_OBJECT_UILIMIT_DISPLAYSETTINGS, JOB_OBJECT_UILIMIT_EXITWINDOWS,
+    JOB_OBJECT_UILIMIT_GLOBALATOMS, JOB_OBJECT_UILIMIT_HANDLES, JOB_OBJECT_UILIMIT_READCLIPBOARD,
+    JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS, JOB_OBJECT_UILIMIT_WRITECLIPBOARD,
+    JOBOBJECT_BASIC_LIMIT_INFORMATION, JOBOBJECT_BASIC_UI_RESTRICTIONS,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicUIRestrictions,
+    JobObjectExtendedLimitInformation, SetInformationJobObject,
 };
 use windows_sys::Win32::System::Memory::{
     CreateFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE, GMEM_MOVEABLE, GlobalAlloc, GlobalLock,
@@ -30,11 +57,13 @@ use windows_sys::Win32::System::Memory::{
 };
 use windows_sys::Win32::System::Pipes::{CreatePipe, PeekNamedPipe};
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, INFINITE,
-    InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION,
-    STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW, TerminateProcess,
-    UpdateProcThreadAttribute, WaitForSingleObject,
+    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
+    GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
+    PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
+    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
+    STARTUPINFOEXW, STARTUPINFOW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 /// `CF_UNICODETEXT` (`windows-sys` puts it behind the `Win32_System_Ole` feature, which pulls in
@@ -368,22 +397,72 @@ fn std_handle_copies() -> io::Result<[Option<OwnedHandle>; 3]> {
     Ok(out)
 }
 
-/// An initialized `PROC_THREAD_ATTRIBUTE_LIST` with one `HANDLE_LIST` entry.
+/// One entry of a `PROC_THREAD_ATTRIBUTE_LIST`. Each variant borrows the value the attribute
+/// points to, so the value outlives the list and therefore `CreateProcessW`.
+enum Attribute<'a> {
+    /// `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`: the only handles the child inherits.
+    Handles(&'a [HANDLE]),
+    /// `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`: start the child in an AppContainer.
+    SecurityCapabilities(&'a SECURITY_CAPABILITIES),
+    /// `PROC_THREAD_ATTRIBUTE_JOB_LIST`: jobs the child belongs to from its first instruction.
+    Jobs(&'a [HANDLE]),
+    /// `PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY` (the first 64-bit word only).
+    Mitigation(&'a u64),
+    /// `PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY`.
+    ChildProcessPolicy(&'a u32),
+}
+
+impl Attribute<'_> {
+    /// `(attribute id, pointer to the value, size of the value in bytes)`.
+    fn raw(&self) -> (usize, *const core::ffi::c_void, usize) {
+        match self {
+            Attribute::Handles(h) => (
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                h.as_ptr().cast(),
+                size_of_val(*h),
+            ),
+            Attribute::SecurityCapabilities(c) => (
+                PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
+                ptr::from_ref(*c).cast(),
+                size_of::<SECURITY_CAPABILITIES>(),
+            ),
+            Attribute::Jobs(h) => (
+                PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
+                h.as_ptr().cast(),
+                size_of_val(*h),
+            ),
+            Attribute::Mitigation(m) => (
+                PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY as usize,
+                ptr::from_ref(*m).cast(),
+                size_of::<u64>(),
+            ),
+            Attribute::ChildProcessPolicy(p) => (
+                PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY as usize,
+                ptr::from_ref(*p).cast(),
+                size_of::<u32>(),
+            ),
+        }
+    }
+}
+
+/// An initialized `PROC_THREAD_ATTRIBUTE_LIST` holding `attrs`.
 struct AttributeList<'a> {
     /// Backing storage; `usize` elements keep it pointer-aligned. Only reached through `ptr`.
     _buf: Vec<usize>,
     /// `_buf`'s heap buffer, taken with `as_mut_ptr` (the buffer does not move with the Vec).
     ptr: *mut core::ffi::c_void,
-    /// The handle array the attribute points into; must outlive `CreateProcessW`.
-    _handles: &'a [HANDLE],
+    /// The entries; their values must outlive `CreateProcessW` (lifetime `'a`).
+    _attrs: Vec<Attribute<'a>>,
 }
 
 impl<'a> AttributeList<'a> {
-    fn with_handle_list(handles: &'a [HANDLE]) -> io::Result<Self> {
+    fn new(attrs: Vec<Attribute<'a>>) -> io::Result<Self> {
+        let count = u32::try_from(attrs.len())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too many attributes"))?;
         let mut size = 0usize;
         // SAFETY: a null list with a valid `size` pointer asks only for the required size; the
         // call is documented to fail with ERROR_INSUFFICIENT_BUFFER in that case.
-        let ok = unsafe { InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &mut size) };
+        let ok = unsafe { InitializeProcThreadAttributeList(ptr::null_mut(), count, 0, &mut size) };
         if ok == 0 {
             let e = last_error();
             if !is_error(&e, ERROR_INSUFFICIENT_BUFFER) {
@@ -396,31 +475,35 @@ impl<'a> AttributeList<'a> {
         let ptr: *mut core::ffi::c_void = buf.as_mut_ptr().cast();
         // SAFETY: `ptr` is writable for `size` bytes, which is at least what the first call
         // asked for, and pointer-aligned.
-        let ok = unsafe { InitializeProcThreadAttributeList(ptr, 1, 0, &mut size) };
+        let ok = unsafe { InitializeProcThreadAttributeList(ptr, count, 0, &mut size) };
         if ok == 0 {
             return Err(last_error());
         }
+        let raw: Vec<_> = attrs.iter().map(Attribute::raw).collect();
         let list = AttributeList {
             _buf: buf,
             ptr,
-            _handles: handles,
+            _attrs: attrs,
         };
-        // SAFETY: the list was initialized above; `handles` is a live slice of
-        // `handles.len()` handles that `list` borrows for its whole life, so the pointer stays
-        // valid until `DeleteProcThreadAttributeList` in drop.
-        let ok = unsafe {
-            UpdateProcThreadAttribute(
-                list.as_ptr(),
-                0,
-                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-                handles.as_ptr().cast(),
-                size_of_val(handles),
-                ptr::null_mut(),
-                ptr::null(),
-            )
-        };
-        if ok == 0 {
-            return Err(last_error());
+        for (id, value, len) in raw {
+            // SAFETY: the list was initialized above for `count` entries and gets exactly that
+            // many; `value` points to `len` readable bytes borrowed by `list._attrs` for `'a`,
+            // so the pointer stays valid until `DeleteProcThreadAttributeList` in drop. On an
+            // error, `list` is dropped, which deletes it.
+            let ok = unsafe {
+                UpdateProcThreadAttribute(
+                    list.as_ptr(),
+                    0,
+                    id,
+                    value,
+                    len,
+                    ptr::null_mut(),
+                    ptr::null(),
+                )
+            };
+            if ok == 0 {
+                return Err(last_error());
+            }
         }
         Ok(list)
     }
@@ -438,6 +521,348 @@ impl Drop for AttributeList<'_> {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Sandbox spawn attributes (phase-3 design §14)
+
+/// `PROCESS_CREATION_MITIGATION_POLICY_*` bits (`winbase.h`, Windows SDK 10.0.26100.0).
+const MITIGATION_FORCE_RELOCATE_IMAGES_ALWAYS_ON: u64 = 1 << 8;
+const MITIGATION_HEAP_TERMINATE_ALWAYS_ON: u64 = 1 << 12;
+const MITIGATION_BOTTOM_UP_ASLR_ALWAYS_ON: u64 = 1 << 16;
+const MITIGATION_HIGH_ENTROPY_ASLR_ALWAYS_ON: u64 = 1 << 20;
+const MITIGATION_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON: u64 = 1 << 28;
+const MITIGATION_EXTENSION_POINT_DISABLE_ALWAYS_ON: u64 = 1 << 32;
+const MITIGATION_FONT_DISABLE_ALWAYS_ON: u64 = 1 << 48;
+const MITIGATION_IMAGE_LOAD_NO_REMOTE_ALWAYS_ON: u64 = 1 << 52;
+const MITIGATION_IMAGE_LOAD_NO_LOW_LABEL_ALWAYS_ON: u64 = 1 << 56;
+const MITIGATION_IMAGE_LOAD_PREFER_SYSTEM32_ALWAYS_ON: u64 = 1 << 60;
+
+/// Mitigations that are safe from the first instruction of any of our children. Dynamic code
+/// (ACG), Microsoft-signed images (CIG) and strict handle checks are switched on by the child
+/// itself in `patina_sandbox::lockdown`, after its startup code has run.
+pub(crate) const SPAWN_MITIGATIONS: u64 = MITIGATION_FORCE_RELOCATE_IMAGES_ALWAYS_ON
+    | MITIGATION_HEAP_TERMINATE_ALWAYS_ON
+    | MITIGATION_BOTTOM_UP_ASLR_ALWAYS_ON
+    | MITIGATION_HIGH_ENTROPY_ASLR_ALWAYS_ON
+    | MITIGATION_EXTENSION_POINT_DISABLE_ALWAYS_ON
+    | MITIGATION_FONT_DISABLE_ALWAYS_ON
+    | MITIGATION_IMAGE_LOAD_NO_REMOTE_ALWAYS_ON
+    | MITIGATION_IMAGE_LOAD_NO_LOW_LABEL_ALWAYS_ON
+    | MITIGATION_IMAGE_LOAD_PREFER_SYSTEM32_ALWAYS_ON;
+
+/// No win32k system calls at all (needs a binary that does not load `user32` at startup).
+pub(crate) const MITIGATION_WIN32K_DISABLE: u64 = MITIGATION_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON;
+
+/// `PROCESS_CREATION_CHILD_PROCESS_RESTRICTED` (`winbase.h`).
+const CHILD_PROCESS_RESTRICTED: u32 = 0x01;
+
+/// `ACCESS_ALLOWED_ACE_TYPE` (`winnt.h`; `windows-sys` keeps it behind another feature).
+const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+
+/// UI limits of a sandbox job: no desktop switch, display settings, logoff, global atoms,
+/// USER handles of other processes, clipboard or system parameters.
+const JOB_UI_LIMITS: u32 = JOB_OBJECT_UILIMIT_DESKTOP
+    | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS
+    | JOB_OBJECT_UILIMIT_EXITWINDOWS
+    | JOB_OBJECT_UILIMIT_GLOBALATOMS
+    | JOB_OBJECT_UILIMIT_HANDLES
+    | JOB_OBJECT_UILIMIT_READCLIPBOARD
+    | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS
+    | JOB_OBJECT_UILIMIT_WRITECLIPBOARD;
+
+/// A new job for one sandboxed child: one active process (the child cannot start another),
+/// the UI limits above, no error-reporting dialog, and the child is killed when the last
+/// handle to the job closes. The handle is not inheritable.
+pub(crate) fn job_create() -> io::Result<OwnedHandle> {
+    // SAFETY: null security attributes give a non-inheritable handle; a null name keeps the
+    // job out of the object namespace.
+    let job = owned(unsafe { CreateJobObjectW(ptr::null(), ptr::null()) })?;
+    let limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+        BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION {
+            LimitFlags: JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+                | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
+            ActiveProcessLimit: 1,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // SAFETY: `job` is a live job handle; the buffer is a fully initialized struct of the
+    // stated size that the call only reads.
+    let ok = unsafe {
+        SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(last_error());
+    }
+    let ui = JOBOBJECT_BASIC_UI_RESTRICTIONS {
+        UIRestrictionsClass: JOB_UI_LIMITS,
+    };
+    // SAFETY: as above, with a `JOBOBJECT_BASIC_UI_RESTRICTIONS`.
+    let ok = unsafe {
+        SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectBasicUIRestrictions,
+            (&raw const ui).cast(),
+            size_of::<JOBOBJECT_BASIC_UI_RESTRICTIONS>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(last_error());
+    }
+    Ok(job)
+}
+
+/// `HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)`.
+const HRESULT_ALREADY_EXISTS: i32 = 0x8007_00B7_u32 as i32;
+
+/// The SID of an AppContainer, freed on drop.
+pub(crate) struct AppContainerSid(PSID);
+
+impl AppContainerSid {
+    /// Registers the AppContainer profile `name` for the current user if it does not exist
+    /// yet (Windows creates a child in an AppContainer only if its profile, and with it the
+    /// container's object directory, exists) and returns its SID.
+    pub(crate) fn derive(name: &str) -> io::Result<Self> {
+        // Two first spawns at once would both try to register the profile; the loser can get
+        // E_UNEXPECTED, or "already exists" before the winner has finished.
+        static PROFILE_LOCK: Mutex<()> = Mutex::new(());
+        let _guard = PROFILE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let wide = wide_nul(OsStr::new(name))?;
+        let mut sid: PSID = ptr::null_mut();
+        // SAFETY: `wide` is NUL-terminated and serves as name, display name and description;
+        // no capabilities (null, 0); `sid` is a valid out-parameter that receives a SID
+        // allocated by the system, which `Drop` frees with `FreeSid`.
+        let hr = unsafe {
+            CreateAppContainerProfile(
+                wide.as_ptr(),
+                wide.as_ptr(),
+                wide.as_ptr(),
+                ptr::null(),
+                0,
+                &mut sid,
+            )
+        };
+        if hr == 0 && !sid.is_null() {
+            return Ok(Self(sid));
+        }
+        if hr != HRESULT_ALREADY_EXISTS {
+            return Err(io::Error::other(format!(
+                "cannot create the AppContainer profile {name:?} (HRESULT {hr:#010x})"
+            )));
+        }
+        // SAFETY: as above; the profile exists, so its SID is derived from the name.
+        let hr = unsafe { DeriveAppContainerSidFromAppContainerName(wide.as_ptr(), &mut sid) };
+        if hr != 0 || sid.is_null() {
+            return Err(io::Error::other(format!(
+                "cannot derive the AppContainer SID of {name:?} (HRESULT {hr:#010x})"
+            )));
+        }
+        Ok(Self(sid))
+    }
+}
+
+impl Drop for AppContainerSid {
+    fn drop(&mut self) {
+        // SAFETY: the SID came from CreateAppContainerProfile or
+        // DeriveAppContainerSidFromAppContainerName, whose results are freed with FreeSid, and
+        // this is the only place that frees it.
+        unsafe { FreeSid(self.0) };
+    }
+}
+
+/// Memory from `LocalAlloc` (security descriptors, ACLs), freed on drop.
+struct LocalBox(*mut core::ffi::c_void);
+
+impl Drop for LocalBox {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: the pointer was returned by an API documented to allocate it with
+            // LocalAlloc and is freed only here.
+            unsafe { LocalFree(self.0) };
+        }
+    }
+}
+
+/// `ALL APPLICATION PACKAGES` (S-1-15-2-1): an ACE for it lets every AppContainer in.
+#[repr(C, align(4))]
+struct StaticSid([u8; 16]);
+
+static ALL_APPLICATION_PACKAGES: StaticSid = StaticSid([
+    // revision 1, two sub-authorities, authority 15 (APP_PACKAGE), sub-authorities 2 and 1.
+    1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 1, 0, 0, 0,
+]);
+
+/// The rights an AppContainer needs on the executable and on its directory to start from it.
+const READ_EXECUTE: u32 = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+
+/// Serializes the read-modify-write of a DACL (two spawns at once would race).
+static GRANT_LOCK: Mutex<()> = Mutex::new(());
+
+fn win32_error(code: u32) -> io::Error {
+    io::Error::from_raw_os_error(code as i32)
+}
+
+/// Makes sure the AppContainer `sid` may read and execute `path` (the executable or its
+/// directory): if no allow entry for `sid` or for `ALL APPLICATION PACKAGES` grants it yet,
+/// one is added, without inheritance, so nothing propagates to the directory's other files.
+pub(crate) fn grant_app_container(sid: &AppContainerSid, path: &Path) -> io::Result<()> {
+    let _guard = GRANT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let wide = wide_nul(path.as_os_str())?;
+    let mut dacl: *mut ACL = ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
+    // SAFETY: `wide` is NUL-terminated; the out-parameters are valid locals. On success `sd` is
+    // a LocalAlloc'd descriptor (freed by `LocalBox`) that `dacl` points into.
+    let err = unsafe {
+        GetNamedSecurityInfoW(
+            wide.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut dacl,
+            ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if err != 0 {
+        return Err(win32_error(err));
+    }
+    let sd = LocalBox(sd);
+    // A null DACL grants everyone everything.
+    if dacl.is_null() || dacl_allows(dacl, sid)? {
+        return Ok(());
+    }
+    let entry = EXPLICIT_ACCESS_W {
+        grfAccessPermissions: READ_EXECUTE,
+        grfAccessMode: GRANT_ACCESS,
+        grfInheritance: NO_INHERITANCE,
+        Trustee: TRUSTEE_W {
+            pMultipleTrustee: ptr::null_mut(),
+            MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+            TrusteeForm: TRUSTEE_IS_SID,
+            TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
+            ptstrName: sid.0.cast(),
+        },
+    };
+    let mut new_acl: *mut ACL = ptr::null_mut();
+    // SAFETY: `entry` is one initialized entry whose trustee is the live SID `sid`; `dacl` is the
+    // object's DACL inside `sd`, alive until `sd` drops; `new_acl` receives a LocalAlloc'd ACL.
+    let err = unsafe { SetEntriesInAclW(1, &entry, dacl, &mut new_acl) };
+    if err != 0 {
+        return Err(win32_error(err));
+    }
+    let new_acl = LocalBox(new_acl.cast());
+    // SAFETY: `wide` is NUL-terminated and `new_acl` is the valid ACL built above; owner, group
+    // and SACL are left unchanged (null with only DACL_SECURITY_INFORMATION set).
+    let err = unsafe {
+        SetNamedSecurityInfoW(
+            wide.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            new_acl.0.cast::<ACL>().cast_const(),
+            ptr::null(),
+        )
+    };
+    drop(new_acl);
+    drop(sd);
+    if err != 0 {
+        return Err(win32_error(err));
+    }
+    Ok(())
+}
+
+/// Generic rights in an ACE mask expanded to the file rights they map to.
+fn expand_generic(mask: u32) -> u32 {
+    let mut m = mask;
+    if mask & GENERIC_ALL != 0 {
+        m |= READ_EXECUTE;
+    }
+    if mask & GENERIC_READ != 0 {
+        m |= FILE_GENERIC_READ;
+    }
+    if mask & GENERIC_EXECUTE != 0 {
+        m |= FILE_GENERIC_EXECUTE;
+    }
+    m
+}
+
+/// Whether `dacl` already has an effective allow entry giving `sid` (or every AppContainer)
+/// read and execute access. Deny entries are not considered: none are expected on our files.
+fn dacl_allows(dacl: *const ACL, sid: &AppContainerSid) -> io::Result<bool> {
+    let mut info = ACL_SIZE_INFORMATION::default();
+    // SAFETY: `dacl` points to a valid ACL (from GetNamedSecurityInfoW, alive while the caller
+    // holds the descriptor); `info` is a valid out-buffer of the stated size.
+    let ok = unsafe {
+        GetAclInformation(
+            dacl,
+            (&raw mut info).cast(),
+            size_of::<ACL_SIZE_INFORMATION>() as u32,
+            AclSizeInformation,
+        )
+    };
+    if ok == 0 {
+        return Err(last_error());
+    }
+    let any_package: PSID = (&raw const ALL_APPLICATION_PACKAGES).cast_mut().cast();
+    for i in 0..info.AceCount {
+        let mut ace: *mut core::ffi::c_void = ptr::null_mut();
+        // SAFETY: `i` is below the ACE count of this valid ACL; `ace` receives a pointer into it.
+        if unsafe { GetAce(dacl, i, &mut ace) } == 0 {
+            return Err(last_error());
+        }
+        // SAFETY: every ACE starts with an ACE_HEADER; read unaligned to assume no alignment.
+        let header = unsafe { ace.cast::<ACE_HEADER>().read_unaligned() };
+        if header.AceType != ACCESS_ALLOWED_ACE_TYPE
+            || u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0
+            || usize::from(header.AceSize) < size_of::<ACCESS_ALLOWED_ACE>()
+        {
+            continue;
+        }
+        // SAFETY: an ACCESS_ALLOWED_ACE at least as large as the struct (checked above) holds
+        // the mask and is followed in place by its SID, which starts at `SidStart`.
+        let (mask, ace_sid) = unsafe {
+            let mask = ace.cast::<ACCESS_ALLOWED_ACE>().read_unaligned().Mask;
+            let sid_at = ace
+                .cast::<u8>()
+                .add(core::mem::offset_of!(ACCESS_ALLOWED_ACE, SidStart));
+            (mask, sid_at.cast::<core::ffi::c_void>())
+        };
+        // SAFETY: `ace_sid` is the SID stored in a valid ACE, `sid.0` a live SID and
+        // `any_package` a well-formed static SID; EqualSid only reads them.
+        let same = unsafe { EqualSid(ace_sid, sid.0) != 0 || EqualSid(ace_sid, any_package) != 0 };
+        if same && expand_generic(mask) & READ_EXECUTE == READ_EXECUTE {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Sandbox attributes of one spawn (phase-3 design §14); everything is off by default.
+#[derive(Default)]
+pub(crate) struct Confinement<'a> {
+    /// Start the child in this AppContainer, with no capabilities.
+    pub(crate) app_container: Option<&'a AppContainerSid>,
+    /// Start the child inside this job (see [`job_create`]); also detaches it from the console.
+    pub(crate) job: Option<&'a OwnedHandle>,
+    /// `PROCESS_CREATION_MITIGATION_POLICY_*` bits.
+    pub(crate) mitigation: u64,
+    /// Forbid the child to create processes (`PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY`).
+    pub(crate) no_child_process: bool,
+    /// NUL-terminated working directory of the child (default: the parent's).
+    pub(crate) current_dir: Option<&'a [u16]>,
+}
+
 /// A spawned process: its handle and id.
 pub(crate) struct SpawnedProcess {
     pub(crate) process: OwnedHandle,
@@ -445,7 +870,8 @@ pub(crate) struct SpawnedProcess {
 }
 
 /// `CreateProcessW` with inheritance limited to `pass` (and the standard handles when
-/// `stdio == Inherit`) through `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`.
+/// `stdio == Inherit`) through `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, plus the sandbox
+/// attributes in `conf`.
 ///
 /// `app` is the NUL-terminated wide path of the executable, `command_line` the NUL-terminated
 /// command line, `env` an optional double-NUL-terminated `CREATE_UNICODE_ENVIRONMENT` block.
@@ -457,6 +883,7 @@ pub(crate) fn spawn(
     env: Option<&[u16]>,
     pass: &[&OwnedHandle],
     stdio: ChildStdio,
+    conf: &Confinement<'_>,
 ) -> io::Result<SpawnedProcess> {
     if app.last() != Some(&0) || command_line.last() != Some(&0) {
         return Err(io::Error::new(
@@ -468,6 +895,12 @@ pub(crate) fn spawn(
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "unterminated environment",
+        ));
+    }
+    if conf.current_dir.is_some_and(|d| d.last() != Some(&0)) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unterminated directory",
         ));
     }
     let std_copies = match stdio {
@@ -487,7 +920,7 @@ pub(crate) fn spawn(
     for &h in &list {
         set_inherit(h, true)?;
     }
-    let result = spawn_with_list(app, command_line, env, &list, &std_copies, stdio);
+    let result = spawn_with_list(app, command_line, env, &list, &std_copies, stdio, conf);
     for &h in &list {
         // Best effort: on success the handles are closed by the caller right after; on failure
         // they must not stay inheritable.
@@ -503,11 +936,37 @@ fn spawn_with_list(
     list: &[HANDLE],
     std_copies: &[Option<OwnedHandle>; 3],
     stdio: ChildStdio,
+    conf: &Confinement<'_>,
 ) -> io::Result<SpawnedProcess> {
-    let attrs = if list.is_empty() {
+    // Values the attributes point to; declared before `attrs` so they outlive it.
+    let caps = conf.app_container.map(|sid| SECURITY_CAPABILITIES {
+        AppContainerSid: sid.0,
+        Capabilities: ptr::null_mut(),
+        CapabilityCount: 0,
+        Reserved: 0,
+    });
+    let jobs: Vec<HANDLE> = conf.job.iter().map(|j| j.as_raw_handle()).collect();
+    let child_policy = CHILD_PROCESS_RESTRICTED;
+    let mut entries = Vec::new();
+    if !list.is_empty() {
+        entries.push(Attribute::Handles(list));
+    }
+    if let Some(c) = caps.as_ref() {
+        entries.push(Attribute::SecurityCapabilities(c));
+    }
+    if !jobs.is_empty() {
+        entries.push(Attribute::Jobs(&jobs));
+    }
+    if conf.mitigation != 0 {
+        entries.push(Attribute::Mitigation(&conf.mitigation));
+    }
+    if conf.no_child_process {
+        entries.push(Attribute::ChildProcessPolicy(&child_policy));
+    }
+    let attrs = if entries.is_empty() {
         None
     } else {
-        Some(AttributeList::with_handle_list(list)?)
+        Some(AttributeList::new(entries)?)
     };
     let std_raw = |i: usize| -> HANDLE {
         std_copies
@@ -532,16 +991,21 @@ fn spawn_with_list(
     if attrs.is_some() {
         flags |= EXTENDED_STARTUPINFO_PRESENT;
     }
-    if stdio == ChildStdio::Null {
+    if conf.job.is_some() {
+        // No console at all: a console host would be a second process in a one-process job.
+        flags |= DETACHED_PROCESS;
+    } else if stdio == ChildStdio::Null {
         flags |= CREATE_NO_WINDOW;
     }
-    let inherit = i32::from(attrs.is_some());
+    // Only the handle list may be inherited; without one, nothing is.
+    let inherit = i32::from(!list.is_empty());
     let mut pi = PROCESS_INFORMATION::default();
     // SAFETY: `app` and `command_line` are NUL-terminated (checked by `spawn`), and
     // `command_line` is writable as CreateProcessW requires; `env` is double-NUL-terminated
-    // UTF-16 matching CREATE_UNICODE_ENVIRONMENT; `si` is a fully initialized STARTUPINFOEXW
-    // whose `cb` matches the flags, and its attribute list (if any) borrows `list`, which
-    // outlives the call; `pi` is a valid out-parameter.
+    // UTF-16 matching CREATE_UNICODE_ENVIRONMENT and `current_dir` NUL-terminated (checked by
+    // `spawn`); `si` is a fully initialized STARTUPINFOEXW whose `cb` matches the flags, and
+    // its attribute list (if any) borrows `list`, `caps`, `jobs`, `conf` and `child_policy`,
+    // which all outlive the call; `pi` is a valid out-parameter.
     let ok = unsafe {
         CreateProcessW(
             app.as_ptr(),
@@ -551,7 +1015,7 @@ fn spawn_with_list(
             inherit,
             flags,
             env.map_or(ptr::null(), |e| e.as_ptr().cast()),
-            ptr::null(),
+            conf.current_dir.map_or(ptr::null(), <[u16]>::as_ptr),
             (&raw const si).cast::<STARTUPINFOW>(),
             &mut pi,
         )
@@ -570,7 +1034,7 @@ fn spawn_with_list(
     })
 }
 
-/// Waits for the process to exit. `None` waits forever. Returns `true` once it has exited.
+// Waits for the process to exit. `None` waits forever. Returns `true` once it has exited.
 pub(crate) fn process_wait(h: &OwnedHandle, timeout: Option<Duration>) -> io::Result<bool> {
     let ms = match timeout {
         None => INFINITE,

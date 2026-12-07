@@ -12,7 +12,8 @@
 //! - Linux/macOS: the passed descriptors become 3, 4, … in the child and every other
 //!   descriptor above 2 is marked close-on-exec between fork and exec.
 //!
-//! The sandbox (wave B) adds its own spawn attributes on top of this; see design §14.
+//! The sandbox adds its spawn attributes on top of this through [`Command::sandbox`]
+//! (`patina_sandbox::prepare_spawn` fills in a [`SpawnSandbox`]; design §14).
 
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -46,6 +47,37 @@ pub enum Stdio {
     Inherit,
 }
 
+/// Confinement the operating system applies when the child is created (phase-3 design §14).
+/// Everything is off by default; `patina_sandbox::prepare_spawn` decides what to switch on.
+/// Fields that do not apply to the running OS are ignored.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpawnSandbox {
+    /// Windows: start the child in the AppContainer with this name (its profile is registered
+    /// for the current user on first use) with no capabilities, so it runs at low integrity.
+    /// The spawn first makes sure that AppContainer may read and execute the executable and
+    /// its directory (adding a non-inherited allow entry to their DACLs if needed) and starts
+    /// the child in that directory.
+    pub app_container: Option<String>,
+    /// Windows: start the child in a new job object that allows one active process (so the
+    /// child cannot start another), has every UI limit, suppresses error dialogs and kills the
+    /// child when the [`ChildProcess`] is dropped; the child is also barred from creating
+    /// processes by `PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY` and gets no console.
+    pub job: bool,
+    /// Windows: mitigation policies that are safe from the child's first instruction (ASLR
+    /// forced, bottom-up and high-entropy; heap termination; no extension points; no
+    /// non-system fonts; no remote or low-label images; system32 images first).
+    pub mitigations: bool,
+    /// Windows: no win32k system calls from the first instruction. A binary that loads
+    /// `user32.dll` at startup cannot start this way (phase-3 design §14.2).
+    pub win32k_lockdown: bool,
+    /// Linux: after the fork, enter new user, network and IPC namespaces (mapping only the
+    /// current user and group) if a probe child, forked once per process, could. If the kernel
+    /// refuses (for example Ubuntu's AppArmor restriction, which lets `unshare` succeed but
+    /// refuses the id maps), the child starts without them; `patina_sandbox::lockdown` reports
+    /// that.
+    pub namespaces: bool,
+}
+
 /// A process to spawn. See the module docs.
 #[derive(Debug)]
 pub struct Command {
@@ -54,6 +86,7 @@ pub struct Command {
     env: Vec<(OsString, OsString)>,
     handles: Vec<OsHandle>,
     stdio: Stdio,
+    sandbox: SpawnSandbox,
 }
 
 impl Command {
@@ -65,7 +98,19 @@ impl Command {
             env: Vec::new(),
             handles: Vec::new(),
             stdio: Stdio::Null,
+            sandbox: SpawnSandbox::default(),
         }
+    }
+
+    /// Sets the confinement applied when the child is created (replacing any earlier one).
+    pub fn sandbox(&mut self, sandbox: SpawnSandbox) -> &mut Self {
+        self.sandbox = sandbox;
+        self
+    }
+
+    /// The confinement set with [`sandbox`](Self::sandbox).
+    pub fn sandbox_settings(&self) -> &SpawnSandbox {
+        &self.sandbox
     }
 
     /// Appends one argument. Arguments beyond the limit make [`ChildProcess::spawn`] fail.
@@ -186,6 +231,8 @@ pub struct ChildProcess {
 struct Inner {
     process: crate::handle::Owned,
     pid: u32,
+    /// The child's job ([`SpawnSandbox::job`]); closing it kills the child.
+    _job: Option<crate::handle::Owned>,
 }
 
 #[cfg(unix)]
@@ -291,10 +338,46 @@ fn spawn_inner(cmd: &Command) -> io::Result<Inner> {
         Stdio::Null => ffi::ChildStdio::Null,
         Stdio::Inherit => ffi::ChildStdio::Inherit,
     };
-    let p = ffi::spawn(&app, &mut line, env.as_deref(), &pass, stdio)?;
+    let sb = &cmd.sandbox;
+    let sid = match &sb.app_container {
+        Some(name) => Some(ffi::AppContainerSid::derive(name)?),
+        None => None,
+    };
+    let mut cwd = None;
+    if let Some(sid) = &sid {
+        let dir = cmd
+            .exe
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .ok_or_else(|| invalid("executable path has no directory"))?;
+        ffi::grant_app_container(sid, &cmd.exe)?;
+        ffi::grant_app_container(sid, dir)?;
+        cwd = Some(ffi::wide_nul(dir.as_os_str())?);
+    }
+    let job = if sb.job {
+        Some(ffi::job_create()?)
+    } else {
+        None
+    };
+    let mut mitigation = 0;
+    if sb.mitigations {
+        mitigation |= ffi::SPAWN_MITIGATIONS;
+    }
+    if sb.win32k_lockdown {
+        mitigation |= ffi::MITIGATION_WIN32K_DISABLE;
+    }
+    let conf = ffi::Confinement {
+        app_container: sid.as_ref(),
+        job: job.as_ref(),
+        mitigation,
+        no_child_process: sb.job,
+        current_dir: cwd.as_deref(),
+    };
+    let p = ffi::spawn(&app, &mut line, env.as_deref(), &pass, stdio, &conf)?;
     Ok(Inner {
         process: p.process,
         pid: p.pid,
+        _job: job,
     })
 }
 
@@ -307,6 +390,7 @@ fn spawn_inner(cmd: &Command) -> io::Result<Inner> {
         &cmd.env,
         &pass,
         cmd.stdio == Stdio::Inherit,
+        cmd.sandbox.namespaces,
     )?;
     Ok(Inner { child })
 }
