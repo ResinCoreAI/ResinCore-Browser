@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=ResinCore Browser
+GenericName=Web Browser
+GenericName[th]=เว็บเบราว์เซอร์
+Comment=A from-scratch web browser
+Exec=resincore open %u
+Icon=resincore
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=resincore
