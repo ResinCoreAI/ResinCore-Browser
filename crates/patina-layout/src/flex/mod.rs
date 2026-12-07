@@ -23,7 +23,9 @@
 //!    used width (stretched or fit-content) to find its content height, which gives the base
 //!    sizes; then lines and flexible lengths.
 //! 3. Line cross sizes (with baseline alignment), the container's cross size, `align-content`,
-//!    stretched items.
+//!    stretched items. In a row, `visibility: collapse` items then become struts (§9.4 step
+//!    9): zero main size, their first-round line cross size as a floor for their line; the
+//!    lines are built and flexed again and items whose width changed are laid out again.
 //! 4. An item whose final size differs from the size it was laid out at is laid out again
 //!    only when something inside it can observe the change (percentage heights, flex
 //!    containers, positioned boxes); otherwise its fragment is resized. Second layouts are
@@ -37,10 +39,20 @@
 //!   only in the axes where their size is a fixed length; elsewhere the content-box start
 //!   (the size is known only after `positioned` lays the box out, and `AbsEntry` carries a
 //!   point, see the WP-L2 report).
-//! - The intrinsic sizes of a container use its items' min-/max-content contributions, not
-//!   the §9.9.1 flex-fraction algorithm (as the major engines do).
-//! - `visibility: collapse` items are laid out as `hidden`; `last baseline` aligns last
-//!   baselines but the container exports first baselines only for inline-level containers.
+//! - Intrinsic sizes (`intrinsic.rs`) follow §9.9.1 for rows; a column's max-content
+//!   width breaks lines only at a fixed `height` / `max-height` and with fixed item heights.
+//! - Replaced items use their natural size and ratio; non-replaced items with
+//!   `aspect-ratio` transfer a known cross size into the main axis, but a transferred max
+//!   size does not limit the main size (csswg-drafts issue 10997).
+//! - `visibility: collapse` is handled in row containers only (a column item is `hidden`);
+//!   an item laid out again at its post-collapse width keeps its first-round height for the
+//!   line cross size.
+//! - Percentages inside an item flexed in a container without a definite main size resolve
+//!   against the flexed size (§9.8 says they are indefinite there).
+//! - Min-content contributions of items are computed without the item's definite height,
+//!   so descendants with percentage heights count at their natural size.
+//! - `last baseline` aligns last baselines but the container exports first baselines only
+//!   for inline-level containers.
 
 mod algo;
 mod intrinsic;
@@ -740,8 +752,7 @@ fn row_cross(engine: &mut Engine<'_>, c: &mut Container) {
         it.cross = it.content_h;
     }
     row_lines(engine, c);
-    if c
-        .items
+    if c.items
         .iter()
         .any(|it| it.style.visibility == Visibility::Collapse)
     {
@@ -1620,12 +1631,17 @@ fn cross_offset(c: &Container, l: &Line, i: usize, free: i32) -> i32 {
         };
     }
     if let Some(last) = baseline_kind(c, it) {
+        // The baseline-sharing group sits at the cross-start of the line for `baseline`, at
+        // its cross-end for `last baseline`; `wrap-reverse` puts cross-start at the bottom.
         let b = item_baseline(it, last);
-        return if last {
-            sub(sub(l.cross, l.last_desc), b)
+        let at_bottom = last != c.wrap_rev;
+        let (asc, group) = if last {
+            (l.last_asc, add(l.last_asc, l.last_desc))
         } else {
-            sub(l.asc, b)
+            (l.asc, add(l.asc, l.desc))
         };
+        let top = if at_bottom { sub(l.cross, group) } else { 0 };
+        return add(top, sub(asc, b));
     }
     if let Some(last) = column_baseline(c, it) {
         let outer = sub(l.cross, free);
@@ -1672,10 +1688,12 @@ fn cross_offset(c: &Container, l: &Line, i: usize, free: i32) -> i32 {
     }
 }
 
-/// The first (or last) baseline of the container, from its first (last) line: the shared
-/// baseline of its baseline-aligned items, else the baseline of its first (last) item.
+/// The first (or last) baseline of the container (§8.5), from its visually first (last)
+/// line — the top one in a row, the line-left one in a column, so the logically last line
+/// with `wrap-reverse`: the shared baseline of its baseline-aligned items, else the baseline
+/// of its startmost (endmost) item.
 fn container_baseline(c: &Container, last: bool) -> Option<i32> {
-    let l = if last {
+    let l = if last != c.wrap_rev {
         c.lines.last()
     } else {
         c.lines.first()
@@ -1686,9 +1704,8 @@ fn container_baseline(c: &Container, last: bool) -> Option<i32> {
             return Some(add(it.y, item_baseline(it, false)));
         }
     }
-    // The startmost item of a `row-reverse` line is its last one in order; a
-    // `column-reverse` container takes its first item, as browsers do.
-    let pick = if last != (c.main_rev && c.row) {
+    // The startmost item of a reversed line is its last one in order.
+    let pick = if last != c.main_rev {
         items.last()
     } else {
         items.first()

@@ -154,7 +154,7 @@ pub enum Visibility {
     Visible,
     /// `hidden`.
     Hidden,
-    /// `collapse` (same as `hidden` outside tables).
+    /// `collapse` (same as `hidden` outside tables and flex items).
     Collapse,
 }
 

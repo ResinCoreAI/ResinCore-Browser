@@ -43,7 +43,8 @@
 //! - In the collapsing model, cell backgrounds at the table edge are not inset by the widest
 //!   border on that edge of the column or row.
 //! - Table-internal boxes outside a table (an orphan `display: table-cell`) are laid out as
-//!   blocks: no anonymous table is generated around them.
+//!   blocks: no anonymous table is generated around them. They take the shrink-to-fit width
+//!   the anonymous table would have (`flow`, WP-L2b), but get no table layout.
 //! - Only `solid` borders are drawn (paint limit), so the `inset`/`outset` borders of the
 //!   HTML `border` attribute are not visible.
 

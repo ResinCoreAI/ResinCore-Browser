@@ -5,7 +5,9 @@
 //! container takes the smallest width at which flex layout gives every item its contribution
 //! as far as its flex factors allow ("desired flex fractions"), plus the gaps. A multi-line
 //! container's min-content width is its largest min-content contribution. A column
-//! container's width is its cross size: the largest contribution of each kind.
+//! container's width is its cross size: the largest contribution of each kind; a wrapping
+//! column with a fixed `height` / `max-height` breaks its fixed-height items into columns and
+//! adds up their widths. `visibility: collapse` items contribute nothing to a row.
 
 use crate::boxtree::{BoxKind, ItemKind, NONE, Placement, State};
 use crate::geom::{MAX_COORD, add};
@@ -226,7 +228,11 @@ fn column_wrap_width(
             lines.push(cross);
             (used, cross, count) = (size, w, 1);
         } else {
-            used = if count > 0 { add(add(used, row_gap), size) } else { size };
+            used = if count > 0 {
+                add(add(used, row_gap), size)
+            } else {
+                size
+            };
             cross = cross.max(w);
             count += 1;
         }
@@ -292,11 +298,23 @@ fn row_item(
         && !s.margin[2].is_auto();
     let is_box = st.bx(c).is_some_and(|b| b.kind != BoxKind::Replaced);
     let pb_v = add(e.padding.vertical(), e.border.vertical());
-    let stretched_inner =
-        line.map(|h| (h - px(s.margin[0]) - px(s.margin[2]) - pb_v).max(0));
-    if let (true, true, Length::Auto, Some(r), Some(inner)) =
-        (stretched, is_box, s.width, crate::measure::box_ratio(&s), stretched_inner)
+    let stretched_inner = line.map(|h| (h - px(s.margin[0]) - px(s.margin[2]) - pb_v).max(0));
+    // With a fixed height, a non-replaced item with `aspect-ratio` contributes the width
+    // through the ratio, at least its min-content width (CSS Sizing 4 §5.1).
+    if let (true, Length::Auto, Some(r), Length::Px(h)) =
+        (is_box, s.width, crate::measure::box_ratio(&s), s.height)
     {
+        let inner = content_from_spec(&s, h, pb_v);
+        let t = crate::measure::ratio_convert(&s, r, inner, false, pb_v, pb).max(lo);
+        (lo, hi) = (t, t);
+    }
+    if let (true, true, Length::Auto, Some(r), Some(inner)) = (
+        stretched,
+        is_box,
+        s.width,
+        crate::measure::box_ratio(&s),
+        stretched_inner,
+    ) {
         let t = crate::measure::ratio_convert(&s, r, inner, false, pb_v, pb);
         (lo, hi) = (lo.max(t), hi.max(t));
     }

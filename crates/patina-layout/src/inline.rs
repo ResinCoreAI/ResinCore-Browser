@@ -1,7 +1,9 @@
 //! Inline formatting context (CSS 2.1 §9.4.2, §10.8): greedy line breaking at the cached break
 //! opportunities, white-space trimming at line edges, floats beside lines, `text-align`
 //! (justify adds space at the break opportunities inside the line, which include Thai word
-//! boundaries), `text-indent`, and baseline alignment of line boxes.
+//! boundaries), `text-indent`, and baseline alignment of line boxes. Of the other
+//! `vertical-align` values only `top` and `bottom` of atomic inlines are applied (WP-L2b); the
+//! rest align on the baseline.
 //!
 //! Line height: every text piece contributes the metrics of the font that actually shaped it
 //! (a Thai fallback font included), with half-leading from its `line-height`; the strut and each

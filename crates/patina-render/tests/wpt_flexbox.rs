@@ -3,8 +3,9 @@
 //! The vendored copy is `crates/patina-layout/tests/data/wpt-flexbox` (see its `SOURCE.md`).
 //! Every test page with `<link rel=match>` (or `mismatch`) under `css/css-flexbox/` is
 //! rendered at 800 x 600 next to its reference, the same way as the pairs of `reftest.rs`:
-//! linked style sheets are loaded from the vendored tree, and a `<meta name=fuzzy>` of the
-//! test sets the allowed difference.
+//! linked style sheets are loaded from the vendored tree, images are answered from it through
+//! `Page::resource_arrived` (as a host answers them; nothing is fetched), and a
+//! `<meta name=fuzzy>` of the test sets the allowed difference.
 //!
 //! Expectations are in `crates/patina-layout/tests/wpt-flexbox-skip.txt`, one line per test:
 //!
@@ -32,9 +33,9 @@ use patina_render::{LoadOptions, Page, PageOutput, ResourceLoader, Viewport};
 use patina_text::FontSet;
 
 /// Lowest pass rate accepted, over the in-scope tests (with and without Ahem). The design asks
-/// for 90% (§20.3, L2); this is a ratchet at the measured rate (66.9% / 67.2% when written)
-/// until the blocking work packages named in the skip list land. Raise it, never lower it.
-const MIN_PASS_PERCENT: usize = 66;
+/// for 90% (§20.3, L2); this is a ratchet at the measured rate (91.9% / 91.7% after WP-L2b).
+/// Raise it, never lower it.
+const MIN_PASS_PERCENT: usize = 91;
 /// Paint does not snap box edges to device pixels as browsers do, so boxes drawn over each
 /// other with the same edge at a fractional position (a green item over a red container, the
 /// usual "no red" test) leave an anti-aliased seam. With `n` boxes under the top one, all at
@@ -702,7 +703,7 @@ fn wpt_css_flexbox_reftests() {
                     "FAIL"
                 }
                 (_, Some(Expect::Fail)) => "fail",
-                (Outcome::Fail(why) | Outcome::Broken(why), _) => {
+                (Outcome::Fail(why), _) => {
                     problems.push(format!("{}: {why}", case.name));
                     "FAIL"
                 }
