@@ -56,6 +56,9 @@
 "ipc.roundtrip_us" = 100  # R1 < 50
 # WP-L2: flex-static.html (32 KB, 616 elements) layout; same gate as layout.static10_ms.
 "layout.flex_static_ms" = 60  # R1 < 30
+# WP-L4: one text-node edit, slowest static-10 page. Measured 4.3–6.6 ms: over this gate (wall-clock gates warn only).
+"layout.incremental_text_ms" = 4  # R1 < 2
+"layout.incremental_boxes" = 64
 
 [min]
 # M1.2: 2x below the R1 target of 100 MB/s.
