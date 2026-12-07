@@ -188,7 +188,10 @@ jobs:
       # phase-3 design §17 (WP-BN): process creation to the first present of `resincore open`
       # with the ADR 0012 profile. Wall-clock on a shared runner: reported, and a GitHub
       # warning above the budget (2x the R1 target), never a failure. Linux runners have no
-      # display, so the window opens on Xvfb there.
+      # display, so the window opens on Xvfb there. A crash of `resincore open` fails the job.
+      - name: X11 libraries winit loads at run time (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxrandr2 libxi6
       - name: First frame of the browser window (report only)
         if: runner.os != 'Linux'
         shell: bash

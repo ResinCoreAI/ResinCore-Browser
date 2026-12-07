@@ -508,7 +508,16 @@ fn bench_startup(args: &[String]) -> Result<()> {
 fn bench_first_frame(args: &[String]) -> Result<()> {
     let root = workspace_root();
     let bin = match opt(args, "--bin") {
-        Some(b) => PathBuf::from(b),
+        // `target/release/resincore` names the same file on every OS, as for `--version`.
+        Some(b) => {
+            let b = PathBuf::from(b);
+            let with_exe = b.with_extension(env::consts::EXE_EXTENSION);
+            if b.is_file() || !with_exe.is_file() {
+                b
+            } else {
+                with_exe
+            }
+        }
         None => bench::exe(&bench::target_dir(&root).join("release"), "resincore"),
     };
     let runs: usize = opt(args, "--runs")
@@ -526,14 +535,14 @@ fn bench_first_frame(args: &[String]) -> Result<()> {
     let measured = match first_frame::measure(&bin, &page, &full, runs)? {
         Ok(m) => m,
         Err(reason) => {
-            println!("first-frame: SKIPPED ({reason})");
+            warn(&format!("first-frame: not measured ({reason})"));
             return Ok(());
         }
     };
     let bare = match first_frame::measure(&bin, &page, &empty, runs)? {
         Ok(m) => m,
         Err(reason) => {
-            println!("first-frame: SKIPPED ({reason})");
+            warn(&format!("first-frame: not measured ({reason})"));
             return Ok(());
         }
     };
@@ -560,16 +569,22 @@ fn bench_first_frame(args: &[String]) -> Result<()> {
     ] {
         if let Some(&limit) = budgets.max.get(key) {
             if value > limit {
-                let text = format!("{key} = {value:.1} ms is over its budget {limit} ms (2x R1)");
-                if env::var_os("GITHUB_ACTIONS").is_some() {
-                    println!("::warning::{text}");
-                } else {
-                    println!("warning: {text}");
-                }
+                warn(&format!(
+                    "{key} = {value:.1} ms is over its budget {limit} ms (2x R1)"
+                ));
             }
         }
     }
     Ok(())
+}
+
+/// A warning: a GitHub annotation on CI, a plain line elsewhere.
+fn warn(text: &str) {
+    if env::var_os("GITHUB_ACTIONS").is_some() {
+        println!("::warning::{text}");
+    } else {
+        println!("warning: {text}");
+    }
 }
 
 /// Current UTC time as RFC 3339 (`YYYY-MM-DDTHH:MM:SSZ`).
