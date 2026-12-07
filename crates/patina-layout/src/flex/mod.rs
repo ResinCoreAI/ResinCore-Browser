@@ -47,7 +47,7 @@ mod intrinsic;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use intrinsic::intrinsic_content;
+pub(crate) use intrinsic::{intrinsic_content, is_flex_container};
 
 use crate::boxtree::{BoxKind, ItemKind, NONE, Placement, State};
 use crate::flow::{AbsEntry, Engine, Frame, IKind, Phase, Waiting};
@@ -459,7 +459,15 @@ fn item_widths(engine: &mut Engine<'_>, bx: u32) -> (i32, i32) {
     let st = engine.st;
     if let Some(b) = st.bx(bx) {
         if b.kind == BoxKind::Replaced {
-            if let Some(a) = b.attr_size.0 {
+            // Natural size, attributes or ratio (the replaced-element rules of WP-L1); a
+            // specified width is not a content size.
+            let auto = st.style(bx).width.is_auto();
+            let used = if auto {
+                crate::replaced::used_width(st, bx, 0)
+            } else {
+                b.attr_size.0
+            };
+            if let Some(a) = used {
                 return (a, a);
             }
         }
@@ -1099,6 +1107,7 @@ fn push_item(engine: &mut Engine<'_>, c: &mut Container, i: usize) {
     let frag = engine.new_frag(IKind::Box { style: b.style }, b.node);
     {
         let fr = &mut engine.frags[frag as usize];
+        fr.bx = it.bx;
         fr.w = add(it.w, it.pb_h());
         fr.border = it.border;
         fr.clip = it.style.clips();
@@ -1106,6 +1115,13 @@ fn push_item(engine: &mut Engine<'_>, c: &mut Container, i: usize) {
     it.frag = frag;
     c.cur = i;
     let cb_h = c.spec_h;
+    // A replaced item without a height of its own takes its natural (or ratio) height.
+    let spec_h = it.spec_h.or_else(|| {
+        (b.kind == BoxKind::Replaced && it.style.height.is_auto())
+            .then(|| crate::replaced::used_height(st, it.bx, it.w.max(0)))
+            .flatten()
+            .map(|h| clamp_height(&it.style, h, cb_h, it.pb_v()))
+    });
     engine.frames[c.fi].waiting = Waiting::Flex;
     engine.frames.push(Frame {
         bx: it.bx,
@@ -1118,7 +1134,7 @@ fn push_item(engine: &mut Engine<'_>, c: &mut Container, i: usize) {
         cb_w: c.inner_w,
         cb_h,
         w: it.w.max(0),
-        spec_h: it.spec_h.map(|h| h.max(0)),
+        spec_h: spec_h.map(|h| h.max(0)),
         margin: it.margin,
         border: it.border,
         padding: it.padding,
@@ -1184,7 +1200,8 @@ fn place(engine: &mut Engine<'_>, c: &mut Container) {
                 fr.w = bw;
             }
             fr.h = bh;
-            fr.bottom = bh;
+            // Content that overflows the new height still counts for the document height.
+            fr.bottom = fr.bottom.max(bh);
         }
         if c.row {
             it.cross = h;

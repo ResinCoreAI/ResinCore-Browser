@@ -69,7 +69,7 @@ fn contribution(st: &State, cache: &mut [Option<(i32, i32)>], c: u32) -> (i32, i
     let e = edges(&s, 0);
     let pb = add(e.padding.horizontal(), e.border.horizontal());
     let attr_w = match st.bx(c) {
-        Some(b) if b.kind == BoxKind::Replaced => b.attr_size.0,
+        Some(b) if b.kind == BoxKind::Replaced => crate::replaced::used_width(st, c, 0),
         _ => None,
     };
     let (mut lo, mut hi) = match (s.width, attr_w) {

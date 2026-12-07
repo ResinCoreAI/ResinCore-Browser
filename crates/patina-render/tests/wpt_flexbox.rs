@@ -31,9 +31,9 @@ use patina_render::{LoadOptions, Page, ResourceLoader, Viewport};
 use patina_text::FontSet;
 
 /// Lowest pass rate accepted, over the in-scope tests (with and without Ahem). The design asks
-/// for 90% (§20.3, L2); this is a ratchet at the measured rate (62.7% / 63.6% when written)
+/// for 90% (§20.3, L2); this is a ratchet at the measured rate (65.4% / 65.8% when written)
 /// until the blocking work packages named in the skip list land. Raise it, never lower it.
-const MIN_PASS_PERCENT: usize = 62;
+const MIN_PASS_PERCENT: usize = 65;
 /// Paint does not snap box edges to device pixels as browsers do, so boxes drawn over each
 /// other with the same edge at a fractional position (a green item over a red container, the
 /// usual "no red" test) leave an anti-aliased seam. With `n` boxes under the top one, all at

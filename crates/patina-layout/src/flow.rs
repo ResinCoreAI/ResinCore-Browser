@@ -68,6 +68,9 @@ pub(crate) struct IFrag {
     pub border: Edges,
     /// Lowest painted extent below `y` (for the document height).
     pub bottom: i32,
+    /// Box that generated the fragment ([`NONE`] for text, markers and the viewport); paint
+    /// order, scrolling and sticky data are derived from it (WP-L1).
+    pub bx: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -315,6 +318,8 @@ pub(crate) struct Engine<'s> {
     pub abs_by_cb: HashMap<u32, Vec<u32>>,
     /// State of the flex containers being laid out (WP-L2).
     pub flex: crate::flex::FlexData,
+    /// Positioned, overflow, replaced and stacking data of this pass (WP-L1).
+    pub ext: crate::positioned::Ext<'s>,
 }
 
 /// Run the geometry pass at viewport `vw` × `vh`.
@@ -324,6 +329,7 @@ pub(crate) fn run(
     limits: &LayoutLimits,
     vw: i32,
     vh: i32,
+    scroll: &HashMap<NodeId, (i32, i32)>,
 ) -> FragmentTree {
     let vw = vw.clamp(0, MAX_COORD);
     let vh = vh.clamp(0, MAX_COORD);
@@ -349,6 +355,7 @@ pub(crate) fn run(
         top_walk: Vec::new(),
         abs_by_cb: HashMap::new(),
         flex: Default::default(),
+        ext: crate::positioned::Ext::new(scroll),
     };
     if st.boxes.is_empty() {
         return FragmentTree::empty(vw, vh);
@@ -405,6 +412,7 @@ impl Engine<'_> {
             node,
             border: Edges::ZERO,
             bottom: 0,
+            bx: NONE,
         });
         id
     }
@@ -579,6 +587,10 @@ impl Engine<'_> {
 
     fn replaced_width(&mut self, bx: u32, avail: i32) -> i32 {
         let st = self.st;
+        // Natural size, attributes, ratio (WP-L1).
+        if let Some(w) = crate::replaced::used_width(st, bx, avail) {
+            return w;
+        }
         let attr = st.bx(bx).and_then(|b| b.attr_size.0);
         match attr {
             Some(a) => a,
@@ -599,11 +611,14 @@ impl Engine<'_> {
         hi.min(avail.max(lo)).max(0)
     }
 
-    fn spec_height(&self, bx: u32, cb_h: Option<i32>, pb_v: i32) -> Option<i32> {
+    /// Definite content height of `bx` whose content width is `w`.
+    fn spec_height(&self, bx: u32, w: i32, cb_h: Option<i32>, pb_v: i32) -> Option<i32> {
         let st = self.st;
         let s = st.style(bx);
         let attr = match st.bx(bx) {
-            Some(b) if b.kind == BoxKind::Replaced && s.height.is_auto() => b.attr_size.1,
+            Some(b) if b.kind == BoxKind::Replaced && s.height.is_auto() => {
+                crate::replaced::used_height(st, bx, w)
+            }
             _ => None,
         };
         s.height
@@ -785,6 +800,7 @@ impl Engine<'_> {
         }
         let pb_v = add(padding.vertical(), border.vertical());
         let frag = self.new_frag(IKind::Box { style: cb.style }, cb.node);
+        self.frags[frag as usize].bx = c;
         self.attach(p.frag, frag);
         let cx = add(p.border.left, p.padding.left);
         let cy = add(p.border.top, p.padding.top);
@@ -796,7 +812,7 @@ impl Engine<'_> {
             f.border = border;
             f.clip = s.clips();
         }
-        let spec_h = self.spec_height(c, p.spec_h, pb_v);
+        let spec_h = self.spec_height(c, w, p.spec_h, pb_v);
         let own = cb.bfc_root;
         let (bfc_x, bfc_y, border_top_bfc) = if own {
             (0, 0, -add(border.top, padding.top))
@@ -879,12 +895,13 @@ impl Engine<'_> {
         };
         let pb_v = add(e.padding.vertical(), e.border.vertical());
         let spec_h = match abs {
-            Some(_) => self.abs_spec_height(bx, cb_h, pb_v),
-            None => self.spec_height(bx, cb_h, pb_v),
+            Some(_) => self.abs_spec_height(bx, w, cb_h, pb_v),
+            None => self.spec_height(bx, w, cb_h, pb_v),
         };
         let frag = self.new_frag(IKind::Box { style: b.style }, b.node);
         {
             let f = &mut self.frags[frag as usize];
+            f.bx = bx;
             f.w = add(w, pb);
             f.border = e.border;
             f.clip = s.clips();
@@ -922,10 +939,10 @@ impl Engine<'_> {
 
     /// Definite height of an absolutely positioned box: `height`, or stretched between `top`
     /// and `bottom` (CSS 2.1 §10.6.4).
-    fn abs_spec_height(&self, bx: u32, cb_h: Option<i32>, pb_v: i32) -> Option<i32> {
+    fn abs_spec_height(&self, bx: u32, w: i32, cb_h: Option<i32>, pb_v: i32) -> Option<i32> {
         let st = self.st;
         let s = st.style(bx);
-        if let Some(h) = self.spec_height(bx, cb_h, pb_v) {
+        if let Some(h) = self.spec_height(bx, w, cb_h, pb_v) {
             return Some(h);
         }
         let cbh = cb_h?;
@@ -985,18 +1002,20 @@ impl Engine<'_> {
         let pb_h = add(f.padding.horizontal(), f.border.horizontal());
         let w = add(f.w, pb_h);
         let h = add(content_h, pb_v);
-        // Positioned boxes go to `positioned` first (WP-L1); its stub keeps the phase-2
-        // offset.
+        // Positioned boxes go to `positioned` first (WP-L1): sticky boxes get their offset at
+        // paint time.
+        let (cb_w, cb_h) = (f.cb_w, f.cb_h);
         let rel = if s.is_positioned() {
             note_dispatch(DISPATCH_OFFSET);
             match crate::positioned::offset(self, fi) {
                 Some(o) => o,
-                None if s.position == Position::Relative => relative_offset(&s, f.cb_w, f.cb_h),
+                None if s.position == Position::Relative => relative_offset(&s, cb_w, cb_h),
                 None => (0, 0),
             }
         } else {
             (0, 0)
         };
+        let rel = crate::positioned::add_inline_rel(st, bx, rel, cb_w, cb_h);
         {
             let fr = &mut self.frags[frag as usize];
             fr.w = w;
@@ -1018,6 +1037,7 @@ impl Engine<'_> {
             let baseline = add(add(f.border.top, f.padding.top), ascent);
             self.place_marker(pm, baseline);
         }
+        crate::replaced::finish(self, fi);
         self.frames[fi].phase = Phase::Abs;
         self.frames[fi].abs_next = 0;
     }
@@ -1363,7 +1383,12 @@ impl Engine<'_> {
             let fid = ids[i];
             let (ox, oy) = origin[i];
             let start = out.len() as u32;
-            let mut c = self.frags[fid as usize].first;
+            // A replaced box showing its content does not show its alt text (WP-L1).
+            let mut c = if crate::replaced::hides_children(self, fid) {
+                NONE
+            } else {
+                self.frags[fid as usize].first
+            };
             let mut n = 0usize;
             while c != NONE && n <= self.frags.len() {
                 if out.len() >= max {
@@ -1387,6 +1412,7 @@ impl Engine<'_> {
             out[i].children = start..out.len() as u32;
             i += 1;
         }
+        crate::stacking::annotate(self, &mut out, &ids, &origin, &mut content_h);
         used_styles.sort_unstable();
         used_styles.dedup();
         let styles = used_styles
@@ -1461,19 +1487,13 @@ impl Engine<'_> {
                 },
             },
         };
-        let clip = (f.clip && matches!(f.kind, IKind::Box { .. })).then(|| {
-            Rect::new(
-                add(ax, f.border.left),
-                add(ay, f.border.top),
-                sub(f.w, f.border.horizontal()).max(0),
-                sub(f.h, f.border.vertical()).max(0),
-            )
-        });
+        let clip = crate::overflow::clip_rect(self, f, ax, ay);
         Fragment {
             kind,
             children: 0..0,
             clip,
             node: f.node,
+            paint: crate::FragmentPaint::default(),
         }
     }
 }

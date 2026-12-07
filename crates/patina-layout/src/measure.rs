@@ -170,7 +170,7 @@ pub(crate) fn outer(st: &State, cache: &mut [Option<(i32, i32)>], bx: u32) -> (i
     let pb = add(e.padding.horizontal(), e.border.horizontal());
     let margins = add(px(s.margin[1]), px(s.margin[3]));
     let attr_w = match st.bx(bx) {
-        Some(b) if b.kind == BoxKind::Replaced => b.attr_size.0,
+        Some(b) if b.kind == BoxKind::Replaced => crate::replaced::used_width(st, bx, 0),
         _ => None,
     };
     let (mut lo, mut hi) = match (s.width, attr_w) {
