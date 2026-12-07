@@ -4,14 +4,16 @@
 //!
 //! - [`input`]: the translation of winit input (keys, text, IME, mouse, wheel, size, focus)
 //!   into `ShellEvent`s, as plain functions tested by tables.
-//! - [`driver`]: the browser, its [`ShellRuntime`] (renderers and network) and the clipboard,
+//! - [`driver`]: the browser, its `ShellRuntime` (renderers and network) and the clipboard,
 //!   without winit; it collects what the window must do.
 //! - [`damage`]: `Redraw` rectangles → the regions composited and presented.
 //! - This file: the winit application. The runtime's threads wake the event loop through an
 //!   `EventLoopProxy`; the loading animation gets clock ticks only while a tab loads.
 //!
-//! The first frame is presented before any renderer or network thread starts: the address
-//! from the command line is opened right after it.
+//! The first frame is presented before any renderer or network thread or child process
+//! starts: the address from the command line is opened right after it. When the window closes,
+//! the runtime is stopped (child processes are killed and waited for) before the event loop
+//! returns.
 
 mod damage;
 mod driver;
@@ -30,7 +32,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
-pub(crate) use driver::ShellRuntime;
+pub(crate) use driver::Backend;
 
 use crate::dump::{EXIT_GENERAL, Failure};
 use crate::open::EXIT_NO_DISPLAY;
@@ -47,25 +49,25 @@ pub(crate) struct Options {
     pub(crate) address: Option<String>,
     /// Print `first_frame_us <n>` on stderr after the first present and exit.
     pub(crate) exit_after_first_frame: bool,
+    /// Test hook: once the address has loaded, print `loaded <state>` and
+    /// `child_pids <pid>...` on stderr and exit.
+    pub(crate) exit_after_load: bool,
 }
 
 /// The event that wakes the loop: the runtime has messages.
 #[derive(Clone, Copy, Debug)]
 struct Wake;
 
-/// Open the browser window and run until it closes. `runtime` makes the runtime once the
+/// Open the browser window and run until it closes. `backend` makes the runtime once the
 /// event loop exists (no display: exit code 9 and no runtime at all).
-pub(crate) fn run(
-    opts: Options,
-    runtime: impl FnOnce() -> Box<dyn ShellRuntime>,
-) -> Result<(), Failure> {
+pub(crate) fn run(opts: Options, backend: impl FnOnce() -> Backend) -> Result<(), Failure> {
     let event_loop = EventLoop::<Wake>::with_user_event().build().map_err(|e| {
         Failure::new(
             EXIT_NO_DISPLAY,
             format!("cannot open a window (no display?): {e}"),
         )
     })?;
-    let mut driver = driver::Driver::new(runtime(), driver::window_clipboard());
+    let mut driver = driver::Driver::new(backend(), driver::window_clipboard());
     let proxy = event_loop.create_proxy();
     let wake_pending = Arc::new(AtomicBool::new(false));
     let pending = wake_pending.clone();
@@ -84,6 +86,7 @@ pub(crate) fn run(
         modifiers: ModifiersState::empty(),
         pointer: input::Pointer::default(),
         presented: false,
+        navigated: false,
         redraw_asked: false,
         next_tick: None,
         failure: None,
@@ -107,6 +110,8 @@ struct App {
     modifiers: ModifiersState,
     pointer: input::Pointer,
     presented: bool,
+    /// The address from the command line was opened.
+    navigated: bool,
     /// A redraw this side asked for is pending (any other `RedrawRequested` is an expose).
     redraw_asked: bool,
     next_tick: Option<Instant>,
@@ -148,6 +153,28 @@ impl App {
         if ops.exit {
             event_loop.exit();
         }
+        self.check_loaded(event_loop);
+    }
+
+    /// `--exit-after-load`: once the address from the command line has loaded, report what
+    /// the tab shows and the child processes, and exit (closing the window stops them).
+    fn check_loaded(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.opts.exit_after_load || !self.navigated {
+            return;
+        }
+        let Some(state) = self.driver.load_state() else {
+            return;
+        };
+        self.opts.exit_after_load = false;
+        let pids: Vec<String> = self
+            .driver
+            .child_pids()
+            .iter()
+            .map(u32::to_string)
+            .collect();
+        eprintln!("loaded {state}");
+        eprintln!("child_pids {}", pids.join(" "));
+        event_loop.exit();
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
@@ -176,6 +203,7 @@ impl App {
         if let Some(address) = self.opts.address.take() {
             self.driver
                 .event(ShellEvent::Command(Command::Navigate(address)));
+            self.navigated = true;
         }
         self.apply_ops(event_loop);
     }
@@ -200,7 +228,7 @@ impl ApplicationHandler<Wake> for App {
             return;
         }
         let attributes = Window::default_attributes()
-            .with_title(PRODUCT)
+            .with_title(self.driver.window_title(PRODUCT))
             .with_inner_size(PhysicalSize::new(DEFAULT_WIDTH, DEFAULT_HEIGHT));
         let window = match event_loop.create_window(attributes) {
             Ok(w) => Arc::new(w),
@@ -286,6 +314,11 @@ impl ApplicationHandler<Wake> for App {
             _ => {}
         }
         self.apply_ops(event_loop);
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        // No orphans: child processes are killed and waited for while the window closes.
+        self.driver.shutdown();
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {

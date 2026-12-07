@@ -1,14 +1,18 @@
 //! The window commands (ADR 0016):
 //!
 //! ```text
-//! resincore open [--exit-after-first-frame] [--single-process] [<url|path>]
+//! resincore open [--exit-after-first-frame | --exit-after-load] [--single-process]
+//!                [--no-sandbox] [--profile <dir>] [<url|path>]
 //! resincore view [--exit-after-first-frame] [<url|path>]
 //! ```
 //!
 //! `open` is the full browser (phase-3 design §15): tabs, the address bar, pages in renderers,
 //! drawn by `patina_browser::Browser` in the window of [`crate::window`]. [`run`] parses the
-//! command line, turns a path into a `file:` URL and picks the runtime ([`make_runtime`], the
-//! hook where WP-MP's process runtime goes).
+//! command line, turns a path into a `file:` URL and picks the runtime ([`make_backend`]):
+//! renderers and the network in child processes of this executable (`ProcessRuntime`,
+//! design §13), or with `--single-process` on threads of this process (`InProcessRuntime`).
+//! The network process keeps cookies, HSTS entries and its cache in `<profile>/network`; the
+//! profile is `--profile <dir>` or the user's (`patina_platform::dirs::profile_dir`).
 //!
 //! `view` keeps the phase-2 single-page window (phase-2 design §9) for tests and comparison.
 //! Only this module and `window/` use `winit` (design §3 rule 2). Everything of `view` that can
@@ -22,13 +26,16 @@
 //! that stay visible and paints only the rows that scroll in. Loading is blocking, on the
 //! main thread (phase 2 has no worker threads).
 
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::Instant;
 
-use patina_browser::InProcessRuntime;
+use patina_browser::{InProcessRuntime, ProcessRuntime, TilePools};
 use patina_gfx::present::Presenter;
 use patina_gfx::{Canvas, DisplayList, Item, Rgba};
+use patina_ipc::types::BuildId;
 use patina_render::{PxRect, UiText, Viewport};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -39,17 +46,21 @@ use winit::window::{Window, WindowId};
 
 use crate::dump::{self, EXIT_GENERAL, EXIT_USAGE, Failure};
 use crate::render::{self, DEFAULT_HEIGHT, DEFAULT_WIDTH, Document, MAX_CANVAS};
-use crate::window::{self, ShellRuntime};
+use crate::window::{self, Backend};
 
 /// Exit code: no display, or the window or its drawing surface could not be created.
 /// (Not in the phase-0 table, which stops at 8 here; 10-19 belong to `update`.)
 pub const EXIT_NO_DISPLAY: u8 = 9;
 
 const USAGE: &str = "\
-  resincore open [--exit-after-first-frame] [--single-process] [<url|path>]
+  resincore open [--exit-after-first-frame | --exit-after-load] [--single-process]
+                 [--no-sandbox] [--profile <dir>] [<url|path>]
       open the browser (1280x800); --exit-after-first-frame prints 'first_frame_us <n>'
       (microseconds from start to the first present) on stderr and exits;
-      --single-process runs pages and the network in this process
+      --exit-after-load (tests) prints 'loaded <state>' and 'child_pids <pid>...' once the
+      page has loaded, and exits; --single-process runs pages and the network in this
+      process; --no-sandbox runs the child processes without a sandbox (debugging only);
+      --profile keeps the profile in <dir> instead of the user's
 ";
 
 const VIEW_USAGE: &str = "\
@@ -87,26 +98,32 @@ fn address_rect(width: u32) -> PxRect {
 }
 
 /// What `open` or `view` was asked to do.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 struct Args {
     target: Option<String>,
     exit_after_first_frame: bool,
+    exit_after_load: bool,
     single_process: bool,
+    no_sandbox: bool,
+    profile: Option<PathBuf>,
 }
 
-/// Parse the arguments of `open`, or of `view` (which has no `--single-process`).
+/// Parse the arguments of `open`, or of `view` (which has only `--exit-after-first-frame`).
 fn parse_args(args: &[String], view: bool) -> Result<Args, Failure> {
     let text = if view { VIEW_USAGE } else { USAGE };
     let usage = |m: String| Failure::new(EXIT_USAGE, format!("{m}\n\nusage:\n{text}"));
-    let mut a = Args {
-        target: None,
-        exit_after_first_frame: false,
-        single_process: false,
-    };
-    for arg in args {
+    let mut a = Args::default();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
         match arg.as_str() {
             "--exit-after-first-frame" => a.exit_after_first_frame = true,
+            "--exit-after-load" if !view => a.exit_after_load = true,
             "--single-process" if !view => a.single_process = true,
+            "--no-sandbox" if !view => a.no_sandbox = true,
+            "--profile" if !view => match it.next() {
+                Some(dir) if !dir.is_empty() => a.profile = Some(PathBuf::from(dir)),
+                _ => return Err(usage("--profile needs a directory".into())),
+            },
             flag if flag.starts_with('-') => return Err(usage(format!("unknown option '{flag}'"))),
             positional => {
                 if a.target.is_some() {
@@ -116,24 +133,89 @@ fn parse_args(args: &[String], view: bool) -> Result<Args, Failure> {
             }
         }
     }
+    if a.exit_after_load && (a.exit_after_first_frame || a.target.is_none()) {
+        return Err(usage(
+            "--exit-after-load needs a <url|path> and no --exit-after-first-frame".into(),
+        ));
+    }
     Ok(a)
 }
 
-/// Where renderers and the network run (design §13.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RuntimeMode {
-    /// No flag. WP-MP turns this into separate processes.
-    Default,
-    /// `--single-process`: renderers on threads and the network service in this process.
-    SingleProcess,
+/// The network process's directory in profile `profile`.
+fn network_dir(profile: &Path) -> PathBuf {
+    profile.join("network")
 }
 
-/// The runtime for `mode`: the hook where WP-MP adds its process runtime for
-/// [`RuntimeMode::Default`] (`--single-process` keeps [`InProcessRuntime`]). Called once the
-/// event loop exists; the runtime starts no thread or process before the first request.
-fn make_runtime(mode: RuntimeMode) -> Box<dyn ShellRuntime> {
-    match mode {
-        RuntimeMode::Default | RuntimeMode::SingleProcess => Box::new(InProcessRuntime::new()),
+/// The child-process runtime of `open`, prepared while the window opens: this executable and
+/// its build id, hashed on a thread (renderer processes refuse a browser whose build id is not
+/// the SHA-256 of their executable, design §12.2).
+struct ProcessPlan {
+    exe: io::Result<PathBuf>,
+    build: Option<JoinHandle<io::Result<BuildId>>>,
+    /// The profile directory, if there is one.
+    profile: Option<PathBuf>,
+    no_sandbox: bool,
+}
+
+impl ProcessPlan {
+    /// Start hashing the executable.
+    fn start(profile: Option<PathBuf>, no_sandbox: bool) -> ProcessPlan {
+        let exe = std::env::current_exe();
+        let build = exe.as_ref().ok().cloned().and_then(|exe| {
+            std::thread::Builder::new()
+                .name("patina-build-id".into())
+                .spawn(move || crate::role::build_id_of(&exe))
+                .ok()
+        });
+        ProcessPlan {
+            exe,
+            build,
+            profile,
+            no_sandbox,
+        }
+    }
+
+    /// The runtime: children run this executable; nothing starts before the first request.
+    fn backend(self) -> io::Result<Backend> {
+        let exe = self.exe?;
+        let build = match self.build {
+            Some(thread) => thread
+                .join()
+                .unwrap_or_else(|_| Err(io::Error::other("the build id thread panicked")))?,
+            None => crate::role::build_id_of(&exe)?,
+        };
+        let pools = TilePools::new();
+        let mut runtime = ProcessRuntime::new(exe, pools.clone()).no_sandbox(self.no_sandbox);
+        if let Some(dir) = &self.profile {
+            runtime = runtime.profile_dir(network_dir(dir));
+        }
+        Ok(Backend {
+            runtime: Box::new(runtime),
+            build,
+            pools: Some(pools),
+            no_sandbox: self.no_sandbox,
+        })
+    }
+}
+
+/// The runtime of `open` (design §13.1): child processes as `plan` says, or with no plan
+/// (`--single-process`) renderers on threads and the network in this process. A child-process
+/// runtime that cannot be set up falls back to the in-process one, with a message on stderr.
+/// Called once the event loop exists; neither runtime starts a thread or a process before the
+/// first request.
+fn make_backend(plan: Option<ProcessPlan>) -> Backend {
+    let Some(plan) = plan else {
+        return Backend::in_process(InProcessRuntime::new());
+    };
+    match plan.backend() {
+        Ok(backend) => backend,
+        Err(e) => {
+            eprintln!(
+                "resincore: cannot use child processes ({e}); pages and the network run in \
+                 this process instead (as with --single-process)"
+            );
+            Backend::in_process(InProcessRuntime::new())
+        }
     }
 }
 
@@ -180,17 +262,31 @@ fn initial_address(target: &str) -> String {
 /// at the top of `main`.
 pub fn run(args: &[String], started: Instant) -> Result<(), Failure> {
     let args = parse_args(args, false)?;
-    let mode = if args.single_process {
-        RuntimeMode::SingleProcess
+    let plan = if args.single_process {
+        None
     } else {
-        RuntimeMode::Default
+        if args.no_sandbox {
+            eprintln!(
+                "resincore: warning: --no-sandbox: child processes run without a sandbox \
+                 (debugging only)"
+            );
+        }
+        let profile = args
+            .profile
+            .clone()
+            .or_else(patina_platform::dirs::profile_dir);
+        if profile.is_none() {
+            eprintln!("resincore: no profile directory; cookies and the cache stay in memory");
+        }
+        Some(ProcessPlan::start(profile, args.no_sandbox))
     };
     let opts = window::Options {
         started,
         address: args.target.as_deref().map(initial_address),
         exit_after_first_frame: args.exit_after_first_frame,
+        exit_after_load: args.exit_after_load,
     };
-    window::run(opts, move || make_runtime(mode))
+    window::run(opts, move || make_backend(plan))
 }
 
 /// Run `resincore view` with the arguments after `view`: the phase-2 single-page window.
@@ -1077,21 +1173,56 @@ mod tests {
             Args {
                 target: Some("p.html".into()),
                 exit_after_first_frame: true,
-                single_process: false,
+                ..Args::default()
             }
         );
         assert_eq!(parse_args(&[], false).expect("ok").target, None);
         let single = parse_args(&["--single-process".into()], false).expect("ok");
         assert!(single.single_process);
+        let v: Vec<String> = [
+            "--no-sandbox",
+            "--profile",
+            "p dir",
+            "--exit-after-load",
+            "x",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        assert_eq!(
+            parse_args(&v, false).expect("ok"),
+            Args {
+                target: Some("x".into()),
+                exit_after_load: true,
+                no_sandbox: true,
+                profile: Some(PathBuf::from("p dir")),
+                ..Args::default()
+            }
+        );
         for view in [false, true] {
-            for bad in [&["--x"][..], &["a", "b"][..]] {
+            for bad in [
+                &["--x"][..],
+                &["a", "b"][..],
+                &["--profile"][..],
+                &["--profile", ""][..],
+                &["--exit-after-load"][..],
+                &["--exit-after-load", "--exit-after-first-frame", "a"][..],
+            ] {
                 let v: Vec<String> = bad.iter().map(|s| (*s).to_owned()).collect();
                 assert_eq!(parse_args(&v, view).expect_err("bad").code, EXIT_USAGE);
             }
         }
         // `view` is the phase-2 window: it has no runtime to choose.
-        let e = parse_args(&["--single-process".into()], true).expect_err("view");
-        assert_eq!(e.code, EXIT_USAGE);
+        for flag in [
+            "--single-process",
+            "--no-sandbox",
+            "--exit-after-load",
+            "--profile",
+        ] {
+            let e = parse_args(&[flag.into(), "a".into()], true).expect_err("view");
+            assert_eq!(e.code, EXIT_USAGE, "{flag}");
+        }
+        assert_eq!(network_dir(Path::new("p")), Path::new("p").join("network"));
     }
 
     /// Command-line paths become `file:` URLs the address bar opens.
@@ -1125,13 +1256,23 @@ mod tests {
     }
 
     /// Both modes give a runtime that starts quiet: nothing runs before the first request.
+    /// The child-process one has tile pools and the build id of this executable.
     #[test]
     fn runtimes_start_quiet() {
-        for mode in [RuntimeMode::Default, RuntimeMode::SingleProcess] {
-            let mut rt = make_runtime(mode);
+        let exe = std::env::current_exe().expect("exe");
+        for process in [true, false] {
+            let plan = process.then(|| ProcessPlan::start(None, false));
+            let mut backend = make_backend(plan);
             let mut out = Vec::new();
-            rt.poll(&mut out);
-            assert!(out.is_empty(), "{mode:?}");
+            backend.runtime.poll(&mut out);
+            assert!(out.is_empty(), "{process}");
+            assert_eq!(backend.pools.is_some(), process);
+            if process {
+                assert_eq!(
+                    backend.build,
+                    crate::role::build_id_of(&exe).expect("build id")
+                );
+            }
         }
     }
 

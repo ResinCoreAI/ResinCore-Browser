@@ -116,7 +116,11 @@ pub(crate) fn dispatch() -> Option<ExitCode> {
 
 /// The build id: SHA-256 of this executable (the browser computes the same for itself).
 pub(crate) fn build_id() -> std::io::Result<BuildId> {
-    let exe = std::env::current_exe()?;
+    build_id_of(&std::env::current_exe()?)
+}
+
+/// The build id of the executable at `exe`: its SHA-256.
+pub(crate) fn build_id_of(exe: &std::path::Path) -> std::io::Result<BuildId> {
     let bytes = std::fs::read(exe)?;
     let hex = patina_update::manifest::sha256_hex(&bytes);
     let mut id = [0u8; 32];
