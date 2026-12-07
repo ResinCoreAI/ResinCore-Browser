@@ -500,6 +500,78 @@ mod tests {
         assert!(environment_block(std::iter::empty(), &bad).is_err());
     }
 
+    /// Env var that makes `unit_child_block` act as a child (the pipe token).
+    #[cfg(windows)]
+    const UNIT_CHILD: &str = "PATINA_PLATFORM_UNIT_CHILD";
+
+    /// Child side of `an_inheritable_handle_that_is_not_passed_stays_out`: blocks on the pipe.
+    /// Does nothing in a normal run.
+    #[cfg(windows)]
+    #[test]
+    fn unit_child_block() {
+        let Ok(token) = std::env::var(UNIT_CHILD) else {
+            return;
+        };
+        let code = match OsPipe::from_arg(&token) {
+            Ok(mut p) => {
+                let _ = p.write_all(b"up");
+                let mut b = [0u8; 4];
+                let _ = p.read(&mut b);
+                0
+            }
+            Err(_) => 3,
+        };
+        std::process::exit(code);
+    }
+
+    /// The handle list, not just non-inheritable creation, keeps other handles out: a handle
+    /// that IS inheritable but not passed must not reach the child.
+    #[cfg(windows)]
+    #[test]
+    fn an_inheritable_handle_that_is_not_passed_stays_out() {
+        use std::os::windows::io::AsRawHandle;
+        if std::env::var_os(UNIT_CHILD).is_some() {
+            return;
+        }
+        let (stray_read, stray_write) = ffi::pipe().unwrap();
+        ffi::set_inherit(stray_write.as_raw_handle(), true).unwrap();
+
+        let crate::pipe::ChannelPair { mut parent, child } =
+            crate::pipe::ChannelPair::new().unwrap();
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.arg("process::tests::unit_child_block")
+            .arg("--exact")
+            .arg("-q");
+        let token = cmd.pass_pipe(child).unwrap();
+        cmd.env(UNIT_CHILD, token);
+        let mut proc = ChildProcess::spawn(cmd).unwrap();
+        let start = std::time::Instant::now();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4];
+        while got.len() < 2 {
+            match parent.try_read(&mut buf).unwrap() {
+                Some(0) => panic!("child closed the pipe early"),
+                Some(n) => got.extend_from_slice(&buf[..n]),
+                None => {
+                    assert!(start.elapsed() < Duration::from_secs(30), "child silent");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+        assert_eq!(got, b"up");
+        // The child is alive and blocked. If it had inherited the stray write end, the pipe
+        // would stay open after we close ours.
+        drop(stray_write);
+        assert_eq!(ffi::pipe_available(&stray_read).unwrap(), None);
+        assert_eq!(proc.try_wait().unwrap(), None);
+        proc.kill().unwrap();
+        assert!(
+            proc.wait_timeout(Duration::from_secs(30))
+                .unwrap()
+                .is_some()
+        );
+    }
+
     #[test]
     fn command_limits_are_enforced() {
         let mut c = Command::new("x");

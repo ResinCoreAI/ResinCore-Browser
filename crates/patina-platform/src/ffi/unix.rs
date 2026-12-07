@@ -355,6 +355,23 @@ pub(crate) fn spawn(
             libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, first_free)
         })?);
     }
+    // std's `Command` opens a close-on-exec pipe before forking to report exec errors. If it
+    // landed on one of the targets 3.., our dup2 would replace it and an exec failure would be
+    // reported as success. Occupy every free target number with a close-on-exec placeholder
+    // until the spawn returns, so std's pipe gets a number outside 3..first_free.
+    let mut placeholders = Vec::new();
+    if let Some(any) = copies.first() {
+        for target in 3..first_free {
+            // SAFETY: F_GETFD only queries the descriptor table; EBADF means `target` is free.
+            if unsafe { libc::fcntl(target, libc::F_GETFD) } < 0 {
+                // SAFETY: F_DUPFD_CLOEXEC on our own copy; returns the lowest free number at or
+                // above `target` (exactly `target` unless another thread just took it).
+                placeholders.push(owned(unsafe {
+                    libc::fcntl(any.as_raw_fd(), libc::F_DUPFD_CLOEXEC, target)
+                })?);
+            }
+        }
+    }
     let sources: Vec<c_int> = copies.iter().map(AsRawFd::as_raw_fd).collect();
     let limit = fd_scan_limit();
     let mut cmd = Command::new(exe);
@@ -388,6 +405,7 @@ pub(crate) fn spawn(
     // fork; it allocates nothing.
     unsafe { cmd.pre_exec(hook) };
     let child = cmd.spawn();
+    drop(placeholders);
     drop(copies);
     child
 }

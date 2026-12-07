@@ -75,7 +75,7 @@ Shared invariants:
 | `socket_pair` | `socketpair`, `setsockopt(SO_NOSIGPIPE)` (macOS) | Out array of two ints; option value is a live local of matching size. |
 | `sock_recv`, `sock_send` | `recv`, `send` | Buffer valid for its length; `EINTR` retried; `MSG_DONTWAIT` instead of toggling `O_NONBLOCK` (which the peer shares). |
 | `fd_scan_limit` | `sysconf` | No preconditions. |
-| `spawn` | `fcntl(F_DUPFD_CLOEXEC)`, `CommandExt::pre_exec` | Copies are numbered ≥ `3 + n`, so the child's `dup2(copy, 3 + i)` never clobbers a source and always clears `FD_CLOEXEC` on the target. The hook runs between fork and exec: it calls only `dup2`, `fcntl`, `syscall(close_range)` (async-signal-safe), reads a `Vec` allocated before the fork, and allocates nothing. |
+| `spawn` | `fcntl(F_DUPFD_CLOEXEC)`, `fcntl(F_GETFD)`, `CommandExt::pre_exec` | Free numbers in `3..3 + n` are filled with close-on-exec placeholders until the spawn returns, so std's exec-error pipe (opened before fork) cannot sit on a dup2 target. Copies are numbered ≥ `3 + n`, so the child's `dup2(copy, 3 + i)` never clobbers a source and always clears `FD_CLOEXEC` on the target. The hook runs between fork and exec: it calls only `dup2`, `fcntl`, `syscall(close_range)` (async-signal-safe), reads a `Vec` allocated before the fork, and allocates nothing. |
 | `spawn` hook | `dup2` | See above. |
 | `mark_cloexec_from` | `syscall(SYS_close_range, CLOSE_RANGE_CLOEXEC)` (Linux), `fcntl(F_SETFD)` loop | Marks (does not close) every fd ≥ `3 + n`, so std's own exec-error pipe keeps working until exec. Fallback loop stops at `min(_SC_OPEN_MAX, 65536)`: descriptors above that are not marked (a known gap). |
 
