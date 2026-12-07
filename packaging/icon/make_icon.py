@@ -1,8 +1,9 @@
-"""Draw the placeholder app icon (an amber resin drop on a dark rounded square).
+"""Build the app icons from the logo (temporary: the white logo on a dark rounded square).
 
-Writes resincore-256.png and resincore-512.png next to this file using only the Python
-standard library. Run from anywhere:  python packaging/icon/make_icon.py
-Replace with the real brand icon when there is one; the packaging only needs the PNGs.
+Reads logo-white.png (white mark on transparency) and writes resincore-256.png,
+resincore-512.png and resincore.ico next to this file, using only the Python standard library.
+Run from anywhere:  python packaging/icon/make_icon.py
+When the final logo exists, replace logo-white.png (or this script) and run it again.
 """
 
 import os
@@ -10,68 +11,90 @@ import struct
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SOURCE = os.path.join(HERE, "logo-white.png")
 BG = (0x1F, 0x1A, 0x17)
-DROP_TOP = (0xF6, 0xB3, 0x3C)
-DROP_BOTTOM = (0xC9, 0x6A, 0x12)
-SHINE = (0xFF, 0xE7, 0xB0)
-SS = 4  # supersampling per axis
+LOGO_SCALE = 0.68  # the logo's longer side, as a share of the icon
+SS = 3  # supersampling of the rounded-square edge
 
 
-def inside_rounded_square(x, y, size):
+def read_rgba(path):
+    """Decode an 8-bit, non-interlaced RGBA PNG into rows of bytearrays."""
+    d = open(path, "rb").read()
+    pos, idat, w, h = 8, b"", 0, 0
+    while pos < len(d):
+        n = struct.unpack(">I", d[pos:pos + 4])[0]
+        kind, body = d[pos + 4:pos + 8], d[pos + 8:pos + 8 + n]
+        if kind == b"IHDR":
+            w, h, bd, ct, _, _, il = struct.unpack(">IIBBBBB", body)
+            if (bd, ct, il) != (8, 6, 0):
+                raise SystemExit(f"{path}: need 8-bit RGBA, non-interlaced")
+        elif kind == b"IDAT":
+            idat += body
+        pos += 12 + n
+    raw, stride, rows, prev, i = zlib.decompress(idat), w * 4, [], bytearray(w * 4), 0
+    for _ in range(h):
+        f, line = raw[i], bytearray(raw[i + 1:i + 1 + stride])
+        i += 1 + stride
+        for x in range(stride):
+            a = line[x - 4] if x >= 4 else 0
+            b = prev[x]
+            c = prev[x - 4] if x >= 4 else 0
+            if f == 1:
+                line[x] = (line[x] + a) & 255
+            elif f == 2:
+                line[x] = (line[x] + b) & 255
+            elif f == 3:
+                line[x] = (line[x] + (a + b) // 2) & 255
+            elif f == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(line)
+        prev = line
+    return w, h, rows
+
+
+def logo_alpha(w, h, rows, size):
+    """Box-filter the logo's alpha down to a size x size coverage map, centred."""
+    scale = size * LOGO_SCALE / max(w, h)
+    lw, lh = w * scale, h * scale
+    ox, oy = (size - lw) / 2, (size - lh) / 2
+    cov = [[0.0] * size for _ in range(size)]
+    cnt = [[0] * size for _ in range(size)]
+    for y in range(h):
+        ty = int(oy + (y + 0.5) * scale)
+        for x in range(w):
+            tx = int(ox + (x + 0.5) * scale)
+            if 0 <= tx < size and 0 <= ty < size:
+                cov[ty][tx] += rows[y][4 * x + 3] / 255
+                cnt[ty][tx] += 1
+    return [[cov[y][x] / cnt[y][x] if cnt[y][x] else 0.0 for x in range(size)] for y in range(size)]
+
+
+def square_cover(x, y, size):
     r = size * 0.22
-    lo, hi = r, size - r
-    cx = min(max(x, lo), hi)
-    cy = min(max(y, lo), hi)
-    return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
+    hits = 0
+    for sy in range(SS):
+        for sx in range(SS):
+            px, py = x + (sx + 0.5) / SS, y + (sy + 0.5) / SS
+            cx, cy = min(max(px, r), size - r), min(max(py, r), size - r)
+            hits += (px - cx) ** 2 + (py - cy) ** 2 <= r * r
+    return hits / (SS * SS)
 
 
-def drop(x, y, size):
-    """0 outside, 1 body, 2 highlight."""
-    cx, cy, r = size * 0.5, size * 0.6, size * 0.25
-    apex = size * 0.14
-    inside = (x - cx) ** 2 + (y - cy) ** 2 <= r * r
-    if not inside and apex <= y <= cy:
-        t = (y - apex) / (cy - apex)
-        half = r * (t ** 0.8)
-        inside = abs(x - cx) <= half
-    if not inside:
-        return 0
-    hx, hy, hr = cx - r * 0.38, cy - r * 0.22, r * 0.22
-    return 2 if (x - hx) ** 2 + (y - hy) ** 2 <= hr * hr else 1
-
-
-def render(size):
-    rows = []
-    for py in range(size):
+def render(size, logo):
+    w, h, rows = logo
+    a = logo_alpha(w, h, rows, size)
+    out = []
+    for y in range(size):
         row = bytearray([0])
-        for px in range(size):
-            acc = [0, 0, 0, 0]
-            for sy in range(SS):
-                for sx in range(SS):
-                    x = px + (sx + 0.5) / SS
-                    y = py + (sy + 0.5) / SS
-                    if not inside_rounded_square(x, y, size):
-                        continue
-                    d = drop(x, y, size)
-                    if d == 0:
-                        c = BG
-                    elif d == 2:
-                        c = SHINE
-                    else:
-                        t = y / size
-                        c = tuple(int(a + (b - a) * t) for a, b in zip(DROP_TOP, DROP_BOTTOM))
-                    acc[0] += c[0]
-                    acc[1] += c[1]
-                    acc[2] += c[2]
-                    acc[3] += 255
-            n = SS * SS
-            a = acc[3] // n
-            if a:
-                row += bytes((acc[0] * 255 // acc[3], acc[1] * 255 // acc[3], acc[2] * 255 // acc[3], a))
-            else:
-                row += b"\0\0\0\0"
-        rows.append(bytes(row))
-    return b"".join(rows)
+        for x in range(size):
+            sq = square_cover(x, y, size)
+            k = a[y][x]
+            rgb = tuple(int(c + (255 - c) * k) for c in BG)
+            row += bytes(rgb + (int(255 * sq),))
+        out.append(bytes(row))
+    return b"".join(out)
 
 
 def png(size, raw):
@@ -83,9 +106,10 @@ def png(size, raw):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
 
 
+logo = read_rgba(SOURCE)
 pngs = {}
 for size in (256, 512):
-    pngs[size] = png(size, render(size))
+    pngs[size] = png(size, render(size, logo))
     with open(os.path.join(HERE, f"resincore-{size}.png"), "wb") as f:
         f.write(pngs[size])
     print(f"resincore-{size}.png")
