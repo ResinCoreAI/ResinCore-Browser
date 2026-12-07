@@ -1,0 +1,103 @@
+# เฟส 3 — สถานะและแผนส่งต่องาน (2026-12-07)
+
+เอกสารนี้สรุปทุกอย่างที่คนรับช่วงต้องรู้เพื่อทำเฟส 3 ต่อจนปิดเฟส อ่านคู่กับ [phase-3.md](phase-3.md) (design เต็ม) — โดยเฉพาะ §20 (work package), §23 + §23.1 (คำถามและคำตัดสินของเจ้าของ) และ §24 (สถานะรายงานจริงของทุก WP พร้อมช่องว่างที่ยังเหลือ)
+
+## 1. สถานะของ branch และ PR
+
+| สิ่ง | ที่อยู่ | สถานะ |
+|---|---|---|
+| Wave A (P0, P0.1, IP, NE, PL, ST, L0, IM, BR, IX, FT, L1, L3, L2, L4, L2b) | branch `feat/phase-3` · PR #4 (draft, base `main`) | GitHub CI เขียวครบ 3 OS บน `9a28342` (run 47799398638); `86b9988` เพิ่มแค่เอกสาร |
+| Wave B (P1, SH, MP, SB, MW, SF, SI) | branch `feat/phase-3b` (แตกจาก `feat/phase-3`) · PR #5 (draft, base `main`) | แต่ละ WP เขียวบน branch ของตัวเอง; branch รวมเขียวถึง `f933997`; การ merge SI ทำให้ compile ไม่ผ่าน (run 47837241303 — `TabContent::Error` ขาด `kind`) แก้แล้วใน `dd813cf` — **ดูผล CI ของ PR #5 บน `dd813cf` ก่อนทำอะไรต่อ** |
+| Branch ของแต่ละ WP ใน wave B | `wp-mp`, `wp-sb`, `wp-sh`, `wp-mw`, `wp-sf`, `wp-si` บน origin | merge เข้า `feat/phase-3b` หมดแล้ว เก็บไว้อ้างอิง |
+| WP-SW | ไม่มี branch | ถูกหยุดก่อนเริ่มแก้โค้ด — ขอบเขตอยู่ใน §3 ข้อ 1 ข้างล่าง |
+
+ลำดับ merge: PR #4 ก่อน แล้ว PR #5 (เพราะ `feat/phase-3b` มี wave A อยู่ข้างใน diff ของ #5 จะเล็กลงเองเมื่อ #4 เข้า `main`)
+
+## 2. วิธีทำงานที่ใช้มาตลอด (ต้องรักษาไว้)
+
+- **ทดสอบผ่าน GitHub CI** — เครื่องของเจ้าของ build Rust เต็มไม่ไหว จึงไม่รัน cargo build/test/clippy บนเครื่องนั้น · ถ้าเครื่องของคุณรับได้ `cargo xtask ci` รันชุดเดียวกับ CI · branch ที่ยังไม่มี PR สั่ง CI ได้ด้วย `gh workflow run CI --ref <branch>` (workflow มี `workflow_dispatch`) · CI ราว 8–12 นาทีต่อรอบ
+- **กติกาของ engine:** Edition 2024 · engine crate ไม่มี dependency ภายนอกนอกจากที่ ADR 0020 อนุญาต · `unsafe_code = "forbid"` ยกเว้น module ชื่อ `ffi`/`shm` ใน `patina-platform`/`patina-sandbox` (ทุก block มี `// SAFETY:` และอยู่ใน `UNSAFE.md`) · ห้าม panic กับ input, ห้าม recursion ตามความลึกของ input, ทุกอย่างมีเพดาน · geometry เป็น fixed-point 1/64 px
+- **Git:** ไม่ force push, ไม่ `--no-verify` · commit message ภาษาอังกฤษ · ห้ามมีชื่อเครื่องมือ AI หรือบรรทัด `Co-Authored-By` / "Generated with" ใน commit, PR และไฟล์ใน repo · ทุกครั้งที่ push เข้า branch ของ PR ให้แก้ body ของ PR ให้ครอบทุก commit (หัวข้อ What / Merge order / Checked / Not checked)
+- **ภาพ golden** (pixels-10, static-10, reftest, `composite-basic`) เปลี่ยนได้เมื่อจำเป็น แต่คนต้องดูภาพก่อน/หลังทุกครั้ง
+- **Budget:** key ใน `benches/budgets.toml` ที่ไม่มีผลวัดทำให้ `bench` ล้ม · gate แบบเวลาบน CI แค่เตือน, gate แบบ deterministic ล้มจริง
+
+## 3. งานที่เหลือของเฟส 3
+
+### 3.1 ปิด wave B (WP-SW — ยังไม่เริ่ม)
+
+เป็นเจ้าของ `apps/patina-shell/src/**`, `crates/patina-browser/src/**`, การเพิ่ม message แบบ additive ใน `patina-ipc/src/net.rs`
+
+1. หน้าต่างใช้ profile จริง: `resincore open` เรียก `Profile::open(<--profile หรือ patina_platform::dirs::profile_dir()>)` (ตอนนี้เป็น `Profile::ephemeral()` จึงไม่มีอะไรถูกบันทึก) · test ที่รัน binary ใช้ temp profile เสมอ · เปิด profile ไม่ได้ → ephemeral พร้อมแจ้ง ไม่ทำไฟล์ผู้ใช้หาย
+2. หน้าต่างทำ `ShellEffect::System`: เช็กอัปเดตด้วย `patina-update` ใน thread หลังเฟรมแรกแล้วส่ง `Command::UpdateResult` กลับ · restart เพื่ออัปเดต (ปิดลูกให้หมดก่อน) · เปิดโฟลเดอร์ download (Windows `ShellExecuteW`, macOS `open`, Linux `xdg-open`) · test ใช้ของปลอม
+3. Network process รายงานระดับ sandbox: message ใหม่แบบ additive ใน `FromNet` ส่งหลัง lockdown แสดงใน `patina://sandbox`
+4. กฎ §10: ก่อนเฟรมแรกอ่าน session journal แค่ stub ≤ 4 KiB (จำนวนแท็บ, แท็บ active, URL/title) ส่วนที่เหลืออ่านหลังเฟรมแรก — ตอนนี้อ่านทั้งไฟล์
+5. แยก error ชั่วคราวของ pipe/shared memory ออกจาก sandbox failure: retry แบบมีเพดาน (ตอนนี้ทุก error ที่ไม่ใช่ "หา exe ไม่เจอ" ถูกนับเป็น sandbox failure และหยุดลูกทั้งหมดจน restart) · sandbox failure จริงยัง fail closed
+6. ข้อความ usage ใน `main.rs` (`open [--single-process] [--no-sandbox] [--profile <dir>]`) และเก็บกวาด `apps/patina-shell/tests/headless.rs` (comment หัวไฟล์, test `open_presents_first_frame` ที่ `#[ignore]` ซ้ำกับ `tests/window.rs`)
+
+### 3.2 ช่องว่างที่รู้แล้วใน wave B (จาก §24)
+
+- Network process บน Windows ระดับ `Reduced("restricted token")`: ยังไม่จำกัดไฟล์ — ต้องใช้ restricted token หรือ LPAC (เจ้าของยังไม่ได้ตัดสินว่าต้องทำในเฟส 3 หรือไม่)
+- Linux renderer ยังไม่มี pid/mount namespace จึงไม่เคยได้ `Full` (บน runner ได้ `Reduced("user namespace")` เพราะ AppArmor ปิด user namespace)
+- Landlock คลุมเฉพาะ thread ที่ lockdown และ thread ที่สร้างหลังจากนั้น — `role.rs` ต้อง lockdown ก่อนสร้าง worker ทุกครั้ง (ตอนนี้ถูกต้อง ตรวจแล้วใน WP-MW)
+- Blob ใหญ่ (`Bytes::Shared`) ส่งผ่าน pipe ไม่ใช่ shared memory · section tile 48 MiB ต่อ renderer process จองตั้งแต่ spawn (commit charge บน Windows) · เพดาน renderer 12 ตัวยังไม่บังคับ (ไม่รู้ว่า site ไหนมี cookie)
+- Renderer สำรองรอ lockdown จนกว่าจะได้ Hello แรก
+- ไม่มี HiDPI (DPI เปลี่ยน = resize) · clipboard บน Linux/macOS อยู่ในหน่วยความจำเท่านั้น
+- Spawn บน Windows ลงทะเบียน AppContainer profile ถาวรต่อ user และใส่ ACE read/execute ให้ exe และโฟลเดอร์
+- Test ที่ล้มแบบสุ่มครั้งเดียว (ผ่านในรอบถัดไป): `tls_failure` (`apps/patina-shell/tests/dump_http.rs`, Windows), `pipe::tests::transport_works_with_channels_and_reports_close` (`patina-ipc`, Linux)
+- First frame ของ `open` ยังไม่เคยวัดใน release build (ตัวเลขที่มีเป็น debug)
+
+### 3.3 Wave C (ยังไม่ได้เติมรายละเอียดใน phase-3.md — ต้องเติมก่อนเริ่มตาม §20.4)
+
+**LC — tab lifecycle + memory pressure** (§16, ARCHITECTURE §8.3–§8.4)
+
+- สถานะแท็บ `active → background → frozen → discarded` ผ่าน `ToRenderer::SetLifecycle` (มีใน protocol แล้ว) · `TabContent::Discarded` มีแล้วจาก session restore ของ WP-SF — ใช้ต่อ
+- ไม่ discard แท็บที่ pin, มีฟอร์มกรอกค้าง (`form_state`), กำลัง download
+- Browser รวมแรมทุก process (ต้องเพิ่ม API วัดแรมของ process ลูกใน `patina-platform`: Windows `GetProcessMemoryInfo`, Linux `/proc/<pid>/statm`, macOS `task_info`) แล้วส่ง `SetLifecycle` / สัญญาณทิ้ง cache เมื่อเกินเกณฑ์
+- เพดาน renderer ผูกกับ RAM ของเครื่อง (ARCHITECTURE §3.3: 8 GB → 12 ตัว) และบังคับจริง (MP ยังไม่บังคับ) · ถึงเพดานแล้ว discard แท็บเบื้องหลังที่เก่าที่สุดก่อน แล้วจึงให้ site ที่ไม่มี cookie แชร์ process
+- เกณฑ์: 20 แท็บ (static-10 ×2) รวม < 250 MB (`mem.tabs20_total`), `mem.blank_total` < 50 MB, `mem.static10_tab_mean` < 30 MB
+- ไฟล์ที่น่าจะเป็นเจ้าของ: ส่วน lifecycle ใน `crates/patina-browser/src/browser.rs` (ระวังชนกับส่วน renderer ของ MP), `runtime/process.rs`, `patina-platform` (วัดแรม, `ffi`), `patina-render/src/host.rs` (ทิ้ง cache เมื่อถูก freeze)
+
+**BN — benchmark ปิดเฟส + R1**
+
+- วัดทุก key ของ §17 ใน release build ทั้งหมด แล้วเติม `benches/budgets.toml` · key ที่ยังไม่มี: `startup.first_frame_cold_ms`/`_warm_ms` ของ `open` (ตอนนี้ startup job วัด `--version`), `mem.*`, `ipc.roundtrip_us` ข้าม process (debug ได้ 18–81 µs, เป้า < 50 µs ใน release)
+- ลดเวลา `layout.incremental_text_ms` (4.3–6.6 ms, เป้า 2 ms — เจ้าของยอมรับให้เกินไว้ก่อน งานลดเวลาอยู่ที่นี่): เวลาส่วนใหญ่คือ rebuild box tree ทั้งต้น
+- WebP lossy ≈ 55 ms/Mpx (เป้า 15) และ history open บนไฟล์เสียครึ่งหนึ่ง 23–32 ms (เป้า 20)
+- รันบนเครื่อง R1 (ต้องเป็นคน) และบันทึกผล
+
+### 3.4 งานค้างจากเฟส 2 (phase-3.md §21)
+
+pixels-10 ต้องเป็นหน้าไทย 6 + หน้าไทยใหม่ 4 · reftest pending · first-frame และ wall-clock บน R1 · การเปิดหน้าต่างบน Linux/macOS ยังไม่เคยเห็นด้วยตา
+
+## 4. สิ่งที่ต้องให้คนทำหรือเจ้าของตัดสิน
+
+1. **ตรวจด้วยคน:**
+   - หน้าต่างจริงบน 3 OS (Linux ทั้ง X11 และ Wayland): ทดสอบตามรายการในหัวข้อ "ตรวจด้วยคน" ข้างล่าง
+   - ภาพ golden ของ pixels-10 และ `composite-basic.png`
+   - ใช้เป็น browser หลัก 1 สัปดาห์โดย browser process ไม่ crash (เกณฑ์ปิดเฟส)
+2. **ผู้ review module `unsafe`** ของ `patina-platform` และ `patina-sandbox` แยกจากคนเขียน (ADR 0011 ข้อ C.3)
+3. **คำถามที่ยังเปิด:**
+   - Network process บน Windows ต้องจำกัดไฟล์ในเฟส 3 หรือไม่
+   - Error ตอน setup ที่ไม่ใช่ sandbox ควร fail closed ทั้งหมด หรือ retry ได้ (WP-SW ข้อ 5 เสนอ retry)
+   - `open` ถอยไป in-process เมื่อหา path ของ exe หรือคำนวณ build id ไม่ได้ — ตั้งใจให้เป็นแบบนี้หรือไม่
+   - Clipboard ของ Linux/macOS ทำในเฟส 3 หรือไม่ (§23 ข้อ 11)
+   - ADR 0016 (หน้าต่าง) และ 0017 (ฟอนต์) ยังเป็น Proposed
+4. **ADR 0020** ต้องบันทึก feature ใหม่ของ `windows-sys` จาก WP-SB:
+   - `patina-platform`: `Win32_Security_Authorization`, `Win32_Security_Isolation`, `Win32_System_JobObjects`
+   - `patina-sandbox`: `Win32_Foundation`, `Win32_Security`, `Win32_System_JobObjects`, `Win32_System_Registry`, `Win32_System_Threading`
+   - `patina-sandbox` ใช้ `libc` บน unix เพิ่ม
+
+**ตรวจด้วยคน — รายการทดสอบหน้าต่าง:**
+
+- tab: Ctrl/Cmd+T, W, Tab, L
+- back/forward ด้วย Alt+ลูกศรและปุ่มข้างเมาส์, scroll, resize, ย้ายข้ามจอที่ DPI ต่างกัน
+- พิมพ์ไทยผ่าน IME ทั้งในช่อง address และฟอร์ม · preedit ของ IME จีน/ญี่ปุ่น
+- copy/paste ภาษาไทยกับแอปอื่น
+- cursor, title ของหน้าต่าง, การปิดหน้าต่าง, redraw หลัง minimize
+
+## 5. ลำดับที่แนะนำ
+
+1. ดูผล CI ของ PR #5 บน `dd813cf` — ถ้าแดง แก้ก่อน (อ่านด้วย `gh run view <id> --log-failed`)
+2. ให้เจ้าของ review และ merge PR #4 แล้ว PR #5
+3. ทำ WP-SW (§3.1)
+4. เติมรายละเอียด wave C ใน phase-3.md (ระดับเดียวกับ §20.6–§20.7) แล้วทำ LC และ BN
+5. ปิดเฟส: เกณฑ์ §1 + §17 + การตรวจด้วยคน (§4) + อัปเดต §24

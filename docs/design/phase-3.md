@@ -607,6 +607,8 @@ Wave B: **MP** multi-process (§13), **SB** sandbox (§14), **SH** หน้า�
 
 ## 24. สถานะ implementation จริง
 
+สถานะรวมและแผนส่งต่องานทั้งหมด (2026-12-07): [phase-3-handoff.md](phase-3-handoff.md)
+
 | ส่วน | สถานะ | Commit | หมายเหตุ |
 |---|---|---|---|
 | เอกสารนี้ | ร่างแรก + แก้ตาม review (L0/FT, tile grant, browser ↔ network, stub ของ P0) | — | |
