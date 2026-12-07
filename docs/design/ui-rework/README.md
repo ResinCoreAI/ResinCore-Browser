@@ -28,6 +28,40 @@ blue `#1A73E8`, download/update bar 36 px.
 Default vs power users: each direction is designed for everyday users first and names its
 power-user option (a denser setting of the same design, not a different product).
 
+## Fusion: Resin + Transit + Opera + Safari (round 3)
+
+One design with **both** tab layouts: people choose *tabs on top* or *tabs on the side* with a
+switch in the window (แท็บ: ด้านบน | ด้านข้าง), and power users get a compact one-row mode.
+
+| Frame | |
+|---|---|
+| ![6](6-fusion-side-tabs.png) | **Tabs on the side.** Labelled rail (workspaces, pinned sites, downloads, history, bookmarks, settings), tab list as a skytrain line with the Thai title over the host, the layout switch at the top of the panel, update sign, download toast with *เปิดไฟล์*. |
+| ![7](7-fusion-top-tabs.png) | **Tabs on top.** Same rail; tabs in a row, each workspace a coloured line with a station dot under each tab; the loading tab pours amber; big *แท็บใหม่* button; the same switch; update bar under the page. |
+| ![8](8-fusion-newtab.png) | **New tab.** Focused address field with a plain prompt, greeting and BE date, speed-dial tiles with big Thai initials, *เพิ่มเว็บโปรด*, a one-line hint that teaches workspaces. |
+| ![9](9-fusion-compact.png) | **Compact (power users).** Rail and panel hidden; one 44 px row, workspace colour marks between tab groups, the active tab is the address field. |
+
+- **What comes from where**: *Resin*: amber title bar (`#8F4F0B`), loading pours into the tab
+  and the rail's download tile, a finished download stays lit. *Transit*: tab groups as coloured
+  lines with stations, Thai above the host, navy update sign. *Opera*: a labelled left rail with
+  workspaces (one per tab group) and pinned sites; a speed-dial new tab. *Safari*: one unified
+  top bar, the site's name centred in the address field, the full address shown on focus.
+  Window buttons, controls and shortcuts stay Windows.
+- **User-friendly**: every rail icon has a Thai label; tab rows 52 px and buttons 40 px; the
+  security state is the word *ปลอดภัย*; actions name what they do (*อัปเดตเลย*, *เปิดไฟล์*,
+  *เพิ่มเว็บโปรด*); the new tab explains workspaces in one line; Thai initials use Sarabun's
+  looped forms so they read as Thai at a glance.
+- **Sizes**: top bar 52, rail 72, side panel 258 (tab rows 52), top tab strip 54 (tabs 40 high,
+  ≤ 228 wide), compact row 44. Page height vs today: +56 px with side tabs, +2 px with top tabs,
+  +64 px compact.
+- **Colours**: amber `#8F4F0B`, walnut rail `#2A1E14`, panel `#FBF6EE`, strip `#F6ECDF`, lines
+  green `#1F7A35` / blue `#1F5FAE`, sign navy `#10305A`, accent gold `#FFC970` on the bar.
+- **Cost: high, about 8–12 days in all.** Custom caption (as in 1); the side panel and rail move
+  the page origin (as in 2); both tab layouts share one tab model but need two `Layout`s and hit
+  testing; workspaces and groups are new browser state in `browser.rs` (wave C's area), so a
+  first version would ship one workspace and add more after wave C; the toast and the address
+  dropdown need the overlay layer (as in 4); the new-tab page is a browser-drawn page like
+  today's (`PageView`), with tiles needing favicon/image support. Sarabun must be embedded (as in 3).
+
 ## 1 · Resin
 
 ![1](1-resin.png)

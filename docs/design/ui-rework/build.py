@@ -83,6 +83,7 @@ ICONS = {
     "check": '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     "key": '<circle cx="8.5" cy="12" r="3.5"/><path d="M12 12h8M17 12v3"/>',
     "grid": '<rect x="4.5" y="4.5" width="6" height="6" rx="1.5"/><rect x="13.5" y="4.5" width="6" height="6" rx="1.5"/><rect x="4.5" y="13.5" width="6" height="6" rx="1.5"/><rect x="13.5" y="13.5" width="6" height="6" rx="1.5"/>',
+    "gear": '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2.1 2.1M15.9 15.9L18 18M6 18l2.1-2.1M15.9 8.1L18 6"/>',
     "app": '<path fill="currentColor" d="M12 3c3.4 3.6 5.2 6.6 5.2 9.3a5.2 5.2 0 0 1-10.4 0C6.8 9.6 8.6 6.6 12 3z"/>',
 }
 
@@ -145,7 +146,7 @@ PHOTO = ('<div class="photo">'
          '<i style="left:120px;bottom:140px;width:160px;height:34px;background:#8C3B22;border-radius:40px 40px 0 0"></i>'
          '<i style="left:380px;bottom:70px;width:180px;height:56px;background:#E8D2A6;border-radius:4px 4px 0 0"></i>'
          '<i style="left:640px;bottom:24px;width:180px;height:22px;background:#8C3B22;border-radius:0 0 90px 90px"></i>'
-         '<i style="left:980px;top:34px;width:64px;height:64px;background:#F2C14E;border-radius:32px"></i>'
+         '<i style="right:120px;top:34px;width:64px;height:64px;background:#F2C14E;border-radius:32px"></i>'
          '</div>')
 
 PAGE = f"""<div class="pg">
@@ -513,8 +514,263 @@ def m5():
     return page_html("5 · Fluent", css, body)
 
 
+# --------------------------------------------------------------------------------------------
+# 6–8. Fusion: Resin (amber, pour) + Transit (tab lines) + Opera-style rail and speed dial +
+# Safari-style unified bar (centred address that shows the site, progress in the field).
+# User-friendly first: every rail icon has a label, big targets, plain Thai wording.
+# --------------------------------------------------------------------------------------------
+
+FUSION_CSS = """
+.seg { display: flex; height: 30px; border: 1px solid #D8C4A6; border-radius: 6px; overflow: hidden; font-size: 12.5px; background: #fff; flex: none; }
+.seg span { display: flex; align-items: center; gap: 5px; padding: 0 10px; color: #4A3826; }
+.seg span.on { background: #8F4F0B; color: #fff; }
+.seg.full { margin: 0 0 14px; height: 32px; }
+.seg.full span { flex: 1; justify-content: center; }
+.top { height: 52px; flex: none; background: #8F4F0B; display: flex; align-items: center; color: #FFF1DC; position: relative; }
+.top .caps span { color: #FFF1DC; }
+.top .lft { display: flex; align-items: center; gap: 2px; padding-left: 10px; width: 330px; flex: none; }
+.mark { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: #FFC970; }
+.tb { width: 40px; height: 40px; border-radius: 6px; color: #FFF1DC; }
+.tb.off { color: rgba(255,241,220,.42); }
+.mid { flex: 1; display: flex; justify-content: center; min-width: 0; }
+.pill { position: relative; width: 600px; height: 38px; border-radius: 8px; background: rgba(40,20,0,.28); border: 1px solid rgba(255,241,220,.22);
+        display: flex; align-items: center; gap: 10px; padding: 0 6px 0 12px; font-size: 14.5px; overflow: hidden; }
+.pill > * { position: relative; }
+.pill .safe { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; background: #FFF1DC; color: #2F5E1F; font-size: 12.5px; }
+.pill .site { flex: 1; text-align: center; color: #FFFFFF; }
+.pill .site small { color: #FFE2BA; font-size: 12.5px; margin-left: 6px; }
+.pill.focus { background: #FFFDF8; border: 2px solid #FFC970; color: #2B1C0E; }
+.pill.focus .ph { color: #6E5A44; flex: 1; }
+.pill .pour { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(255,201,112,.22); }
+.rt { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
+.body { flex: 1; min-height: 0; display: flex; }
+.rail { width: 72px; flex: none; background: #2A1E14; display: flex; flex-direction: column; align-items: center; padding: 10px 0; gap: 4px; }
+.ri { width: 60px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 7px 0 6px; border-radius: 8px; color: #EADCC8; font-size: 12px; position: relative; }
+.ri .ic { width: 34px; height: 34px; border-radius: 8px; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; }
+.ri.on { background: #3E2D1E; color: #FFFFFF; }
+.ri .ws { width: 34px; height: 34px; border-radius: 17px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 18px; font-family: 'Sarabun', sans-serif; }
+.ri.on .ws { outline: 2px solid #FFC970; outline-offset: 2px; }
+.ri .badge { position: absolute; right: 8px; top: 4px; width: 9px; height: 9px; border-radius: 5px; background: #FFC970; border: 2px solid #2A1E14; }
+.ri .pf { position: absolute; left: 0; bottom: 0; right: 0; height: 62%; background: rgba(255,201,112,.30); }
+.sep { width: 40px; height: 1px; background: #4A3826; margin: 6px 0; }
+.panel { width: 258px; flex: none; background: #FBF6EE; border-right: 1px solid #E9DCC9; display: flex; flex-direction: column; padding: 12px 10px 10px; }
+.ph1 { display: flex; align-items: center; gap: 8px; padding: 0 4px 10px; }
+.ph1 .pl { height: 26px; padding: 0 12px; border-radius: 13px; background: #1F7A35; color: #fff; display: flex; align-items: center; font-size: 13px; }
+.ph1 .n { color: #5F5143; font-size: 12.5px; }
+.lineb { position: relative; padding-left: 24px; }
+.lineb .rl { position: absolute; left: 11px; top: 8px; bottom: 22px; width: 4px; border-radius: 2px; background: #1F7A35; }
+.st { position: relative; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 8px 0 10px; border-radius: 8px; overflow: hidden; }
+.st > * { position: relative; }
+.st .pour { position: absolute; left: 0; top: 0; bottom: 0; width: 64%; background: rgba(214,140,30,.16); }
+.st .dot { position: absolute; left: -19px; top: 20px; width: 12px; height: 12px; border-radius: 6px; background: #FBF6EE; border: 3px solid #1F7A35; }
+.st .tt { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.4; }
+.st .th { font-size: 14px; color: #21170D; }
+.st .en { font-size: 12px; color: #5F5143; }
+.st.on { background: #FFFFFF; border: 1px solid #E2D2BC; }
+.st.on .dot { background: #1F7A35; width: 14px; height: 14px; left: -20px; top: 18px; border-radius: 7px; }
+.st .x { color: #6E5A44; }
+.newt { display: flex; align-items: center; gap: 10px; height: 44px; margin: 6px 0 0 24px; padding: 0 12px; border-radius: 8px; border: 1px dashed #CDB797; color: #4A3826; font-size: 14px; }
+.newt .k { margin-left: auto; font-size: 12px; color: #6E5A44; }
+.sign { margin-top: auto; background: #10305A; color: #fff; border-radius: 8px; padding: 12px; font-size: 13.5px; }
+.sign small { display: block; color: #C3D1E4; font-size: 12px; margin: 2px 0 10px; }
+.sign .row2 { display: flex; gap: 8px; }
+.sign .pb { flex: 1; height: 34px; border-radius: 6px; background: #fff; color: #10305A; display: flex; align-items: center; justify-content: center; }
+.sign .gb { height: 34px; padding: 0 12px; border-radius: 6px; color: #DCE5F1; display: flex; align-items: center; border: 1px solid #3A5A84; }
+.content { flex: 1; min-width: 0; position: relative; }
+.toast { position: absolute; left: 16px; bottom: 16px; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 8px 0 14px; border-radius: 8px; background: #FFFFFF; border: 1px solid #E2D2BC; font-size: 13.5px; color: #21170D; }
+.toast .lit { width: 10px; height: 10px; border-radius: 5px; background: #B4680F; }
+.toast .act { height: 34px; padding: 0 14px; border-radius: 6px; background: #8F4F0B; color: #fff; display: flex; align-items: center; }
+.toast .sub { color: #5F5143; font-size: 12.5px; }
+"""
+
+
+def fusion_top(pill_html):
+    return (f'<div class="top"><div class="lft"><span class="mark">{icon("app", "width:20px;height:20px")}</span>'
+            f'<span class="btn tb">{icon("side", "width:19px;height:19px")}</span>'
+            f'<span class="btn tb">{icon("back", "width:19px;height:19px")}</span>'
+            f'<span class="btn tb off">{icon("fwd", "width:19px;height:19px")}</span>'
+            f'<span class="btn tb">{icon("reload", "width:19px;height:19px")}</span></div>'
+            f'<div class="mid">{pill_html}</div>'
+            f'<div class="rt"><span class="btn tb">{icon("star", "width:19px;height:19px")}</span>'
+            f'<span class="btn tb">{icon("menu", "width:19px;height:19px")}</span></div>{caps(52, "#FFF1DC")}</div>')
+
+
+def fusion_rail(on="trip", dl_badge=True):
+    def ri(label, inner, cls=""):
+        return f'<div class="ri {cls}">{inner}<span>{label}</span></div>'
+    ws = (ri("ทริป", '<span class="ws" style="background:#1F7A35">ท</span>', "on" if on == "trip" else "") +
+          ri("งาน", '<span class="ws" style="background:#1F5FAE">ง</span>') +
+          ri("เพิ่ม", f'<span class="ic" style="border:1px dashed #6E5A44">{icon("plus", "width:18px;height:18px")}</span>'))
+    pins = (ri("อีเมล", f'<span class="ic" style="background:#2D6BCF;color:#fff;font-size:15px">M</span>') +
+            ri("ปฏิทิน", f'<span class="ic" style="background:#17775E;color:#fff;font-size:15px">C</span>'))
+    badge = '<span class="badge"></span>' if dl_badge else ""
+    tools = (ri("ดาวน์โหลด", f'<span class="ic" style="background:#3E2D1E"><span class="pf"></span>{icon("dl", "width:19px;height:19px;position:relative")}</span>{badge}') +
+             ri("ประวัติ", f'<span class="ic">{icon("hist", "width:19px;height:19px")}</span>') +
+             ri("บุ๊กมาร์ก", f'<span class="ic">{icon("book", "width:19px;height:19px")}</span>'))
+    settings = f'<span class="ic">{icon("gear", "width:19px;height:19px")}</span>'
+    return f'<div class="rail">{ws}<div class="sep"></div>{pins}<div class="sep"></div>{tools}<span class="grow"></span>{ri("ตั้งค่า", settings)}</div>'
+
+
+def tab_switch(on, full=False):
+    top = ' class="on"' if on == "top" else ""
+    side = ' class="on"' if on == "side" else ""
+    return (f'<div class="seg{" full" if full else ""}" title="แสดงแท็บ"><span{top}>{icon("tab", "width:14px;height:14px")}ด้านบน</span>'
+            f'<span{side}>{icon("side", "width:14px;height:14px")}ด้านข้าง</span></div>')
+
+
+def fusion_panel(active):
+    rows = [
+        ("T", "#A65A0B", "คู่มือเที่ยวตลาดน้ำอัมพวา", "travel.example", "page"),
+        ("S", "#2E7D4F", "สูตรต้มยำกุ้งน้ำข้น ก็ได้ไม่ยาก", "กำลังโหลด… recipes.example", "loading"),
+        ("R", "#3F5FA8", "จองตั๋วรถไฟ กรุงเทพฯ–หัวหิน", "rail.example", ""),
+    ]
+    if active == "newtab":
+        rows.append(("+", "#8F4F0B", "แท็บใหม่", "New tab", "newtab"))
+    out = []
+    for letter, col, th, en, st in rows:
+        on = (st == "page" and active == "page") or (st == "newtab")
+        lead = spin("#E9DCC9", "#B4680F", 15) if st == "loading" else fav(letter, col, 18)
+        pour = '<span class="pour"></span>' if st == "loading" else ""
+        x = f'<span class="x">{icon("close", "width:15px;height:15px")}</span>' if on else ""
+        out.append(f'<div class="st{" on" if on else ""}">{pour}<span class="dot"></span>{lead}'
+                   f'<span class="tt"><span class="th ell">{th}</span><span class="en ell">{en}</span></span>{x}</div>')
+    return (f'<div class="panel">{tab_switch("side", True)}<div class="ph1"><span class="pl">ทริปอัมพวา</span><span class="n">{len(rows)} แท็บ</span></div>'
+            f'<div class="lineb"><span class="rl"></span>{"".join(out)}</div>'
+            f'<div class="newt">{icon("plus", "width:18px;height:18px")}<span>เปิดแท็บใหม่</span><span class="k">Ctrl T</span></div>'
+            f'<div class="sign">มีรุ่นใหม่ 0.4.0 พร้อมติดตั้ง<small>ปิดแล้วเปิดใหม่เพื่ออัปเดต · Restart to update</small>'
+            f'<div class="row2"><span class="pb">อัปเดตเลย</span><span class="gb">ภายหลัง</span></div></div></div>')
+
+
+def m6():
+    pill = (f'<div class="pill"><span class="safe">{icon("lock", "width:13px;height:13px")}ปลอดภัย</span>'
+            f'<span class="site">travel.example<small>คู่มือเที่ยวตลาดน้ำอัมพวา</small></span>'
+            f'<span class="btn tb" style="width:30px;height:30px">{icon("search", "width:16px;height:16px")}</span></div>')
+    toast = (f'<div class="toast"><span class="lit"></span><span>photos-amphawa.zip</span><span class="sub">ดาวน์โหลดเสร็จแล้ว</span>'
+             f'<span class="act">เปิดไฟล์</span><span class="btn" style="width:32px;height:32px;color:#6E5A44">{icon("close", "width:15px;height:15px")}</span></div>')
+    body = f"""<div class="win">{fusion_top(pill)}
+<div class="body">{fusion_rail()}{fusion_panel('page')}
+<div class="content">{PAGE}{toast}</div></div></div>"""
+    return page_html("6 · Fusion: tabs on the side", FUSION_CSS, body)
+
+
+NT_CSS = """
+.nt { height: 100%; background: #FFFDF8; display: flex; flex-direction: column; align-items: center; padding-top: 70px; }
+.nt h1 { font-weight: normal; font-size: 30px; color: #21170D; }
+.nt .d { color: #5F5143; font-size: 14px; margin: 4px 0 34px; }
+.dial { display: grid; grid-template-columns: repeat(4, 196px); gap: 18px; }
+.tile { height: 150px; border-radius: 10px; background: #fff; border: 1px solid #E9DCC9; display: flex; flex-direction: column; overflow: hidden; }
+.tile .art { flex: 1; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 34px; font-family: 'Sarabun', sans-serif; }
+.tile .lb { height: 52px; padding: 7px 12px; line-height: 1.35; }
+.tile .lb b { font-weight: normal; display: block; font-size: 14px; color: #21170D; }
+.tile .lb span { font-size: 12px; color: #5F5143; }
+.tile.add { border-style: dashed; border-color: #CDB797; align-items: center; justify-content: center; color: #4A3826; gap: 8px; font-size: 14px; }
+.hint { margin-top: 30px; display: flex; gap: 10px; align-items: center; color: #4A3826; font-size: 13.5px; background: #F6EDE0; border-radius: 8px; padding: 10px 14px; }
+"""
+
+
+def m7():
+    pill = (f'<div class="pill focus">{icon("search", "width:17px;height:17px;color:#8F4F0B")}'
+            f'<span class="ph">พิมพ์ชื่อเว็บหรือคำที่อยากค้นหา</span>'
+            f'<span style="font-size:12px;color:#6E5A44;padding-right:8px">Enter เพื่อไป</span></div>')
+    tiles = [("ข่าววันนี้", "news.example", "#B3261E", "ข"), ("ธนาคาร", "bank.example", "#1F5FAE", "ธ"),
+             ("ช้อปปิ้ง", "shop.example", "#C2410C", "ช"), ("ยื่นภาษีออนไลน์", "tax.example", "#13284B", "ภ"),
+             ("แผนที่", "maps.example", "#1F7A35", "แ"), ("ห้องเรียน", "learn.example", "#6A4C93", "ร"),
+             ("สูตรอาหาร", "recipes.example", "#2E7D4F", "ส")]
+    t = "".join(f'<div class="tile"><div class="art" style="background:{c}">{l}</div><div class="lb"><b>{n}</b><span>{h}</span></div></div>' for n, h, c, l in tiles)
+    t += f'<div class="tile add">{icon("plus", "width:22px;height:22px")}<span>เพิ่มเว็บโปรด</span></div>'
+    nt = (f'<div class="nt"><h1>สวัสดีตอนเย็น</h1><div class="d">วันจันทร์ที่ 7 ธันวาคม 2569 · Good evening</div>'
+          f'<div class="dial">{t}</div>'
+          f'<div class="hint">{icon("info", "width:18px;height:18px;color:#8F4F0B")}แท็บของทริปนี้อยู่ทางซ้าย กด “งาน” ที่แถบซ้ายเพื่อสลับไปชุดแท็บงาน</div></div>')
+    body = f"""<div class="win">{fusion_top(pill)}
+<div class="body">{fusion_rail(dl_badge=False)}{fusion_panel('newtab')}
+<div class="content">{nt}</div></div></div>"""
+    return page_html("8 · Fusion: new tab", FUSION_CSS + NT_CSS, body)
+
+
+CP_CSS = """
+.row { height: 44px; flex: none; background: #8F4F0B; display: flex; align-items: center; gap: 4px; padding-left: 8px; color: #FFF1DC; }
+.row .caps span { color: #FFF1DC; }
+.ct { position: relative; height: 32px; width: 150px; flex: 0 1 150px; min-width: 40px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 6px; font-size: 12.5px; overflow: hidden; }
+.ct > * { position: relative; }
+.ct .pour { position: absolute; left: 0; top: 0; bottom: 0; width: 64%; background: rgba(255,201,112,.22); }
+.ct.on { flex: 0 1 520px; width: 520px; background: rgba(40,20,0,.28); border: 1px solid rgba(255,241,220,.3); font-size: 13.5px; }
+.ct.on .safe { display: flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 11px; background: #FFF1DC; color: #2F5E1F; font-size: 12px; }
+.ct.pin { width: 36px; flex: none; padding: 0 9px; }
+.lg { width: 4px; height: 20px; border-radius: 2px; margin: 0 4px; }
+.cnt { height: 24px; padding: 0 8px; border: 1px solid rgba(255,241,220,.4); border-radius: 5px; font-size: 12px; display: flex; align-items: center; }
+"""
+
+
+def m8():
+    tabs = (f'<div class="ct pin">{fav("M", "#2D6BCF")}</div><div class="ct pin">{fav("C", "#17775E")}</div>'
+            f'<span class="lg" style="background:#5FD07A"></span>'
+            f'<div class="ct on">{fav("T", "#A65A0B")}<span class="safe">{icon("lock", "width:12px;height:12px")}ปลอดภัย</span>'
+            f'<span class="grow ell">travel.example<span style="color:#FFE2BA">{PATH}</span></span>'
+            f'<span class="btn" style="width:26px;height:26px">{icon("star", "width:15px;height:15px")}</span></div>'
+            f'<div class="ct"><span class="pour"></span>{spin("rgba(255,230,190,.35)", "#FFC970", 13)}<span class="grow ell">สูตรต้มยำกุ้งน้ำข้น</span></div>'
+            f'<div class="ct">{fav("R", "#3F5FA8")}<span class="grow ell">จองตั๋วรถไฟ กรุงเทพฯ–หัวหิน</span></div>'
+            f'<span class="lg" style="background:#7FB0F0"></span>'
+            f'<div class="ct">{fav("V", "#6A4C93")}<span class="grow ell">Vec in std::vec — Rust</span></div>')
+    body = f"""<div class="win"><div class="row"><span class="mark">{icon("app", "width:18px;height:18px")}</span>
+<span class="btn tb">{icon('side', 'width:18px;height:18px')}</span><span class="btn tb">{icon('back', 'width:18px;height:18px')}</span><span class="btn tb">{icon('reload', 'width:18px;height:18px')}</span>
+{tabs}<span class="btn tb">{icon('plus', 'width:18px;height:18px')}</span><span class="cnt">7</span><span class="grow"></span>
+<span class="btn tb">{icon('dl', 'width:18px;height:18px')}</span><span class="btn tb">{icon('menu', 'width:18px;height:18px')}</span>{caps(44, '#FFF1DC')}</div>
+<div class="content" style="flex:1;min-height:0">{PAGE}</div></div>"""
+    return page_html("9 · Fusion: compact", FUSION_CSS + CP_CSS, body)
+
+
+
+TOP_CSS = """
+.strip { height: 54px; flex: none; background: #F6ECDF; border-bottom: 1px solid #E2D2BC; display: flex; align-items: center; gap: 6px; padding: 0 12px; }
+.gl { display: flex; align-items: center; gap: 4px; padding-bottom: 2px; }
+.gp { height: 26px; padding: 0 12px; border-radius: 13px; color: #fff; display: flex; align-items: center; font-size: 13px; margin-right: 4px; flex: none; }
+.ht { position: relative; height: 40px; width: 228px; flex: 0 1 228px; min-width: 90px; display: flex; align-items: center; gap: 9px; padding: 0 8px 0 12px; border-radius: 8px; font-size: 13.5px; color: #3A2C1E; overflow: hidden; }
+.ht > * { position: relative; }
+.ht .ln { position: absolute; left: 0; right: -4px; bottom: 0; height: 4px; }
+.ht .dt { position: absolute; left: 16px; bottom: -4px; width: 12px; height: 12px; border-radius: 6px; background: #F6ECDF; border: 3px solid; }
+.ht.on { background: #fff; border: 1px solid #E2D2BC; color: #21170D; }
+.ht .pour { position: absolute; left: 0; top: 0; bottom: 0; width: 64%; background: rgba(214,140,30,.16); }
+.ht .x { color: #6E5A44; }
+.addt { height: 38px; padding: 0 12px; border-radius: 8px; border: 1px dashed #CDB797; display: flex; align-items: center; gap: 6px; color: #4A3826; font-size: 13.5px; flex: none; }
+.upd { position: absolute; left: 0; right: 0; bottom: 0; height: 56px; display: flex; align-items: center; gap: 14px; padding: 0 16px; background: #10305A; color: #fff; font-size: 14px; }
+.upd small { color: #C3D1E4; font-size: 12px; margin-left: 8px; }
+.upd .pb { height: 36px; padding: 0 18px; border-radius: 6px; background: #fff; color: #10305A; display: flex; align-items: center; }
+.upd .gb { height: 36px; padding: 0 14px; border-radius: 6px; color: #DCE5F1; display: flex; align-items: center; border: 1px solid #3A5A84; }
+"""
+
+
+def m_head():
+    pill = (f'<div class="pill"><span class="safe">{icon("lock", "width:13px;height:13px")}ปลอดภัย</span>'
+            f'<span class="site">travel.example<small>คู่มือเที่ยวตลาดน้ำอัมพวา</small></span>'
+            f'<span class="btn tb" style="width:30px;height:30px">{icon("search", "width:16px;height:16px")}</span></div>')
+
+    def ht(letter, col, title, line, on=False, loading=False):
+        lead = spin("#E9DCC9", "#B4680F", 15) if loading else fav(letter, col, 18)
+        pour = '<span class="pour"></span>' if loading else ""
+        fill = f"background:{line};" if on else ""
+        x = f'<span class="x">{icon("close", "width:15px;height:15px")}</span>' if on else ""
+        return (f'<div class="ht{" on" if on else ""}">{pour}<span class="ln" style="background:{line}"></span>'
+                f'<span class="dt" style="border-color:{line};{fill}"></span>{lead}<span class="grow ell">{title}</span>{x}</div>')
+    g1 = ('<div class="gl"><span class="gp" style="background:#1F7A35">ทริป</span>' +
+          ht("T", "#A65A0B", "คู่มือเที่ยวตลาดน้ำอัมพวา", "#1F7A35", on=True) +
+          ht("S", "#2E7D4F", "สูตรต้มยำกุ้งน้ำข้น", "#1F7A35", loading=True) +
+          ht("R", "#3F5FA8", "จองตั๋วรถไฟ กรุงเทพฯ–หัวหิน", "#1F7A35") + "</div>")
+    g2 = ('<div class="gl"><span class="gp" style="background:#1F5FAE">งาน</span>' +
+          ht("V", "#6A4C93", "Vec in std::vec — Rust", "#1F5FAE") + "</div>")
+    strip = (f'<div class="strip">{g1}{g2}<span class="addt">{icon("plus", "width:17px;height:17px")}แท็บใหม่</span>'
+             f'<span class="grow"></span>{tab_switch("top")}</div>')
+    upd = ('<div class="upd">' + icon("up", "width:20px;height:20px") +
+           '<span class="grow">มีรุ่นใหม่ 0.4.0 พร้อมติดตั้ง<small>ปิดแล้วเปิดใหม่เพื่ออัปเดต · Restart to update</small></span>'
+           '<span class="pb">อัปเดตเลย</span><span class="gb">ภายหลัง</span></div>')
+    body = f"""<div class="win">{fusion_top(pill)}
+<div class="body">{fusion_rail()}<div style="flex:1;min-width:0;display:flex;flex-direction:column">{strip}
+<div class="content" style="flex:1;min-height:0">{PAGE}{upd}</div></div></div></div>"""
+    return page_html("7 · Fusion: tabs on top", FUSION_CSS + TOP_CSS, body)
+
+
 MOCKUPS = [
     ("1-resin", m1), ("2-transit", m2), ("3-official-thai", m3), ("4-lacquer", m4), ("5-fluent", m5),
+    ("6-fusion-side-tabs", m6), ("7-fusion-top-tabs", m_head), ("8-fusion-newtab", m7), ("9-fusion-compact", m8),
 ]
 
 
