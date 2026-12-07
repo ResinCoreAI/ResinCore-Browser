@@ -34,7 +34,7 @@ Shared invariants:
 | `ShmMapping::read_at` copy | M1 + bounds `offset + len <= mapped len` (checked with `checked_add`). The peer may write concurrently: callers get some mix of bytes and treat them as untrusted (copy, then validate). Formally a cross-process race on non-atomic memory; this is the standard IPC pattern and nothing in this process holds a reference to the bytes. |
 | `ShmMapping::write_at` copy | As above, plus the view was mapped with write access (`writable` is set only then). |
 
-## `src/ffi/windows.rs` (49)
+## `src/ffi/windows.rs` (50)
 
 | Function | Calls | Invariant |
 |---|---|---|
