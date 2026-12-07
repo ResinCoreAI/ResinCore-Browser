@@ -27,14 +27,21 @@
 //!
 //! # Known approximations (phase 2)
 //!
-//! - `vertical-align` is always `baseline`; tables are laid out as nested blocks; `<img>` is a
-//!   replaced box sized by its `width`/`height` attributes or its alt text.
+//! - `vertical-align` is always `baseline`; tables are laid out as nested blocks.
 //! - Preserved tabs advance a fixed 8 spaces (no tab stops).
 //! - An absolutely positioned box whose nearest positioned ancestor is an inline box uses
 //!   the nearest block container instead (CSS 2.1 §10.1 item 4 wants the inline's box).
 //! - The walk that collapses a box's top margin with its first descendants stops after
 //!   4,096 boxes (deeper margins are ignored; pathological inputs only).
 //! - Shaping runs longer than 256 KiB are shaped in pieces cut after a space.
+//!
+//! # Known approximations (phase 3, positioning and replaced elements)
+//!
+//! - Replaced elements are sized from a [`ReplacedSource`] (natural size, attributes, CSS);
+//!   without one, `<img>` falls back to its `width`/`height` attributes or its alt text.
+//! - Intrinsic size keywords (`fit-content`, `min-content`, `max-content`) are not supported.
+//! - A sticky box's offset is computed at paint time from its scrollport and containing block;
+//!   hit testing does not yet apply it (nor scroll container offsets).
 //!
 //! # Limits and safety
 //!

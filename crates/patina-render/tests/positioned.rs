@@ -166,7 +166,7 @@ fn scroll_container_offset_moves_content_inside_its_clip() {
 }
 
 #[test]
-fn overflow_axes_clip_separately_and_clip_is_not_a_scroll_container() {
+fn overflow_x_hidden_scrolls_both_axes_and_clip_is_not_a_scroll_container() {
     let html = r##"<body style="margin:0">
 <div id=x style="overflow-x:hidden;overflow-y:visible;width:50px;height:50px">
   <div style="width:100px;height:100px;background:#f00"></div></div>
@@ -176,10 +176,12 @@ fn overflow_axes_clip_separately_and_clip_is_not_a_scroll_container() {
     let (w, h) = (200, 300);
     let mut p = page(html, w, h);
     let c = paint_at(&mut p, 0, w, h);
-    // overflow-x: hidden clips columns only... and makes overflow-y compute to auto, so the
-    // box is a scroll container on both axes.
+    // `overflow-x: hidden` makes `overflow-y: visible` compute to `auto`, so the box is a
+    // scroll container that clips on both axes.
     assert_eq!(px(&c, 25, 25), RED);
     assert_eq!(px(&c, 75, 25), WHITE);
+    assert_eq!(px(&c, 25, 75), WHITE);
+    assert!(p.element_scroll(by_id(&p, "x")).is_some());
     // overflow: clip clips both axes without scrolling.
     assert_eq!(px(&c, 25, 135), BLUE);
     assert_eq!(px(&c, 75, 135), WHITE);

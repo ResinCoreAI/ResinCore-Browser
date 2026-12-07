@@ -30,8 +30,10 @@ pub trait FragmentSource {
 pub struct FragmentView<'a> {
     /// What the fragment draws.
     pub kind: FragmentKindView<'a>,
-    /// Children, painted in index order after this fragment's own background and border.
-    /// Layout must order children in CSS painting order (CSS 2.1 Appendix E, simplified).
+    /// Children in tree order. The display-list builder derives the CSS 2.1 Appendix E paint
+    /// order from each fragment's [`PaintView`] (layer, z, stacking context, tree order); with
+    /// [`PaintView::default`] everywhere that is plain index order after this fragment's own
+    /// background and border.
     pub children: Range<u32>,
     /// Clip for the children only (from `overflow: hidden`), in document coordinates. The
     /// fragment's own background and border are not clipped by it.
