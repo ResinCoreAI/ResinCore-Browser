@@ -1343,6 +1343,12 @@ impl Browser {
                 );
             }
         }
+        // A tab without a renderer gets one now, for the site asked for, so it starts while
+        // the request runs; `start_document` switches it if the response is of another site.
+        if self.tabs[ti].renderer.is_none() {
+            let site = renderer_site(u.as_str());
+            self.spawn(ti, &site);
+        }
         let req = self.new_net_request(NetPurpose::Document {
             tab: self.tabs[ti].id,
         });
