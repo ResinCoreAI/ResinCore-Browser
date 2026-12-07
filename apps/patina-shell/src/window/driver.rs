@@ -454,7 +454,7 @@ mod tests {
     use std::cell::RefCell;
     use std::io::{Read as _, Write as _};
     use std::net::{TcpListener, TcpStream};
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::rc::Rc;
     use std::time::{Duration, Instant};
 
@@ -700,22 +700,27 @@ mod tests {
         let _ = s.write_all(reply.as_bytes());
     }
 
-    /// The `resincore` binary cargo built next to this test binary (`target/<profile>/`):
-    /// unit tests cannot name it with `CARGO_BIN_EXE_resincore`, and the test binary itself
-    /// cannot play a child role.
+    /// The `resincore` binary cargo built for this test run (the test binary itself cannot
+    /// play a child role): `CARGO_BIN_EXE_resincore` where cargo gives it to unit tests, else
+    /// the first `resincore` file in a directory above this test binary (`target/<profile>/`;
+    /// the test binary may sit in `deps/` or deeper in the build directory).
     fn built_binary() -> PathBuf {
+        if let Some(bin) = option_env!("CARGO_BIN_EXE_resincore") {
+            return PathBuf::from(bin);
+        }
         let test = std::env::current_exe().expect("test binary");
-        let dir = test
-            .parent()
-            .and_then(Path::parent)
-            .expect("target directory");
-        let bin = dir.join(format!("resincore{}", std::env::consts::EXE_SUFFIX));
-        assert!(
-            bin.is_file(),
-            "{} is missing: `cargo test -p patina-shell` builds it before the tests run",
-            bin.display()
-        );
-        bin
+        let name = format!("resincore{}", std::env::consts::EXE_SUFFIX);
+        test.ancestors()
+            .skip(1)
+            .map(|dir| dir.join(&name))
+            .find(|bin| bin.is_file())
+            .unwrap_or_else(|| {
+                panic!(
+                    "no {name} above {}: `cargo test -p patina-shell` builds it before the \
+                     tests run",
+                    test.display()
+                )
+            })
     }
 
     /// Whether process `pid` runs (a zombie does not), by OS means: `tasklist` on Windows,
