@@ -33,9 +33,10 @@
 //!
 //! # Known approximations
 //!
-//! - Absolutely positioned children get the static position of the content-box start
-//!   (§4.1 wants the position of a sole flex item aligned with `justify-content` and
-//!   `align-self`; `AbsEntry` can only carry a point, see the WP-L2 report).
+//! - Absolutely positioned children get the static position of a sole flex item (§4.1)
+//!   only in the axes where their size is a fixed length; elsewhere the content-box start
+//!   (the size is known only after `positioned` lays the box out, and `AbsEntry` carries a
+//!   point, see the WP-L2 report).
 //! - The intrinsic sizes of a container use its items' min-/max-content contributions, not
 //!   the §9.9.1 flex-fraction algorithm (as the major engines do).
 //! - `visibility: collapse` items are laid out as `hidden`; `last baseline` aligns last
@@ -619,7 +620,7 @@ fn row_cross(engine: &mut Engine<'_>, c: &mut Container) {
         // A stretched size is definite (§9.8): lay the item out again whenever it was laid out
         // without it and its content can see the difference.
         let needs = laid_spec != Some(target);
-        let dep = engine.flex.dep.get(it.bx as usize).copied().unwrap_or(true);
+        let dep = reads_height(engine, it.bx, target < it.content_h);
         let budget = needs && dep && may_relayout(engine, it.bx);
         let it = &mut c.items[i];
         it.cross = target;
@@ -735,7 +736,7 @@ fn column_main(engine: &mut Engine<'_>, c: &mut Container) {
         } else {
             it.laid_w
         };
-        let dep = engine.flex.dep.get(it.bx as usize).copied().unwrap_or(true);
+        let dep = reads_height(engine, it.bx, it.main < it.content_h);
         let definite = it.main != it.content_h || c.spec_h.is_some();
         let needs = w != it.laid_w || (definite && dep);
         let budget = needs && may_relayout(engine, it.bx);
@@ -1002,6 +1003,65 @@ fn line_of(c: &Container, i: usize) -> Line {
 
 // ------------------------------------------------------------------ item layouts
 
+/// Offset of the margin box of an absolutely positioned child `s` from the content-box start
+/// of the container: where it would sit as the sole flex item (§4.1), aligned by
+/// `justify-content` and `align-self` (`stretch` and baselines as start; `safe` is not
+/// distinguished by the style system). Auto margins count as zero. An axis whose size is not a fixed length is
+/// left at the start (the size is only known once the box is laid out).
+fn abs_static_offset(c: &Container, s: &LayoutStyle) -> (i32, i32) {
+    let e = edges(s, c.inner_w);
+    let outer = |spec: Length, pb: i32, m: i32| match spec {
+        Length::Px(v) => Some(add(add(content_from_spec(s, v, pb), pb), m)),
+        _ => None,
+    };
+    let w = outer(
+        s.width,
+        add(e.padding.horizontal(), e.border.horizontal()),
+        e.margin.horizontal(),
+    );
+    let h = outer(
+        s.height,
+        add(e.padding.vertical(), e.border.vertical()),
+        e.margin.vertical(),
+    );
+    let (main_size, cross_size) = if c.row { (w, h) } else { (h, w) };
+    // Fraction of the free space before the box: 0 start, 1 centre, 2 end (halves).
+    let main_at = match c.style.justify_content {
+        JustifyContent::FlexEnd | JustifyContent::End => 2,
+        JustifyContent::Right if c.row => 2,
+        JustifyContent::Center | JustifyContent::SpaceAround | JustifyContent::SpaceEvenly => 1,
+        _ => 0,
+    };
+    let main_at = if c.main_rev { 2 - main_at } else { main_at };
+    let cross_at = match s.align_self.unwrap_or(c.style.align_items) {
+        AlignItems::FlexEnd | AlignItems::End | AlignItems::SelfEnd => 2,
+        AlignItems::Center => 1,
+        _ => 0,
+    };
+    let cross_at = if c.wrap_rev { 2 - cross_at } else { cross_at };
+    let place = |size: Option<i32>, inner: i32, at: i32| match size {
+        Some(sz) => {
+            // Unsafe alignment (the default for the static position): an overflowing box
+            // aligned to the end sticks out at the start.
+            let free = sub(inner, sz);
+            ((i64::from(free) * i64::from(at)) / 2) as i32
+        }
+        None => 0,
+    };
+    let main = place(main_size, c.inner_main, main_at);
+    let cross = place(cross_size, c.inner_cross, cross_at);
+    if c.row { (main, cross) } else { (cross, main) }
+}
+
+/// Whether the layout of item `bx` can change when it is given a definite height; `shorter`
+/// when that height is below the height its content took. [`flex_reads_height`] assumes
+/// a height at least as tall as the content, so a flex container made shorter is always
+/// laid out again (its items may shrink).
+fn reads_height(engine: &Engine<'_>, bx: u32, shorter: bool) -> bool {
+    engine.flex.dep.get(bx as usize).copied().unwrap_or(true)
+        || (shorter && intrinsic::is_flex_container(engine.st, bx))
+}
+
 /// Allow one more second layout of `bx` (and its subtree) in this pass?
 fn may_relayout(engine: &mut Engine<'_>, bx: u32) -> bool {
     let n = engine.st.boxes.len() as u64;
@@ -1214,15 +1274,17 @@ fn place(engine: &mut Engine<'_>, c: &mut Container) {
         }
         engine.attach(parent, it.frag);
     }
-    // Absolutely positioned children: static position at the content-box start.
+    // Absolutely positioned children: static position as if each were the sole flex item
+    // (§4.1), for the axes in which its size is known before it is laid out.
     for &a in &c.abs {
         let cb = st.bx(a).map_or(0, |b| b.cb);
+        let (dx, dy) = abs_static_offset(c, st.style(a));
         engine.abs.push(AbsEntry {
             bx: a,
             cb,
             static_frag: parent,
-            sx: cx,
-            sy: cy,
+            sx: add(cx, dx),
+            sy: add(cy, dy),
             done: false,
         });
         let idx = (engine.abs.len() - 1) as u32;

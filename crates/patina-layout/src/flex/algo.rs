@@ -158,8 +158,9 @@ pub(crate) enum Distribute {
 }
 
 /// `(offset of the first box, space added between boxes)` for `n` boxes and `free` space.
-/// Space-* values fall back as CSS Flexbox 1 §8.2 says when `free` is negative (or for one
-/// box).
+/// Space-* values fall back as CSS Flexbox 1 §8.2 (current text) says when `free` is
+/// negative: `space-between` to `flex-start`, `space-around` / `space-evenly` to
+/// `safe center`, which is the start when the boxes overflow.
 pub(crate) fn distribute(how: Distribute, free: i32, n: usize) -> (i32, i32) {
     let n32 = i32::try_from(n).unwrap_or(i32::MAX).max(1);
     match how {
@@ -175,7 +176,8 @@ pub(crate) fn distribute(how: Distribute, free: i32, n: usize) -> (i32, i32) {
         }
         Distribute::SpaceAround => {
             if free <= 0 {
-                (free / 2, 0)
+                // `safe center`: overflow goes to the end side.
+                (0, 0)
             } else {
                 let each = free / n32;
                 (each / 2, each)
@@ -183,7 +185,8 @@ pub(crate) fn distribute(how: Distribute, free: i32, n: usize) -> (i32, i32) {
         }
         Distribute::SpaceEvenly => {
             if free <= 0 {
-                (free / 2, 0)
+                // `safe center`: overflow goes to the end side.
+                (0, 0)
             } else {
                 let each = free / (n32 + 1);
                 (each, each)
@@ -273,7 +276,8 @@ mod tests {
         assert_eq!(distribute(Distribute::SpaceBetween, 90, 4), (0, 30));
         assert_eq!(distribute(Distribute::SpaceBetween, -10, 4), (0, 0));
         assert_eq!(distribute(Distribute::SpaceAround, 80, 4), (10, 20));
-        assert_eq!(distribute(Distribute::SpaceAround, -10, 4), (-5, 0));
+        assert_eq!(distribute(Distribute::SpaceAround, -10, 4), (0, 0));
+        assert_eq!(distribute(Distribute::SpaceEvenly, -10, 4), (0, 0));
         assert_eq!(distribute(Distribute::SpaceEvenly, 100, 4), (20, 20));
         assert_eq!(distribute(Distribute::Center, 10, 1), (5, 0));
     }

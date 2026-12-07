@@ -551,7 +551,9 @@ impl Builder<'_> {
             };
             if flex_item {
                 // An absolutely positioned child of a flex container is not a flex item: it
-                // joins the child list, where flex layout gives it its static position.
+                // joins the child list, where flex layout gives it its static position. It
+                // ends the current run of text: what follows is another anonymous item.
+                self.split_for_block(ci)?;
                 let parent = self.container_box(ci);
                 self.append_child(parent, bx);
                 return self.open_container(

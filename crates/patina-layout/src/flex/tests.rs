@@ -121,9 +121,22 @@ fn static_position_of_absolute_child() {
         r#"<body style="margin:0"><div style="display:flex;position:relative;padding:5px;width:100px">
         <div style="width:30px;height:10px"></div><div id=p style="position:absolute;width:5px;height:5px"></div></div>"#,
     );
-    // Not a flex item: its static position is the content-box start, ignoring the item.
+    // Not a flex item: placed as if it were the only item (start alignment here).
     let (x, y, _, _) = rect(&b, "p");
     assert_eq!((x, y), (5, 5));
+}
+
+#[test]
+fn static_position_follows_container_alignment() {
+    let b = lay(
+        r#"<body style="margin:0"><div style="display:flex;position:relative;width:200px;height:100px;
+        justify-content:center;align-items:flex-end">
+        <div id=p style="position:absolute;width:50px;height:20px;margin-left:10px"></div>
+        <div id=q style="position:absolute;width:50px;height:20px;align-self:center"></div></div>"#,
+    );
+    // Margin box 60 wide centred in 200: margin edge at 70, border box at 80; bottom at 100.
+    assert_eq!(rect(&b, "p"), (80, 80, 50, 20));
+    assert_eq!(rect(&b, "q"), (75, 40, 50, 20));
 }
 
 #[test]
@@ -133,6 +146,52 @@ fn intrinsic_width_of_floated_row() {
         <div style="width:30px;height:5px"></div><div style="width:20px;height:5px;margin-left:-10px"></div></div>"#,
     );
     assert_eq!(rect(&b, "c").2, 30 + 4 + 20 - 10);
+}
+
+#[test]
+fn relative_item_is_laid_out() {
+    let b = lay(
+        r#"<body style="margin:0"><div style="display:flex;width:100px;height:100px">
+        <div id=a style="width:50px;height:50px;position:relative;top:50px;left:50px">
+        <div id=k style="position:absolute;width:50px;height:50px;left:100%;top:100%"></div></div></div>"#,
+    );
+    assert_eq!(rect(&b, "a"), (50, 50, 50, 50));
+    assert_eq!(rect(&b, "k"), (100, 100, 50, 50));
+}
+
+#[test]
+fn abspos_child_splits_text_runs() {
+    let b = lay(
+        r#"<body style="margin:0"><div id=c style="display:flex;flex-direction:column">Two <span style="position:absolute"></span>lines</div>"#,
+    );
+    // Two anonymous items, one line each.
+    assert_eq!(rect(&b, "c").3, 32);
+}
+
+#[test]
+fn nested_column_shrinks_below_its_content() {
+    // The inner column (min-height: 0) is flexed to 100px; its child shrinks with it.
+    let b = lay(
+        r#"<body style="margin:0"><div style="display:flex;flex-direction:column;height:100px">
+        <div id=i style="display:flex;flex-direction:column;min-height:0">
+        <div id=k style="height:300px"></div></div></div>"#,
+    );
+    assert_eq!(rect(&b, "i").3, 100);
+    assert_eq!(rect(&b, "k").3, 100);
+}
+
+#[test]
+fn nested_row_stretched_shorter_than_content() {
+    // A row container (overflow hidden: no automatic minimum) stretched to a 40px line in a
+    // column container whose items it shrinks: its own items follow the new height.
+    let b = lay(
+        r#"<body style="margin:0"><div style="display:flex;height:40px">
+        <div id=i style="display:flex;flex-direction:column;overflow:hidden;align-self:stretch">
+        <div id=k style="height:30px;min-height:0;flex:1 1 30px"></div>
+        <div style="height:30px;min-height:0;flex:1 1 30px"></div></div></div>"#,
+    );
+    assert_eq!(rect(&b, "i").3, 40);
+    assert_eq!(rect(&b, "k").3, 20);
 }
 
 #[test]

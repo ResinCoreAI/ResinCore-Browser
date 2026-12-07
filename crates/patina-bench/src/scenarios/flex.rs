@@ -2,7 +2,7 @@
 //! `crates/patina-layout/tests/data/flex-static.html` at 1280 x 800 — a page built of flex
 //! containers (header and nav, a sidebar and main column, four wrapping card grids whose cards
 //! are column flex containers with nested rows, stretched rows, a wrapping footer), about
-//! 32 KB and 800 elements, the size of a typical static-10 page. Styles are computed once
+//! 32 KB and 616 elements (the static-10 pages are 32–82 KB). Styles are computed once
 //! outside the measurement, as in `layout.*`.
 
 use patina_layout::adapters::{CssStyles, TextBreaker, TextShaper};
