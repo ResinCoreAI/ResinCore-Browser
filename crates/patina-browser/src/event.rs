@@ -130,6 +130,11 @@ pub enum ShellEvent {
     Net(FromNet),
     /// A browser command.
     Command(Command),
+    /// The renderer's process exited or its channel closed (design §13.1): its tabs show the
+    /// crash page.
+    RendererGone(RendererId),
+    /// The network service was restarted (design §13.1): every request in flight failed.
+    NetRestarted,
 }
 
 /// Everything the browser core asks of the outside world.

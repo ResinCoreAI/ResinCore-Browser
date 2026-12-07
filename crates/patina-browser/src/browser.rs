@@ -398,6 +398,8 @@ impl Browser {
             ShellEvent::Renderer(id, m) => self.renderer_message(id, m),
             ShellEvent::Net(m) => self.net_message(m),
             ShellEvent::Command(c) => self.command(c),
+            ShellEvent::RendererGone(id) => self.renderer_gone(id),
+            ShellEvent::NetRestarted => self.net_restarted(),
         }
         std::mem::take(&mut self.out)
     }
@@ -640,6 +642,35 @@ impl Browser {
                 t.renderer = None;
                 t.tiles.clear();
             }
+        }
+    }
+
+    /// A renderer's process went away (design §13.1): show the crash page in its tab.
+    fn renderer_gone(&mut self, id: RendererId) {
+        let Some(tab) = self.channels.get(&id).map(|c| c.tab) else {
+            return;
+        };
+        self.close_renderer(id);
+        if let Some(ti) = self.tab_index(tab) {
+            self.cancel_loading(ti, false);
+            if let Some(t) = self.tabs.get_mut(ti) {
+                t.content = TabContent::Crashed;
+            }
+            if ti == self.active {
+                self.redraw_all();
+            }
+        }
+    }
+
+    /// The network service was restarted (design §13.1): every request in flight fails with
+    /// an error the user can retry.
+    fn net_restarted(&mut self) {
+        let reqs: Vec<ReqId> = self.net.keys().copied().collect();
+        for req in reqs {
+            self.net_message(FromNet::Failed {
+                req,
+                error: NetError::Connect,
+            });
         }
     }
 

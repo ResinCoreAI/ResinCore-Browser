@@ -10,6 +10,7 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+patina-platform.workspace = true
 
 # ADR 0011 C.2: OS FFI lives here, only in modules named `ffi` or `shm` that carry
 # `#[allow(unsafe_code)]`; everything else matches the workspace lints.

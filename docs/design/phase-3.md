@@ -365,7 +365,7 @@ Build id = SHA-256 ของไฟล์ executable ที่ process กำล�
 
 ## 13. Multi-process (wave B)
 
-ระดับ interface — เติมรายละเอียดก่อนเริ่ม wave B
+รายละเอียดเติมเมื่อเริ่ม wave B (2026-12-07) · `Browser` เป็น state machine อยู่แล้ว (`ShellEvent` เข้า → `ShellEffect` ออก, §5) งานของ MP คือ **runtime** ที่ทำ effect ด้วย process จริง โดยไม่เปลี่ยนตรรกะของ `Browser` นอกจากส่วนเลือก renderer
 
 1. บทบาท: `resincore --type=renderer --channel=<handle>` และ `--type=net --channel=<handle>` · ไม่มีหน้าต่าง, ไม่ init `winit`
 2. Spawn หลังเฟรมแรก: network ก่อน แล้ว renderer สำรอง 1 ตัว (lazy ทั้งหมด, budget 4 MB)
@@ -373,6 +373,34 @@ Build id = SHA-256 ของไฟล์ executable ที่ process กำล�
 4. Crash: renderer ตาย → แท็บของ site นั้นแสดงหน้า crash + ปุ่ม reload, แท็บอื่นไม่กระทบ · network ตาย → restart ภายใน < 1 วินาที, request ที่ค้าง fail แบบ retry ได้
 5. Tile ผ่าน shared memory ที่ browser จอง (`TileId` = index ในตารางของ channel) · compositor thread ใน browser process blit tile โดยไม่รอ UI thread
 6. Test: ฆ่า renderer ด้วยมือ (`ChildProcess::kill`) ใน test ของ CI → แท็บ crash, อีกแท็บยัง render ได้ · ฆ่า network → request ถัดไปสำเร็จภายใน 1 วินาที
+
+### 13.1 Runtime (สัญญาที่ P1 วางไว้)
+
+```rust
+// crates/patina-browser/src/runtime.rs
+pub trait Runtime {
+    /// ทำ effect ที่เป็นของ renderer/network (`SpawnRenderer`, `ToRenderer`, `CloseRenderer`, `ToNet`)
+    /// effect อื่น (หน้าต่าง, clipboard, title, exit) คืนให้ผู้เรียกทำเอง
+    fn run(&mut self, effect: ShellEffect) -> Option<ShellEffect>;
+    /// event ที่มาถึงแล้ว (message จาก renderer/net, `RendererGone`, `NetRestarted`) ไม่ block
+    fn poll(&mut self, out: &mut Vec<ShellEvent>);
+    /// เรียกจาก thread อื่นเมื่อมี event ใหม่ (window adapter ใส่ `EventLoopProxy` ของ winit)
+    fn set_waker(&mut self, waker: Box<dyn Fn() + Send>);
+}
+```
+
+- `InProcessRuntime` (SH): renderer ใน thread ผ่าน `Loopback` + codec, `NetService` ใน process เดียวกัน — ใช้ตอนพัฒนาหน้าต่างและเป็นทางสำรองด้วย `--single-process`
+- `ProcessRuntime` (MP): process จริง, transport บน `OsPipe` (thread อ่านต่อ channel ส่ง frame เข้าคิว) · tile: MP เปลี่ยน `patina_browser::SharedMemory` (ที่ `Browser::composite` อ่าน) ให้ใช้ `patina_platform::SharedMemory` ข้าง ๆ แบบในหน่วยความจำ
+- `ShellEvent` ใหม่: `RendererGone(RendererId)` (process ตาย/ปิด channel → แท็บที่ใช้ renderer นั้นเป็น `TabContent::Crashed`) และ `NetRestarted` (request ที่ค้างทั้งหมด fail ด้วยเหตุผลที่ retry ได้)
+
+### 13.2 บทบาทและการ spawn
+
+- `resincore --type=renderer --channel=<pipe> --shm=<tiles>` / `--type=net --channel=<pipe>` · dispatch อยู่ต้น `main` ก่อนทุกอย่าง (ไม่แตะ `winit`, ไม่อ่าน profile) ใน `apps/patina-shell/src/role.rs`
+- ลำดับในลูก: เปิด channel → handshake (build id ตรงกันเท่านั้น, §12.2) → `patina_sandbox::lockdown(role)` → ส่ง `Ready` พร้อมระดับ sandbox → รอ `Navigate` · lockdown ล้ม = ออกด้วย exit code เฉพาะ ไม่รับเนื้อหา (มี `--no-sandbox` สำหรับ debug เท่านั้น แสดงแถบเตือนสีแดง)
+- Browser ส่ง `patina_sandbox::prepare_spawn(&mut Command, role)` ก่อน spawn ทุกครั้ง (AppContainer/Job/low IL บน Windows ต้องใส่ตอน spawn)
+- เลือก renderer: 1 renderer ต่อ site (`patina_url::site`) · แท็บ site เดียวกันใช้ร่วมกัน · `about:`/`patina:` ใช้ renderer ของตัวเอง · ข้าม site = สลับ renderer · เพดาน renderer ชั่วคราว 12 ตัว (ถึงเพดานแล้วแชร์ได้เฉพาะ site ที่ไม่มี cookie) — ตัวเลขผูกกับ RAM ใน wave C
+- Renderer สำรอง 1 ตัว spawn หลังเฟรมแรก, ไม่ lock site จนกว่าได้ navigation แรก
+- Tile: browser จองตามขนาดหน้าต่าง (แถวและคอลัมน์ที่เห็น + ขอบ 1 แถว/คอลัมน์) ไม่ใช่เต็มเพดานอย่างตอนนี้ · MP ขยับเพดาน protocol `MAX_TILES` 64 → 192 (ชั่วคราว — พอสำหรับ 3840×2160 ที่ไม่ตรงขอบ tile) พร้อมกับการจองตามขนาด เพราะการจองเต็มเพดาน 192 = 48 MiB ต่อ renderer
 
 ## 14. Sandbox (wave B)
 
@@ -398,7 +426,11 @@ Build id = SHA-256 ของไฟล์ executable ที่ process กำล�
 
 ## 15. Browser shell (wave B)
 
-ระดับ interface: แท็บ (เปิด/ปิด/ย้ายด้วยการลาก/pin), address bar (พิมพ์ URL หรือคำค้น → ไม่มี search engine เริ่มต้นในเฟส 3: ข้อความที่ไม่ใช่ URL ถูกถามว่าจะเปิดเป็น `https://<ข้อความ>` หรือไม่), back/forward/reload/stop, history (หน้า `patina://history` + เติมคำใน address bar), bookmark (ดาวใน address bar + หน้า `patina://bookmarks`), download (แถบล่าง + `patina://downloads`), session restore จาก journal (ฆ่า browser process แล้วเปิดใหม่ได้แท็บครบ, แท็บที่ไม่ active เป็น discarded), หน้า error (network, certificate, crash, HTTPS-first), แถบ "มีอัปเดต" + "restart เพื่อเสร็จสิ้นการอัปเดต" จาก `patina-update` (ตรวจ ≤ 1 ครั้ง/24 ชม. หลังเฟรมแรก) · ทั้งหมดอยู่ใน `patina-browser` และทดสอบผ่าน harness (§5)
+แบ่งเป็นสอง WP: **SH** หน้าต่าง (winit adapter, compositor, IME, clipboard จริง) และ **SF** ความสามารถของ shell ใน `patina-browser` (ทำหลัง MP merge เพราะแก้ `browser.rs` ไฟล์เดียวกัน)
+
+SH: `apps/patina-shell/src/window/**` แปลง event ของ winit เป็น `ShellEvent` (รวม `Ime::Preedit/Commit` → `ImeEvent`, `SetImeArea` → `set_ime_cursor_area`), ทำ `ShellEffect` ของหน้าต่าง, วาดด้วย `Browser::composite` ลง `patina-gfx` present เฉพาะ damage, `resincore open <url>` เปิด browser เต็มแทนหน้าต่างหน้าเดียวของเฟส 2 (`resincore view <file>` เก็บพฤติกรรมเดิมไว้สำหรับ test) · test อัตโนมัติ: การแปลง event (ตารางของ key/IME/mouse → `ShellEvent`) เป็น unit test ไม่เปิดหน้าต่าง · การเปิดหน้าต่างจริงและ IME บน 3 OS เป็นรายการที่คนตรวจ
+
+SF: แท็บ (เปิด/ปิด/ย้ายด้วยการลาก/pin), address bar (พิมพ์ URL หรือคำค้น → ไม่มี search engine เริ่มต้นในเฟส 3: ข้อความที่ไม่ใช่ URL ถูกถามว่าจะเปิดเป็น `https://<ข้อความ>` หรือไม่), back/forward/reload/stop, history (หน้า `patina://history` + เติมคำใน address bar), bookmark (ดาวใน address bar + หน้า `patina://bookmarks`), download (แถบล่าง + `patina://downloads`), session restore จาก journal (ฆ่า browser process แล้วเปิดใหม่ได้แท็บครบ, แท็บที่ไม่ active เป็น discarded), หน้า error (network, certificate, crash, HTTPS-first), แถบ "มีอัปเดต" + "restart เพื่อเสร็จสิ้นการอัปเดต" จาก `patina-update` (ตรวจ ≤ 1 ครั้ง/24 ชม. หลังเฟรมแรก) · ทั้งหมดอยู่ใน `patina-browser` และทดสอบผ่าน harness (§5)
 
 ## 16. Tab lifecycle และ memory pressure (wave C)
 
@@ -493,7 +525,35 @@ Build id = SHA-256 ของไฟล์ executable ที่ process กำล�
 
 ### 20.4 Wave B และ C
 
-Wave B: **MP** multi-process (§13), **SB** sandbox (§14), **SH** shell + winit adapter + IME (§15, §9.3) · Wave C: **LC** lifecycle + memory pressure (§16), **BN** benchmark ปิดเฟส + R1 · ก่อนเริ่มแต่ละ WP ผู้ประสานเติมส่วนของ WP นั้นในเอกสารนี้ให้ถึงระดับเดียวกับ wave A
+Wave B: **MP** multi-process (§13), **SB** sandbox (§14), **SH** หน้าต่าง + IME (§15, §9.3), **SF** ความสามารถของ shell (§15) · Wave C: **LC** lifecycle + memory pressure (§16), **BN** benchmark ปิดเฟส + R1 · ก่อนเริ่มแต่ละ WP ผู้ประสานเติมส่วนของ WP นั้นในเอกสารนี้ให้ถึงระดับเดียวกับ wave A
+
+### 20.5 P1 (ผู้ประสานทำก่อน wave B)
+
+1. `patina-browser/src/runtime.rs`: trait `Runtime` (§13.1) · `ShellEvent::RendererGone` / `NetRestarted` และการจัดการขั้นต่ำใน `Browser` (แท็บเป็น `Crashed` / request ค้าง fail ด้วย `NetError::Connect`)
+2. `patina-sandbox`: API stub — `Role`, `SandboxLevel` (`Full`, `Reduced(&str)`, `None`), `prepare_spawn(&mut Command, Role) -> io::Result<()>` (ไม่ทำอะไร), `lockdown(Role) -> Result<SandboxLevel, SandboxError>` (คืน `None`), `selftest(Role) -> SelftestReport` (ไม่มี probe)
+3. `apps/patina-shell/src/role.rs` (stub: ทุกบทบาทออกด้วย usage error) + การเรียก `role::dispatch()` ต้น `main` · `apps/patina-shell/src/window/mod.rs` (ว่าง) · dependency ของ shell: `patina-browser`, `patina-ipc`, `patina-platform`, `patina-sandbox`
+4. ไม่แตะ protocol: การรายงานระดับ sandbox ผ่าน IPC (สำหรับ `patina://sandbox`) เป็นงานของ SF แบบ additive หลัง MP และ SB merge; `MAX_TILES` เป็นของ MP
+5. ADR 0020 ภาค wave B: ไม่มี dependency ใหม่ (sandbox ใช้ `windows-sys` + `libc` ที่มีแล้ว; feature ใหม่ของ `windows-sys` ต้องบันทึกโดย SB)
+
+### 20.6 Wave B
+
+ทดสอบด้วย GitHub CI เท่านั้น (เครื่องผู้ประสานรัน build/test เต็มไม่ไหว): แต่ละ WP push branch `wp-<id>` แล้วสั่ง `gh workflow run CI --ref wp-<id>` · "ผ่าน" = run สีเขียวบน sha ล่าสุดของ branch
+
+| WP | ชื่อ | ไฟล์ที่เป็นเจ้าของ | รอ | ขนาด |
+|---|---|---|---|---|
+| **MP** | Multi-process | `patina-browser/src/{runtime/process.rs,memory.rs}` + ส่วน "Renderers" ของ `browser.rs` (การเลือก renderer ตาม site, renderer สำรอง, จองตามขนาดหน้าต่าง), transport บน pipe ใน `patina-ipc/src/pipe.rs`, `apps/patina-shell/src/role.rs`, `apps/patina-shell/tests/multiprocess.rs` | P1 | L |
+| **SB** | Sandbox | `crates/patina-sandbox/**`, attribute ตอน spawn ใน `patina-platform/src/{process.rs,ffi/**}`, linker arg ของ spike §14.2 (ก) ใน `apps/patina-shell/build.rs`, `apps/patina-shell/tests/sandbox.rs` | P1 (escape test ผ่าน process จริงต่อเมื่อ MP merge; ก่อนนั้น selftest เรียกตรงจาก test) | L |
+| **SH** | หน้าต่าง + IME | `apps/patina-shell/src/{open.rs,window/**}`, `patina-browser/src/runtime/in_process.rs`, ส่วน present ของ `patina-gfx` ถ้าต้องแก้ | P1 | M |
+| **SF** | ความสามารถของ shell | `patina-browser/src/**` ยกเว้นไฟล์ของ MP, หน้า `patina://` (history, bookmarks, downloads, sandbox) + หน้า error, session journal บน `patina-store`, แถบอัปเดต | MP merge | L |
+
+### 20.7 Acceptance ของ wave B
+
+| WP | ต้องผ่าน |
+|---|---|
+| MP | CI 3 OS: เปิด 2 แท็บต่าง site → 2 renderer process; ฆ่า renderer หนึ่ง → แท็บนั้น `Crashed` อีกแท็บยัง composite ได้; ฆ่า network → request ถัดไปสำเร็จ ≤ 1 วินาที; build id ไม่ตรง → ปฏิเสธ; `--single-process` ยังผ่านชุด harness เดิม; `ipc.roundtrip_us` วัดผ่าน pipe จริง |
+| SB | CI 3 OS: `--sandbox-selftest` ล้มทุกข้อที่ต้องล้ม (ไฟล์, socket, spawn, registry/keychain) และ assert ระดับ: Windows = `Full` หรือ `Reduced("win32k")` ตามผล spike, Linux บน runner = `Reduced` (seccomp + Landlock; user namespace ถูก AppArmor ปิด ตาม `sandbox-probe`), macOS = `Full`; lockdown ล้ม → renderer ไม่รับ `Navigate`; `UNSAFE.md` ครอบทุก module ใหม่ |
+| SH | unit test ตารางแปลง event (key, mouse, wheel, IME preedit/commit, resize, DPI) → `ShellEvent`; damage → present เฉพาะส่วน; `cargo check` 3 OS · **คนตรวจ:** เปิดหน้าต่างจริง, พิมพ์ไทยผ่าน IME บน 3 OS, copy/paste กับแอปอื่น |
+| SF | harness: history + เติมคำใน address bar, bookmark, download (แถบ + หน้า), ฆ่า browser แล้วเปิดใหม่ได้แท็บครบจาก journal, หน้า error 4 แบบ, แถบอัปเดตจาก `patina-update` แบบ fake |
 
 ## 21. งานค้างจากเฟส 2
 
@@ -531,6 +591,7 @@ Wave B: **MP** multi-process (§13), **SB** sandbox (§14), **SH** shell + winit
 9. **Search engine:** เฟส 3 ไม่มี search engine เริ่มต้น (§15) — หรือเลือกผู้ให้บริการที่ไม่เก็บข้อมูล
 10. **หน้าฟอนต์ bold/italic จริง:** เฟส 3 ใช้แบบสังเคราะห์ (WP-FT) — การฝังไฟล์ฟอนต์เพิ่มกระทบขนาด binary (Linux เหลือ headroom ~4.4 MB ถึง 12 MB)
 11. **Clipboard บน Linux/macOS:** `winit` ไม่มี clipboard; Linux ต้องคุย selection protocol ของ X11/Wayland, macOS ต้อง `NSPasteboard` ผ่าน Objective-C runtime · ทางเลือก: crate `arboard` เฉพาะใน browser process (ADR 0020 จะประเมิน dependency) หรือเขียนเองบน `x11rb`/`objc2` ที่มีอยู่ใน tree แล้ว · wave A ทำ Windows ก่อน
+12. **ค่าชั่วคราวที่ wave B ใช้ไปก่อน (เจ้าของเปลี่ยนได้):** เพดาน tile ของ protocol 192 (§13.2) · frame payload 1 MiB เท่าเดิม — ข้อความฟอร์ม/paste ที่ยาวกว่าจะถูกตัด · cache index ของ HTTP อยู่ใน `cache_dir` ตาม §4.5 (ไม่ใช่ `patina-store`) · เพดาน renderer 12 ตัว
 
 ## 24. สถานะ implementation จริง
 

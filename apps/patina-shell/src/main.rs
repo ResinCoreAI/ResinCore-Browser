@@ -42,6 +42,8 @@ mod dump;
 mod licenses;
 mod open;
 mod render;
+mod role;
+mod window;
 
 const USAGE: &str = "\
 ResinCore Browser
@@ -66,6 +68,10 @@ usage:
 fn main() -> ExitCode {
     // First statement: `open --exit-after-first-frame` measures from here (design §9).
     let started = Instant::now();
+    // Child processes (design §13.2): before anything else, no window, no profile.
+    if let Some(code) = role::dispatch() {
+        return code;
+    }
     // Remove the backup left by a previous self-update (cheap no-op otherwise).
     if let Ok(exe) = std::env::current_exe() {
         patina_update::install::cleanup_previous(&exe);

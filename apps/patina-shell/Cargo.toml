@@ -14,6 +14,10 @@ name = "resincore"
 path = "src/main.rs"
 
 [dependencies]
+patina-browser.workspace = true
+patina-ipc.workspace = true
+patina-platform.workspace = true
+patina-sandbox.workspace = true
 patina-dump.workspace = true
 patina-encoding.workspace = true
 patina-gfx.workspace = true

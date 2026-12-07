@@ -1177,6 +1177,9 @@ dependencies = [
 [[package]]
 name = "patina-sandbox"
 version = "0.1.0"
+dependencies = [
+ "patina-platform",
+]
 
 [[package]]
 name = "patina-script"
@@ -1190,13 +1193,17 @@ dependencies = [
 name = "patina-shell"
 version = "0.1.0"
 dependencies = [
+ "patina-browser",
  "patina-dump",
  "patina-encoding",
  "patina-gfx",
  "patina-html",
  "patina-inflate",
+ "patina-ipc",
  "patina-net",
+ "patina-platform",
  "patina-render",
+ "patina-sandbox",
  "patina-testutil",
  "patina-update",
  "patina-url",

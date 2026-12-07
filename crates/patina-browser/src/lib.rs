@@ -29,6 +29,7 @@ mod history;
 mod link;
 mod memory;
 mod net;
+mod runtime;
 
 pub use address::{AddressBar, EditKey, MAX_ADDRESS_CHARS, Typed, classify};
 pub use browser::{
@@ -44,3 +45,4 @@ pub use history::{HistoryEntry, SessionHistory};
 pub use link::{InProcessRenderer, RendererLink};
 pub use memory::{MAX_BLOB_BYTES, MAX_TILE_REGIONS, SharedMemory};
 pub use net::{FakeNet, FakeResponse, NetLink};
+pub use runtime::Runtime;
