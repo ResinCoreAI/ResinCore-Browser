@@ -15,9 +15,16 @@
 |---|---|---|---|
 | `windows-sys` | `patina-platform`, `patina-sandbox` (Windows) | ขอบของ OS | มีใน tree แล้วผ่าน `winit` (0.52, 0.61) — ใช้รุ่นเดียวกับที่มีอยู่ถ้าเป็นไปได้ เพื่อไม่ให้มีรุ่นที่สาม |
 | `libc` | `patina-platform`, `patina-sandbox` (Linux, macOS) | ขอบของ OS | มีใน tree แล้ว (0.2.191) ผ่าน `winit`/`softbuffer` |
-| `png` | `patina-image` | codec ที่แผนอนุญาต | |
-| `zune-jpeg` | `patina-image` | codec ที่แผนอนุญาต | |
-| `image-webp` | `patina-image` | codec ที่แผนอนุญาต | |
+| `png` | `patina-image` | codec ที่แผนอนุญาต | **0.18.1**, MIT OR Apache-2.0 · `default-features = false` (crate ไม่มี default feature) · transitive ใหม่: `crc32fast` 1.5.6, `fdeflate` 0.3.7, `flate2` 1.1.9, `miniz_oxide` 0.8.9, `adler2` 2.0.1, `simd-adler32` 0.3.10 (`bitflags` 2.13.2, `cfg-if` 1.0.5 มีอยู่แล้ว) · `flate2` ถูก pin ที่ 1.1.9 ใน `Cargo.lock` (`cargo update -p flate2 --precise 1.1.9`) เพราะ 1.1.11 ดึง `miniz_oxide` 0.9 มาเป็นรุ่นที่สองคู่กับ 0.8 ที่ `png` ใช้ตรง ๆ |
+| `zune-jpeg` | `patina-image` | codec ที่แผนอนุญาต | **0.5.15**, MIT OR Apache-2.0 OR Zlib · `default-features = false, features = ["std"]`: ปิด `x86`/`neon` (SIMD ที่เลือกตอนรัน) เพื่อให้ pixel ของ JPEG เท่ากันทุก CPU/OS — แลกกับความเร็ว (ดูตัวเลขด้านล่าง) · transitive ใหม่: `zune-core` 0.5.4 · 0.5.15 ไม่มี scaled IDCT (1/2–1/8): `JpegScale` มีใน `zune-core` แล้วแต่ `zune-jpeg` ใช้ตั้งแต่ 0.5.16 ซึ่งยังเป็น rc — ระหว่างนี้ย่อด้วย box filter ของเรา |
+| `image-webp` | `patina-image` | codec ที่แผนอนุญาต | **0.2.5**, MIT OR Apache-2.0 · `default-features = false` (ไม่มี default feature) · transitive ใหม่: `byteorder-lite` 0.1.0, `quick-error` 2.0.1 |
+
+**ผลวัดของ codec (WP-IM, 2026-12-07):**
+
+- รวม crate ใหม่ใน `Cargo.lock`: 12 (`png`, `zune-jpeg`, `zune-core`, `image-webp`, `crc32fast`, `fdeflate`, `flate2`, `miniz_oxide`, `adler2`, `simd-adler32`, `byteorder-lite`, `quick-error`) · `cargo deny check`: advisories/bans/licenses/sources ok, ไม่มี duplicate ใหม่
+- Toolchain: pure Rust ทั้งหมด ไม่มี `build.rs` ที่เรียก C compiler, cmake หรือ nasm · `cargo clippy --target x86_64-unknown-linux-gnu` และ `aarch64-apple-darwin` ของ `patina-image` ผ่าน
+- ขนาด binary: **วัดได้เฉพาะ Windows** (เครื่องนี้ link Linux ไม่ได้ — ตัวเลข Linux ต้องมาจาก CI) · release profile ของ workspace (LTO fat, strip): โปรแกรมเล็กที่เรียก `patina_image::decode` บน byte ที่อ่านตอนรัน = 707,072 B เทียบกับโปรแกรมเดียวกันที่ไม่เรียก = 222,720 B → codec ทั้งสาม + GIF + resample ≈ **+484 KB บน Windows** · `resincore.exe` ตอนนี้ยังไม่เรียก `Page::resource_arrived` (WP-BR ต่อสาย) จึงยังไม่โตจริงจนกว่าจะต่อ — ฐาน P0 บน Windows = 4,855,296 B
+- ความเร็ว (release, เครื่องที่มี build อื่นรันพร้อมกัน 8 งาน, รูปเล็กจาก corpus จึงเป็นตัวเลขชี้ทางเท่านั้น ไม่ใช่ค่า `image.decode_mpx_ms`): JPEG 227×149 แบบไม่มี SIMD ≈ 11.5 ms/Mpx · PNG 256×256 ≈ 12.9 ms/Mpx · WebP lossy 128×128 ≈ 55 ms/Mpx, lossless 64×63 ≈ 32 ms/Mpx · GIF 540×330 ≈ 9.7 ms/Mpx — WebP lossy ช้ากว่าเป้า 15 ms/Mpx ต้องวัดซ้ำบนรูปใหญ่ใน bench
 
 - **GIF ไม่ใช้ crate:** เขียนเองใน `patina-image` (LZW + เฟรมแรก) — ไม่อยู่ในรายการที่แผนอนุญาต และเล็กพอที่จะเป็นโค้ดของเราเอง ([design/phase-3.md §23 ข้อ 1](../design/phase-3.md#23-สิ่งที่ต้องให้เจ้าของโปรเจกต์ตัดสิน))
 - **Clipboard บน Linux/macOS ยังไม่ตัดสิน** (§23 ข้อ 11): ทางเลือกคือ `arboard` เฉพาะใน browser process หรือเขียนเองบน `x11rb`/`objc2` ที่มีอยู่ใน tree · ถ้าเลือก crate ต้องเพิ่มแถวในตารางนี้

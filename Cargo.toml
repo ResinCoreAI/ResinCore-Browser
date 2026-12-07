@@ -66,6 +66,11 @@ patina-sandbox = { path = "crates/patina-sandbox" }
 windows-sys = { version = "0.61", default-features = false }
 libc = { version = "0.2.191", default-features = false }
 patina-image = { path = "crates/patina-image" }
+# Image codecs of patina-image only (ADR 0020). zune-jpeg without its SIMD features so JPEG
+# pixels are the same on every CPU.
+png = { version = "0.18.1", default-features = false }
+zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
+image-webp = { version = "0.2.5", default-features = false }
 patina-store = { path = "crates/patina-store" }
 patina-browser = { path = "crates/patina-browser" }
 
