@@ -52,8 +52,8 @@ pub enum Stdio {
 /// Fields that do not apply to the running OS are ignored.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpawnSandbox {
-    /// Windows: start the child in the AppContainer with this name (its SID is derived from
-    /// the name; no profile is created) with no capabilities, so it runs at low integrity.
+    /// Windows: start the child in the AppContainer with this name (its profile is registered
+    /// for the current user on first use) with no capabilities, so it runs at low integrity.
     /// The spawn first makes sure that AppContainer may read and execute the executable and
     /// its directory (adding a non-inherited allow entry to their DACLs if needed) and starts
     /// the child in that directory.
@@ -70,9 +70,11 @@ pub struct SpawnSandbox {
     /// Windows: no win32k system calls from the first instruction. A binary that loads
     /// `user32.dll` at startup cannot start this way (phase-3 design §14.2).
     pub win32k_lockdown: bool,
-    /// Linux: after the fork, try to enter new user, network and IPC namespaces (mapping only
-    /// the current user and group). If the kernel refuses (for example an AppArmor
-    /// restriction), the child starts without them; `patina_sandbox::lockdown` reports that.
+    /// Linux: after the fork, enter new user, network and IPC namespaces (mapping only the
+    /// current user and group) if a probe child, forked once per process, could. If the kernel
+    /// refuses (for example Ubuntu's AppArmor restriction, which lets `unshare` succeed but
+    /// refuses the id maps), the child starts without them; `patina_sandbox::lockdown` reports
+    /// that.
     pub namespaces: bool,
 }
 

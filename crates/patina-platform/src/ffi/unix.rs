@@ -360,19 +360,59 @@ fn write_proc_file(path: &std::ffi::CStr, data: &[u8]) -> io::Result<()> {
 }
 
 /// Child side, after fork: enters new user, network and IPC namespaces in one `unshare` (so
-/// a refusal leaves the child unchanged) and maps only `uid`/`gid` to themselves. A refusal is
-/// not an error: the child runs without namespaces and `patina_sandbox::lockdown` reports it.
-/// Once inside, failing to write the maps is an error (the spawn fails). Async-signal-safe.
+/// a refusal leaves the child unchanged) and maps only `uid`/`gid` to themselves. `Ok(false)`
+/// if `unshare` was refused (the child runs without namespaces and `patina_sandbox::lockdown`
+/// reports it). Once inside, failing to write the maps is an error. Async-signal-safe.
 #[cfg(target_os = "linux")]
-fn enter_namespaces(uid_map: &[u8], gid_map: &[u8]) -> io::Result<()> {
+fn enter_namespaces(uid_map: &[u8], gid_map: &[u8]) -> io::Result<bool> {
     // SAFETY: unshare takes only flags; it changes nothing if it fails.
     let r = unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET | libc::CLONE_NEWIPC) };
     if r != 0 {
-        return Ok(());
+        return Ok(false);
     }
     write_proc_file(c"/proc/self/setgroups", b"deny")?;
     write_proc_file(c"/proc/self/uid_map", uid_map)?;
-    write_proc_file(c"/proc/self/gid_map", gid_map)
+    write_proc_file(c"/proc/self/gid_map", gid_map)?;
+    Ok(true)
+}
+
+/// Whether a child can enter the namespaces of `enter_namespaces` with these maps. Some
+/// kernels let `unshare` succeed and refuse the maps afterwards (Ubuntu's AppArmor restriction
+/// on unprivileged user namespaces), which would fail every sandboxed spawn; a forked probe
+/// tries once per process and the spawns skip the namespaces if it failed.
+#[cfg(target_os = "linux")]
+fn namespaces_usable(uid_map: &[u8], gid_map: &[u8]) -> bool {
+    static USABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *USABLE.get_or_init(|| {
+        // SAFETY: the child only runs `enter_namespaces` (async-signal-safe, on buffers
+        // allocated before the fork) and `_exit`; it never returns into Rust code.
+        let pid = unsafe { libc::fork() };
+        if pid == 0 {
+            let code = match enter_namespaces(uid_map, gid_map) {
+                Ok(true) => 0,
+                _ => 1,
+            };
+            // SAFETY: ends the probe child at once, without running destructors or atexit
+            // handlers that belong to the parent.
+            unsafe { libc::_exit(code) };
+        }
+        if pid < 0 {
+            return false;
+        }
+        let mut status: c_int = 0;
+        loop {
+            // SAFETY: waits for exactly the child forked above; `status` is a valid out-pointer.
+            let r = unsafe { libc::waitpid(pid, &mut status, 0) };
+            if r == pid {
+                break;
+            }
+            if r < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            return false;
+        }
+        libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0
+    })
 }
 
 /// Spawns `exe` with std's `Command`, giving the child exactly `pass` as descriptors 3, 4, …
@@ -392,10 +432,9 @@ pub(crate) fn spawn(
     let id_maps = if namespaces {
         // SAFETY: getuid/getgid have no preconditions and cannot fail.
         let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
-        Some((
-            format!("{uid} {uid} 1\n").into_bytes(),
-            format!("{gid} {gid} 1\n").into_bytes(),
-        ))
+        let uid_map = format!("{uid} {uid} 1\n").into_bytes();
+        let gid_map = format!("{gid} {gid} 1\n").into_bytes();
+        namespaces_usable(&uid_map, &gid_map).then_some((uid_map, gid_map))
     } else {
         None
     };
@@ -448,7 +487,8 @@ pub(crate) fn spawn(
         #[cfg(target_os = "linux")]
         {
             if let Some((uid_map, gid_map)) = &id_maps {
-                enter_namespaces(uid_map, gid_map)?;
+                // The probe succeeded, so a refusal here is unexpected; it is still not fatal.
+                let _entered = enter_namespaces(uid_map, gid_map)?;
             }
         }
         for (target, &src) in (3..).zip(sources.iter()) {

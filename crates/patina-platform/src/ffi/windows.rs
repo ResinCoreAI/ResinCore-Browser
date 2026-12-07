@@ -23,7 +23,9 @@ use windows_sys::Win32::Security::Authorization::{
     SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP,
     TRUSTEE_W,
 };
-use windows_sys::Win32::Security::Isolation::DeriveAppContainerSidFromAppContainerName;
+use windows_sys::Win32::Security::Isolation::{
+    CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
+};
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
     DACL_SECURITY_INFORMATION, EqualSid, FreeSid, GetAce, GetAclInformation, INHERIT_ONLY_ACE,
@@ -615,16 +617,41 @@ pub(crate) fn job_create() -> io::Result<OwnedHandle> {
     Ok(job)
 }
 
-/// The SID of an AppContainer, derived from its name (no profile is created on disk or in the
-/// registry); freed on drop.
+/// `HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)`.
+const HRESULT_ALREADY_EXISTS: i32 = 0x8007_00B7_u32 as i32;
+
+/// The SID of an AppContainer, freed on drop.
 pub(crate) struct AppContainerSid(PSID);
 
 impl AppContainerSid {
+    /// Registers the AppContainer profile `name` for the current user if it does not exist
+    /// yet (Windows creates a child in an AppContainer only if its profile, and with it the
+    /// container's object directory, exists) and returns its SID.
     pub(crate) fn derive(name: &str) -> io::Result<Self> {
         let wide = wide_nul(OsStr::new(name))?;
         let mut sid: PSID = ptr::null_mut();
-        // SAFETY: `wide` is NUL-terminated; `sid` is a valid out-parameter that receives a SID
+        // SAFETY: `wide` is NUL-terminated and serves as name, display name and description;
+        // no capabilities (null, 0); `sid` is a valid out-parameter that receives a SID
         // allocated by the system, which `Drop` frees with `FreeSid`.
+        let hr = unsafe {
+            CreateAppContainerProfile(
+                wide.as_ptr(),
+                wide.as_ptr(),
+                wide.as_ptr(),
+                ptr::null(),
+                0,
+                &mut sid,
+            )
+        };
+        if hr == 0 && !sid.is_null() {
+            return Ok(Self(sid));
+        }
+        if hr != HRESULT_ALREADY_EXISTS {
+            return Err(io::Error::other(format!(
+                "cannot create the AppContainer profile {name:?} (HRESULT {hr:#010x})"
+            )));
+        }
+        // SAFETY: as above; the profile exists, so its SID is derived from the name.
         let hr = unsafe { DeriveAppContainerSidFromAppContainerName(wide.as_ptr(), &mut sid) };
         if hr != 0 || sid.is_null() {
             return Err(io::Error::other(format!(
@@ -637,8 +664,9 @@ impl AppContainerSid {
 
 impl Drop for AppContainerSid {
     fn drop(&mut self) {
-        // SAFETY: the SID came from DeriveAppContainerSidFromAppContainerName, whose result is
-        // freed with FreeSid, and this is the only place that frees it.
+        // SAFETY: the SID came from CreateAppContainerProfile or
+        // DeriveAppContainerSidFromAppContainerName, whose results are freed with FreeSid, and
+        // this is the only place that frees it.
         unsafe { FreeSid(self.0) };
     }
 }

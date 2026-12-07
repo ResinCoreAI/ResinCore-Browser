@@ -53,7 +53,7 @@ Shared invariants:
 | `AttributeList::new` | `InitializeProcThreadAttributeList` ×2, `UpdateProcThreadAttribute` | Size query with null list; buffer is a pointer-aligned `Vec<usize>` of at least that size, reached only through the `ptr` taken with `as_mut_ptr`; initialized for exactly as many entries as it gets. Each `Attribute` variant borrows its value (handle slice, `SECURITY_CAPABILITIES`, job handle slice, mitigation `u64`, child-process `u32`) for the list's whole life (lifetime `'a`), so every pointer outlives `CreateProcessW`; sizes come from `size_of`/`size_of_val` of the borrowed value. |
 | `AttributeList::drop` | `DeleteProcThreadAttributeList` | A value exists only after successful initialization; deleted once. |
 | `job_create` | `CreateJobObjectW`, `SetInformationJobObject` ×2 | Null security attributes and name (unnamed, non-inheritable); result via H1; each info buffer is a fully initialized local of the class's struct type passed with its exact `size_of`. |
-| `AppContainerSid::derive`, `drop` | `DeriveAppContainerSidFromAppContainerName`, `FreeSid` | NUL-terminated name; the out-SID is checked non-null with `S_OK`, owned by the wrapper and freed once with the matching `FreeSid`. No profile is created. |
+| `AppContainerSid::derive`, `drop` | `CreateAppContainerProfile`, `DeriveAppContainerSidFromAppContainerName`, `FreeSid` | NUL-terminated name (also used as display name and description), no capabilities; the out-SID is used only with `S_OK` and non-null, owned by the wrapper and freed once with the matching `FreeSid`. The profile is registered for the current user on first use (`ERROR_ALREADY_EXISTS` afterwards, when the SID is derived from the name). |
 | `LocalBox::drop` | `LocalFree` | Holds only pointers returned by APIs documented to `LocalAlloc` them (`GetNamedSecurityInfoW` descriptor, `SetEntriesInAclW` ACL); freed once, null skipped. |
 | `grant_app_container` | `GetNamedSecurityInfoW`, `SetEntriesInAclW`, `SetNamedSecurityInfoW` | NUL-terminated path; out-pointers are locals; the DACL pointer points into the descriptor, which `LocalBox` keeps alive until after the last use; the explicit-access entry's trustee is the live SID. Read-modify-write serialized by `GRANT_LOCK`; the new ACE is `NO_INHERITANCE`, so only the executable and its directory change. |
 | `dacl_allows` | `GetAclInformation`, `GetAce`, two unaligned reads, `EqualSid` ×2 | The DACL is valid (from `GetNamedSecurityInfoW`, alive in the caller); ACE index below `AceCount`; ACEs are read with `read_unaligned` (no alignment assumed); an `ACCESS_ALLOWED_ACE` is read only after its type was checked and its `AceSize` is at least the struct size, and its SID starts at `offset_of!(SidStart)` inside the ACE; `ALL_APPLICATION_PACKAGES` is a well-formed 4-byte-aligned static SID that `EqualSid` only reads. |
@@ -63,7 +63,7 @@ Shared invariants:
 | `clipboard_read` | `GetClipboardData`, `GlobalSize`, `GlobalLock`, copy, `GlobalUnlock` | Clipboard open (guard); the handle is the clipboard's and only borrowed; copy length `units * 2 <= GlobalSize` and capped at `MAX_CLIPBOARD_UNITS`; byte-wise copy, no alignment assumption. Contents are other processes' data and are decoded lossily. |
 | `clipboard_write` | `GlobalAlloc`, `GlobalLock`, copy, `GlobalUnlock`, `EmptyClipboard`, `SetClipboardData`, `GlobalFree` | Our allocation of exactly `size_of_val(units)` bytes; freed on every failure path; ownership passes to the system only when `SetClipboardData` succeeds. |
 
-## `src/ffi/unix.rs` (35) — compiled for Linux and macOS, run by the `patina-sandbox` tests in CI
+## `src/ffi/unix.rs` (38) — compiled for Linux and macOS, run by the `patina-sandbox` tests in CI
 
 | Function | Calls | Invariant |
 |---|---|---|
@@ -84,6 +84,7 @@ Shared invariants:
 | `spawn` | `getuid`, `getgid` (Linux) | No preconditions; read before the fork to format the namespace id maps. |
 | `spawn` hook | `dup2` | See above. |
 | `write_proc_file` (Linux) | `open`, `write`, `close` | Runs in the `pre_exec` hook: NUL-terminated static path, a buffer formatted before the fork and valid for its length, the descriptor closed once; all three are async-signal-safe and nothing is allocated. |
+| `namespaces_usable` (Linux) | `fork`, `_exit`, `waitpid` | Runs once per process (`OnceLock`). The forked child only calls `enter_namespaces` (async-signal-safe, on maps formatted before the fork) and `_exit`, never returning into Rust code, so a multi-threaded parent is safe; the parent waits for exactly that pid (`EINTR` retried). |
 | `enter_namespaces` (Linux) | `unshare(CLONE_NEWUSER \| CLONE_NEWNET \| CLONE_NEWIPC)` | Integer flags only; called in the `pre_exec` hook (async-signal-safe); a refusal leaves the child in the parent's namespaces (reported by `patina_sandbox::lockdown`). |
 | `mark_cloexec_from` | `syscall(SYS_close_range, CLOSE_RANGE_CLOEXEC)` (Linux), `fcntl(F_SETFD)` loop | Marks (does not close) every fd ≥ `3 + n`, so std's own exec-error pipe keeps working until exec. Fallback loop stops at `min(_SC_OPEN_MAX, 65536)`: descriptors above that are not marked (a known gap). |
 

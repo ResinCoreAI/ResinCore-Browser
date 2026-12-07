@@ -309,7 +309,7 @@ mod tests {
 
     /// A classic BPF interpreter for the instructions the builder emits.
     fn run(p: &[SockFilter], arch: u32, call: libc::c_long, args: [u64; 6]) -> u32 {
-        let mut data = vec![0u8; 64];
+        let mut data = [0u8; 64];
         data[0..4].copy_from_slice(&(call as u32).to_le_bytes());
         data[4..8].copy_from_slice(&arch.to_le_bytes());
         for (i, a) in args.iter().enumerate() {
