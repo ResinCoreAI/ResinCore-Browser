@@ -1,22 +1,58 @@
-//! Fragment tree to display list.
+//! Fragment tree to display list, in CSS 2.1 Appendix E paint order (phase-3 design §6, WP-L1).
+//!
+//! The builder never recurses and touches each fragment a bounded number of times:
+//!
+//! 1. A depth-first walk from the root gives every reachable fragment one parent (the first
+//!    fragment the walk reached it from) and a preorder; malformed trees (shared children,
+//!    cycles, ranges out of bounds) become a tree this way.
+//! 2. In preorder, each fragment gets its translation (the scroll shift, plus the stick of a
+//!    sticky box, minus the root scroll for a fixed one) and its nearest clipping ancestor.
+//! 3. Positioned boxes and stacking contexts are sorted into their stacking context by
+//!    (`z-index`, tree order).
+//! 4. A task stack paints each stacking context: its own background, contexts with negative
+//!    `z-index`, in-flow block backgrounds, floats, inline content, then positioned boxes and
+//!    contexts with `z-index` 0 / `auto` and positive `z-index`. Floats, atomic inlines and
+//!    `z-index: auto` positioned boxes are painted atomically as if they made a context, but
+//!    their positioned descendants belong to the enclosing real context.
+//!
+//! Clips are pushed lazily: before an item is emitted for fragment `f`, the open clips are
+//! made equal to the chain of `f`'s clipping ancestors (`PushClip`, or `PushScroll` for a
+//! scroll container). A group with opacity (`PushStackingContext`) closes the clips that are
+//! open and the group's content pushes its own.
 
 use core::ops::Range;
 
 use crate::fragment::{
-    BoxStyle, DecorationMetrics, FragmentKindView, FragmentSource, StyleSource, TextView,
+    BoxStyle, DecorationMetrics, FragmentKindView, FragmentSource, FragmentView, ImageKeys,
+    LayerView, NO_FRAGMENT, NoImageKeys, StyleSource, TextView,
 };
 use crate::list::{DisplayList, GlyphInstance, Item, MAX_GLYPH_SIZE_PX, PaintLimits};
 use crate::types::{Rect, Rgba};
 
-/// Most fragments the builder tracks (a bit set of this many bits, 8 MiB). Fragments with a
-/// higher index are skipped.
+/// Most fragments the builder tracks. Fragments with a higher index are skipped.
 pub const MAX_FRAGMENTS: usize = 1 << 26;
+
+const NONE: u32 = u32::MAX;
+
+/// Where the document lands on the canvas (all 1/64 px).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct PaintParams {
+    /// Subtracted from every document y: the root scroll offset minus the canvas row where
+    /// the viewport starts.
+    pub shift: i32,
+    /// The root scroll offset. Fixed boxes do not move with it; sticky boxes in the viewport
+    /// stick to the area it shows.
+    pub scroll_y: i32,
+    /// Viewport width and height. `None`: sticky boxes in the viewport stay in place.
+    pub viewport: Option<(i32, i32)>,
+}
 
 /// Builds the display list for `tree` with the default [`PaintLimits`] (phase-2 design §8.1).
 ///
 /// The list covers the whole document; every y coordinate is shifted up by `scroll_y`
 /// (1/64 px), so `(0, 0)` is the top-left of the visible area. The rasterizer culls what is
-/// outside the area it repaints.
+/// outside the area it repaints. Fixed boxes are drawn as if the viewport started at document
+/// row 0 and sticky boxes do not stick (use [`build_display_list_params`] for those).
 pub fn build_display_list<T, S>(tree: &T, styles: &S, scroll_y: i32) -> DisplayList
 where
     T: FragmentSource + ?Sized,
@@ -28,9 +64,9 @@ where
 /// [`build_display_list`] with explicit limits.
 ///
 /// Malformed trees (child ranges out of bounds, shared children, cycles) never panic or loop:
-/// each fragment is painted at most once, the first time a depth-first walk from the root
-/// reaches it, and the walk stops after `4 * max_items` child steps. When a limit is reached
-/// the list is cut short but stays valid (every clip is closed), so
+/// each fragment is painted at most once, under the parent a depth-first walk from the root
+/// first reaches it from, and the walk stops after `4 * max_items` child steps. When a limit
+/// is reached the list is cut short but stays valid (every clip and group is closed), so
 /// [`DisplayList::validate_with`] accepts the result for the same limits.
 pub fn build_display_list_with<T, S>(
     tree: &T,
@@ -42,121 +78,651 @@ where
     T: FragmentSource + ?Sized,
     S: StyleSource + ?Sized,
 {
+    let params = PaintParams {
+        shift: scroll_y,
+        scroll_y: 0,
+        viewport: None,
+    };
+    build_display_list_params(tree, styles, &NoImageKeys, &params, limits)
+}
+
+/// The display list of `tree` placed by `params`, with `Item::Image` for replaced fragments
+/// whose key `images` knows. Same guarantees as [`build_display_list_with`].
+pub fn build_display_list_params<T, S, I>(
+    tree: &T,
+    styles: &S,
+    images: &I,
+    params: &PaintParams,
+    limits: &PaintLimits,
+) -> DisplayList
+where
+    T: FragmentSource + ?Sized,
+    S: StyleSource + ?Sized,
+    I: ImageKeys + ?Sized,
+{
+    let Some(shape) = Shape::new(tree, params, limits) else {
+        return DisplayList::new();
+    };
     let mut b = Builder {
+        tree,
+        styles,
+        images,
+        shape: &shape,
         list: DisplayList::new(),
         limits: *limits,
-        scroll_y,
-        open_clips: 0,
+        open: Vec::new(),
+        base: 0,
+        bases: Vec::new(),
+        groups: 0,
         full: false,
+        tmp: Vec::new(),
+        painted: vec![0u64; shape.parent.len().div_ceil(64)],
     };
-    let len = tree.len().min(MAX_FRAGMENTS);
-    let mut visited = vec![0u64; len.div_ceil(64)];
-    let mut steps_left = limits.max_items.saturating_mul(4);
-
-    struct Frame {
-        children: Range<u32>,
-        clip_pushed: bool,
-    }
-    let mut stack: Vec<Frame> = Vec::new();
-
-    // Visit one fragment: mark it, emit its own drawing and return the frame for its children.
-    let visit = |b: &mut Builder, idx: u32, visited: &mut [u64]| -> Option<Frame> {
-        let i = idx as usize;
-        let word = visited.get_mut(i / 64)?;
-        let bit = 1u64 << (i % 64);
-        if *word & bit != 0 {
-            return None;
-        }
-        *word |= bit;
-        let frag = tree.fragment(idx)?;
-        match &frag.kind {
-            FragmentKindView::Box { style, border_box } => {
-                if let Some(st) = styles.box_style(*style) {
-                    b.paint_box(&st, border_box);
-                }
-            }
-            FragmentKindView::Text(t) | FragmentKindView::Marker(t) => b.paint_text(t),
-        }
-        let end = frag.children.end.min(len as u32);
-        let mut children = frag.children.start.min(end)..end;
-        let mut clip_pushed = false;
-        if let Some(clip) = frag.clip {
-            if !children.is_empty() && b.room(2) && b.open_clips < b.limits.max_clip_depth {
-                // A clip with negative size is an empty clip.
-                let rect = Rect {
-                    width: clip.width.max(0),
-                    height: clip.height.max(0),
-                    ..b.shift(&clip)
-                };
-                b.list.items.push(Item::PushClip { rect });
-                b.open_clips += 1;
-                clip_pushed = true;
-            } else {
-                // Clipped content never escapes its clip: if the clip cannot be pushed (clip
-                // depth or item limit), the children are not painted.
-                children = end..end;
-            }
-        }
-        Some(Frame {
-            children,
-            clip_pushed,
-        })
-    };
-
-    if let Some(frame) = visit(&mut b, tree.root(), &mut visited) {
-        stack.push(frame);
-    }
-    while let Some(top) = stack.last_mut() {
-        let next = if steps_left > 0 && !b.full {
-            top.children.next()
-        } else {
-            None
-        };
-        match next {
-            Some(child) => {
-                steps_left -= 1;
-                if let Some(frame) = visit(&mut b, child, &mut visited) {
-                    stack.push(frame);
-                }
-            }
-            None => {
-                if let Some(done) = stack.pop() {
-                    if done.clip_pushed {
-                        b.list.items.push(Item::PopClip);
-                        b.open_clips -= 1;
-                    }
-                }
-            }
-        }
-    }
+    b.run();
+    b.close_all();
     b.list
 }
 
-struct Builder {
-    list: DisplayList,
-    limits: PaintLimits,
-    scroll_y: i32,
-    /// Clips pushed and not yet popped; room for their `PopClip` is always reserved.
-    open_clips: usize,
-    /// Set once an item did not fit; no more items are added.
-    full: bool,
+/// Paint phases of one (pseudo) stacking context.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Phase {
+    Blocks,
+    Floats,
+    Inlines,
 }
 
-impl Builder {
-    /// True if `n` more items fit while keeping room for every open clip's `PopClip`.
+enum Task {
+    /// Paint a stacking context whole.
+    Context(u32),
+    /// Paint a float, atomic inline or `z-index: auto` positioned box atomically.
+    Pseudo(u32),
+    /// Walk the descendants of `root` for one phase, from `next` on.
+    Walk { root: u32, phase: Phase, next: u32 },
+    /// Paint the members `range` of the sorted member list.
+    Members(Range<usize>),
+    /// Close the innermost opacity group.
+    CloseGroup,
+}
+
+/// Tree shape and per-fragment geometry, computed once.
+struct Shape {
+    root: u32,
+    parent: Vec<u32>,
+    first_child: Vec<u32>,
+    next_sibling: Vec<u32>,
+    /// Translation (x, y) added to every coordinate of the fragment.
+    trans: Vec<(i32, i32)>,
+    /// Nearest ancestor with a clip, or `NONE`.
+    clip_parent: Vec<u32>,
+    /// Clipping ancestors of the fragment (= the length of its clip chain).
+    clip_depth: Vec<u32>,
+    /// Positioned boxes and stacking contexts: (context, z, order, fragment), sorted.
+    members: Vec<(u32, i32, u32, u32)>,
+}
+
+fn bit(set: &[u64], i: u32) -> bool {
+    set.get(i as usize / 64)
+        .is_some_and(|w| w & (1u64 << (i % 64)) != 0)
+}
+
+fn set_bit(set: &mut [u64], i: u32) {
+    if let Some(w) = set.get_mut(i as usize / 64) {
+        *w |= 1u64 << (i % 64);
+    }
+}
+
+fn get(v: &[u32], i: u32) -> u32 {
+    v.get(i as usize).copied().unwrap_or(NONE)
+}
+
+fn translate(r: &Rect, t: (i32, i32)) -> Rect {
+    Rect {
+        x: r.x.saturating_add(t.0),
+        y: r.y.saturating_add(t.1),
+        width: r.width,
+        height: r.height,
+    }
+}
+
+/// `r` with each edge moved to the nearest whole pixel (halves round up), as browsers snap
+/// box backgrounds, borders and images to device pixels: two boxes that share an edge then
+/// leave no antialiased seam, and a box edge falls where a clip at the same place does (the
+/// rasterizer rounds clips the same way).
+fn snap(r: &Rect) -> Rect {
+    let px = |v: i64| (v + 32).div_euclid(64) * 64;
+    let c = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
+    let (x0, y0) = (px(i64::from(r.x)), px(i64::from(r.y)));
+    let (x1, y1) = (px(r.right()), px(r.bottom()));
+    Rect {
+        x: c(x0) as i32,
+        y: c(y0) as i32,
+        width: c((x1 - x0).max(0)) as i32,
+        height: c((y1 - y0).max(0)) as i32,
+    }
+}
+
+/// How far a sticky box with border box `b` moves along one axis: `lo`/`hi` are the insets
+/// at the start and end, `port` the scrollport and `limit` the area it must stay in, as
+/// `(start, end)` pairs. The start inset wins when both apply.
+fn stick(
+    b: (i64, i64),
+    port: (i64, i64),
+    limit: (i64, i64),
+    lo: Option<i32>,
+    hi: Option<i32>,
+) -> i64 {
+    let mut d = 0i64;
+    if let Some(h) = hi {
+        let want = port.1 - i64::from(h) - b.1;
+        if want < 0 {
+            d = want.max((limit.0 - b.0).min(0));
+        }
+    }
+    if let Some(l) = lo {
+        let want = port.0 + i64::from(l) - b.0;
+        if want > 0 {
+            d = want.min((limit.1 - b.1).max(0));
+        }
+    }
+    d
+}
+
+impl Shape {
+    fn new<T: FragmentSource + ?Sized>(
+        tree: &T,
+        params: &PaintParams,
+        limits: &PaintLimits,
+    ) -> Option<Shape> {
+        let len = tree.len().min(MAX_FRAGMENTS);
+        let root = tree.root();
+        if root as usize >= len {
+            return None;
+        }
+        let mut parent = vec![NONE; len];
+        let mut first_child = vec![NONE; len];
+        let mut next_sibling = vec![NONE; len];
+        let mut last_child = vec![NONE; len];
+        let mut visited = vec![0u64; len.div_ceil(64)];
+        let mut pre: Vec<u32> = Vec::new();
+        let mut steps_left = limits.max_items.saturating_mul(4);
+
+        // 1. Depth-first walk: parents, children lists and preorder.
+        let children = |i: u32| -> Range<u32> {
+            tree.fragment(i).map_or(0..0, |f| {
+                let end = f.children.end.min(len as u32);
+                f.children.start.min(end)..end
+            })
+        };
+        set_bit(&mut visited, root);
+        pre.push(root);
+        let mut stack: Vec<(u32, Range<u32>)> = vec![(root, children(root))];
+        while let Some((p, range)) = stack.last_mut() {
+            let p = *p;
+            let next = if steps_left > 0 { range.next() } else { None };
+            let Some(c) = next else {
+                stack.pop();
+                continue;
+            };
+            steps_left -= 1;
+            if bit(&visited, c) {
+                continue;
+            }
+            set_bit(&mut visited, c);
+            pre.push(c);
+            if let Some(slot) = parent.get_mut(c as usize) {
+                *slot = p;
+            }
+            match last_child.get(p as usize).copied() {
+                Some(NONE) | None => {
+                    if let Some(s) = first_child.get_mut(p as usize) {
+                        *s = c;
+                    }
+                }
+                Some(prev) => {
+                    if let Some(s) = next_sibling.get_mut(prev as usize) {
+                        *s = c;
+                    }
+                }
+            }
+            if let Some(s) = last_child.get_mut(p as usize) {
+                *s = c;
+            }
+            stack.push((c, children(c)));
+        }
+        drop(last_child);
+
+        // 2. Translation, clip chains and members, parents first.
+        let mut trans = vec![(0i32, 0i32); len];
+        let mut clip_parent = vec![NONE; len];
+        let mut clip_depth = vec![0u32; len];
+        let mut has_clip = vec![0u64; len.div_ceil(64)];
+        let mut members = Vec::new();
+        let root_t = (0, params.shift.saturating_neg());
+        for &n in &pre {
+            let Some(view) = tree.fragment(n) else {
+                continue;
+            };
+            let p = get(&parent, n);
+            let (mut t, cp, cd) = if p == NONE {
+                (root_t, NONE, 0)
+            } else {
+                let pt = trans.get(p as usize).copied().unwrap_or(root_t);
+                if bit(&has_clip, p) {
+                    (pt, p, get(&clip_depth, p).saturating_add(1))
+                } else {
+                    (pt, get(&clip_parent, p), get(&clip_depth, p))
+                }
+            };
+            let paint = &view.paint;
+            if paint.fixed {
+                t = (0, params.scroll_y.saturating_sub(params.shift));
+            }
+            if let (Some(s), FragmentKindView::Box { border_box, .. }) = (&paint.sticky, &view.kind)
+            {
+                if let Some(port) = Self::scrollport(tree, params, s.scroller) {
+                    let b = border_box;
+                    let dy = stick(
+                        (i64::from(b.y), b.bottom()),
+                        (i64::from(port.y), port.bottom()),
+                        (i64::from(s.limit.y), s.limit.bottom()),
+                        s.insets[0],
+                        s.insets[2],
+                    );
+                    let dx = stick(
+                        (i64::from(b.x), b.right()),
+                        (i64::from(port.x), port.right()),
+                        (i64::from(s.limit.x), s.limit.right()),
+                        s.insets[3],
+                        s.insets[1],
+                    );
+                    let clamp = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+                    t = (clamp(i64::from(t.0) + dx), clamp(i64::from(t.1) + dy));
+                }
+            }
+            if let Some(s) = trans.get_mut(n as usize) {
+                *s = t;
+            }
+            if let Some(s) = clip_parent.get_mut(n as usize) {
+                *s = cp;
+            }
+            if let Some(s) = clip_depth.get_mut(n as usize) {
+                *s = cd;
+            }
+            if view.clip.is_some() {
+                set_bit(&mut has_clip, n);
+            }
+            let is_box = matches!(view.kind, FragmentKindView::Box { .. });
+            if n != root
+                && is_box
+                && matches!(paint.layer, LayerView::Positioned | LayerView::Context)
+            {
+                let z = if paint.layer == LayerView::Context {
+                    paint.z
+                } else {
+                    0
+                };
+                members.push((paint.context, z, paint.order, n));
+            }
+        }
+        // A member whose context is not a painted stacking context belongs to the root.
+        for m in &mut members {
+            let c = m.0;
+            let ok = c != NONE
+                && bit(&visited, c)
+                && (c == root
+                    || tree
+                        .fragment(c)
+                        .is_some_and(|v| v.paint.layer == LayerView::Context));
+            if !ok {
+                m.0 = root;
+            }
+        }
+        members.sort_unstable();
+        Some(Shape {
+            root,
+            parent,
+            first_child,
+            next_sibling,
+            trans,
+            clip_parent,
+            clip_depth,
+            members,
+        })
+    }
+
+    /// The area of the document a sticky box in `scroller` sticks to.
+    fn scrollport<T: FragmentSource + ?Sized>(
+        tree: &T,
+        params: &PaintParams,
+        scroller: u32,
+    ) -> Option<Rect> {
+        if scroller == NO_FRAGMENT {
+            let (w, h) = params.viewport?;
+            return Some(Rect::new(0, params.scroll_y, w.max(0), h.max(0)));
+        }
+        let v = tree.fragment(scroller)?;
+        let clip = v.clip?;
+        let off = v.paint.scroll?;
+        Some(Rect::new(
+            clip.x.saturating_add(off[0].max(0)),
+            clip.y.saturating_add(off[1].max(0)),
+            clip.width.max(0),
+            clip.height.max(0),
+        ))
+    }
+
+    /// The members of context `c`: those with negative `z-index`, then the rest.
+    fn members_of(&self, c: u32) -> (Range<usize>, Range<usize>) {
+        let lo = self.members.partition_point(|m| m.0 < c);
+        let hi = self.members.partition_point(|m| m.0 <= c);
+        let mid = lo + self.members[lo..hi].partition_point(|m| m.1 < 0);
+        (lo..mid, mid..hi)
+    }
+
+    /// Next fragment after `n` in a preorder walk of `root`'s subtree (`skip`: not into `n`).
+    fn advance(&self, mut n: u32, skip: bool, root: u32) -> u32 {
+        if !skip {
+            let c = get(&self.first_child, n);
+            if c != NONE {
+                return c;
+            }
+        }
+        loop {
+            if n == root || n == NONE {
+                return NONE;
+            }
+            let s = get(&self.next_sibling, n);
+            if s != NONE {
+                return s;
+            }
+            n = get(&self.parent, n);
+        }
+    }
+}
+
+/// An open clip, scroll container or group.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Open {
+    Clip(u32),
+    Scroll(u32),
+    Group,
+}
+
+struct Builder<'a, T: ?Sized, S: ?Sized, I: ?Sized> {
+    tree: &'a T,
+    styles: &'a S,
+    images: &'a I,
+    shape: &'a Shape,
+    list: DisplayList,
+    limits: PaintLimits,
+    /// Open clips and groups; room for each one's closing item is always reserved.
+    open: Vec<Open>,
+    /// Index in `open` where the innermost group's clips start.
+    base: usize,
+    bases: Vec<usize>,
+    groups: usize,
+    /// Set once an item did not fit; no more items are added.
+    full: bool,
+    tmp: Vec<u32>,
+    painted: Vec<u64>,
+}
+
+impl<T, S, I> Builder<'_, T, S, I>
+where
+    T: FragmentSource + ?Sized,
+    S: StyleSource + ?Sized,
+    I: ImageKeys + ?Sized,
+{
+    fn run(&mut self) {
+        let mut tasks = vec![Task::Context(self.shape.root)];
+        while let Some(task) = tasks.pop() {
+            if self.full {
+                break;
+            }
+            match task {
+                Task::Context(f) => self.context(f, &mut tasks),
+                Task::Pseudo(f) => {
+                    if self.claim(f) {
+                        if let Some(v) = self.tree.fragment(f) {
+                            self.paint_box(f, &v);
+                        }
+                        self.push_phases(f, &mut tasks);
+                    }
+                }
+                Task::Walk { root, phase, next } => self.walk(root, phase, next, &mut tasks),
+                Task::Members(range) => {
+                    let Some(&(_, _, _, m)) = self.shape.members.get(range.start) else {
+                        continue;
+                    };
+                    if range.start + 1 < range.end {
+                        tasks.push(Task::Members(range.start + 1..range.end));
+                    }
+                    let layer = self.tree.fragment(m).map(|v| v.paint.layer);
+                    tasks.push(if layer == Some(LayerView::Context) {
+                        Task::Context(m)
+                    } else {
+                        Task::Pseudo(m)
+                    });
+                }
+                Task::CloseGroup => self.close_group(),
+            }
+        }
+    }
+
+    /// Mark `f` painted; false if it already was.
+    fn claim(&mut self, f: u32) -> bool {
+        if bit(&self.painted, f) {
+            return false;
+        }
+        set_bit(&mut self.painted, f);
+        true
+    }
+
+    fn push_phases(&self, f: u32, tasks: &mut Vec<Task>) {
+        let first = get(&self.shape.first_child, f);
+        tasks.push(Task::Walk {
+            root: f,
+            phase: Phase::Inlines,
+            next: f,
+        });
+        tasks.push(Task::Walk {
+            root: f,
+            phase: Phase::Floats,
+            next: first,
+        });
+        tasks.push(Task::Walk {
+            root: f,
+            phase: Phase::Blocks,
+            next: first,
+        });
+    }
+
+    fn context(&mut self, f: u32, tasks: &mut Vec<Task>) {
+        if !self.claim(f) {
+            return;
+        }
+        let Some(v) = self.tree.fragment(f) else {
+            return;
+        };
+        let opacity = v.paint.opacity;
+        if opacity == 0 {
+            return;
+        }
+        if opacity < 255 {
+            if self.groups >= self.limits.max_clip_depth {
+                return;
+            }
+            self.pop_to(self.base);
+            if !self.room(2) {
+                return;
+            }
+            self.list.items.push(Item::PushStackingContext { opacity });
+            self.open.push(Open::Group);
+            self.bases.push(self.base);
+            self.base = self.open.len();
+            self.groups += 1;
+            tasks.push(Task::CloseGroup);
+        }
+        let (neg, rest) = self.shape.members_of(f);
+        if !rest.is_empty() {
+            tasks.push(Task::Members(rest));
+        }
+        self.push_phases(f, tasks);
+        if !neg.is_empty() {
+            tasks.push(Task::Members(neg));
+        }
+        self.paint_box(f, &v);
+    }
+
+    fn close_group(&mut self) {
+        self.pop_to(self.base);
+        if self.open.last() == Some(&Open::Group) {
+            self.open.pop();
+            self.list.items.push(Item::PopStackingContext);
+            self.base = self.bases.pop().unwrap_or(0);
+            self.groups = self.groups.saturating_sub(1);
+        }
+    }
+
+    fn walk(&mut self, root: u32, phase: Phase, mut n: u32, tasks: &mut Vec<Task>) {
+        while n != NONE && !self.full {
+            let Some(v) = self.tree.fragment(n) else {
+                n = self.shape.advance(n, true, root);
+                continue;
+            };
+            if n == root {
+                // The root's own inline-level content: its replaced image.
+                if phase == Phase::Inlines {
+                    self.paint_image(n, &v);
+                }
+                n = self.shape.advance(n, false, root);
+                continue;
+            }
+            let mut skip = false;
+            let mut atomic = false;
+            match &v.kind {
+                FragmentKindView::Text(t) | FragmentKindView::Marker(t) => {
+                    if phase == Phase::Inlines {
+                        self.paint_text(n, t);
+                    }
+                }
+                FragmentKindView::Box { .. } => match v.paint.layer {
+                    LayerView::Positioned | LayerView::Context => skip = true,
+                    LayerView::Float => {
+                        skip = true;
+                        atomic = phase == Phase::Floats;
+                    }
+                    LayerView::Atomic => {
+                        skip = true;
+                        atomic = phase == Phase::Inlines;
+                    }
+                    LayerView::Block => match phase {
+                        Phase::Blocks => self.paint_box(n, &v),
+                        Phase::Inlines => self.paint_image(n, &v),
+                        Phase::Floats => {}
+                    },
+                    LayerView::Inline => {
+                        if phase == Phase::Inlines {
+                            self.paint_box(n, &v);
+                        }
+                    }
+                },
+            }
+            let next = self.shape.advance(n, skip, root);
+            if atomic {
+                if next != NONE {
+                    tasks.push(Task::Walk { root, phase, next });
+                }
+                tasks.push(Task::Pseudo(n));
+                return;
+            }
+            n = next;
+        }
+    }
+
+    /// True if `n` more items fit while keeping room for every open clip's and group's
+    /// closing item.
     fn room(&mut self, n: usize) -> bool {
-        let ok = self.list.items.len() + self.open_clips + n <= self.limits.max_items;
+        let ok = self.list.items.len() + self.open.len() + n <= self.limits.max_items;
         if !ok {
             self.full = true;
         }
         ok
     }
 
-    fn shift(&self, r: &Rect) -> Rect {
-        Rect {
-            y: r.y.saturating_sub(self.scroll_y),
-            ..*r
+    fn pop_to(&mut self, len: usize) {
+        while self.open.len() > len {
+            match self.open.pop() {
+                Some(Open::Clip(_)) => self.list.items.push(Item::PopClip),
+                Some(Open::Scroll(_)) => self.list.items.push(Item::PopScroll),
+                Some(Open::Group) => self.list.items.push(Item::PopStackingContext),
+                None => break,
+            }
         }
+    }
+
+    fn close_all(&mut self) {
+        self.pop_to(0);
+    }
+
+    /// Open exactly the clips of `f`'s clipping ancestors. False if they cannot all be pushed
+    /// (clip depth or item limit): then `f` must not be painted.
+    fn clip_to(&mut self, f: u32) -> bool {
+        let shape = self.shape;
+        let target = get(&shape.clip_parent, f);
+        let depth = get(&shape.clip_depth, f) as usize;
+        if depth > self.limits.max_clip_depth {
+            return false;
+        }
+        // Walk up from the innermost clip until an ancestor that is already open.
+        self.tmp.clear();
+        let mut n = target;
+        let mut matched = 0usize;
+        while n != NONE {
+            let k = get(&shape.clip_depth, n) as usize + 1;
+            let at = self.base + k - 1;
+            if let Some(o) = self.open.get(at) {
+                if matches!(o, Open::Clip(c) | Open::Scroll(c) if *c == n) {
+                    matched = k;
+                    break;
+                }
+            }
+            self.tmp.push(n);
+            n = get(&shape.clip_parent, n);
+        }
+        self.pop_to(self.base + matched);
+        while let Some(c) = self.tmp.pop() {
+            if self.open.len() - self.base >= self.limits.max_clip_depth || !self.room(2) {
+                return false;
+            }
+            let Some(v) = self.tree.fragment(c) else {
+                return false;
+            };
+            let Some(clip) = v.clip else {
+                return false;
+            };
+            let t = shape.trans.get(c as usize).copied().unwrap_or((0, 0));
+            // A clip with negative size is an empty clip.
+            let rect = Rect {
+                width: clip.width.max(0),
+                height: clip.height.max(0),
+                ..translate(&clip, t)
+            };
+            match v.paint.scroll {
+                Some(off) => {
+                    self.list.items.push(Item::PushScroll {
+                        clip: rect,
+                        offset: [off[0].max(0), off[1].max(0)],
+                    });
+                    self.open.push(Open::Scroll(c));
+                }
+                None => {
+                    self.list.items.push(Item::PushClip { rect });
+                    self.open.push(Open::Clip(c));
+                }
+            }
+        }
+        true
     }
 
     fn push(&mut self, item: Item, bounds: Rect) {
@@ -166,19 +732,25 @@ impl Builder {
         }
     }
 
-    fn paint_box(&mut self, st: &BoxStyle, border_box: &Rect) {
+    fn trans(&self, f: u32) -> (i32, i32) {
+        self.shape.trans.get(f as usize).copied().unwrap_or((0, 0))
+    }
+
+    fn style(&self, v: &FragmentView<'_>) -> Option<(BoxStyle, Rect)> {
+        match &v.kind {
+            FragmentKindView::Box { style, border_box } => {
+                Some((self.styles.box_style(*style)?, *border_box))
+            }
+            _ => None,
+        }
+    }
+
+    fn paint_box(&mut self, f: u32, v: &FragmentView<'_>) {
+        let Some((st, border_box)) = self.style(v) else {
+            return;
+        };
         if !st.visible || border_box.is_empty() {
             return;
-        }
-        let rect = self.shift(border_box);
-        if st.background.a != 0 {
-            self.push(
-                Item::FillRect {
-                    rect,
-                    color: st.background,
-                },
-                rect,
-            );
         }
         let mut widths = [0i32; 4];
         let mut colors = [Rgba::TRANSPARENT; 4];
@@ -189,7 +761,24 @@ impl Builder {
                 colors[side] = st.border_colors[side];
             }
         }
-        if widths.iter().any(|w| *w > 0) {
+        let border = widths.iter().any(|w| *w > 0);
+        if st.background.a == 0 && !border {
+            return;
+        }
+        if !self.clip_to(f) {
+            return;
+        }
+        let rect = snap(&translate(&border_box, self.trans(f)));
+        if st.background.a != 0 {
+            self.push(
+                Item::FillRect {
+                    rect,
+                    color: st.background,
+                },
+                rect,
+            );
+        }
+        if border {
             self.push(
                 Item::Border {
                     rect,
@@ -201,39 +790,56 @@ impl Builder {
         }
     }
 
-    fn paint_text(&mut self, t: &TextView<'_>) {
+    fn paint_image(&mut self, f: u32, v: &FragmentView<'_>) {
+        let Some(dest) = v.paint.image else {
+            return;
+        };
+        if dest.is_empty() || !self.style(v).is_some_and(|(st, _)| st.visible) {
+            return;
+        }
+        let Some(image) = self.images.image_key(f) else {
+            return;
+        };
+        if !self.clip_to(f) {
+            return;
+        }
+        let dest = snap(&translate(&dest, self.trans(f)));
+        self.push(Item::Image { image, dest }, dest);
+    }
+
+    fn paint_text(&mut self, f: u32, t: &TextView<'_>) {
         if t.color.a == 0
             || t.glyphs.is_empty()
             || !(t.size_px.is_finite() && t.size_px > 0.0 && t.size_px <= MAX_GLYPH_SIZE_PX)
         {
             return;
         }
-        let size_64 = (t.size_px * 64.0).round() as i32;
-        let base_y = t.origin.y as i64 - self.scroll_y as i64;
-        let clamp = |v: i64| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-
         let room = self
             .limits
             .max_glyphs
             .saturating_sub(self.list.glyphs.len());
         let n = t.glyphs.len().min(room);
-        if n == 0 || !self.room(1) {
+        if n == 0 || !self.clip_to(f) || !self.room(1) {
             return;
         }
+        let (tx, ty) = self.trans(f);
+        let size_64 = (t.size_px * 64.0).round() as i32;
+        let base_y = i64::from(t.origin.y) + i64::from(ty);
+        let clamp = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
         let start = self.list.glyphs.len() as u32;
-        let mut pen = t.origin.x as i64;
+        let x0 = i64::from(t.origin.x) + i64::from(tx);
+        let mut pen = x0;
         for (i, &glyph) in t.glyphs.iter().take(n).enumerate() {
             let (dx, dy) = t.offsets.get(i).copied().unwrap_or((0, 0));
             self.list.glyphs.push(GlyphInstance {
                 glyph,
-                x: clamp(pen + dx as i64),
-                y: clamp(base_y - dy as i64),
+                x: clamp(pen + i64::from(dx)),
+                y: clamp(base_y - i64::from(dy)),
             });
-            pen += t.advances.get(i).copied().unwrap_or(0) as i64;
+            pen += i64::from(t.advances.get(i).copied().unwrap_or(0));
         }
         let end = self.list.glyphs.len() as u32;
-        let x0 = t.origin.x as i64;
-        let s = size_64 as i64;
+        let s = i64::from(size_64);
         let ink = Rect::from_edges(
             x0.min(pen) - s / 2,
             base_y - s,
@@ -255,16 +861,11 @@ impl Builder {
             let m = d
                 .metrics
                 .unwrap_or_else(|| DecorationMetrics::from_size(size_64));
+            let color = d.color.unwrap_or(t.color);
             let mut line = |offset: i32, thickness: i32| {
-                let top = base_y + offset as i64;
-                let rect = Rect::from_edges(x0, top, pen, top + thickness.max(1) as i64);
-                self.push(
-                    Item::FillRect {
-                        rect,
-                        color: t.color,
-                    },
-                    rect,
-                );
+                let top = base_y + i64::from(offset);
+                let rect = Rect::from_edges(x0, top, pen, top + i64::from(thickness.max(1)));
+                self.push(Item::FillRect { rect, color }, rect);
             };
             if d.underline {
                 line(m.underline_offset, m.underline_thickness);

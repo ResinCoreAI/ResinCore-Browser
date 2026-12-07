@@ -5,9 +5,14 @@
  * phase 2 renders. `cargo xtask gen css-ua` compiles this file into static data in
  * crates/patina-css/src/generated.rs; nothing parses it at run time.
  *
- * The compiler accepts a strict subset of CSS: type, universal, attribute and the
- * :link, :visited and :is() pseudo-classes, descendant and child combinators, and the
- * properties in data/properties.txt (box and border shorthands are expanded).
+ * The compiler accepts a strict subset of CSS: type, universal, attribute (with an optional
+ * `i` flag) and the :link, :visited and :is() pseudo-classes, descendant and child
+ * combinators, and the properties in data/properties.txt (box, border and overflow
+ * shorthands are expanded).
+ *
+ * Phase 3 (WP-L0) adds only rules that set phase-3 properties here, so phase-2 rendering does
+ * not move; the form-control appearance is in data/ua-controls.css, which the engine applies
+ * only when `StyleOptions::form_controls` is on.
  */
 
 /* 15.3.1 Hidden elements */
@@ -117,6 +122,11 @@ s, strike, del {
   text-decoration-line: underline;
 }
 
+/* Not in the HTML Standard; every browser's UA sheet has it (phase-3 design §8 cursor). */
+:link {
+  cursor: pointer;
+}
+
 /* 15.3.6 Sections and headings */
 article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section {
   display: block;
@@ -207,10 +217,12 @@ dir, menu, ul {
   list-style-type: square;
 }
 
-/* 15.3.8 Tables (phase 2 lays tables out as nested blocks) */
+/* 15.3.8 Tables */
 table {
   display: table;
   box-sizing: border-box;
+  border-spacing: 2px;
+  border-collapse: separate;
   text-indent: 0;
 }
 
@@ -252,11 +264,23 @@ th {
   font-weight: bold;
 }
 
+thead, tbody, tfoot, table > tr {
+  vertical-align: middle;
+}
+
+tr, td, th {
+  vertical-align: inherit;
+}
+
 table, td, th {
   border-color: gray;
 }
 
-/* 15.3.10 Form controls (drawn as boxes in phase 2) */
+thead, tbody, tfoot, tr {
+  border-color: inherit;
+}
+
+/* 15.3.10 Form controls (the appearance of the controls is in data/ua-controls.css) */
 input, select, button, textarea {
   display: inline-block;
 }

@@ -19,6 +19,12 @@ members = [
     "crates/patina-url",
     "crates/patina-net",
     "crates/patina-update",
+    "crates/patina-ipc",
+    "crates/patina-platform",
+    "crates/patina-sandbox",
+    "crates/patina-image",
+    "crates/patina-store",
+    "crates/patina-browser",
     "apps/patina-shell",
     "xtask",
 ]
@@ -52,6 +58,19 @@ patina-paint = { path = "crates/patina-paint" }
 patina-gfx = { path = "crates/patina-gfx" }
 patina-render = { path = "crates/patina-render" }
 patina-script = { path = "crates/patina-script" }
+patina-ipc = { path = "crates/patina-ipc" }
+patina-platform = { path = "crates/patina-platform" }
+patina-sandbox = { path = "crates/patina-sandbox" }
+# OS-edge dependencies of patina-platform / patina-sandbox (ADR 0020): the versions already in
+# the tree through winit/softbuffer, so no third copy is added. Crates pick features themselves.
+windows-sys = { version = "0.61", default-features = false }
+libc = { version = "0.2.191", default-features = false }
+patina-image = { path = "crates/patina-image" }
+png = { version = "0.18.1", default-features = false }
+zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
+image-webp = { version = "0.2.5", default-features = false }
+patina-store = { path = "crates/patina-store" }
+patina-browser = { path = "crates/patina-browser" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

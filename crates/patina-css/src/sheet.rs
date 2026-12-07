@@ -78,6 +78,12 @@ pub(crate) enum PseudoClass {
     ReadOnly,
     ReadWrite,
     Defined,
+    // Dynamic state from `selector::ElementState` (phase 3, WP-IX).
+    Hover,
+    Active,
+    Focus,
+    FocusVisible,
+    FocusWithin,
 }
 
 /// One simple selector.
@@ -167,6 +173,12 @@ pub(crate) enum Value {
     Color(Rgba),
     Families(R32),
     Deco(u8),
+    /// An `<integer>` (`z-index`, `order`), clamped to `i32`.
+    Int(i32),
+    /// Two lengths (`border-spacing`: horizontal, vertical).
+    Pair(f32, Unit, f32, Unit),
+    /// `aspect-ratio`: width / height, and whether `auto` was given too.
+    Ratio(f32, f32, bool),
     /// Contains `var()`: substitute, then parse as the shorthand (or the longhand itself).
     Pending {
         shorthand: Option<Sh>,

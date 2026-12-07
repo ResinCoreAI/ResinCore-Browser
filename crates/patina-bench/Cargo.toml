@@ -23,6 +23,7 @@ patina-text.workspace = true
 patina-layout.workspace = true
 patina-gfx.workspace = true
 patina-render.workspace = true
+patina-ipc.workspace = true
 
 [lints]
 workspace = true

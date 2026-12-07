@@ -13,8 +13,11 @@ mod atoms;
 mod dom;
 mod dump;
 mod enc;
+mod flex;
 mod idna;
+mod incremental;
 mod inflate;
+mod ipc;
 mod layout;
 mod static10;
 mod style;
@@ -89,6 +92,21 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "layout",
         about: "static-10 layout and relayout, scroll frame paint at 1280x800 (M2.4, M2.5)",
         run: layout::run,
+    },
+    Scenario {
+        name: "ipc",
+        about: "IPC frame encode/decode allocations and throughput, loopback round trip (M3, §17)",
+        run: ipc::run,
+    },
+    Scenario {
+        name: "flex",
+        about: "first layout of the committed flex test page at 1280x800 (§17)",
+        run: flex::run,
+    },
+    Scenario {
+        name: "incremental",
+        about: "incremental layout after one text edit in each static-10 page (§6.2, WP-L4)",
+        run: incremental::run,
     },
 ];
 

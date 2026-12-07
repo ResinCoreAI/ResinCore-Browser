@@ -1,0 +1,19 @@
+[package]
+name = "patina-ipc"
+description = "Typed, validated IPC between browser, renderer and network (phase-3 design §4, §12)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+# Counting allocator for the zero-allocation frame test only.
+patina-testutil.workspace = true
+
+[lints]
+workspace = true

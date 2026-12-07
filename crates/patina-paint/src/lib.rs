@@ -19,10 +19,13 @@ mod layout;
 mod list;
 mod types;
 
-pub use build::{MAX_FRAGMENTS, build_display_list, build_display_list_with};
+pub use build::{
+    MAX_FRAGMENTS, PaintParams, build_display_list, build_display_list_params,
+    build_display_list_with,
+};
 pub use fragment::{
     BoxStyle, Decoration, DecorationMetrics, FragmentKindView, FragmentSource, FragmentView,
-    StyleSource, TextView,
+    ImageKeys, LayerView, NO_FRAGMENT, NoImageKeys, PaintView, StickyView, StyleSource, TextView,
 };
 pub use layout::{FRAGMENT_STYLE, LayoutTree};
 pub use list::{

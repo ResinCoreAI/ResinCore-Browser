@@ -7,6 +7,10 @@ publish = false
 [package.metadata]
 cargo-fuzz = true
 
+# Its own workspace, so cargo does not attach it to the repository root (also inside
+# worktrees nested in a checkout).
+[workspace]
+
 [dependencies]
 libfuzzer-sys = "0.4"
 patina-url = { path = "../crates/patina-url" }
@@ -24,6 +28,10 @@ patina-layout = { path = "../crates/patina-layout" }
 patina-paint = { path = "../crates/patina-paint" }
 patina-gfx = { path = "../crates/patina-gfx" }
 patina-script = { path = "../crates/patina-script" }
+patina-ipc = { path = "../crates/patina-ipc" }
+patina-image = { path = "../crates/patina-image" }
+patina-store = { path = "../crates/patina-store" }
+patina-render = { path = "../crates/patina-render" }
 # Reference decoder for the `inflate_diff` differential target only (ADR 0011 build/test tool,
 # ADR 0013); never a dependency of any shipped crate.
 miniz_oxide = "0.8"
@@ -227,6 +235,83 @@ bench = false
 [[bin]]
 name = "js_parser"
 path = "fuzz_targets/js_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "image_png"
+path = "fuzz_targets/image_png.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "image_jpeg"
+path = "fuzz_targets/image_jpeg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "image_webp"
+path = "fuzz_targets/image_webp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "image_gif"
+path = "fuzz_targets/image_gif.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ipc_renderer"
+path = "fuzz_targets/ipc_renderer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ipc_net"
+path = "fuzz_targets/ipc_net.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "store_records"
+path = "fuzz_targets/store_records.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cookie_parse"
+path = "fuzz_targets/cookie_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cache_headers"
+path = "fuzz_targets/cache_headers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hsts_header"
+path = "fuzz_targets/hsts_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "form_encode"
+path = "fuzz_targets/form_encode.rs"
 test = false
 doc = false
 bench = false

@@ -17,8 +17,8 @@ use patina_dom::{Document, NodeId, NodeKind, NodeRef};
 
 use crate::geom::{MAX_COORD, PX};
 use crate::style::{
-    Display, Float, LayoutStyle, Length, ListStyleType, Position, Rgba, StyleId, StyleSource,
-    WhiteSpace,
+    Display, DisplayInside, Float, LayoutStyle, Length, ListStyleType, Position, Rgba, StyleId,
+    StyleSource, WhiteSpace,
 };
 use crate::text::{
     BreakKind, FontId, FontMetrics, GlyphRun, LineBreakOptions, LineBreaker, Shaper,
@@ -88,7 +88,27 @@ pub(crate) struct LBox {
     pub collapse_through: bool,
     /// `<img width height>` attributes in 1/64 px.
     pub attr_size: (Option<i32>, Option<i32>),
+    /// Table spans (WP-L3): `colspan`/`rowspan` of `td`/`th` (`span` of `col`/`colgroup` in
+    /// `.0`), as parsed by [`crate::table::spans`]; `(1, 1)` for every other box.
+    pub span: (u16, u16),
+    /// HTML legacy alignment of a `<table>` by its ancestors (WP-L3), as computed by
+    /// [`crate::table::legacy_align`]; `0` for every other box.
+    pub legacy_align: u8,
+    /// Incremental-layout dirty bits (WP-L4, phase-3 design §6.2): [`DIRTY_STYLE`],
+    /// [`DIRTY_LAYOUT`], [`DIRTY_CHILDREN`], [`DIRTY_DESCENDANT`]. A box whose bits are all
+    /// clear may reuse the geometry of its previous layout when its inputs are unchanged.
+    pub dirty: u8,
 }
+
+/// The box's style changed (or the box is new).
+pub(crate) const DIRTY_STYLE: u8 = 1;
+/// The box's own content changed: its inline formatting context (text, shaping, items), its
+/// replaced content, attributes, list marker or static flags.
+pub(crate) const DIRTY_LAYOUT: u8 = 2;
+/// The box's list of children changed.
+pub(crate) const DIRTY_CHILDREN: u8 = 4;
+/// Something inside the box's subtree is dirty (propagated to every ancestor).
+pub(crate) const DIRTY_DESCENDANT: u8 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) struct TextDeco {
@@ -157,6 +177,11 @@ pub(crate) struct Ifc {
     /// Absolute paragraph byte offsets.
     pub clusters: Vec<u32>,
     pub prefix: Vec<i32>,
+    /// Source of the paragraph text (addition, phase-3 hit testing): sorted segments
+    /// `(paragraph offset, DOM text node, byte offset in its data)`; paragraph offset `p` in a
+    /// segment starting at `s` maps to `dom + (p - s)`. White-space processing starts a new
+    /// segment wherever it drops characters. `None` = generated text (alt text, `<wbr>`).
+    pub dom: Vec<(u32, Option<NodeId>, u32)>,
     /// Generates at least one line box with content (CSS 2.1 §9.4.2), decided statically.
     pub has_lines: bool,
     /// The last character appended was a collapsible space (or the IFC is empty).
@@ -182,6 +207,14 @@ pub(crate) struct State {
     pub ifcs: Vec<Ifc>,
     pub markers: Vec<Marker>,
     pub truncated: bool,
+    /// Natural content of replaced boxes, from the [`crate::ReplacedSource`] (WP-L1).
+    pub replaced: HashMap<u32, crate::ReplacedContent>,
+    /// The root element's box and, when its `overflow` propagates to the viewport, the
+    /// `<body>` box (CSS Overflow 3 §3.3): their `overflow` does not clip (WP-L1).
+    pub propagated: Vec<u32>,
+    /// Relatively positioned inline boxes around a block-level box inside them, outermost
+    /// first: their offset moves the block too (CSS 2.1 §9.2.1.1, WP-L1).
+    pub inline_rel: HashMap<u32, Vec<u32>>,
 }
 
 impl State {
@@ -203,6 +236,20 @@ impl State {
 
     pub(crate) fn bx(&self, bx: u32) -> Option<&LBox> {
         self.boxes.get(bx as usize)
+    }
+
+    /// Set dirty `bits` on box `bx` (WP-L4; ancestors are marked by `incremental`).
+    pub(crate) fn mark_dirty(&mut self, bx: u32, bits: u8) {
+        if let Some(b) = self.boxes.get_mut(bx as usize) {
+            b.dirty |= bits;
+        }
+    }
+
+    /// Clear every dirty bit (after a layout pass recorded the current geometry).
+    pub(crate) fn clear_dirty(&mut self) {
+        for b in &mut self.boxes {
+            b.dirty = 0;
+        }
     }
 }
 
@@ -240,6 +287,7 @@ struct Entry {
 
 struct Builder<'a> {
     src: &'a dyn StyleSource,
+    replaced: &'a dyn crate::ReplacedSource,
     limits: &'a LayoutLimits,
     st: State,
     style_map: HashMap<StyleId, u32>,
@@ -254,6 +302,7 @@ pub(crate) fn build(
     src: &dyn StyleSource,
     shaper: &dyn Shaper,
     breaker: &dyn LineBreaker,
+    replaced: &dyn crate::ReplacedSource,
     limits: &LayoutLimits,
 ) -> Result<State, LayoutError> {
     let viewport_style = LayoutStyle {
@@ -262,6 +311,7 @@ pub(crate) fn build(
     };
     let mut b = Builder {
         src,
+        replaced,
         limits,
         st: State {
             boxes: Vec::new(),
@@ -271,6 +321,9 @@ pub(crate) fn build(
             ifcs: Vec::new(),
             markers: Vec::new(),
             truncated: false,
+            replaced: HashMap::new(),
+            propagated: Vec::new(),
+            inline_rel: HashMap::new(),
         },
         style_map: HashMap::new(),
         anon_map: HashMap::new(),
@@ -326,6 +379,9 @@ impl Builder<'_> {
             bfc_root: false,
             collapse_through: false,
             attr_size: (None, None),
+            span: (1, 1),
+            legacy_align: 0,
+            dirty: 0,
         });
         Ok(id)
     }
@@ -439,7 +495,7 @@ impl Builder<'_> {
                     .parent()
                     .and_then(|p| self.intern_style(p.id()))
                     .unwrap_or_else(|| self.container_style());
-                self.add_text(text, style)?;
+                self.add_text(text, style, Some(node.id()))?;
                 Ok(false)
             }
             NodeKind::Element => self.enter_element(node),
@@ -489,7 +545,7 @@ impl Builder<'_> {
             return Ok(false);
         }
         if is_html && name == atoms::WBR {
-            self.add_text("\u{200B}", style_idx)?;
+            self.add_text("\u{200B}", style_idx, None)?;
             self.push(EntryKind::Leaf, top.deco, top.cb, 0);
             return Ok(false);
         }
@@ -498,7 +554,14 @@ impl Builder<'_> {
             self.push(EntryKind::Flat, top.deco, top.cb, 0);
             return Ok(true);
         }
-        let replaced = is_html && name == atoms::IMG;
+        // `<img>`, and elements without children that the replaced source knows (form
+        // controls, WP-IX) are replaced boxes (WP-L1).
+        let content = self.replaced.replaced(node.id());
+        let replaced =
+            is_html && (name == atoms::IMG || (content.is_some() && node.first_child().is_none()));
+        // Children of a flex container are flex items (WP-L2): `float` does not apply to them
+        // (CSS Flexbox 1 §3) and each establishes an independent formatting context.
+        let flex_item = self.is_flex_container(top.container);
         let placement = if style.is_out_of_flow_positioned() {
             if style.position == Position::Fixed {
                 Placement::Fixed
@@ -507,6 +570,7 @@ impl Builder<'_> {
             }
         } else {
             match style.float {
+                _ if flex_item => Placement::InFlow,
                 Float::Left => Placement::FloatLeft,
                 Float::Right => Placement::FloatRight,
                 Float::None => Placement::InFlow,
@@ -517,7 +581,7 @@ impl Builder<'_> {
             if style.text_decoration.any() {
                 d.underline |= style.text_decoration.underline;
                 d.line_through |= style.text_decoration.line_through;
-                d.color = style.color;
+                d.color = style.text_decoration_color;
             }
             d
         };
@@ -540,6 +604,22 @@ impl Builder<'_> {
             } else {
                 top.cb
             };
+            if flex_item {
+                // An absolutely positioned child of a flex container is not a flex item: it
+                // joins the child list, where flex layout gives it its static position. It
+                // ends the current run of text: what follows is another anonymous item.
+                self.split_for_block(ci)?;
+                let parent = self.container_box(ci);
+                self.append_child(parent, bx);
+                return self.open_container(
+                    node,
+                    bx,
+                    style_idx,
+                    replaced,
+                    own_deco(fresh),
+                    cb_here(bx),
+                );
+            }
             let target = self.ensure_target(ci)?;
             let item = if placement.is_float() {
                 ItemKind::Float(bx)
@@ -563,13 +643,28 @@ impl Builder<'_> {
                 let parent = self.container_box(ci);
                 let bx = self.new_box(BoxKind::Block, style_idx, Some(node.id()), placement)?;
                 self.append_child(parent, bx);
-                if self.st.boxes[parent as usize].kind == BoxKind::Viewport || style.clips() {
+                let propagated =
+                    crate::overflow::propagates(&self.st, parent, is_html && name == atoms::BODY);
+                if propagated {
+                    self.st.propagated.push(bx);
+                }
+                if self.st.boxes[parent as usize].kind == BoxKind::Viewport
+                    || (!propagated && crate::overflow::makes_bfc(&style))
+                    || flex_item
+                    || style.display_inside == DisplayInside::Flex
+                {
+                    self.st.boxes[bx as usize].bfc_root = true;
+                }
+                // Tables, cells and captions establish block formatting contexts (WP-L3).
+                if crate::table::is_bfc_root(&style) {
                     self.st.boxes[bx as usize].bfc_root = true;
                 }
                 if style.display == Display::ListItem {
                     let value = self.next_list_value(ci, node);
                     self.st.boxes[bx as usize].list_value = Some(value);
                 }
+                let inlines = self.inline_boxes(ci);
+                crate::positioned::note_inline_rel(&mut self.st, &inlines, bx);
                 self.set_has_block_children(ci);
                 self.open_container(node, bx, style_idx, false, own_deco(top.deco), cb_here(bx))
             }
@@ -617,6 +712,15 @@ impl Builder<'_> {
                 Ok(true)
             }
         }
+    }
+
+    /// Container entry `ci` is a flex container (its in-flow children are flex items).
+    fn is_flex_container(&self, ci: usize) -> bool {
+        let bx = self.container_box(ci);
+        self.st.boxes.get(bx as usize).is_some_and(|b| {
+            b.kind != BoxKind::Replaced
+                && self.st.style_at(b.style).display_inside == DisplayInside::Flex
+        })
     }
 
     fn container_style_for(&self, ci: usize) -> u32 {
@@ -673,6 +777,8 @@ impl Builder<'_> {
         deco: TextDeco,
         cb: u32,
     ) -> Result<bool, LayoutError> {
+        self.st.boxes[bx as usize].span = crate::table::spans(node);
+        self.st.boxes[bx as usize].legacy_align = crate::table::legacy_align(node);
         let list_next = if node.is_html(atoms::OL) {
             node.attr(atoms::START).and_then(parse_int).unwrap_or(1)
         } else {
@@ -690,12 +796,21 @@ impl Builder<'_> {
             1,
         );
         if replaced {
-            let w = node.attr(atoms::WIDTH).and_then(parse_int);
-            let h = node.attr(atoms::HEIGHT).and_then(parse_int);
+            if let Some(c) = self.replaced.replaced(node.id()) {
+                self.st.replaced.insert(bx, c);
+            }
+            // A percentage is no pixel size (the presentational hint maps it to CSS).
+            let px_attr = |v: &str| {
+                (!v.trim_end().ends_with('%'))
+                    .then(|| parse_int(v))
+                    .flatten()
+            };
+            let w = node.attr(atoms::WIDTH).and_then(px_attr);
+            let h = node.attr(atoms::HEIGHT).and_then(px_attr);
             let px = |v: i32| v.clamp(0, MAX_COORD / PX) * PX;
             self.st.boxes[bx as usize].attr_size = (w.map(px), h.map(px));
             if let Some(alt) = node.attr(atoms::ALT).filter(|a| !a.is_empty()) {
-                self.add_text(alt, style_idx)?;
+                self.add_text(alt, style_idx, None)?;
             }
             return Ok(false);
         }
@@ -722,10 +837,14 @@ impl Builder<'_> {
         if target != NONE {
             return Ok(target);
         }
-        let new_target = if has_block_children {
+        // Each run of inline content in a flex container is wrapped in an anonymous block, an
+        // anonymous flex item (CSS Flexbox 1 §4).
+        let flex = self.is_flex_container(ci);
+        let new_target = if has_block_children || flex {
             let style = self.st.boxes[bx as usize].style;
             let anon_style = self.anon_style(style);
             let anon = self.new_box(BoxKind::Anon, anon_style, None, Placement::InFlow)?;
+            self.st.boxes[anon as usize].bfc_root = flex;
             self.append_child(bx, anon);
             anon
         } else {
@@ -753,6 +872,19 @@ impl Builder<'_> {
             }
         }
         Ok(new_target)
+    }
+
+    /// The inline boxes open above container `ci`, outermost first.
+    fn inline_boxes(&self, ci: usize) -> Vec<u32> {
+        self.stack
+            .get(ci + 1..)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|e| match e.kind {
+                EntryKind::Inline { bx } => Some(bx),
+                _ => None,
+            })
+            .collect()
     }
 
     /// A block-level box arrives in container `ci`: close open inline boxes and move inline
@@ -863,7 +995,8 @@ impl Builder<'_> {
     }
 
     /// Append text with white-space processing (CSS Text 3 §4.1).
-    fn add_text(&mut self, text: &str, style: u32) -> Result<(), LayoutError> {
+    /// `src` is the DOM text node `text` comes from (recorded in [`Ifc::dom`]).
+    fn add_text(&mut self, text: &str, style: u32, src: Option<NodeId>) -> Result<(), LayoutError> {
         let st = *self.st.style_at(style);
         let ws = st.white_space;
         let ci = self.top().container;
@@ -905,9 +1038,25 @@ impl Builder<'_> {
                 });
             }
         };
-        let mut chars = text.chars().peekable();
-        while let Some(c) = chars.next() {
-            let newline = c == '\n' || (c == '\r' && chars.peek() != Some(&'\n'));
+        // Record where each pushed character came from: a new segment at the first character
+        // of this text and after every dropped character.
+        let mut first = true;
+        let mut note = |ifc: &mut Ifc, dom: usize| {
+            let at = ifc.text.len() as u32;
+            let dom = dom as u32;
+            let contiguous = !first
+                && ifc
+                    .dom
+                    .last()
+                    .is_some_and(|&(s, _, d)| d.wrapping_add(at.wrapping_sub(s)) == dom);
+            if !contiguous {
+                ifc.dom.push((at, src, dom));
+            }
+            first = false;
+        };
+        let mut chars = text.char_indices().peekable();
+        while let Some((di, c)) = chars.next() {
+            let newline = c == '\n' || (c == '\r' && chars.peek().map(|p| p.1) != Some('\n'));
             if c == '\r' && !newline {
                 continue; // CR LF: the LF does the work
             }
@@ -917,6 +1066,7 @@ impl Builder<'_> {
                 }
                 close(ifc, start);
                 let at = ifc.text.len() as u32;
+                note(ifc, di);
                 ifc.text.push('\n');
                 ifc.items.push(Item {
                     kind: ItemKind::Break,
@@ -932,16 +1082,31 @@ impl Builder<'_> {
             let space = matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}');
             if space && ws.collapses_spaces() {
                 if !ifc.last_space {
+                    note(ifc, di);
                     ifc.text.push(' ');
                     ifc.last_space = true;
                 }
                 continue;
             }
+            note(ifc, di);
             ifc.text.push(c);
             ifc.last_space = false;
         }
         close(ifc, start);
         Ok(())
+    }
+}
+
+impl Ifc {
+    /// The DOM text node and byte offset that paragraph offset `p` comes from (see
+    /// [`Ifc::dom`]); `None` for generated text.
+    pub(crate) fn source(&self, p: u32) -> Option<(NodeId, u32)> {
+        let i = self
+            .dom
+            .partition_point(|&(s, _, _)| s <= p)
+            .checked_sub(1)?;
+        let &(s, node, d) = self.dom.get(i)?;
+        Some((node?, d.saturating_add(p - s)))
     }
 }
 

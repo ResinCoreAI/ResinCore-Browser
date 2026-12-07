@@ -24,6 +24,13 @@ mod content;
 pub mod http1;
 pub mod mime;
 mod pool;
+// Phase 3 (design §11, WP-NE).
+pub mod cache;
+pub mod cookie;
+pub mod download;
+pub mod hsts;
+pub mod orb;
+mod service;
 
 use std::fmt;
 use std::io::{self, BufRead, Write};
@@ -33,8 +40,13 @@ use std::time::Duration;
 use patina_url::{Host, Url};
 
 pub use content::decode_content;
+pub use cookie::{CookieChange, StoredCookie};
+pub use hsts::HstsEntry;
 pub use http1::Limits;
 pub use pool::PoolConfig;
+pub use service::{
+    FetchRequest, MemoryStore, NetConfig, NetEvent, NetRefused, NetService, NetStore,
+};
 
 use http1::{Framing, ResponseHead};
 use pool::{Conn, Pool, PoolKey};
@@ -53,6 +65,8 @@ pub enum Method {
     Get,
     /// `HEAD`
     Head,
+    /// `POST` (phase 3: form submission). The body is set with [`Request::body`].
+    Post,
 }
 
 impl Method {
@@ -61,6 +75,7 @@ impl Method {
         match self {
             Method::Get => "GET",
             Method::Head => "HEAD",
+            Method::Post => "POST",
         }
     }
 
@@ -69,6 +84,7 @@ impl Method {
     pub fn is_idempotent(self) -> bool {
         match self {
             Method::Get | Method::Head => true,
+            Method::Post => false,
         }
     }
 }
@@ -147,6 +163,8 @@ pub struct Request {
     /// The target URL (`http` or `https`).
     pub url: Url,
     headers: Headers,
+    /// Request body, sent with `Content-Length` (always present for `POST`).
+    body: Option<Vec<u8>>,
 }
 
 /// Headers the client manages itself; callers may not set them.
@@ -159,6 +177,7 @@ impl Request {
             method,
             url,
             headers: Headers::new(),
+            body: None,
         }
     }
 
@@ -182,6 +201,17 @@ impl Request {
     /// The extra headers set on this request.
     pub fn headers(&self) -> &Headers {
         &self.headers
+    }
+
+    /// Set the request body (sent with `Content-Length`).
+    pub fn body(mut self, body: Vec<u8>) -> Self {
+        self.body = Some(body);
+        self
+    }
+
+    /// The request body, if any.
+    pub fn body_bytes(&self) -> Option<&[u8]> {
+        self.body.as_deref()
     }
 }
 
@@ -431,8 +461,12 @@ impl Client {
                 }
                 let location = head.headers.get("location").ok_or(Error::BadRedirect)?;
                 let next = request.url.join(location).map_err(|_| Error::BadRedirect)?;
-                if head.status == 303 && request.method != Method::Head {
+                // Fetch Standard: 303 (not HEAD), and 301/302 after POST, become a bodiless GET.
+                let to_get = (head.status == 303 && request.method != Method::Head)
+                    || (matches!(head.status, 301 | 302) && request.method == Method::Post);
+                if to_get {
                     request.method = Method::Get;
+                    request.body = None;
                 }
                 let previous = std::mem::replace(&mut request.url, next);
                 redirects.push(previous);
@@ -613,7 +647,7 @@ impl Client {
         Ok((response, body, reusable))
     }
 
-    /// Serialize the request head for `request`.
+    /// Serialize the request head for `request`, followed by its body if it has one.
     fn request_head(&self, request: &Request, host_str: &str) -> Vec<u8> {
         let url = &request.url;
         let mut headers = Headers::new();
@@ -628,6 +662,14 @@ impl Client {
         for (n, v) in request.headers.iter() {
             headers.push_unchecked(n.to_owned(), v.to_owned());
         }
+        let body = match (&request.body, request.method) {
+            (Some(b), _) => Some(b.as_slice()),
+            (None, Method::Post) => Some(&[][..]),
+            (None, _) => None,
+        };
+        if let Some(b) = body {
+            headers.push_unchecked("Content-Length".into(), b.len().to_string());
+        }
         let host_header = match url.port() {
             Some(p) => format!("{host_str}:{p}"),
             None => host_str.to_owned(),
@@ -637,7 +679,11 @@ impl Client {
         if target.is_empty() {
             target.insert(0, '/');
         }
-        http1::write_request_head(request.method, &target, &host_header, &headers)
+        let mut head = http1::write_request_head(request.method, &target, &host_header, &headers);
+        if let Some(b) = body {
+            head.extend_from_slice(b);
+        }
+        head
     }
 }
 

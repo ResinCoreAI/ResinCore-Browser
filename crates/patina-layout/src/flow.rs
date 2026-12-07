@@ -15,7 +15,9 @@ use crate::boxtree::{BoxKind, ItemKind, NONE, Placement, State};
 use crate::fragment::{Decoration, Fragment, FragmentKind, FragmentTree};
 use crate::geom::{Edges, MAX_COORD, Margin, Point, Rect, add, clamp, sub};
 use crate::measure::{clamp_height, clamp_width, content_from_spec, edges, intrinsic};
-use crate::style::{Clear, LayoutStyle, ListStyleType, Position, StyleId, Visibility};
+use crate::style::{
+    Clear, Display, DisplayInside, LayoutStyle, ListStyleType, Position, StyleId, Visibility,
+};
 use crate::text::{FontId, GlyphRun};
 
 use std::collections::HashMap;
@@ -66,6 +68,9 @@ pub(crate) struct IFrag {
     pub border: Edges,
     /// Lowest painted extent below `y` (for the document height).
     pub bottom: i32,
+    /// Box that generated the fragment ([`NONE`] for text, markers and the viewport); paint
+    /// order, scrolling and sticky data are derived from it (WP-L1).
+    pub bx: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -196,6 +201,24 @@ impl Bfc {
         self.max_bottom = self.max_bottom.max(add(y, h.max(0)));
         (x, y)
     }
+
+    /// Place a float again exactly where a previous layout of the same content put it
+    /// (incremental layout, WP-L4): the same bookkeeping as [`Bfc::place`].
+    pub(crate) fn replay(&mut self, f: PlacedFloat) {
+        let rect = f.rect;
+        self.floats.push(f);
+        let bottom = rect.bottom();
+        let prev = self.max_bottoms.last().copied().unwrap_or(i32::MIN);
+        self.max_bottoms.push(prev.max(bottom));
+        let side = if f.left {
+            &mut self.clear_left
+        } else {
+            &mut self.clear_right
+        };
+        *side = Some(side.map_or(bottom, |b| b.max(bottom)));
+        self.last_top = rect.y;
+        self.max_bottom = self.max_bottom.max(add(rect.y, rect.height.max(0)));
+    }
 }
 
 // ------------------------------------------------------------------ frames
@@ -209,14 +232,28 @@ pub(crate) enum Phase {
     Finish,
     Abs,
     Done,
+    /// A flex container lays out its items (`flex`, WP-L2).
+    Flex,
+    /// A table waiting for its cells and captions (`table::step`, WP-L3).
+    Table,
+    /// An anonymous table cell around a run of sibling boxes (`table::step_anon`, WP-L3).
+    TableAnon,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Waiting {
     None,
-    Block { y: i32, ct: bool, m_top: Margin },
+    Block {
+        y: i32,
+        ct: bool,
+        m_top: Margin,
+    },
     Indep,
-    Abs { entry: usize },
+    Abs {
+        entry: usize,
+    },
+    /// A flex item of the container in this frame (`flex`, WP-L2).
+    Flex,
 }
 
 #[derive(Clone, Debug)]
@@ -261,6 +298,8 @@ pub(crate) struct Indep {
     pub h: i32,
     /// Baseline from the margin-box top (CSS 2.1 §10.8.1 for inline-block).
     pub baseline: i32,
+    /// First line box's baseline from the margin-box top (table cells, WP-L3).
+    pub first_baseline: Option<i32>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -301,16 +340,36 @@ pub(crate) struct Engine<'s> {
     pub top_walk: Vec<(u32, i32, Margin)>,
     /// Indices into `abs` per containing-block box, in queue order.
     pub abs_by_cb: HashMap<u32, Vec<u32>>,
+    /// State of the flex containers being laid out (WP-L2).
+    pub flex: crate::flex::FlexData,
+    /// Tables being laid out, innermost last (WP-L3).
+    pub tables: Vec<crate::table::Run>,
+    /// Positioned, overflow, replaced and stacking data of this pass (WP-L1).
+    pub ext: crate::positioned::Ext<'s>,
+    /// Geometry reuse of the previous pass (WP-L4).
+    pub inc: crate::incremental::Pass<'s>,
+    /// Frame steps run so far (bounded by [`max_steps`]; a reused subtree counts the steps
+    /// its layout took).
+    pub steps: u64,
 }
 
-/// Run the geometry pass at viewport `vw` × `vh`.
-pub(crate) fn run(
-    st: &State,
-    cache: &mut Vec<Option<(i32, i32)>>,
+/// Most frame steps of one pass over `st`; past it the pass stops and is truncated.
+pub(crate) fn max_steps(st: &State) -> u64 {
+    (st.boxes.len() as u64 + 16) * 64
+}
+
+/// Run the geometry pass at viewport `vw` × `vh`. `inc` is the previous pass, whose
+/// geometry is reused for unchanged subtrees with unchanged inputs (WP-L4); the second
+/// result is what the next pass reuses.
+pub(crate) fn run<'s>(
+    st: &'s State,
+    cache: &'s mut Vec<Option<(i32, i32)>>,
     limits: &LayoutLimits,
     vw: i32,
     vh: i32,
-) -> FragmentTree {
+    scroll: &'s HashMap<NodeId, (i32, i32)>,
+    inc: crate::incremental::Input<'s>,
+) -> (FragmentTree, crate::incremental::Output) {
     let vw = vw.clamp(0, MAX_COORD);
     let vh = vh.clamp(0, MAX_COORD);
     if cache.len() != st.boxes.len() {
@@ -334,9 +393,17 @@ pub(crate) fn run(
         top_memo: HashMap::new(),
         top_walk: Vec::new(),
         abs_by_cb: HashMap::new(),
+        flex: Default::default(),
+        tables: Vec::new(),
+        ext: crate::positioned::Ext::new(scroll),
+        inc: crate::incremental::Pass::new(inc, st, vw, vh),
+        steps: 0,
     };
     if st.boxes.is_empty() {
-        return FragmentTree::empty(vw, vh);
+        return (
+            FragmentTree::empty(vw, vh),
+            crate::incremental::Output::default(),
+        );
     }
     let root = e.new_frag(IKind::Box { style: 0 }, None);
     e.frames.push(Frame {
@@ -369,7 +436,9 @@ pub(crate) fn run(
         abs_next: 0,
     });
     e.run_frames();
-    e.emit()
+    let tree = e.emit();
+    let out = crate::incremental::finish(e);
+    (tree, out)
 }
 
 impl Engine<'_> {
@@ -390,6 +459,7 @@ impl Engine<'_> {
             node,
             border: Edges::ZERO,
             bottom: 0,
+            bx: NONE,
         });
         id
     }
@@ -416,11 +486,10 @@ impl Engine<'_> {
     }
 
     fn run_frames(&mut self) {
-        let mut guard: u64 = 0;
-        let max_steps = (self.st.boxes.len() as u64 + 16) * 64;
+        let max_steps = max_steps(self.st);
         while let Some(fi) = self.frames.len().checked_sub(1) {
-            guard += 1;
-            if guard > max_steps {
+            self.steps += 1;
+            if self.steps > max_steps {
                 self.truncated = true;
                 break;
             }
@@ -435,11 +504,18 @@ impl Engine<'_> {
                 Phase::Finish => self.finish_size(fi),
                 Phase::Abs => self.step_abs(fi),
                 Phase::Done => self.pop_frame(),
+                Phase::Flex => crate::flex::step(self, fi),
+                Phase::Table => crate::table::step(self, fi),
+                Phase::TableAnon => crate::table::step_anon(self, fi),
             }
         }
     }
 
     fn start_frame(&mut self, fi: usize) {
+        // Reuse the previous layout of an unchanged subtree (WP-L4).
+        if crate::incremental::on_start(self, fi) {
+            return;
+        }
         let st = self.st;
         let bx = self.frames[fi].bx;
         let Some(b) = st.bx(bx) else {
@@ -458,6 +534,23 @@ impl Engine<'_> {
                 bfc: f.bfc,
                 border_top_bfc: f.border_top_bfc,
             });
+        }
+        // Route by inner display type (WP-L0): flex containers to `flex`, tables to `table`.
+        // Their stubs return `false`, so the contents fall back to block/inline flow.
+        match route(st.style_at(b.style)) {
+            Route::Flex => {
+                note_dispatch(DISPATCH_FLEX);
+                if crate::flex::layout(self, fi) {
+                    return;
+                }
+            }
+            Route::Table => {
+                note_dispatch(DISPATCH_TABLE);
+                if crate::table::layout(self, fi) {
+                    return;
+                }
+            }
+            Route::Flow => {}
         }
         let f = &mut self.frames[fi];
         if b.ifc != NONE {
@@ -516,6 +609,17 @@ impl Engine<'_> {
         let w = match spec {
             Some(w) => clamp_width(s, w, Some(cb_w), pb),
             None if replaced => self.replaced_width(bx, sub(avail, add(pb, e.margin.horizontal()))),
+            // `width: fit-content` (CSS Sizing 3 §3.2; min-/max-content are lengths already,
+            // `measure::resolve_size_keywords`).
+            // A table-internal box outside a table is laid out as a block (no anonymous table
+            // is generated, `table` module docs), but at the shrink-to-fit width the
+            // anonymous table around it would get (CSS 2.1 §17.2.1, §17.4).
+            None if s.size_keywords.width == Some(crate::style::SizeKeyword::FitContent)
+                || orphan_table_part(s) =>
+            {
+                let fit = self.shrink_to_fit(bx, sub(avail, add(pb, e.margin.horizontal())));
+                clamp_width(st.style(bx), fit, Some(cb_w), pb)
+            }
             None => {
                 let ml = if e.auto_left { 0 } else { e.margin.left };
                 let mr = if e.auto_right { 0 } else { e.margin.right };
@@ -546,6 +650,10 @@ impl Engine<'_> {
 
     fn replaced_width(&mut self, bx: u32, avail: i32) -> i32 {
         let st = self.st;
+        // Natural size, attributes, ratio (WP-L1).
+        if let Some(w) = crate::replaced::used_width(st, bx, avail) {
+            return w;
+        }
         let attr = st.bx(bx).and_then(|b| b.attr_size.0);
         match attr {
             Some(a) => a,
@@ -566,17 +674,21 @@ impl Engine<'_> {
         hi.min(avail.max(lo)).max(0)
     }
 
-    fn spec_height(&self, bx: u32, cb_h: Option<i32>, pb_v: i32) -> Option<i32> {
+    /// Definite content height of `bx` whose content width is `w`.
+    fn spec_height(&self, bx: u32, w: i32, cb_h: Option<i32>, pb_v: i32) -> Option<i32> {
         let st = self.st;
         let s = st.style(bx);
         let attr = match st.bx(bx) {
-            Some(b) if b.kind == BoxKind::Replaced && s.height.is_auto() => b.attr_size.1,
+            Some(b) if b.kind == BoxKind::Replaced && s.height.is_auto() => {
+                crate::replaced::used_height(st, bx, w)
+            }
             _ => None,
         };
         s.height
             .resolve_opt(cb_h)
             .map(|v| content_from_spec(s, v, pb_v))
             .or(attr)
+            .or_else(|| ratio_height(st, bx, w, pb_v))
             .map(|h| clamp_height(s, h, cb_h, pb_v))
     }
 
@@ -683,7 +795,7 @@ impl Engine<'_> {
 
     // -------------------------------------------------------------- pushing children
 
-    fn push_flow_child(&mut self, fi: usize, c: u32) {
+    pub(crate) fn push_flow_child(&mut self, fi: usize, c: u32) {
         let st = self.st;
         let Some(cb) = st.bx(c) else { return };
         let s = *st.style_at(cb.style);
@@ -752,6 +864,7 @@ impl Engine<'_> {
         }
         let pb_v = add(padding.vertical(), border.vertical());
         let frag = self.new_frag(IKind::Box { style: cb.style }, cb.node);
+        self.frags[frag as usize].bx = c;
         self.attach(p.frag, frag);
         let cx = add(p.border.left, p.padding.left);
         let cy = add(p.border.top, p.padding.top);
@@ -763,7 +876,7 @@ impl Engine<'_> {
             f.border = border;
             f.clip = s.clips();
         }
-        let spec_h = self.spec_height(c, p.spec_h, pb_v);
+        let spec_h = self.spec_height(c, w, p.spec_h, pb_v);
         let own = cb.bfc_root;
         let (bfc_x, bfc_y, border_top_bfc) = if own {
             (0, 0, -add(border.top, padding.top))
@@ -846,12 +959,13 @@ impl Engine<'_> {
         };
         let pb_v = add(e.padding.vertical(), e.border.vertical());
         let spec_h = match abs {
-            Some(_) => self.abs_spec_height(bx, cb_h, pb_v),
-            None => self.spec_height(bx, cb_h, pb_v),
+            Some(_) => self.abs_spec_height(bx, w, cb_h, pb_v),
+            None => self.spec_height(bx, w, cb_h, pb_v),
         };
         let frag = self.new_frag(IKind::Box { style: b.style }, b.node);
         {
             let f = &mut self.frags[frag as usize];
+            f.bx = bx;
             f.w = add(w, pb);
             f.border = e.border;
             f.clip = s.clips();
@@ -889,10 +1003,10 @@ impl Engine<'_> {
 
     /// Definite height of an absolutely positioned box: `height`, or stretched between `top`
     /// and `bottom` (CSS 2.1 §10.6.4).
-    fn abs_spec_height(&self, bx: u32, cb_h: Option<i32>, pb_v: i32) -> Option<i32> {
+    fn abs_spec_height(&self, bx: u32, w: i32, cb_h: Option<i32>, pb_v: i32) -> Option<i32> {
         let st = self.st;
         let s = st.style(bx);
-        if let Some(h) = self.spec_height(bx, cb_h, pb_v) {
+        if let Some(h) = self.spec_height(bx, w, cb_h, pb_v) {
             return Some(h);
         }
         let cbh = cb_h?;
@@ -941,7 +1055,26 @@ impl Engine<'_> {
         }
         let pb_v = add(f.padding.vertical(), f.border.vertical());
         if let Some(h) = f.spec_h {
+            // `min-height` / `max-height` given as an intrinsic size keyword: in the block
+            // axis each of them is the content height (CSS Sizing 3 §3.2).
+            let measured = content_h.max(0);
+            let k = s.size_keywords;
             content_h = h;
+            // A height from `aspect-ratio` grows to fit the content (the automatic minimum
+            // size of CSS Sizing 4 §5.2) unless the box clips or has a `min-height`.
+            if !s.clips()
+                && s.min_height.is_auto()
+                && k.min_height.is_none()
+                && ratio_height(st, bx, f.w, pb_v).is_some()
+            {
+                content_h = content_h.max(clamp_height(&s, measured, f.cb_h, pb_v));
+            }
+            if k.max_height.is_some() {
+                content_h = content_h.min(measured);
+            }
+            if k.min_height.is_some() {
+                content_h = content_h.max(measured);
+            }
         } else {
             content_h = clamp_height(&s, content_h.max(0), f.cb_h, pb_v);
         }
@@ -952,11 +1085,20 @@ impl Engine<'_> {
         let pb_h = add(f.padding.horizontal(), f.border.horizontal());
         let w = add(f.w, pb_h);
         let h = add(content_h, pb_v);
-        let rel = if s.position == Position::Relative {
-            relative_offset(&s, f.cb_w, f.cb_h)
+        // Positioned boxes go to `positioned` first (WP-L1): sticky boxes get their offset at
+        // paint time.
+        let (cb_w, cb_h) = (f.cb_w, f.cb_h);
+        let rel = if s.is_positioned() {
+            note_dispatch(DISPATCH_OFFSET);
+            match crate::positioned::offset(self, fi) {
+                Some(o) => o,
+                None if s.position == Position::Relative => relative_offset(&s, cb_w, cb_h),
+                None => (0, 0),
+            }
         } else {
             (0, 0)
         };
+        let rel = crate::positioned::add_inline_rel(st, bx, rel, cb_w, cb_h);
         {
             let fr = &mut self.frags[frag as usize];
             fr.w = w;
@@ -978,6 +1120,7 @@ impl Engine<'_> {
             let baseline = add(add(f.border.top, f.padding.top), ascent);
             self.place_marker(pm, baseline);
         }
+        crate::replaced::finish(self, fi);
         self.frames[fi].phase = Phase::Abs;
         self.frames[fi].abs_next = 0;
     }
@@ -996,6 +1139,10 @@ impl Engine<'_> {
             }
             self.frames[fi].abs_next = i;
             self.abs[ei].done = true;
+            note_dispatch(DISPATCH_OUT_OF_FLOW);
+            if crate::positioned::layout_out_of_flow(self, fi, ei) {
+                return;
+            }
             let (pw, ph) = self.padding_box(fi);
             let (w, m) = self.abs_width(a.bx, pw, ei, fi);
             self.frames[fi].waiting = Waiting::Abs { entry: ei };
@@ -1096,6 +1243,8 @@ impl Engine<'_> {
     }
 
     fn pop_frame(&mut self) {
+        // Record the finished frame for the next pass (WP-L4).
+        crate::incremental::on_pop(self);
         let Some(f) = self.frames.pop() else { return };
         let st = self.st;
         let s = *st.style(f.bx);
@@ -1138,6 +1287,9 @@ impl Engine<'_> {
                     Some(b) if !s.clips() && !replaced => add(add(f.margin.top, content_top), b),
                     _ => mh,
                 };
+                let first_baseline = f
+                    .first_baseline
+                    .map(|b| add(add(f.margin.top, content_top), b));
                 if let Some(slot) = self.indep.get_mut(f.bx as usize) {
                     *slot = Indep {
                         frag: f.frag,
@@ -1145,10 +1297,12 @@ impl Engine<'_> {
                         w: mw.max(0),
                         h: mh.max(0),
                         baseline,
+                        first_baseline,
                     };
                 }
             }
             Waiting::Abs { entry } => self.place_abs(pi, entry, &f, fr_h),
+            Waiting::Flex => crate::flex::item_done(self, pi, &f),
             Waiting::None => {}
         }
         if f.own_bfc {
@@ -1318,7 +1472,12 @@ impl Engine<'_> {
             let fid = ids[i];
             let (ox, oy) = origin[i];
             let start = out.len() as u32;
-            let mut c = self.frags[fid as usize].first;
+            // A replaced box showing its content does not show its alt text (WP-L1).
+            let mut c = if crate::replaced::hides_children(self, fid) {
+                NONE
+            } else {
+                self.frags[fid as usize].first
+            };
             let mut n = 0usize;
             while c != NONE && n <= self.frags.len() {
                 if out.len() >= max {
@@ -1342,6 +1501,7 @@ impl Engine<'_> {
             out[i].children = start..out.len() as u32;
             i += 1;
         }
+        crate::stacking::annotate(self, &mut out, &ids, &origin, &mut content_h);
         used_styles.sort_unstable();
         used_styles.dedup();
         let styles = used_styles
@@ -1416,21 +1576,94 @@ impl Engine<'_> {
                 },
             },
         };
-        let clip = (f.clip && matches!(f.kind, IKind::Box { .. })).then(|| {
-            Rect::new(
-                add(ax, f.border.left),
-                add(ay, f.border.top),
-                sub(f.w, f.border.horizontal()).max(0),
-                sub(f.h, f.border.vertical()).max(0),
-            )
-        });
+        let clip = crate::overflow::clip_rect(self, f, ax, ay);
         Fragment {
             kind,
             children: 0..0,
             clip,
             node: f.node,
+            paint: crate::FragmentPaint::default(),
         }
     }
+}
+
+// ------------------------------------------------------------------ dispatch (WP-L0)
+
+/// Which layout module lays out the contents of a box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// Block and inline flow (this module and `inline`).
+    Flow,
+    /// A flex container (`flex`, WP-L2).
+    Flex,
+    /// A table (`table`, WP-L3).
+    Table,
+}
+
+/// The module for the contents of a box with style `s` (by `display_inside`; internal table
+/// boxes are laid out by `table` as part of their table, so they route to `Flow` here).
+pub(crate) fn route(s: &LayoutStyle) -> Route {
+    if s.display == Display::None {
+        return Route::Flow;
+    }
+    match s.display_inside {
+        DisplayInside::Flex => Route::Flex,
+        DisplayInside::Table => Route::Table,
+        _ => Route::Flow,
+    }
+}
+
+const DISPATCH_FLEX: usize = 0;
+const DISPATCH_TABLE: usize = 1;
+const DISPATCH_OFFSET: usize = 2;
+const DISPATCH_OUT_OF_FLOW: usize = 3;
+
+#[cfg(test)]
+thread_local! {
+    /// Calls into the routed modules, by `DISPATCH_*` slot (tests check that they happen).
+    static DISPATCH: core::cell::Cell<[u32; 4]> = const { core::cell::Cell::new([0; 4]) };
+}
+
+#[inline]
+fn note_dispatch(_slot: usize) {
+    #[cfg(test)]
+    DISPATCH.with(|d| {
+        let mut v = d.get();
+        if let Some(c) = v.get_mut(_slot) {
+            *c += 1;
+        }
+        d.set(v);
+    });
+}
+
+/// Whether a block-level box with this style is a table-internal box (row group, row, cell,
+/// caption) — one that reaches block layout only outside a table.
+fn orphan_table_part(s: &LayoutStyle) -> bool {
+    use crate::style::DisplayInside as D;
+    matches!(
+        s.display_inside,
+        D::TableRowGroup
+            | D::TableHeaderGroup
+            | D::TableFooterGroup
+            | D::TableRow
+            | D::TableCell
+            | D::TableCaption
+    )
+}
+
+/// Content height of non-replaced box `bx` with content width `w` from its `aspect-ratio`, when
+/// its `height` is `auto` (CSS Sizing 4 §5.1); `None` without a ratio. Percentage padding
+/// counts as 0 for a `border-box` ratio.
+pub(crate) fn ratio_height(st: &State, bx: u32, w: i32, pb_v: i32) -> Option<i32> {
+    let b = st.bx(bx)?;
+    let s = st.style_at(b.style);
+    if b.kind == BoxKind::Replaced || !s.height.is_auto() || s.size_keywords.height.is_some() {
+        return None;
+    }
+    let r = crate::measure::box_ratio(s)?;
+    let e = edges(s, 0);
+    let pb_h = add(e.padding.horizontal(), e.border.horizontal());
+    Some(crate::measure::ratio_convert(s, r, w, true, pb_h, pb_v))
 }
 
 /// Offset of a relatively positioned box (CSS 2.1 §9.4.3).
@@ -1446,4 +1679,87 @@ pub(crate) fn relative_offset(s: &LayoutStyle, cb_w: i32, cb_h: Option<i32>) -> 
         _ => 0,
     };
     (clamp(i64::from(x)), clamp(i64::from(y)))
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::{DISPATCH, DISPATCH_FLEX, DISPATCH_OFFSET, DISPATCH_OUT_OF_FLOW, DISPATCH_TABLE};
+    use crate::adapters::CssStyles;
+    use crate::fixtures::{MonoShaper, SimpleBreaker};
+    use crate::{FragmentKind, LayoutInput, LayoutLimits, PX, Rect, layout};
+
+    /// Lay out `html` with the real cascade; returns the box rects in fragment order and the
+    /// dispatch counters of this layout.
+    fn lay(html: &str) -> (Vec<Rect>, [u32; 4]) {
+        let doc = patina_html::parse_str(html, &patina_html::ParseOptions::default()).document;
+        let mut engine = patina_css::StyleEngine::new(patina_css::Viewport::from_px(800, 600));
+        let styles = engine.style_document(&doc);
+        let css = CssStyles::new(&styles);
+        let shaper = MonoShaper::default();
+        let input = LayoutInput {
+            doc: &doc,
+            styles: &css,
+            fonts: &shaper,
+            breaks: &SimpleBreaker,
+            viewport_width: 800 * PX,
+            viewport_height: 600 * PX,
+        };
+        DISPATCH.with(|d| d.set([0; 4]));
+        let tree = layout(&input, &LayoutLimits::default()).expect("layout");
+        let calls = DISPATCH.with(|d| d.get());
+        let rects = tree
+            .fragments
+            .iter()
+            .filter_map(|f| match f.kind {
+                FragmentKind::Box { border_box, .. } => Some(border_box),
+                _ => None,
+            })
+            .collect();
+        (rects, calls)
+    }
+
+    #[test]
+    fn flex_and_table_route_to_their_modules() {
+        let flex = r#"<body style="margin:0"><div style="display:flex;width:300px"><span>one</span><span>two</span></div><p style="display:inline-flex">x</p>"#;
+        let block = r#"<body style="margin:0"><div style="display:block;width:300px"><span style="display:block">one</span><span style="display:block">two</span></div><p style="display:inline-block">x</p>"#;
+        let (a, calls) = lay(flex);
+        assert_eq!(
+            calls[DISPATCH_FLEX], 2,
+            "flex::layout called per flex container"
+        );
+        assert_eq!(calls[DISPATCH_TABLE], 0);
+        let (b, _) = lay(block);
+        // WP-L2: the flex items sit side by side, where block layout stacks them.
+        // MonoShaper: 8 px per character, so "two" is 24 px wide and starts after "one".
+        let two = Rect::new(24 * PX, 0, 24 * PX, 16 * PX);
+        assert!(a.contains(&two), "second item beside the first: {a:?}");
+        assert!(!b.contains(&two), "block layout stacks them");
+
+        let table = r#"<body style="margin:0"><table><tr><td>a</td><td>b</td></tr></table><span style="display:inline-table">t</span>"#;
+        let (_, calls) = lay(table);
+        assert_eq!(calls[DISPATCH_TABLE], 2, "table::layout called per table");
+        assert_eq!(calls[DISPATCH_FLEX], 0);
+    }
+
+    #[test]
+    fn positioned_boxes_route_to_their_stubs_and_keep_phase_2_offsets() {
+        let html = r#"<body style="margin:0"><div style="position:relative;top:7px;left:3px">r</div><div style="position:sticky;top:5px">s</div><div style="position:relative"><div style="position:absolute;left:10px;top:20px;width:5px;height:5px"></div></div><div style="position:fixed;right:0;bottom:0;width:4px;height:4px"></div>"#;
+        let (rects, calls) = lay(html);
+        // relative, sticky, relative container, absolute, fixed.
+        assert_eq!(calls[DISPATCH_OFFSET], 5);
+        assert_eq!(calls[DISPATCH_OUT_OF_FLOW], 2);
+        // Phase-2 geometry: the relative box moved by (3, 7); the absolute and fixed boxes are
+        // placed by the phase-2 equations.
+        assert!(rects.iter().any(|r| r.x == 3 * PX && r.y == 7 * PX));
+        assert!(
+            rects
+                .iter()
+                .any(|r| r.x == 10 * PX && r.width == 5 * PX && r.height == 5 * PX)
+        );
+        assert!(
+            rects
+                .iter()
+                .any(|r| r.x == 796 * PX && r.y == 596 * PX && r.width == 4 * PX)
+        );
+    }
 }

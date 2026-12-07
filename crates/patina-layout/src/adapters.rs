@@ -25,8 +25,9 @@
 //! - **Control characters** (tab, line feed, ...) are shaped as spaces so they never draw a
 //!   `.notdef` box; layout sets the advance of preserved tabs itself.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use patina_css::{self as css, ComputedStyle, FontFamily, Styles};
@@ -263,6 +264,184 @@ pub fn convert_style(cs: &ComputedStyle, family: u32) -> LayoutStyle {
         list_style_type,
         visibility,
         overflow,
+        ..phase3_fields(cs)
+    }
+}
+
+/// The phase-3 fields of [`LayoutStyle`] (WP-L0); the phase-2 fields come from
+/// [`convert_style`] and are unchanged. Values are clamped to layout's coordinate range.
+fn phase3_fields(cs: &ComputedStyle) -> LayoutStyle {
+    use crate::style::{
+        AlignContent as LAc, AlignItems as LAi, AspectRatio, BorderCollapse, CaptionSide,
+        DisplayInside as LDi, EmptyCells, FlexBasis as LFb, FlexDirection, FlexWrap,
+        JustifyContent as LJc, OverflowAxis, SizeKeyword, SizeKeywords, TableLayout,
+        VerticalAlign as LVa,
+    };
+    let clamp_len = |l: css::Length| match length(l) {
+        Length::Px(v) => Length::Px(v.clamp(-MAX_COORD, MAX_COORD)),
+        l => l,
+    };
+    let display_inside = match cs.display_inside {
+        css::DisplayInside::Flow => LDi::Flow,
+        css::DisplayInside::FlowRoot => LDi::FlowRoot,
+        css::DisplayInside::Flex => LDi::Flex,
+        css::DisplayInside::Grid => LDi::Grid,
+        css::DisplayInside::Table => LDi::Table,
+        css::DisplayInside::TableRowGroup => LDi::TableRowGroup,
+        css::DisplayInside::TableHeaderGroup => LDi::TableHeaderGroup,
+        css::DisplayInside::TableFooterGroup => LDi::TableFooterGroup,
+        css::DisplayInside::TableRow => LDi::TableRow,
+        css::DisplayInside::TableCell => LDi::TableCell,
+        css::DisplayInside::TableColumnGroup => LDi::TableColumnGroup,
+        css::DisplayInside::TableColumn => LDi::TableColumn,
+        css::DisplayInside::TableCaption => LDi::TableCaption,
+        css::DisplayInside::Contents => LDi::Contents,
+    };
+    let axis = |o: css::Overflow| match o {
+        css::Overflow::Visible => OverflowAxis::Visible,
+        css::Overflow::Hidden => OverflowAxis::Hidden,
+        css::Overflow::Clip => OverflowAxis::Clip,
+        css::Overflow::Scroll => OverflowAxis::Scroll,
+        css::Overflow::Auto => OverflowAxis::Auto,
+    };
+    let vertical_align = match cs.vertical_align {
+        css::VerticalAlign::Baseline => LVa::Baseline,
+        css::VerticalAlign::Sub => LVa::Sub,
+        css::VerticalAlign::Super => LVa::Super,
+        css::VerticalAlign::TextTop => LVa::TextTop,
+        css::VerticalAlign::TextBottom => LVa::TextBottom,
+        css::VerticalAlign::Middle => LVa::Middle,
+        css::VerticalAlign::Top => LVa::Top,
+        css::VerticalAlign::Bottom => LVa::Bottom,
+        css::VerticalAlign::Length(l) => match clamp_len(l) {
+            Length::Auto => LVa::Baseline,
+            l => LVa::Length(l),
+        },
+    };
+    let align_items = |a: css::AlignItems| match a {
+        css::AlignItems::Normal => LAi::Normal,
+        css::AlignItems::Stretch => LAi::Stretch,
+        css::AlignItems::FlexStart => LAi::FlexStart,
+        css::AlignItems::FlexEnd => LAi::FlexEnd,
+        css::AlignItems::Center => LAi::Center,
+        css::AlignItems::Baseline => LAi::Baseline,
+        css::AlignItems::LastBaseline => LAi::LastBaseline,
+        css::AlignItems::Start => LAi::Start,
+        css::AlignItems::End => LAi::End,
+        css::AlignItems::SelfStart => LAi::SelfStart,
+        css::AlignItems::SelfEnd => LAi::SelfEnd,
+    };
+    let factor = |f: i32| f.clamp(0, css::MAX_FLEX_FACTOR);
+    LayoutStyle {
+        display_inside,
+        sticky: cs.position == css::Position::Sticky,
+        overflow_x: axis(cs.overflow_x),
+        overflow_y: axis(cs.overflow_y),
+        z_index: cs.z_index,
+        opacity: cs.opacity,
+        vertical_align,
+        text_decoration_color: rgba(cs.text_decoration_color),
+        flex_direction: match cs.flex_direction {
+            css::FlexDirection::Row => FlexDirection::Row,
+            css::FlexDirection::RowReverse => FlexDirection::RowReverse,
+            css::FlexDirection::Column => FlexDirection::Column,
+            css::FlexDirection::ColumnReverse => FlexDirection::ColumnReverse,
+        },
+        flex_wrap: match cs.flex_wrap {
+            css::FlexWrap::Nowrap => FlexWrap::Nowrap,
+            css::FlexWrap::Wrap => FlexWrap::Wrap,
+            css::FlexWrap::WrapReverse => FlexWrap::WrapReverse,
+        },
+        flex_grow: factor(cs.flex_grow),
+        flex_shrink: factor(cs.flex_shrink),
+        flex_basis: match cs.flex_basis {
+            css::FlexBasis::Auto => LFb::Auto,
+            css::FlexBasis::Content => LFb::Content,
+            css::FlexBasis::MinContent => LFb::MinContent,
+            css::FlexBasis::MaxContent => LFb::MaxContent,
+            css::FlexBasis::FitContent => LFb::FitContent,
+            css::FlexBasis::Length(l) => match clamp_len(l) {
+                Length::Auto => LFb::Auto,
+                l => LFb::Length(l),
+            },
+        },
+        justify_content: match cs.justify_content {
+            css::JustifyContent::Normal => LJc::Normal,
+            css::JustifyContent::FlexStart => LJc::FlexStart,
+            css::JustifyContent::FlexEnd => LJc::FlexEnd,
+            css::JustifyContent::Center => LJc::Center,
+            css::JustifyContent::SpaceBetween => LJc::SpaceBetween,
+            css::JustifyContent::SpaceAround => LJc::SpaceAround,
+            css::JustifyContent::SpaceEvenly => LJc::SpaceEvenly,
+            css::JustifyContent::Stretch => LJc::Stretch,
+            css::JustifyContent::Start => LJc::Start,
+            css::JustifyContent::End => LJc::End,
+            css::JustifyContent::Left => LJc::Left,
+            css::JustifyContent::Right => LJc::Right,
+        },
+        align_items: align_items(cs.align_items),
+        align_self: cs.align_self.map(align_items),
+        align_content: match cs.align_content {
+            css::AlignContent::Normal => LAc::Normal,
+            css::AlignContent::FlexStart => LAc::FlexStart,
+            css::AlignContent::FlexEnd => LAc::FlexEnd,
+            css::AlignContent::Center => LAc::Center,
+            css::AlignContent::SpaceBetween => LAc::SpaceBetween,
+            css::AlignContent::SpaceAround => LAc::SpaceAround,
+            css::AlignContent::SpaceEvenly => LAc::SpaceEvenly,
+            css::AlignContent::Stretch => LAc::Stretch,
+            css::AlignContent::Start => LAc::Start,
+            css::AlignContent::End => LAc::End,
+            css::AlignContent::Baseline => LAc::Baseline,
+            css::AlignContent::LastBaseline => LAc::LastBaseline,
+        },
+        order: cs.order,
+        row_gap: clamp_len(cs.row_gap),
+        column_gap: clamp_len(cs.column_gap),
+        border_collapse: match cs.border_collapse {
+            css::BorderCollapse::Separate => BorderCollapse::Separate,
+            css::BorderCollapse::Collapse => BorderCollapse::Collapse,
+        },
+        border_spacing: [
+            cs.border_spacing.0.clamp(0, MAX_COORD),
+            cs.border_spacing.1.clamp(0, MAX_COORD),
+        ],
+        table_layout: match cs.table_layout {
+            css::TableLayout::Auto => TableLayout::Auto,
+            css::TableLayout::Fixed => TableLayout::Fixed,
+        },
+        caption_side: match cs.caption_side {
+            css::CaptionSide::Top => CaptionSide::Top,
+            css::CaptionSide::Bottom => CaptionSide::Bottom,
+        },
+        empty_cells: match cs.empty_cells {
+            css::EmptyCells::Show => EmptyCells::Show,
+            css::EmptyCells::Hide => EmptyCells::Hide,
+        },
+        aspect_ratio: AspectRatio {
+            auto: cs.aspect_ratio.auto,
+            ratio: cs.aspect_ratio.ratio,
+        },
+        size_keywords: {
+            let k = |v: Option<css::SizeKeyword>| {
+                v.map(|v| match v {
+                    css::SizeKeyword::MinContent => SizeKeyword::MinContent,
+                    css::SizeKeyword::MaxContent => SizeKeyword::MaxContent,
+                    css::SizeKeyword::FitContent => SizeKeyword::FitContent,
+                })
+            };
+            let s = &cs.size_keywords;
+            SizeKeywords {
+                width: k(s.width),
+                height: k(s.height),
+                min_width: k(s.min_width),
+                min_height: k(s.min_height),
+                max_width: k(s.max_width),
+                max_height: k(s.max_height),
+            }
+        },
+        static_block_level: cs.static_block_level,
+        ..LayoutStyle::default()
     }
 }
 
@@ -322,16 +501,20 @@ const MAX_HALVINGS: u32 = 16;
 
 /// [`Shaper`] over a `patina_text::FontSet`.
 ///
-/// Font ids are the indices of the set (layout's `FontId(n)` is `patina_text::FontId(n)`).
-/// Font selection is per character: the first face of the set's fallback order for the
-/// character's script that maps it (the embedded faces last). `font-family`, `font-weight`
-/// and `font-style` do not select faces yet (phase 2 embeds one regular Latin and one regular
-/// Thai face).
+/// Font ids are the ids of the set (layout's `FontId(n)` is `patina_text::FontId(n)`,
+/// synthesis bits included). Font selection is per character
+/// ([`patina_text::FontSet::select`]): the faces the style's `font-family` list matches, in
+/// list order, then the set's fallback order for the character's script (the embedded faces
+/// last). A weight or style the chosen face lacks sets synthesis bits in the id. The family
+/// lists come from [`TextShaper::with_families`]; without them every list is empty.
 #[derive(Debug)]
 pub struct TextShaper<'a> {
     fonts: &'a FontSet,
+    families: Vec<Vec<text::Family>>,
     truncated: Cell<u64>,
     calls: Cell<u64>,
+    /// Results kept across box-tree builds (WP-L4), if any.
+    cache: Option<&'a ShapeCache>,
 }
 
 impl<'a> TextShaper<'a> {
@@ -339,9 +522,37 @@ impl<'a> TextShaper<'a> {
     pub fn new(fonts: &'a FontSet) -> TextShaper<'a> {
         TextShaper {
             fonts,
+            families: Vec::new(),
             truncated: Cell::new(0),
             calls: Cell::new(0),
+            cache: None,
         }
+    }
+
+    /// Keeps shaping and font-fallback results in `cache` and reuses them (WP-L4). The
+    /// results are those of a shaper without a cache, bit for bit.
+    pub fn with_cache(mut self, cache: &'a ShapeCache) -> TextShaper<'a> {
+        self.cache = Some(cache);
+        self
+    }
+
+    /// Uses `lists` (from [`CssStyles::families`]) for [`FontQuery::family`].
+    pub fn with_families(mut self, lists: &[Arc<[FontFamily]>]) -> TextShaper<'a> {
+        self.families = lists
+            .iter()
+            .map(|l| l.iter().map(family).collect())
+            .collect();
+        self
+    }
+
+    /// Faces matched by the family list of `q`.
+    fn matched(&self, q: &FontQuery) -> Vec<text::FontId> {
+        let mut out = Vec::new();
+        if let Some(list) = self.families.get(q.family as usize) {
+            self.fonts
+                .match_families(list, q.weight, q.italic, &mut out);
+        }
+        out
     }
 
     /// The font set.
@@ -354,13 +565,19 @@ impl<'a> TextShaper<'a> {
         self.truncated.get()
     }
 
-    /// Calls to `patina_text::shape` so far.
+    /// Calls to `patina_text::shape` so far (cache hits make none).
     pub fn shape_calls(&self) -> u64 {
         self.calls.get()
     }
 
     /// Face used for `ch` when the previous character's face is `current`.
-    fn font_for_char(&self, ch: char, current: Option<text::FontId>) -> Option<text::FontId> {
+    fn font_for_char(
+        &self,
+        ch: char,
+        current: Option<text::FontId>,
+        matched: &[text::FontId],
+        q: &FontQuery,
+    ) -> Option<text::FontId> {
         let cp = ch as u32;
         let script = Script::of_char(ch);
         if let Some(cur) = current {
@@ -375,7 +592,7 @@ impl<'a> TextShaper<'a> {
                 return Some(cur);
             }
         }
-        self.fonts.font_for(script, ch)
+        self.fonts.select(matched, q.weight, q.italic, script, ch)
     }
 
     /// Shape `s` (one script) with `font` at `size_px`, appending to `out` with clusters
@@ -464,6 +681,21 @@ impl<'a> TextShaper<'a> {
     }
 }
 
+/// `patina_css`'s family entry as `patina_text`'s.
+fn family(f: &FontFamily) -> text::Family {
+    use text::{Family as F, GenericFamily as G};
+    match f {
+        FontFamily::Named(n) => F::Named(n.clone()),
+        FontFamily::Serif => F::Generic(G::Serif),
+        FontFamily::SansSerif => F::Generic(G::SansSerif),
+        FontFamily::Monospace => F::Generic(G::Monospace),
+        FontFamily::Cursive => F::Generic(G::Cursive),
+        FontFamily::Fantasy => F::Generic(G::Fantasy),
+        FontFamily::SystemUi => F::Generic(G::SystemUi),
+        FontFamily::OtherGeneric => F::Generic(G::Other),
+    }
+}
+
 /// The largest cut point in `(pos, limit]` (break opportunities preferred), else the smallest
 /// fallback point after `pos`, else `len`. Always `> pos` when `pos < len`.
 fn cut_at_or_before(breaks: &[u32], fallback: &[u32], pos: u32, limit: u32, len: u32) -> u32 {
@@ -527,14 +759,69 @@ fn coarsen_thai_clusters(s: &str, base: u32, bounds: &[u32], clusters: &mut [u32
 }
 
 impl Shaper for TextShaper<'_> {
-    fn primary_font(&self, _font: &FontQuery) -> FontId {
-        FontId(self.fonts.font_for(Script::Latin, 'x').map_or(0, |f| f.0))
+    fn primary_font(&self, font: &FontQuery) -> FontId {
+        let matched = self.matched(font);
+        FontId(
+            self.fonts
+                .primary(&matched, font.weight, font.italic)
+                .map_or(0, |f| f.0),
+        )
     }
 
-    fn split_fonts(&self, s: &str, _font: &FontQuery, out: &mut Vec<(u32, FontId)>) {
+    fn split_fonts(&self, s: &str, font: &FontQuery, out: &mut Vec<(u32, FontId)>) {
+        let matched = self.matched(font);
+        let Some(cache) = self.cache else {
+            self.split_uncached(s, &matched, font, out);
+            return;
+        };
+        let key = SplitKey {
+            text: s,
+            faces: &matched,
+            weight: font.weight,
+            italic: font.italic,
+        };
+        if cache.get_split(self.fonts, &key, out) {
+            return;
+        }
+        let start = out.len();
+        self.split_uncached(s, &matched, font, out);
+        cache.put_split(self.fonts, &key, out.get(start..).unwrap_or(&[]));
+    }
+
+    fn metrics(&self, font: FontId, size: i32) -> FontMetrics {
+        self.metrics_uncached(font, size)
+    }
+
+    fn shape(&self, s: &str, font: FontId, size: i32, out: &mut GlyphRun) {
+        let Some(cache) = self.cache else {
+            self.shape_uncached(s, font, size, out);
+            return;
+        };
+        if let Some(truncated) = cache.get_shape(self.fonts, s, font, size, out) {
+            // A hit reports the pieces the first shaping left truncated again.
+            self.truncated
+                .set(self.truncated.get().saturating_add(truncated));
+            return;
+        }
+        let before = self.truncated.get();
+        self.shape_uncached(s, font, size, out);
+        let truncated = self.truncated.get().saturating_sub(before);
+        cache.put_shape(self.fonts, s, font, size, out, truncated);
+    }
+}
+
+impl TextShaper<'_> {
+    /// [`Shaper::split_fonts`] without the cache; `matched` is `self.matched(font)`.
+    fn split_uncached(
+        &self,
+        s: &str,
+        matched: &[text::FontId],
+        font: &FontQuery,
+        out: &mut Vec<(u32, FontId)>,
+    ) {
         let mut cur: Option<text::FontId> = None;
         for (i, ch) in s.char_indices() {
-            let f = self.font_for_char(ch, cur);
+            let f = self.font_for_char(ch, cur, matched, font);
             if let (Some(c), Some(n)) = (cur, f) {
                 if c != n {
                     out.push((i as u32, FontId(c.0)));
@@ -549,7 +836,7 @@ impl Shaper for TextShaper<'_> {
         }
     }
 
-    fn metrics(&self, font: FontId, size: i32) -> FontMetrics {
+    fn metrics_uncached(&self, font: FontId, size: i32) -> FontMetrics {
         let Some(f) = self.fonts.get(text::FontId(font.0)) else {
             return FontMetrics {
                 ascent: size.max(0) * 3 / 4,
@@ -574,7 +861,8 @@ impl Shaper for TextShaper<'_> {
         .sanitized()
     }
 
-    fn shape(&self, s: &str, font: FontId, size: i32, out: &mut GlyphRun) {
+    /// [`Shaper::shape`] without the cache.
+    fn shape_uncached(&self, s: &str, font: FontId, size: i32, out: &mut GlyphRun) {
         out.clear();
         let Some(f) = self.fonts.get(text::FontId(font.0)) else {
             return;
@@ -611,6 +899,376 @@ impl Shaper for TextShaper<'_> {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Shaping cache (WP-L4)
+// ---------------------------------------------------------------------------------------------
+
+/// Most entries a [`ShapeCache`] holds over its three tables; past it the cache empties.
+pub const SHAPE_CACHE_MAX_ENTRIES: usize = 1 << 17;
+/// Most bytes (texts plus results, approximately) a [`ShapeCache`] holds; past it the cache
+/// empties.
+pub const SHAPE_CACHE_MAX_BYTES: usize = 64 << 20;
+
+/// Shaping, font-fallback and line-break results kept across box-tree builds (phase-3 design
+/// §6.2, WP-L4), so that rebuilding the box tree after an edit shapes only the changed text.
+///
+/// A result is stored under everything its computation reads:
+///
+/// - **Shaping** ([`Shaper::shape`]): the text, the whole [`FontId`] (the face index and the
+///   synthesis bits 30/31 of WP-FT, which change the advances of synthetic bold) and the size.
+///   The script runs are a function of the text, and [`TextShaper`] shapes without language or
+///   features, so nothing else enters.
+/// - **Font fallback** ([`Shaper::split_fonts`]): the text, the faces the `font-family` list
+///   matched (the list's contents, not its index, which changes with every restyle), the
+///   weight and the italic flag.
+/// - **Line breaks** ([`CachedBreaker`]): the text and the [`LineBreakOptions`].
+///
+/// Results depend on the font set too: a cache serves one [`FontSet`], and used with another
+/// set (another address or face count) it empties first. Interior mutability: one cache is
+/// used by one thread at a time (it is not `Sync`). [`ShapeCache::sweep`] drops what the last
+/// build did not use; the size is bounded by [`SHAPE_CACHE_MAX_ENTRIES`] and
+/// [`SHAPE_CACHE_MAX_BYTES`].
+#[derive(Debug, Default)]
+pub struct ShapeCache {
+    inner: RefCell<CacheInner>,
+}
+
+#[derive(Debug, Default)]
+struct CacheInner {
+    /// Identity of the font set the shaping and fallback entries belong to.
+    fonts: Option<(usize, usize)>,
+    /// Current generation; an entry records the generation that last used it.
+    generation: u32,
+    shapes: HashMap<u64, Vec<ShapeEntry>>,
+    splits: HashMap<u64, Vec<SplitEntry>>,
+    breaks: HashMap<u64, Vec<BreakEntry>>,
+    entries: usize,
+    bytes: usize,
+    hits: u64,
+    misses: u64,
+}
+
+#[derive(Debug)]
+struct ShapeEntry {
+    text: Box<str>,
+    font: u32,
+    size: i32,
+    run: GlyphRun,
+    truncated: u64,
+    used: u32,
+}
+
+#[derive(Debug)]
+struct SplitEntry {
+    text: Box<str>,
+    faces: Box<[u32]>,
+    weight: u16,
+    italic: bool,
+    out: Box<[(u32, FontId)]>,
+    used: u32,
+}
+
+#[derive(Debug)]
+struct BreakEntry {
+    text: Box<str>,
+    opts: LineBreakOptions,
+    out: Box<[(u32, BreakKind)]>,
+    used: u32,
+}
+
+/// The key of a font-fallback result.
+struct SplitKey<'k> {
+    text: &'k str,
+    faces: &'k [text::FontId],
+    weight: u16,
+    italic: bool,
+}
+
+/// Counters of a [`ShapeCache`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShapeCacheStats {
+    /// Entries held.
+    pub entries: usize,
+    /// Approximate bytes held.
+    pub bytes: usize,
+    /// Lookups answered from the cache.
+    pub hits: u64,
+    /// Lookups that computed the result.
+    pub misses: u64,
+}
+
+fn key_hash(parts: impl Hash) -> u64 {
+    // SipHash with fixed keys: the same key always lands in the same bucket.
+    let mut h = std::hash::DefaultHasher::new();
+    parts.hash(&mut h);
+    h.finish()
+}
+
+fn shape_bytes(text: &str, run: &GlyphRun) -> usize {
+    text.len()
+        .saturating_add(run.glyphs.len().saturating_mul(2 + 4 + 8 + 4))
+        .saturating_add(96)
+}
+
+fn split_bytes(text: &str, runs: usize, faces: usize) -> usize {
+    text.len()
+        .saturating_add(runs.saturating_mul(8))
+        .saturating_add(faces.saturating_mul(4))
+        .saturating_add(64)
+}
+
+impl CacheInner {
+    fn clear(&mut self) {
+        self.shapes.clear();
+        self.splits.clear();
+        self.breaks.clear();
+        self.entries = 0;
+        self.bytes = 0;
+    }
+
+    /// Empty the cache if `fonts` is not the set its entries were made with.
+    fn bind(&mut self, fonts: &FontSet) {
+        let id = (std::ptr::from_ref(fonts) as usize, fonts.len());
+        if self.fonts != Some(id) {
+            self.clear();
+            self.fonts = Some(id);
+        }
+    }
+
+    /// Make room for one entry of `bytes`: past a bound the cache empties.
+    fn reserve(&mut self, bytes: usize) {
+        if self.entries >= SHAPE_CACHE_MAX_ENTRIES
+            || self.bytes.saturating_add(bytes) > SHAPE_CACHE_MAX_BYTES
+        {
+            self.clear();
+        }
+        self.entries += 1;
+        self.bytes = self.bytes.saturating_add(bytes);
+    }
+}
+
+impl ShapeCache {
+    /// An empty cache.
+    pub fn new() -> ShapeCache {
+        ShapeCache::default()
+    }
+
+    /// Drop every entry not used since the previous sweep and start a new generation. Call it
+    /// after each box-tree build: text the document no longer has is forgotten.
+    pub fn sweep(&self) {
+        let Ok(mut c) = self.inner.try_borrow_mut() else {
+            return;
+        };
+        let g = c.generation;
+        let (mut entries, mut bytes) = (0usize, 0usize);
+        c.shapes.retain(|_, v| {
+            v.retain(|e| e.used == g);
+            for e in v.iter() {
+                entries += 1;
+                bytes = bytes.saturating_add(shape_bytes(&e.text, &e.run));
+            }
+            !v.is_empty()
+        });
+        c.splits.retain(|_, v| {
+            v.retain(|e| e.used == g);
+            for e in v.iter() {
+                entries += 1;
+                bytes = bytes.saturating_add(split_bytes(&e.text, e.out.len(), e.faces.len()));
+            }
+            !v.is_empty()
+        });
+        c.breaks.retain(|_, v| {
+            v.retain(|e| e.used == g);
+            for e in v.iter() {
+                entries += 1;
+                bytes = bytes.saturating_add(split_bytes(&e.text, e.out.len(), 0));
+            }
+            !v.is_empty()
+        });
+        c.entries = entries;
+        c.bytes = bytes;
+        c.generation = g.wrapping_add(1);
+    }
+
+    /// Drop every entry.
+    pub fn clear(&self) {
+        if let Ok(mut c) = self.inner.try_borrow_mut() {
+            c.clear();
+        }
+    }
+
+    /// Counters.
+    pub fn stats(&self) -> ShapeCacheStats {
+        self.inner
+            .try_borrow()
+            .map(|c| ShapeCacheStats {
+                entries: c.entries,
+                bytes: c.bytes,
+                hits: c.hits,
+                misses: c.misses,
+            })
+            .unwrap_or_default()
+    }
+
+    /// A [`LineBreaker`] like [`TextBreaker`] that keeps its results here.
+    pub fn breaker(&self) -> CachedBreaker<'_> {
+        CachedBreaker { cache: self }
+    }
+
+    /// Copy the cached shaping of `(s, font, size)` into `out`: the truncated-piece count of
+    /// the first shaping, or `None` on a miss.
+    fn get_shape(
+        &self,
+        fonts: &FontSet,
+        s: &str,
+        font: FontId,
+        size: i32,
+        out: &mut GlyphRun,
+    ) -> Option<u64> {
+        let mut c = self.inner.try_borrow_mut().ok()?;
+        c.bind(fonts);
+        let g = c.generation;
+        let h = key_hash((s, font.0, size));
+        let hit = c.shapes.get_mut(&h).and_then(|v| {
+            let e = v
+                .iter_mut()
+                .find(|e| &*e.text == s && e.font == font.0 && e.size == size)?;
+            e.used = g;
+            out.clone_from(&e.run);
+            Some(e.truncated)
+        });
+        if hit.is_some() {
+            c.hits += 1;
+        } else {
+            c.misses += 1;
+        }
+        hit
+    }
+
+    fn put_shape(
+        &self,
+        fonts: &FontSet,
+        s: &str,
+        font: FontId,
+        size: i32,
+        run: &GlyphRun,
+        truncated: u64,
+    ) {
+        let Ok(mut c) = self.inner.try_borrow_mut() else {
+            return;
+        };
+        c.bind(fonts);
+        c.reserve(shape_bytes(s, run));
+        let g = c.generation;
+        let h = key_hash((s, font.0, size));
+        c.shapes.entry(h).or_default().push(ShapeEntry {
+            text: s.into(),
+            font: font.0,
+            size,
+            run: run.clone(),
+            truncated,
+            used: g,
+        });
+    }
+
+    /// Append the cached fallback runs of `key` to `out`; `false` on a miss.
+    fn get_split(&self, fonts: &FontSet, key: &SplitKey<'_>, out: &mut Vec<(u32, FontId)>) -> bool {
+        let Ok(mut c) = self.inner.try_borrow_mut() else {
+            return false;
+        };
+        c.bind(fonts);
+        let g = c.generation;
+        let h = split_hash(key);
+        let hit = c.splits.get_mut(&h).and_then(|v| {
+            let e = v.iter_mut().find(|e| split_matches(e, key))?;
+            e.used = g;
+            out.extend_from_slice(&e.out);
+            Some(())
+        });
+        if hit.is_some() {
+            c.hits += 1;
+        } else {
+            c.misses += 1;
+        }
+        hit.is_some()
+    }
+
+    fn put_split(&self, fonts: &FontSet, key: &SplitKey<'_>, runs: &[(u32, FontId)]) {
+        let Ok(mut c) = self.inner.try_borrow_mut() else {
+            return;
+        };
+        c.bind(fonts);
+        c.reserve(split_bytes(key.text, runs.len(), key.faces.len()));
+        let g = c.generation;
+        let h = split_hash(key);
+        c.splits.entry(h).or_default().push(SplitEntry {
+            text: key.text.into(),
+            faces: key.faces.iter().map(|f| f.0).collect(),
+            weight: key.weight,
+            italic: key.italic,
+            out: runs.into(),
+            used: g,
+        });
+    }
+}
+
+fn split_hash(key: &SplitKey<'_>) -> u64 {
+    let mut h = std::hash::DefaultHasher::new();
+    key.text.hash(&mut h);
+    for f in key.faces {
+        f.0.hash(&mut h);
+    }
+    key.weight.hash(&mut h);
+    key.italic.hash(&mut h);
+    h.finish()
+}
+
+fn split_matches(e: &SplitEntry, key: &SplitKey<'_>) -> bool {
+    &*e.text == key.text
+        && e.weight == key.weight
+        && e.italic == key.italic
+        && e.faces.len() == key.faces.len()
+        && e.faces.iter().zip(key.faces).all(|(a, b)| *a == b.0)
+}
+
+/// [`TextBreaker`] with its results kept in a [`ShapeCache`] ([`ShapeCache::breaker`]).
+#[derive(Clone, Copy, Debug)]
+pub struct CachedBreaker<'a> {
+    cache: &'a ShapeCache,
+}
+
+impl LineBreaker for CachedBreaker<'_> {
+    fn line_breaks(&self, s: &str, opts: &LineBreakOptions, out: &mut Vec<(u32, BreakKind)>) {
+        let h = key_hash((s, opts));
+        if let Ok(mut c) = self.cache.inner.try_borrow_mut() {
+            let g = c.generation;
+            let hit = c.breaks.get_mut(&h).and_then(|v| {
+                let e = v.iter_mut().find(|e| &*e.text == s && e.opts == *opts)?;
+                e.used = g;
+                out.clear();
+                out.extend_from_slice(&e.out);
+                Some(())
+            });
+            if hit.is_some() {
+                c.hits += 1;
+                return;
+            }
+            c.misses += 1;
+        }
+        TextBreaker.line_breaks(s, opts, out);
+        if let Ok(mut c) = self.cache.inner.try_borrow_mut() {
+            c.reserve(split_bytes(s, out.len(), 0));
+            let g = c.generation;
+            c.breaks.entry(h).or_default().push(BreakEntry {
+                text: s.into(),
+                opts: *opts,
+                out: out.as_slice().into(),
+                used: g,
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -636,5 +1294,91 @@ mod tests {
         coarsen_thai_clusters(s, 0, &b, &mut cl);
         assert_eq!(cl[0], cl[1], "{b:?} {cl:?}");
         assert!(cl.windows(2).all(|w| w[0] <= w[1]));
+    }
+
+    fn shaped(sh: &TextShaper<'_>, s: &str, font: FontId, size: i32) -> GlyphRun {
+        let mut out = GlyphRun::default();
+        sh.shape(s, font, size, &mut out);
+        out
+    }
+
+    #[test]
+    fn cache_returns_uncached_results() {
+        let fonts = FontSet::with_embedded();
+        let cache = ShapeCache::new();
+        let plain = TextShaper::new(&fonts);
+        let cached = TextShaper::new(&fonts).with_cache(&cache);
+        let q = FontQuery::default();
+        for s in ["Hello, world", "สวัสดีครับ ภาษาไทย", "mixed ไทย text", ""]
+        {
+            let mut a = Vec::new();
+            plain.split_fonts(s, &q, &mut a);
+            for _ in 0..2 {
+                let mut b = vec![(7, FontId(9))];
+                cached.split_fonts(s, &q, &mut b);
+                assert_eq!(b.get(1..), Some(&a[..]), "{s:?}");
+                for &(_, f) in &a {
+                    assert_eq!(
+                        shaped(&cached, s, f, 16 * PX),
+                        shaped(&plain, s, f, 16 * PX)
+                    );
+                }
+                let opts = LineBreakOptions::default();
+                let (mut x, mut y) = (Vec::new(), vec![(1, BreakKind::Allowed)]);
+                TextBreaker.line_breaks(s, &opts, &mut x);
+                cache.breaker().line_breaks(s, &opts, &mut y);
+                assert_eq!(x, y);
+            }
+        }
+        let calls = cached.shape_calls();
+        let _ = shaped(&cached, "Hello, world", FontId(0), 16 * PX);
+        assert_eq!(cached.shape_calls(), calls, "a hit shapes nothing");
+        assert!(cache.stats().hits > 0);
+    }
+
+    #[test]
+    fn cache_key_has_the_whole_font_id_and_size() {
+        let fonts = FontSet::with_embedded();
+        let cache = ShapeCache::new();
+        let sh = TextShaper::new(&fonts).with_cache(&cache);
+        let base = FontId(0);
+        let bold = FontId(text::FontId::SYNTHETIC_BOLD);
+        let italic = FontId(text::FontId::SYNTHETIC_ITALIC);
+        for f in [base, bold, italic] {
+            let _ = shaped(&sh, "abc", f, 16 * PX);
+        }
+        let _ = shaped(&sh, "abc", base, 17 * PX);
+        let s = cache.stats();
+        assert_eq!((s.entries, s.misses, s.hits), (4, 4, 0));
+        let _ = shaped(&sh, "abc", bold, 16 * PX);
+        assert_eq!(cache.stats().hits, 1);
+    }
+
+    #[test]
+    fn cache_sweeps_unused_entries_and_follows_the_font_set() {
+        let fonts = FontSet::with_embedded();
+        let cache = ShapeCache::new();
+        {
+            let sh = TextShaper::new(&fonts).with_cache(&cache);
+            let _ = shaped(&sh, "one", FontId(0), 16 * PX);
+            let _ = shaped(&sh, "two", FontId(0), 16 * PX);
+            cache.sweep();
+            assert_eq!(cache.stats().entries, 2);
+            let _ = shaped(&sh, "one", FontId(0), 16 * PX);
+            cache.sweep();
+            assert_eq!(
+                cache.stats().entries,
+                1,
+                "\"two\" was not used since the last sweep"
+            );
+        }
+        // Another font set: nothing from the first one is served.
+        let other = FontSet::with_embedded();
+        let sh = TextShaper::new(&other).with_cache(&cache);
+        let hits = cache.stats().hits;
+        let _ = shaped(&sh, "one", FontId(0), 16 * PX);
+        assert_eq!(cache.stats().hits, hits);
+        cache.clear();
+        assert_eq!(cache.stats().entries, 0);
     }
 }

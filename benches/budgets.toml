@@ -27,7 +27,7 @@
 # Phase 0 budgets, measured on the release `resincore` binary (not with --no-shell).
 # `cargo xtask ci` still checks the same two values itself (MAX_BINARY_BYTES, --max-ms 300).
 "startup.version_ms" = 300
-"binary.size" = 9_437_184  # phase 2 (ROADMAP M2.5: < 9 MB)
+"binary.size" = 12_582_912  # phase 3 (ROADMAP M3.6: < 12 MB; Linux is the largest build)
 # Phase 2 (§12). Deterministic gates fail in `cargo xtask ci`; wall-clock gates there only
 # warn and are set at 2x the R1 target like phase 1's (the R1 target is in the comment).
 # M2.1: style groups over all static-10 elements; no CSS parsing for the UA sheet.
@@ -50,6 +50,15 @@
 "startup.first_frame_warm_ms" = 200  # R1 < 100
 "mem.blank_rss" = 25_000_000
 "mem.static10_rss_mean" = 30_000_000
+# Phase 3 (docs/design/phase-3.md §17), added by the WP that measures each key.
+# WP-IP: frame encode/decode of fixed-size messages allocates nothing; one in-process round trip.
+"ipc.frame_alloc" = 0
+"ipc.roundtrip_us" = 100  # R1 < 50
+# WP-L2: flex-static.html (32 KB, 616 elements) layout; same gate as layout.static10_ms.
+"layout.flex_static_ms" = 60  # R1 < 30
+# WP-L4: one text-node edit, slowest static-10 page. Measured 4.3–6.6 ms: over this gate (wall-clock gates warn only).
+"layout.incremental_text_ms" = 4  # R1 < 2
+"layout.incremental_boxes" = 64
 
 [min]
 # M1.2: 2x below the R1 target of 100 MB/s.

@@ -25,6 +25,14 @@
 //! - Anonymous boxes: use [`ComputedStyle::anonymous_child`].
 //! - `line-height: <number>` is kept as a number ([`LineHeight::Number`], 1/1024 units) and
 //!   resolved per element with [`ComputedStyle::line_height_px`].
+//! - Phase 3 (WP-L0) only adds fields: [`ComputedStyle::display_inside`] carries what
+//!   `display` drops (`flex`, `table`, the internal table types, `flow-root`, `contents`),
+//!   `overflow_x`/`overflow_y` the per-axis values (the single `overflow` field is the common
+//!   value, or `Visible` when the axes differ), plus `z-index`, `opacity`, `vertical-align`,
+//!   `text-decoration-color`, flexbox, table, `aspect-ratio`, `cursor` and `pointer-events`.
+//!   Flex and grid items are blockified.
+//! - Presentational attributes and the form-control UA rules are applied only when
+//!   [`StyleOptions`] turns them on ([`StyleEngine::set_options`]).
 //!
 //! # Robustness
 //!
@@ -39,6 +47,7 @@ mod cascade;
 pub mod color;
 mod computed;
 mod media;
+mod presentational;
 mod props;
 mod selector;
 mod sheet;
@@ -50,12 +59,16 @@ mod var;
 #[cfg(test)]
 mod ua_drift;
 
-pub use cascade::{StyleEngine, StyleId, Styles, Viewport};
+pub use cascade::{StyleEngine, StyleId, StyleOptions, Styles, Viewport};
 pub use computed::{
-    BorderStyle, BoxSizing, Clear, ComputedStyle, Display, Float, FontFamily, FontStyle, LineBreak,
-    LineHeight, ListStyleType, MEDIUM_BORDER, MEDIUM_FONT_SIZE, Overflow, OverflowWrap, Position,
-    Sides, TextAlign, TextDecorationLine, Visibility, WhiteSpace, WordBreak,
+    AlignContent, AlignItems, AspectRatio, BorderCollapse, BorderStyle, BoxSizing, CaptionSide,
+    Clear, ComputedStyle, Cursor, Display, DisplayInside, EmptyCells, FlexBasis, FlexDirection,
+    FlexWrap, Float, FontFamily, FontStyle, JustifyContent, LineBreak, LineHeight, ListStyleType,
+    MAX_FLEX_FACTOR, MEDIUM_BORDER, MEDIUM_FONT_SIZE, NUMBER_SCALE, Overflow, OverflowWrap,
+    PointerEvents, Position, Sides, SizeKeyword, SizeKeywords, TableLayout, TextAlign,
+    TextDecorationLine, VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
+pub use selector::{ElementState, dynamic};
 pub use sheet::CompiledSheet;
 pub use stylesheet::{
     CssError, CssErrorKind, CssLimits, Origin, Stylesheet, parse_stylesheet, stylesheet_parse_count,

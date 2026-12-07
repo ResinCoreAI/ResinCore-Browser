@@ -154,7 +154,7 @@ pub enum Visibility {
     Visible,
     /// `hidden`.
     Hidden,
-    /// `collapse` (same as `hidden` outside tables).
+    /// `collapse` (same as `hidden` outside tables and flex items).
     Collapse,
 }
 
@@ -339,6 +339,286 @@ impl Rgba {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Phase 3 (phase-3 design §6.1; WP-L0): layout's copies of the new computed values. The
+// phase-2 fields above keep their meaning; WP-L1/L2/L3 read these.
+
+/// What kind of formatting context a box establishes for its contents (what [`Display`]
+/// drops). `display: flex` is `Display::Block` + `DisplayInside::Flex`; `inline-table` is
+/// `Display::InlineBlock` + `DisplayInside::Table`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum DisplayInside {
+    /// Block/inline flow (also ruby and `grid`, which phase 3 lays out as flow).
+    #[default]
+    Flow,
+    /// `flow-root`.
+    FlowRoot,
+    /// `flex`, `inline-flex`.
+    Flex,
+    /// `grid`, `inline-grid` (laid out as flow in phase 3).
+    Grid,
+    /// `table`, `inline-table`.
+    Table,
+    /// `table-row-group`.
+    TableRowGroup,
+    /// `table-header-group`.
+    TableHeaderGroup,
+    /// `table-footer-group`.
+    TableFooterGroup,
+    /// `table-row`.
+    TableRow,
+    /// `table-cell`.
+    TableCell,
+    /// `table-column-group`.
+    TableColumnGroup,
+    /// `table-column`.
+    TableColumn,
+    /// `table-caption`.
+    TableCaption,
+    /// `contents` (laid out as a block, as in phase 2).
+    Contents,
+}
+
+/// `overflow-x` / `overflow-y` (the full value; [`Overflow`] is the phase-2 reduction).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum OverflowAxis {
+    /// `visible`.
+    #[default]
+    Visible,
+    /// `hidden`.
+    Hidden,
+    /// `clip`.
+    Clip,
+    /// `scroll`.
+    Scroll,
+    /// `auto`.
+    Auto,
+}
+
+/// `vertical-align`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum VerticalAlign {
+    /// `baseline`.
+    #[default]
+    Baseline,
+    /// `sub`.
+    Sub,
+    /// `super`.
+    Super,
+    /// `text-top`.
+    TextTop,
+    /// `text-bottom`.
+    TextBottom,
+    /// `middle`.
+    Middle,
+    /// `top`.
+    Top,
+    /// `bottom`.
+    Bottom,
+    /// A length (`Px`) or a percentage of the box's own line height (`Percent`); never `Auto`.
+    Length(Length),
+}
+
+/// `flex-direction`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum FlexDirection {
+    /// `row`.
+    #[default]
+    Row,
+    /// `row-reverse`.
+    RowReverse,
+    /// `column`.
+    Column,
+    /// `column-reverse`.
+    ColumnReverse,
+}
+
+/// `flex-wrap`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum FlexWrap {
+    /// `nowrap`.
+    #[default]
+    Nowrap,
+    /// `wrap`.
+    Wrap,
+    /// `wrap-reverse`.
+    WrapReverse,
+}
+
+/// `flex-basis`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum FlexBasis {
+    /// `auto`.
+    #[default]
+    Auto,
+    /// `content`.
+    Content,
+    /// `min-content`.
+    MinContent,
+    /// `max-content`.
+    MaxContent,
+    /// `fit-content`.
+    FitContent,
+    /// A non-negative length or percentage (never `Length::Auto`).
+    Length(Length),
+}
+
+/// `justify-content`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[allow(missing_docs)]
+pub enum JustifyContent {
+    /// `normal` (= `flex-start` for flex containers).
+    #[default]
+    Normal,
+    FlexStart,
+    FlexEnd,
+    Center,
+    SpaceBetween,
+    SpaceAround,
+    SpaceEvenly,
+    /// `stretch` (= `flex-start` for flex containers).
+    Stretch,
+    Start,
+    End,
+    Left,
+    Right,
+}
+
+/// `align-items`, and `align-self` other than `auto`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[allow(missing_docs)]
+pub enum AlignItems {
+    /// `normal` (= `stretch` for flex items).
+    #[default]
+    Normal,
+    Stretch,
+    FlexStart,
+    FlexEnd,
+    Center,
+    /// `baseline` / `first baseline`.
+    Baseline,
+    /// `last baseline`.
+    LastBaseline,
+    Start,
+    End,
+    SelfStart,
+    SelfEnd,
+}
+
+/// `align-content`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[allow(missing_docs)]
+pub enum AlignContent {
+    /// `normal` (= `stretch` for flex containers).
+    #[default]
+    Normal,
+    FlexStart,
+    FlexEnd,
+    Center,
+    SpaceBetween,
+    SpaceAround,
+    SpaceEvenly,
+    Stretch,
+    Start,
+    End,
+    /// `baseline` / `first baseline`.
+    Baseline,
+    /// `last baseline`.
+    LastBaseline,
+}
+
+/// `border-collapse`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum BorderCollapse {
+    /// `separate`.
+    #[default]
+    Separate,
+    /// `collapse`.
+    Collapse,
+}
+
+/// `table-layout`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum TableLayout {
+    /// `auto`.
+    #[default]
+    Auto,
+    /// `fixed`.
+    Fixed,
+}
+
+/// `caption-side`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum CaptionSide {
+    /// `top`.
+    #[default]
+    Top,
+    /// `bottom`.
+    Bottom,
+}
+
+/// `empty-cells`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum EmptyCells {
+    /// `show`.
+    #[default]
+    Show,
+    /// `hide`.
+    Hide,
+}
+
+/// An intrinsic size keyword as the value of a sizing property (CSS Sizing 3 §3.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SizeKeyword {
+    /// `min-content`.
+    MinContent,
+    /// `max-content`.
+    MaxContent,
+    /// `fit-content`.
+    FitContent,
+}
+
+/// Sizing properties whose value is an intrinsic size keyword; the matching [`Length`] field
+/// of [`LayoutStyle`] is `Auto`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct SizeKeywords {
+    /// `width`.
+    pub width: Option<SizeKeyword>,
+    /// `height`.
+    pub height: Option<SizeKeyword>,
+    /// `min-width`.
+    pub min_width: Option<SizeKeyword>,
+    /// `min-height`.
+    pub min_height: Option<SizeKeyword>,
+    /// `max-width`.
+    pub max_width: Option<SizeKeyword>,
+    /// `max-height`.
+    pub max_height: Option<SizeKeyword>,
+}
+
+/// `aspect-ratio`: the preferred ratio as two positive integers in 1/1024 units (`16 / 9` is
+/// `(16384, 9216)`), and whether `auto` was given (a replaced element then prefers its
+/// natural ratio). The initial value is `auto` with no ratio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AspectRatio {
+    /// `auto` was given.
+    pub auto: bool,
+    /// The preferred ratio (width, height).
+    pub ratio: Option<(u32, u32)>,
+}
+
+impl Default for AspectRatio {
+    fn default() -> Self {
+        AspectRatio {
+            auto: true,
+            ratio: None,
+        }
+    }
+}
+
+/// Scale of [`LayoutStyle::flex_grow`] / [`LayoutStyle::flex_shrink`]: `1024` = 1.0.
+pub const FLEX_FACTOR_SCALE: i32 = 1024;
+
 /// The font properties shaping needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FontQuery {
@@ -429,8 +709,67 @@ pub struct LayoutStyle {
     pub list_style_type: ListStyleType,
     /// `visibility`.
     pub visibility: Visibility,
-    /// `overflow`.
+    /// `overflow` (phase 2: `Hidden` when both axes have the same non-`visible` value).
     pub overflow: Overflow,
+
+    // ------------------------------------------------------------ phase 3 (WP-L0)
+    /// Inner display type ([`DisplayInside`]).
+    pub display_inside: DisplayInside,
+    /// `position: sticky` (`position` is `Relative` for these boxes, the phase-2 behavior).
+    pub sticky: bool,
+    /// `overflow-x` (computed: never `Visible`/`Clip` next to a scrolling axis).
+    pub overflow_x: OverflowAxis,
+    /// `overflow-y`.
+    pub overflow_y: OverflowAxis,
+    /// `z-index`: `None` is `auto`.
+    pub z_index: Option<i32>,
+    /// `opacity` as alpha: 255 = 1.0; any value below 1.0 is at most 254.
+    pub opacity: u8,
+    /// `vertical-align`.
+    pub vertical_align: VerticalAlign,
+    /// `text-decoration-color` (`currentcolor` already resolved).
+    pub text_decoration_color: Rgba,
+    /// `flex-direction`.
+    pub flex_direction: FlexDirection,
+    /// `flex-wrap`.
+    pub flex_wrap: FlexWrap,
+    /// `flex-grow` in [`FLEX_FACTOR_SCALE`] units, `0..=2^24` (multiply in `i64`).
+    pub flex_grow: i32,
+    /// `flex-shrink` in [`FLEX_FACTOR_SCALE`] units, `0..=2^24` (initial `1024`).
+    pub flex_shrink: i32,
+    /// `flex-basis`.
+    pub flex_basis: FlexBasis,
+    /// `justify-content`.
+    pub justify_content: JustifyContent,
+    /// `align-items`.
+    pub align_items: AlignItems,
+    /// `align-self`: `None` is `auto`.
+    pub align_self: Option<AlignItems>,
+    /// `align-content`.
+    pub align_content: AlignContent,
+    /// `order`.
+    pub order: i32,
+    /// `row-gap`: `Auto` is `normal`.
+    pub row_gap: Length,
+    /// `column-gap`: `Auto` is `normal`.
+    pub column_gap: Length,
+    /// `border-collapse`.
+    pub border_collapse: BorderCollapse,
+    /// `border-spacing` `[horizontal, vertical]` in 1/64 px, `0..=MAX_COORD`.
+    pub border_spacing: [i32; 2],
+    /// `table-layout`.
+    pub table_layout: TableLayout,
+    /// `caption-side`.
+    pub caption_side: CaptionSide,
+    /// `empty-cells`.
+    pub empty_cells: EmptyCells,
+    /// `aspect-ratio`.
+    pub aspect_ratio: AspectRatio,
+    /// Intrinsic size keywords of the sizing properties (phase 3, WP-L2b).
+    pub size_keywords: SizeKeywords,
+    /// An absolutely positioned box that was block-level before blockification: its static
+    /// position is that of a block box (phase 3, WP-L2b).
+    pub static_block_level: bool,
 }
 
 impl Default for LayoutStyle {
@@ -468,6 +807,34 @@ impl Default for LayoutStyle {
             list_style_type: ListStyleType::Disc,
             visibility: Visibility::Visible,
             overflow: Overflow::Visible,
+            display_inside: DisplayInside::Flow,
+            sticky: false,
+            overflow_x: OverflowAxis::Visible,
+            overflow_y: OverflowAxis::Visible,
+            z_index: None,
+            opacity: 255,
+            vertical_align: VerticalAlign::Baseline,
+            text_decoration_color: Rgba::BLACK,
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Nowrap,
+            flex_grow: 0,
+            flex_shrink: FLEX_FACTOR_SCALE,
+            flex_basis: FlexBasis::Auto,
+            justify_content: JustifyContent::Normal,
+            align_items: AlignItems::Normal,
+            align_self: None,
+            align_content: AlignContent::Normal,
+            order: 0,
+            row_gap: Length::Auto,
+            column_gap: Length::Auto,
+            border_collapse: BorderCollapse::Separate,
+            border_spacing: [0; 2],
+            table_layout: TableLayout::Auto,
+            caption_side: CaptionSide::Top,
+            empty_cells: EmptyCells::Show,
+            aspect_ratio: AspectRatio::default(),
+            size_keywords: SizeKeywords::default(),
+            static_block_level: false,
         }
     }
 }
@@ -489,6 +856,11 @@ impl LayoutStyle {
             line_break: self.line_break,
             list_style_type: self.list_style_type,
             visibility: self.visibility,
+            border_collapse: self.border_collapse,
+            border_spacing: self.border_spacing,
+            caption_side: self.caption_side,
+            empty_cells: self.empty_cells,
+            text_decoration_color: self.color,
             ..LayoutStyle::default()
         }
     }
@@ -504,9 +876,12 @@ impl LayoutStyle {
         out
     }
 
-    /// `true` if `overflow` is not `visible`.
+    /// `true` if `overflow` is not `visible` on some axis (`overflow`, or `overflow-x` /
+    /// `overflow-y` for values that differ per axis).
     pub fn clips(&self) -> bool {
         self.overflow != Overflow::Visible
+            || self.overflow_x != OverflowAxis::Visible
+            || self.overflow_y != OverflowAxis::Visible
     }
 
     /// `true` for `position: absolute` or `fixed`.

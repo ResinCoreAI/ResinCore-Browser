@@ -16,11 +16,14 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 
 mod decoder;
+// Encoders for form submission (phase-3 design §9.2, WP-IX).
+mod encoder;
 #[rustfmt::skip]
 mod generated;
 mod sniff;
 
 pub use decoder::Decoder;
+pub use encoder::urlencoded_serialize;
 pub use sniff::{
     Confidence, PRESCAN_LIMIT, SniffInput, Sniffed, Source, default_for_locale, default_for_tld,
     prescan_meta, sniff,

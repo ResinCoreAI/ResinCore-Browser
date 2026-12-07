@@ -140,6 +140,7 @@ impl FragmentSource for FixtureTree {
             kind,
             children: f.children.clone(),
             clip: f.clip,
+            paint: crate::fragment::PaintView::default(),
         })
     }
 }

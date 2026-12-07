@@ -25,10 +25,14 @@ pub(crate) mod layout;
 pub(crate) mod read;
 mod set;
 mod tables;
+pub mod test_fonts;
 mod validate;
 
 pub use index::{FontIndex, FontIndexEntry, FontIndexError, ScriptCoverage};
-pub use set::{FontId, FontSet, MAX_FONTS_IN_SET};
+pub use set::{
+    Family, FontId, FontSet, GenericFamily, MAX_FAMILIES_MATCHED, MAX_FONTS_IN_SET,
+    SYNTHETIC_BOLD_THRESHOLD,
+};
 
 use read::Bytes;
 

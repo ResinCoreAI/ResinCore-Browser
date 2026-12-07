@@ -30,12 +30,108 @@ pub trait FragmentSource {
 pub struct FragmentView<'a> {
     /// What the fragment draws.
     pub kind: FragmentKindView<'a>,
-    /// Children, painted in index order after this fragment's own background and border.
-    /// Layout must order children in CSS painting order (CSS 2.1 Appendix E, simplified).
+    /// Children in tree order. The display-list builder derives the CSS 2.1 Appendix E paint
+    /// order from each fragment's [`PaintView`] (layer, z, stacking context, tree order); with
+    /// [`PaintView::default`] everywhere that is plain index order after this fragment's own
+    /// background and border.
     pub children: Range<u32>,
     /// Clip for the children only (from `overflow: hidden`), in document coordinates. The
     /// fragment's own background and border are not clipped by it.
     pub clip: Option<Rect>,
+    /// Paint order, scrolling and positioning facts (phase 3, WP-L1). Fixtures use
+    /// [`PaintView::default`]: every box is an in-flow block.
+    pub paint: PaintView,
+}
+
+/// How a fragment takes part in the CSS 2.1 Appendix E paint order (mirrors
+/// `patina_layout::PaintLayer`). Text and marker fragments are always inline content.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum LayerView {
+    /// In-flow, non-positioned block-level box.
+    #[default]
+    Block,
+    /// A piece of a non-positioned inline box.
+    Inline,
+    /// Non-positioned atomic inline, painted atomically in the inline phase.
+    Atomic,
+    /// Non-positioned float, painted atomically in the float phase.
+    Float,
+    /// Positioned box with `z-index: auto`, painted atomically in tree order in the
+    /// `z-index: 0` layer of [`PaintView::context`].
+    Positioned,
+    /// A stacking context, painted whole at [`PaintView::z`] in [`PaintView::context`].
+    Context,
+}
+
+/// "No fragment" in [`PaintView`] links.
+pub const NO_FRAGMENT: u32 = u32::MAX;
+
+/// Sticky constraints (CSS Positioned Layout 3 §3.4), document coordinates, 1/64 px.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct StickyView {
+    /// `top`, `right`, `bottom`, `left`; `None` = `auto`.
+    pub insets: [Option<i32>; 4],
+    /// Area the border box must stay in.
+    pub limit: Rect,
+    /// The scroll container it sticks in ([`NO_FRAGMENT`] = the viewport).
+    pub scroller: u32,
+}
+
+/// Paint facts of one fragment.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PaintView {
+    /// Paint layer.
+    pub layer: LayerView,
+    /// `z-index` of a stacking context.
+    pub z: i32,
+    /// Group opacity of a stacking context (255 = opaque).
+    pub opacity: u8,
+    /// Tree order; ties within a layer keep it.
+    pub order: u32,
+    /// Stacking context of a positioned box or stacking context ([`NO_FRAGMENT`] = the root).
+    pub context: u32,
+    /// `position: fixed`: does not move with the root scroll offset.
+    pub fixed: bool,
+    /// Scroll container offset (x, y), 1/64 px: the children are drawn inside a
+    /// `PushScroll` of [`FragmentView::clip`].
+    pub scroll: Option<[i32; 2]>,
+    /// Sticky constraints.
+    pub sticky: Option<StickyView>,
+    /// Content box of a replaced element with an image (document coordinates).
+    pub image: Option<Rect>,
+}
+
+impl Default for PaintView {
+    fn default() -> Self {
+        PaintView {
+            layer: LayerView::Block,
+            z: 0,
+            opacity: 255,
+            order: 0,
+            context: NO_FRAGMENT,
+            fixed: false,
+            scroll: None,
+            sticky: None,
+            image: None,
+        }
+    }
+}
+
+/// Image keys of replaced fragments (phase-3 design §7): the page issues them.
+pub trait ImageKeys {
+    /// The `Item::Image` key of fragment `fragment` (one with [`PaintView::image`]), or `None`
+    /// to draw nothing.
+    fn image_key(&self, fragment: u32) -> Option<u32>;
+}
+
+/// No images.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoImageKeys;
+
+impl ImageKeys for NoImageKeys {
+    fn image_key(&self, _fragment: u32) -> Option<u32> {
+        None
+    }
 }
 
 /// The drawable part of a fragment.
@@ -77,13 +173,16 @@ pub struct TextView<'a> {
     pub decoration: Decoration,
 }
 
-/// Text decoration of a run (`text-decoration-line`), drawn in the run's colour.
+/// Text decoration of a run (`text-decoration-line`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Decoration {
     /// Draw an underline.
     pub underline: bool,
     /// Draw a line-through.
     pub line_through: bool,
+    /// Line colour (`text-decoration-color` of the decorating box); `None` draws the lines in
+    /// the run's colour. Additive (phase 3, WP-FT).
+    pub color: Option<Rgba>,
     /// Optional geometry from the font (`post` and `OS/2` tables). When `None`, paint uses
     /// size-based defaults (see [`DecorationMetrics::from_size`]).
     pub metrics: Option<DecorationMetrics>,

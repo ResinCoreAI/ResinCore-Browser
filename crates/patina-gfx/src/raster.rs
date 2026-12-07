@@ -7,6 +7,7 @@ use crate::coverage::{self, IRect, Line, Lines, SUB_BITS, Scratch, div_round};
 use crate::glyph::{
     self, GlyphCache, GlyphKey, GlyphMask, GlyphSource, MAX_GLYPH_CACHE_BYTES, mask_box, place,
 };
+use crate::image::{ImageSource, NoImages};
 
 /// Deepest clip nesting the rasterizer tracks. Content inside a deeper `PushClip` is not
 /// drawn (clipped content never escapes); the push still pairs with its `PopClip`.
@@ -74,6 +75,19 @@ impl Rasterizer {
         target: &mut Canvas,
         viewport: Rect,
     ) {
+        self.raster_with_images(list, glyphs, &NoImages, target, viewport);
+    }
+
+    /// Like [`Rasterizer::raster`], and `Item::Image` draws the bitmap `images` gives for its
+    /// id (missing bitmaps draw nothing).
+    pub fn raster_with_images(
+        &mut self,
+        list: &DisplayList,
+        glyphs: &dyn GlyphSource,
+        images: &dyn ImageSource,
+        target: &mut Canvas,
+        viewport: Rect,
+    ) {
         let (w, rows) = usable(target);
         let canvas_box = IRect {
             x0: 0,
@@ -85,28 +99,51 @@ impl Rasterizer {
         if base.is_empty() {
             return;
         }
-        let mut clips: Vec<IRect> = Vec::new();
-        let mut ignored_pushes = 0usize;
-        let mut clip = base;
+        let mut groups = Groups::new(base);
         for item in list.items.iter().take(MAX_RASTER_ITEMS) {
-            match item {
-                Item::PushClip { rect } => {
-                    if clips.len() < MAX_CLIP_DEPTH {
-                        clips.push(clip);
-                        clip = clip.intersect(&round_rect(rect));
-                    } else {
-                        ignored_pushes += 1;
-                    }
+            if groups.structure(item, &mut *target) {
+                continue;
+            }
+            let ignored_pushes = groups.ignored;
+            let off = groups.offset();
+            let (target, clip) = match groups.layers.last_mut() {
+                Some(l) => {
+                    let c = groups.clip;
+                    (
+                        &mut l.canvas,
+                        IRect {
+                            x0: c.x0 - l.x,
+                            y0: c.y0 - l.y,
+                            x1: c.x1 - l.x,
+                            y1: c.y1 - l.y,
+                        },
+                    )
                 }
-                Item::PopClip => {
-                    if ignored_pushes > 0 {
-                        ignored_pushes -= 1;
-                    } else if let Some(prev) = clips.pop() {
-                        clip = prev;
+                None => (&mut *target, groups.clip),
+            };
+            // Scroll containers and layers move what they contain: shift the item first.
+            let shifted;
+            let item = if off != (0, 0) {
+                shifted = shift_item(item, off);
+                &shifted
+            } else {
+                item
+            };
+            match item {
+                // Phase-3 design §7: the bitmap scaled into `dest` (nearest or bilinear, fixed
+                // point), inside the current clip.
+                Item::Image { image, dest } => {
+                    if clip.is_empty() || ignored_pushes > 0 {
+                        continue;
+                    }
+                    if let Some(px) = images.image(*image) {
+                        crate::image::draw_image(target, &px, dest, clip);
                     }
                 }
                 _ if clip.is_empty() || ignored_pushes > 0 => {}
-                Item::FillRect { rect, color } => fill_rect(target, rect, *color, clip),
+                Item::FillRect { rect, color }
+                | Item::SelectionHighlight { rect, color }
+                | Item::Caret { rect, color } => fill_rect(target, rect, *color, clip),
                 Item::Border {
                     rect,
                     widths,
@@ -126,10 +163,19 @@ impl Rasterizer {
                         continue;
                     }
                     let size_64 = (size_px * 64.0).round() as i32;
-                    self.glyph_run(target, glyphs, *font, size_64, *color, run, clip);
+                    self.glyph_run(target, glyphs, *font, size_64, *color, run, clip, off);
                 }
+                // Handled by `Groups::structure`.
+                Item::PushClip { .. }
+                | Item::PopClip
+                | Item::PushScroll { .. }
+                | Item::PopScroll
+                | Item::PushStackingContext { .. }
+                | Item::PopStackingContext => {}
             }
         }
+        // An unclosed group still shows its content.
+        while groups.close_layer(target) {}
     }
 
     fn border(
@@ -209,6 +255,7 @@ impl Rasterizer {
         color: Rgba,
         run: &[GlyphInstance],
         clip: IRect,
+        off: (i32, i32),
     ) {
         if color.a == 0 || size_64 <= 0 {
             return;
@@ -217,7 +264,7 @@ impl Rasterizer {
         // Quick reject: ink further than 3 em from the glyph origin is not expected.
         let margin = 3 * (size_64 as i64 / 64) + 2;
         for g in run {
-            let (ix, iy, subpx) = place(g.x, g.y);
+            let (ix, iy, subpx) = place(g.x.saturating_add(off.0), g.y.saturating_add(off.1));
             if ix + margin < clip.x0 as i64
                 || ix - margin >= clip.x1 as i64
                 || iy + margin < clip.y0 as i64
@@ -266,6 +313,280 @@ impl Rasterizer {
                 }
             }
         }
+    }
+}
+
+/// Most nested opacity layers (phase-3 design §6.2). A deeper group draws its content straight
+/// onto its parent, without the group opacity.
+pub const MAX_LAYERS: usize = 16;
+
+/// Most bytes all open opacity layers hold together (256 MiB). A group whose layer would not
+/// fit draws its content straight onto its parent, without the group opacity.
+pub const MAX_LAYER_BYTES: usize = 256 << 20;
+
+/// An offscreen layer of an opacity group: pixels `x..x + width`, `y..y + height` of the
+/// target, transparent at first.
+struct Layer {
+    canvas: Canvas,
+    x: i32,
+    y: i32,
+    opacity: u8,
+}
+
+/// What a push saved.
+enum Entry {
+    /// `PushClip` or `PushScroll`: the clip and scroll offset before it.
+    Clip { clip: IRect, offset: (i64, i64) },
+    /// `PushStackingContext`: the clip before it and whether it opened a layer.
+    Group { clip: IRect, layer: bool },
+}
+
+/// Clip, scroll offset and opacity-layer state of one `raster` call. The clip is in target
+/// pixels; the scroll offset (1/64 px) is added to every item inside a scroll container.
+struct Groups {
+    clip: IRect,
+    scroll: (i64, i64),
+    stack: Vec<Entry>,
+    clip_levels: usize,
+    group_levels: usize,
+    /// Pushes past a depth limit: their content is not drawn.
+    ignored: usize,
+    layers: Vec<Layer>,
+    bytes: usize,
+}
+
+impl Groups {
+    fn new(base: IRect) -> Groups {
+        Groups {
+            clip: base,
+            scroll: (0, 0),
+            stack: Vec::new(),
+            clip_levels: 0,
+            group_levels: 0,
+            ignored: 0,
+            layers: Vec::new(),
+            bytes: 0,
+        }
+    }
+
+    /// The shift for drawing items into the current target (the scroll offset, and the
+    /// innermost layer's origin).
+    fn offset(&self) -> (i32, i32) {
+        let (lx, ly) = self
+            .layers
+            .last()
+            .map_or((0, 0), |l| (i64::from(l.x) * 64, i64::from(l.y) * 64));
+        let c = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        (c(self.scroll.0 - lx), c(self.scroll.1 - ly))
+    }
+
+    fn push_clip(&mut self, rect: &Rect) {
+        if self.ignored > 0 || self.clip_levels >= MAX_CLIP_DEPTH {
+            self.ignored += 1;
+            return;
+        }
+        self.stack.push(Entry::Clip {
+            clip: self.clip,
+            offset: self.scroll,
+        });
+        self.clip_levels += 1;
+        let c = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        let moved = Rect {
+            x: c(i64::from(rect.x) + self.scroll.0),
+            y: c(i64::from(rect.y) + self.scroll.1),
+            width: rect.width,
+            height: rect.height,
+        };
+        self.clip = self.clip.intersect(&round_rect(&moved));
+    }
+
+    fn pop_clip(&mut self) {
+        if self.ignored > 0 {
+            self.ignored -= 1;
+        } else if let Some(Entry::Clip { clip, offset }) = self.stack.last() {
+            self.clip = *clip;
+            self.scroll = *offset;
+            self.stack.pop();
+            self.clip_levels -= 1;
+        }
+    }
+
+    /// Handles clip, scroll and group items; false for drawing items.
+    fn structure(&mut self, item: &Item, target: &mut Canvas) -> bool {
+        match item {
+            Item::PushClip { rect } => self.push_clip(rect),
+            Item::PushScroll { clip, offset } => {
+                let ignored = self.ignored > 0 || self.clip_levels >= MAX_CLIP_DEPTH;
+                self.push_clip(clip);
+                if !ignored {
+                    self.scroll.0 -= i64::from(offset[0].max(0));
+                    self.scroll.1 -= i64::from(offset[1].max(0));
+                }
+            }
+            Item::PopClip | Item::PopScroll => self.pop_clip(),
+            Item::PushStackingContext { opacity } => self.push_group(*opacity),
+            Item::PopStackingContext => {
+                if self.ignored > 0 {
+                    self.ignored -= 1;
+                } else if matches!(self.stack.last(), Some(Entry::Group { .. })) {
+                    self.close_layer(target);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn push_group(&mut self, opacity: u8) {
+        if self.ignored > 0 || self.group_levels >= MAX_CLIP_DEPTH {
+            self.ignored += 1;
+            return;
+        }
+        let saved = self.clip;
+        self.group_levels += 1;
+        if opacity == 0 {
+            // Nothing inside shows.
+            self.stack.push(Entry::Group {
+                clip: saved,
+                layer: false,
+            });
+            self.clip = IRect::default();
+            return;
+        }
+        let c = self.clip;
+        let (w, h) = (
+            i64::from(c.x1) - i64::from(c.x0),
+            i64::from(c.y1) - i64::from(c.y0),
+        );
+        let bytes = (w.max(0) as usize)
+            .saturating_mul(h.max(0) as usize)
+            .saturating_mul(4);
+        let layer = opacity < 255
+            && !c.is_empty()
+            && self.layers.len() < MAX_LAYERS
+            && self.bytes.saturating_add(bytes) <= MAX_LAYER_BYTES;
+        let canvas = if layer {
+            Canvas::new(w as u32, h as u32).ok()
+        } else {
+            None
+        };
+        let opened = canvas.is_some();
+        if let Some(canvas) = canvas {
+            self.bytes += bytes;
+            self.layers.push(Layer {
+                canvas,
+                x: c.x0,
+                y: c.y0,
+                opacity,
+            });
+        }
+        self.stack.push(Entry::Group {
+            clip: saved,
+            layer: opened,
+        });
+    }
+
+    /// Pops the innermost entry (composing its layer onto the one below); false when none is
+    /// open.
+    fn close_layer(&mut self, target: &mut Canvas) -> bool {
+        let Some(entry) = self.stack.pop() else {
+            return false;
+        };
+        match entry {
+            Entry::Clip { clip, offset } => {
+                self.clip = clip;
+                self.scroll = offset;
+                self.clip_levels -= 1;
+            }
+            Entry::Group { clip, layer } => {
+                self.clip = clip;
+                self.group_levels -= 1;
+                if layer {
+                    if let Some(l) = self.layers.pop() {
+                        self.bytes = self.bytes.saturating_sub(l.canvas.pixels.len() * 4);
+                        match self.layers.last_mut() {
+                            Some(parent) => {
+                                let (px, py) = (parent.x, parent.y);
+                                compose(&mut parent.canvas, px, py, &l);
+                            }
+                            None => compose(target, 0, 0, &l),
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+/// Source-over of layer `l` with its opacity onto `dst`, whose pixel (0, 0) is target pixel
+/// (`dx`, `dy`).
+fn compose(dst: &mut Canvas, dx: i32, dy: i32, l: &Layer) {
+    let (w, rows) = usable(dst);
+    let lw = l.canvas.width as usize;
+    let a = u32::from(l.opacity);
+    for (row, src) in l.canvas.pixels.chunks(lw.max(1)).enumerate() {
+        let y = i64::from(l.y) - i64::from(dy) + row as i64;
+        if y < 0 || y >= rows as i64 {
+            continue;
+        }
+        let x0 = i64::from(l.x) - i64::from(dx);
+        let start = x0.max(0);
+        let end = (x0 + lw as i64).min(w as i64);
+        if start >= end {
+            continue;
+        }
+        let base = y as usize * dst.width as usize;
+        let (Some(d), Some(s)) = (
+            dst.pixels
+                .get_mut(base + start as usize..base + end as usize),
+            src.get((start - x0) as usize..(end - x0) as usize),
+        ) else {
+            continue;
+        };
+        for (d, &s) in d.iter_mut().zip(s) {
+            if s != 0 {
+                *d = blend(*d, s, a);
+            }
+        }
+    }
+}
+
+/// `item` moved by `off` (1/64 px). Glyph positions are moved when they are drawn.
+fn shift_item(item: &Item, off: (i32, i32)) -> Item {
+    let mv = |r: &Rect| Rect {
+        x: r.x.saturating_add(off.0),
+        y: r.y.saturating_add(off.1),
+        width: r.width,
+        height: r.height,
+    };
+    match item {
+        Item::FillRect { rect, color } => Item::FillRect {
+            rect: mv(rect),
+            color: *color,
+        },
+        Item::SelectionHighlight { rect, color } => Item::SelectionHighlight {
+            rect: mv(rect),
+            color: *color,
+        },
+        Item::Caret { rect, color } => Item::Caret {
+            rect: mv(rect),
+            color: *color,
+        },
+        Item::Border {
+            rect,
+            widths,
+            colors,
+        } => Item::Border {
+            rect: mv(rect),
+            widths: *widths,
+            colors: *colors,
+        },
+        Item::Image { image, dest } => Item::Image {
+            image: *image,
+            dest: mv(dest),
+        },
+        other => other.clone(),
     }
 }
 

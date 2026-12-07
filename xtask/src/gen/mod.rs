@@ -15,8 +15,10 @@ mod encoding;
 mod entities;
 mod idna;
 mod linebreak;
+mod psl;
 mod thaidict;
 mod width;
+mod wordbreak;
 
 /// One output file of a generator.
 pub struct Output {
@@ -46,6 +48,8 @@ const GENERATORS: &[(&str, GenFn)] = &[
     ("css-ua", css_ua::generate),
     ("linebreak", linebreak::generate),
     ("thaidict", thaidict::generate),
+    ("psl", psl::generate),
+    ("wordbreak", wordbreak::generate),
 ];
 
 /// Entry point for `cargo xtask gen`.

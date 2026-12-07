@@ -23,7 +23,7 @@ pub struct Decoration {
     pub underline: bool,
     /// Draw a line-through.
     pub line_through: bool,
-    /// Line color (the `color` of the decorating box).
+    /// Line color (the `text-decoration-color` of the decorating box).
     pub color: Rgba,
     /// Line thickness (1/64 px, at least 1/64).
     pub thickness: i32,
@@ -92,8 +92,105 @@ pub struct Fragment {
     /// intersected with ancestor clips: paint nests them.
     pub clip: Option<Rect>,
     /// DOM node that generated the fragment (addition, for tests and hit testing); `None` for
-    /// anonymous boxes and the initial containing block.
+    /// anonymous boxes and the initial containing block. For text from a DOM text node it is
+    /// that text node, and the run's clusters are offsets into its data.
     pub node: Option<NodeId>,
+    /// How the fragment takes part in the paint order, scrolling and sticky/fixed
+    /// positioning (phase 3, WP-L1; addition). Paint orders fragments by it; the children
+    /// order alone is no longer the paint order.
+    pub paint: FragmentPaint,
+}
+
+/// "No fragment" in [`FragmentPaint::context`] and [`StickyInfo::scroller`].
+pub const NO_FRAGMENT: u32 = u32::MAX;
+
+/// How a fragment takes part in the CSS 2.1 Appendix E paint order (phase-3 design §6.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PaintLayer {
+    /// An in-flow, non-positioned block-level box (also anonymous boxes and the root): its
+    /// background is painted in the block phase of its stacking context.
+    #[default]
+    Block,
+    /// Inline-level content: a text run, a list marker or one line's piece of a
+    /// non-positioned inline box (inline phase).
+    Inline,
+    /// A non-positioned atomic inline (inline-block, inline replaced element), painted
+    /// atomically in the inline phase.
+    Atomic,
+    /// A non-positioned float, painted atomically in the float phase.
+    Float,
+    /// A positioned box with `z-index: auto` that is no stacking context: painted atomically
+    /// in tree order with the `z-index: 0` layer of [`FragmentPaint::context`].
+    Positioned,
+    /// A stacking context (positioned with an integer `z-index`, `opacity` below 1, `fixed`,
+    /// `sticky`), painted as a whole at [`FragmentPaint::z`] in its parent context.
+    Context,
+}
+
+/// A scroll container (`overflow` `hidden`, `scroll` or `auto` on an axis): its children are
+/// clipped to [`Fragment::clip`] and drawn shifted by `-offset`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ScrollInfo {
+    /// Current scroll offset (x, y), 1/64 px, `0..=max`.
+    pub offset: (i32, i32),
+    /// Largest scroll offset (x, y): how far the scrollable overflow reaches past the clip.
+    pub max: (i32, i32),
+}
+
+/// Constraints of a `position: sticky` box (CSS Positioned Layout 3 §3.4). Paint computes the
+/// offset for the current scroll position and moves the fragment and its subtree by it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct StickyInfo {
+    /// `top`, `right`, `bottom`, `left` (`None` = `auto`), 1/64 px.
+    pub insets: [Option<i32>; 4],
+    /// Where the border box must stay: the containing block's content box minus the box's
+    /// margins, document coordinates.
+    pub limit: Rect,
+    /// Fragment index of the nearest scroll container ancestor; [`NO_FRAGMENT`] = the
+    /// viewport (the root fragment's rectangle scrolled by the root scroll offset).
+    pub scroller: u32,
+}
+
+/// Paint-related facts of one fragment (see [`Fragment::paint`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FragmentPaint {
+    /// Paint layer.
+    pub layer: PaintLayer,
+    /// `z-index` of a [`PaintLayer::Context`] (0 for `auto`).
+    pub z: i32,
+    /// Group opacity of a stacking context, 255 = opaque.
+    pub opacity: u8,
+    /// Tree order of the generating box (document order); ties in a layer keep this order.
+    pub order: u32,
+    /// For [`PaintLayer::Positioned`] and [`PaintLayer::Context`]: the fragment of the
+    /// stacking context it is painted in (box-tree ancestry, not the containing block);
+    /// [`NO_FRAGMENT`] for the root.
+    pub context: u32,
+    /// `position: fixed`: the fragment and its subtree stay put when the root scrolls.
+    pub fixed: bool,
+    /// Scroll container data.
+    pub scroll: Option<ScrollInfo>,
+    /// Sticky constraints.
+    pub sticky: Option<StickyInfo>,
+    /// Content box of a replaced element whose content is known (an image to draw);
+    /// document coordinates. Its alt text is not emitted then.
+    pub replaced: Option<Rect>,
+}
+
+impl Default for FragmentPaint {
+    fn default() -> Self {
+        FragmentPaint {
+            layer: PaintLayer::Block,
+            z: 0,
+            opacity: 255,
+            order: 0,
+            context: NO_FRAGMENT,
+            fixed: false,
+            scroll: None,
+            sticky: None,
+            replaced: None,
+        }
+    }
 }
 
 /// The result of layout.
@@ -127,6 +224,7 @@ impl FragmentTree {
                 children: 1..1,
                 clip: None,
                 node: None,
+                paint: FragmentPaint::default(),
             }],
             root: 0,
             content_height: height,

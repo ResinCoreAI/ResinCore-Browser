@@ -18,6 +18,11 @@ patina-text.workspace = true
 patina-layout.workspace = true
 patina-paint.workspace = true
 patina-gfx.workspace = true
+patina-ipc.workspace = true
+patina-image.workspace = true
+# Resolves `<img src>` against the document URL (WP-IM).
+patina-url.workspace = true
+patina-encoding.workspace = true
 
 [dev-dependencies]
 patina-testutil.workspace = true

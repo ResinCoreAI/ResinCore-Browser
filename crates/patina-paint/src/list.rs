@@ -69,6 +69,45 @@ pub enum Item {
     },
     /// Restore the clip that was current before the matching [`Item::PushClip`].
     PopClip,
+    /// Draw image `image` scaled into `dest` (phase-3 design §7). The bitmap comes from the
+    /// rasterizer's image source; an unknown key draws nothing.
+    Image {
+        /// Key of the decoded bitmap, issued by the page.
+        image: u32,
+        /// Destination rectangle.
+        dest: Rect,
+    },
+    /// Open a scroll container (phase-3 design §6.1): clip to `clip`, then shift everything
+    /// until the matching [`Item::PopScroll`] by `-offset` (1/64 px). Counts as a clip level.
+    PushScroll {
+        /// Container's padding box in the parent's space.
+        clip: Rect,
+        /// Scroll offset x, y (1/64 px, never negative).
+        offset: [i32; 2],
+    },
+    /// Close the scroll container opened by the matching [`Item::PushScroll`].
+    PopScroll,
+    /// Open a stacking context drawn as a group with `opacity` (255 = opaque).
+    PushStackingContext {
+        /// Group opacity, 0–255.
+        opacity: u8,
+    },
+    /// Close the matching [`Item::PushStackingContext`].
+    PopStackingContext,
+    /// Selection highlight behind selected text (phase-3 design §8).
+    SelectionHighlight {
+        /// Highlighted area.
+        rect: Rect,
+        /// Highlight colour (straight alpha).
+        color: Rgba,
+    },
+    /// Text caret of a focused editable control (phase-3 design §9).
+    Caret {
+        /// Caret rectangle.
+        rect: Rect,
+        /// Caret colour (straight alpha).
+        color: Rgba,
+    },
 }
 
 /// One positioned glyph. `x`/`y` is the glyph origin on the baseline, 1/64 px.
@@ -130,6 +169,17 @@ pub enum ValidateError {
         /// Offending item.
         item: usize,
     },
+    /// A [`Item::PopScroll`] or [`Item::PopStackingContext`] that does not close the innermost
+    /// open group of the same kind.
+    UnbalancedGroup {
+        /// Offending item.
+        item: usize,
+    },
+    /// A negative scroll offset.
+    NegativeScroll {
+        /// Offending item.
+        item: usize,
+    },
 }
 
 impl fmt::Display for ValidateError {
@@ -140,6 +190,8 @@ impl fmt::Display for ValidateError {
             Self::UnbalancedPopClip { item } => write!(f, "item {item}: PopClip without PushClip"),
             Self::UnclosedClip { open } => write!(f, "{open} clip(s) never popped"),
             Self::ClipTooDeep { item } => write!(f, "item {item}: clip nesting too deep"),
+            Self::UnbalancedGroup { item } => write!(f, "item {item}: closes the wrong group"),
+            Self::NegativeScroll { item } => write!(f, "item {item}: negative scroll offset"),
             Self::GlyphRangeOutOfBounds { item } => {
                 write!(f, "item {item}: glyph range out of bounds")
             }
@@ -186,6 +238,13 @@ const TAG_BORDER: u8 = 2;
 const TAG_GLYPHS: u8 = 3;
 const TAG_PUSH: u8 = 4;
 const TAG_POP: u8 = 5;
+const TAG_IMAGE: u8 = 6;
+const TAG_PUSH_SCROLL: u8 = 7;
+const TAG_POP_SCROLL: u8 = 8;
+const TAG_PUSH_STACK: u8 = 9;
+const TAG_POP_STACK: u8 = 10;
+const TAG_SELECTION: u8 = 11;
+const TAG_CARET: u8 = 12;
 
 impl DisplayList {
     /// An empty list.
@@ -208,7 +267,9 @@ impl DisplayList {
         if self.glyphs.len() > limits.max_glyphs {
             return Err(ValidateError::TooManyGlyphs);
         }
-        let mut depth = 0usize;
+        // Open groups, innermost last: clips and scroll containers share the clip depth limit.
+        let mut open: Vec<u8> = Vec::new();
+        let clip_levels = |open: &[u8]| open.iter().filter(|k| **k != TAG_PUSH_STACK).count();
         let neg = |r: &Rect| r.width < 0 || r.height < 0;
         for (i, item) in self.items.iter().enumerate() {
             match item {
@@ -234,21 +295,58 @@ impl DisplayList {
                     if neg(rect) {
                         return Err(ValidateError::NegativeSize { item: i });
                     }
-                    depth += 1;
-                    if depth > limits.max_clip_depth {
+                    open.push(TAG_PUSH);
+                    if clip_levels(&open) > limits.max_clip_depth {
                         return Err(ValidateError::ClipTooDeep { item: i });
                     }
                 }
                 Item::PopClip => {
-                    if depth == 0 {
+                    if open.last() != Some(&TAG_PUSH) {
                         return Err(ValidateError::UnbalancedPopClip { item: i });
                     }
-                    depth -= 1;
+                    open.pop();
+                }
+                Item::PushScroll { clip, offset } => {
+                    if neg(clip) {
+                        return Err(ValidateError::NegativeSize { item: i });
+                    }
+                    if offset.iter().any(|o| *o < 0) {
+                        return Err(ValidateError::NegativeScroll { item: i });
+                    }
+                    open.push(TAG_PUSH_SCROLL);
+                    if clip_levels(&open) > limits.max_clip_depth {
+                        return Err(ValidateError::ClipTooDeep { item: i });
+                    }
+                }
+                Item::PopScroll => {
+                    if open.last() != Some(&TAG_PUSH_SCROLL) {
+                        return Err(ValidateError::UnbalancedGroup { item: i });
+                    }
+                    open.pop();
+                }
+                Item::PushStackingContext { .. } => {
+                    open.push(TAG_PUSH_STACK);
+                    if open.len() - clip_levels(&open) > limits.max_clip_depth {
+                        return Err(ValidateError::ClipTooDeep { item: i });
+                    }
+                }
+                Item::PopStackingContext => {
+                    if open.last() != Some(&TAG_PUSH_STACK) {
+                        return Err(ValidateError::UnbalancedGroup { item: i });
+                    }
+                    open.pop();
+                }
+                Item::Image { dest: rect, .. }
+                | Item::SelectionHighlight { rect, .. }
+                | Item::Caret { rect, .. } => {
+                    if neg(rect) {
+                        return Err(ValidateError::NegativeSize { item: i });
+                    }
                 }
             }
         }
-        if depth != 0 {
-            return Err(ValidateError::UnclosedClip { open: depth });
+        if !open.is_empty() {
+            return Err(ValidateError::UnclosedClip { open: open.len() });
         }
         Ok(())
     }
@@ -298,6 +396,33 @@ impl DisplayList {
                     put_rect(out, rect);
                 }
                 Item::PopClip => out.push(TAG_POP),
+                Item::Image { image, dest } => {
+                    out.push(TAG_IMAGE);
+                    put_u32(out, *image);
+                    put_rect(out, dest);
+                }
+                Item::PushScroll { clip, offset } => {
+                    out.push(TAG_PUSH_SCROLL);
+                    put_rect(out, clip);
+                    put_i32(out, offset[0]);
+                    put_i32(out, offset[1]);
+                }
+                Item::PopScroll => out.push(TAG_POP_SCROLL),
+                Item::PushStackingContext { opacity } => {
+                    out.push(TAG_PUSH_STACK);
+                    out.push(*opacity);
+                }
+                Item::PopStackingContext => out.push(TAG_POP_STACK),
+                Item::SelectionHighlight { rect, color } => {
+                    out.push(TAG_SELECTION);
+                    put_rect(out, rect);
+                    put_rgba(out, *color);
+                }
+                Item::Caret { rect, color } => {
+                    out.push(TAG_CARET);
+                    put_rect(out, rect);
+                    put_rgba(out, *color);
+                }
             }
         }
         put_u32(out, self.glyphs.len() as u32);
@@ -354,6 +479,25 @@ impl DisplayList {
                 },
                 TAG_PUSH => Item::PushClip { rect: r.rect()? },
                 TAG_POP => Item::PopClip,
+                TAG_IMAGE => Item::Image {
+                    image: r.u32()?,
+                    dest: r.rect()?,
+                },
+                TAG_PUSH_SCROLL => Item::PushScroll {
+                    clip: r.rect()?,
+                    offset: [r.i32()?, r.i32()?],
+                },
+                TAG_POP_SCROLL => Item::PopScroll,
+                TAG_PUSH_STACK => Item::PushStackingContext { opacity: r.u8()? },
+                TAG_POP_STACK => Item::PopStackingContext,
+                TAG_SELECTION => Item::SelectionHighlight {
+                    rect: r.rect()?,
+                    color: r.rgba()?,
+                },
+                TAG_CARET => Item::Caret {
+                    rect: r.rect()?,
+                    color: r.rgba()?,
+                },
                 other => return Err(DecodeError::BadTag(other)),
             };
             items.push(item);
