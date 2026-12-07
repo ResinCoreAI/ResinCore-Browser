@@ -257,7 +257,15 @@ fn run(role: &str, configure: impl FnOnce(&mut Command)) -> Run {
     let token = cmd.pass_pipe(pair.child).expect("pass pipe");
     cmd.env(PIPE_ENV, token);
     configure(&mut cmd);
-    let mut child = ChildProcess::spawn(cmd).expect("spawn child");
+    let mut child = match ChildProcess::spawn(cmd) {
+        Ok(c) => c,
+        // The session matters on Windows: AppContainer children need the session's
+        // AppContainer object directory.
+        Err(e) => panic!(
+            "spawn {role} child: {e:?} (SESSIONNAME {:?})",
+            std::env::var_os("SESSIONNAME")
+        ),
+    };
     let mut parent = pair.parent;
 
     let start = Instant::now();
@@ -479,6 +487,25 @@ fn windows_lockdown_refuses_a_renderer_outside_its_app_container() {
         Err(e) => assert_eq!(e.step, "AppContainer", "{e}"),
         Ok(level) => panic!("lockdown reported {level:?} outside an AppContainer"),
     }
+}
+
+/// Windows, phase-3 design §14.2 spike: a test binary (UI libraries delay-loaded by
+/// `build.rs`) starts with win32k lockdown, the job and the start-up mitigations.
+#[cfg(windows)]
+#[test]
+fn windows_child_starts_with_win32k_lockdown_outside_an_app_container() {
+    if is_child() {
+        return;
+    }
+    let r = run("start", |cmd| {
+        cmd.sandbox(patina_platform::process::SpawnSandbox {
+            job: true,
+            mitigations: true,
+            win32k_lockdown: true,
+            ..Default::default()
+        });
+    });
+    r.assert_clean_end();
 }
 
 /// Windows, phase-3 design §14.2 spike: a test binary (UI libraries delay-loaded by

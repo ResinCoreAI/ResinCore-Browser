@@ -628,6 +628,12 @@ impl AppContainerSid {
     /// yet (Windows creates a child in an AppContainer only if its profile, and with it the
     /// container's object directory, exists) and returns its SID.
     pub(crate) fn derive(name: &str) -> io::Result<Self> {
+        // Two first spawns at once would both try to register the profile; the loser can get
+        // E_UNEXPECTED, or "already exists" before the winner has finished.
+        static PROFILE_LOCK: Mutex<()> = Mutex::new(());
+        let _guard = PROFILE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let wide = wide_nul(OsStr::new(name))?;
         let mut sid: PSID = ptr::null_mut();
         // SAFETY: `wide` is NUL-terminated and serves as name, display name and description;
