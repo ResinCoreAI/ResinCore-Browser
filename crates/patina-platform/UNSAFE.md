@@ -1,0 +1,88 @@
+# `unsafe` in `patina-platform`
+
+For the separate reviewer of ADR 0011 C.3 (phase-3 design §23 item 4). `unsafe` appears only in
+`src/ffi/` (`windows.rs`, `unix.rs`) and `src/shm.rs`; `lib.rs` allows `unsafe_code` on those two
+`mod` lines only and warns on `clippy::undocumented_unsafe_blocks`. Every block carries a
+`// SAFETY:` comment; this file groups them by function and states the invariant once.
+
+Shared invariants:
+
+- **H1 (fresh ownership):** a handle/descriptor is wrapped in `OwnedHandle`/`OwnedFd` only right
+  after the OS call that created it succeeded (`owned()` checks null/`INVALID_HANDLE_VALUE`/`-1`),
+  so it is closed exactly once.
+- **H2 (borrowed handles):** every other call takes `&OwnedHandle`/`&OwnedFd` from a live owner and
+  passes the raw value only for the duration of the call.
+- **H3 (adopted handles):** a value from a command-line token becomes owned only after
+  `handle::claim` recorded it (each value at most once per process) and the OS confirmed it is open
+  (`GetHandleInformation` / `fcntl(F_GETFD)`). The token comes from the parent (trusted); a wrong
+  value fails the check instead of aliasing unless it names another open handle of the child,
+  which the parent would have to do deliberately.
+- **M1 (no references into shared memory):** no `&[u8]`/`&mut [u8]` into a mapping is ever
+  created; data moves only by `ptr::copy_nonoverlapping` between the mapping and a Rust buffer,
+  after a bounds check against the mapped length.
+- **M2 (fixed size):** a region cannot shrink while mapped: Windows sections are fixed at creation;
+  Linux memfds get `F_SEAL_SHRINK | F_SEAL_GROW` at creation and regions received from a peer are
+  refused without `F_SEAL_SHRINK`; macOS shm objects accept a single `ftruncate`. Received regions
+  are checked to be at least the claimed length (`fstat` on Unix, the trial `MapViewOfFile` on
+  Windows) before mapping, so access never faults (no SIGBUS / access violation).
+
+## `src/shm.rs` (3)
+
+| Item | Invariant |
+|---|---|
+| `unsafe impl Send for ShmMapping` | The mapping is process-wide memory; the pointer is used only in `read_at`/`write_at`; writes need `&mut self`. Not `Sync`. |
+| `ShmMapping::read_at` copy | M1 + bounds `offset + len <= mapped len` (checked with `checked_add`). The peer may write concurrently: callers get some mix of bytes and treat them as untrusted (copy, then validate). Formally a cross-process race on non-atomic memory; this is the standard IPC pattern and nothing in this process holds a reference to the bytes. |
+| `ShmMapping::write_at` copy | As above, plus the view was mapped with write access (`writable` is set only then). |
+
+## `src/ffi/windows.rs` (35)
+
+| Function | Calls | Invariant |
+|---|---|---|
+| `owned` | `OwnedHandle::from_raw_handle` | H1. |
+| `adopt_inherited` | `GetHandleInformation`, `from_raw_handle` | H3; value pre-filtered (non-zero, multiple of 4, ≤ `u32::MAX`, so no pseudo-handles). Clears `HANDLE_FLAG_INHERIT` afterwards. |
+| `set_inherit` | `SetHandleInformation` | H2. |
+| `duplicate` | `GetCurrentProcess`, `DuplicateHandle` | H2; source and target are the current process; out-param is a local; result via H1. |
+| `shm_create` | `CreateFileMappingW` | Pagefile-backed, unnamed, non-inheritable. `lpSecurityDescriptor` points to `SECTION_SECURITY`, a 4-byte-aligned static self-relative SD (`D:P(A;;GR;;;OW)`) the OS only reads; layout documented byte by byte and covered by `read_only_section_handle_cannot_be_upgraded`. |
+| `RawMapping::drop` | `UnmapViewOfFile` | Base address from `MapViewOfFile`, unmapped once. |
+| `shm_map` | `MapViewOfFile` | H2; explicit length lets the OS check section size and handle rights. |
+| `pipe` | `CreatePipe` | Out-params are locals; null SA = non-inheritable. |
+| `pipe_read` | `ReadFile` | `buf` valid for `min(len, u32::MAX)` bytes; synchronous handle; returned count clamped to `buf.len()`. |
+| `pipe_available` | `PeekNamedPipe` | Null buffer of size 0; only counts are written. |
+| `pipe_write` | `WriteFile` | `buf` valid for the requested bytes. |
+| `std_handle_copies` | `GetStdHandle`, `DuplicateHandle` | The process's own std handles are only borrowed; copies via H1. |
+| `AttributeList::with_handle_list` | `InitializeProcThreadAttributeList` ×2, `UpdateProcThreadAttribute` | Size query with null list; buffer is a pointer-aligned `Vec<usize>` of at least that size, reached only through the `ptr` taken with `as_mut_ptr`; the handle slice is borrowed by the list for its whole life (lifetime `'a`), so it outlives `CreateProcessW`. |
+| `AttributeList::drop` | `DeleteProcThreadAttributeList` | A value exists only after successful initialization; deleted once. |
+| `spawn_with_list` | `CreateProcessW`, `CloseHandle` | Strings NUL-terminated (checked in `spawn`), command line writable, env block double-NUL-terminated UTF-16 with `CREATE_UNICODE_ENVIRONMENT`, `cb` matches `EXTENDED_STARTUPINFO_PRESENT`; the unneeded thread handle is closed once; process handle via H1. Passed handles are inheritable only between `set_inherit(true)` and `set_inherit(false)` around this call. |
+| `process_wait`, `process_exit_code`, `process_kill` | `WaitForSingleObject`, `GetExitCodeProcess`, `TerminateProcess` | H2 on the process handle; out-param is a local. |
+| `OpenClipboardGuard` | `OpenClipboard`, `CloseClipboard` | Guard exists only while open; closed once. |
+| `clipboard_read` | `GetClipboardData`, `GlobalSize`, `GlobalLock`, copy, `GlobalUnlock` | Clipboard open (guard); the handle is the clipboard's and only borrowed; copy length `units * 2 <= GlobalSize` and capped at `MAX_CLIPBOARD_UNITS`; byte-wise copy, no alignment assumption. Contents are other processes' data and are decoded lossily. |
+| `clipboard_write` | `GlobalAlloc`, `GlobalLock`, copy, `GlobalUnlock`, `EmptyClipboard`, `SetClipboardData`, `GlobalFree` | Our allocation of exactly `size_of_val(units)` bytes; freed on every failure path; ownership passes to the system only when `SetClipboardData` succeeds. |
+
+## `src/ffi/unix.rs` (30) — compiled for Linux and macOS, never run yet
+
+| Function | Calls | Invariant |
+|---|---|---|
+| `owned` | `OwnedFd::from_raw_fd` | H1. |
+| `set_cloexec` | `fcntl(F_SETFD)` | H2. |
+| `adopt_inherited` | `fcntl(F_GETFD)`, `from_raw_fd` | H3; refuses 0–2; marks the fd close-on-exec. |
+| `shm_create` (Linux) | `syscall(SYS_memfd_create)`, `ftruncate`, `fcntl(F_ADD_SEALS)` | Static NUL-terminated name; result via H1; M2 seals. Raw syscall avoids the glibc 2.27 wrapper symbol. |
+| `shm_create` (macOS) | `shm_open` ×2, `shm_unlink`, `ftruncate` | Names ≤ 29 bytes, `O_EXCL`, retried on `EEXIST`; read-only twin opened before unlink; unlink runs before any early return. |
+| `shm_size` | `fstat`, `assume_init` | `MaybeUninit<stat>` read only after `fstat` succeeded. |
+| `shm_size_is_fixed` (Linux) | `fcntl(F_GET_SEALS)` | H2. |
+| `shm_seal_read_only` (Linux) | `fcntl(F_ADD_SEALS, F_SEAL_FUTURE_WRITE)`, `open(/proc/self/fd/N, O_RDONLY)` | H2; new fd via H1. Needs Linux ≥ 5.1. |
+| `RawMapping::drop` | `munmap` | Exactly the pointer/length of the `mmap`; once. |
+| `shm_map` | `mmap(MAP_SHARED)` | Null hint, `len > 0`, M2 checked by the caller before the first map; `MAP_FAILED` checked. |
+| `socket_pair` | `socketpair`, `setsockopt(SO_NOSIGPIPE)` (macOS) | Out array of two ints; option value is a live local of matching size. |
+| `sock_recv`, `sock_send` | `recv`, `send` | Buffer valid for its length; `EINTR` retried; `MSG_DONTWAIT` instead of toggling `O_NONBLOCK` (which the peer shares). |
+| `fd_scan_limit` | `sysconf` | No preconditions. |
+| `spawn` | `fcntl(F_DUPFD_CLOEXEC)`, `CommandExt::pre_exec` | Copies are numbered ≥ `3 + n`, so the child's `dup2(copy, 3 + i)` never clobbers a source and always clears `FD_CLOEXEC` on the target. The hook runs between fork and exec: it calls only `dup2`, `fcntl`, `syscall(close_range)` (async-signal-safe), reads a `Vec` allocated before the fork, and allocates nothing. |
+| `spawn` hook | `dup2` | See above. |
+| `mark_cloexec_from` | `syscall(SYS_close_range, CLOSE_RANGE_CLOEXEC)` (Linux), `fcntl(F_SETFD)` loop | Marks (does not close) every fd ≥ `3 + n`, so std's own exec-error pipe keeps working until exec. Fallback loop stops at `min(_SC_OPEN_MAX, 65536)`: descriptors above that are not marked (a known gap). |
+
+## Known limits for review
+
+- Windows: handles passed to a child are inheritable for the duration of `CreateProcessW`; a
+  `std::process::Command` spawned at that instant on another thread (std uses
+  `bInheritHandles = TRUE` without a handle list) could inherit them.
+- Unix inheritance relies on close-on-exec marking in the child, not on `POSIX_SPAWN_CLOEXEC_DEFAULT`
+  or `posix_spawn_file_actions_addclosefrom_np` (the latter needs glibc 2.34).
