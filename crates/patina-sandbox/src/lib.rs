@@ -131,6 +131,47 @@ pub const WIN32K_LOCKDOWN: bool = true;
 /// no writable directory.
 pub const NETWORK_DIR_ENV: &str = "PATINA_SANDBOX_NETWORK_DIR";
 
+/// Exit code of a child whose [`lockdown`] failed (it read no web content). The browser tells
+/// a sandbox failure from a crash by it (phase-3 design §14: fail closed).
+pub const LOCKDOWN_FAILED_EXIT: u8 = 40;
+
+/// Test switch, honoured only in debug builds (release builds ignore it): makes the sandbox
+/// fail on purpose, to test the fail-closed path. A comma-separated list of
+/// `spawn-renderer`, `spawn-network` ([`prepare_spawn`] fails) and `lockdown-renderer`,
+/// `lockdown-network` ([`lockdown`] fails). It can only cause failures. [`prepare_spawn`]
+/// reads it from the command's own environment first, then from this process's.
+pub const FORCE_FAILURE_ENV: &str = "PATINA_SANDBOX_FORCE_FAILURE";
+
+/// Linux diagnostics: with this environment variable set to `1`, a system call the seccomp
+/// filter denies is still denied (it fails with `EPERM` as without the variable), but through
+/// `SECCOMP_RET_TRAP` and a `SIGSYS` handler that first writes
+/// `patina-sandbox: <role> denied system call <number>` to stderr (the first 64 times), so a
+/// CI log names the call. Ignored on other systems.
+pub const SECCOMP_LOG_ENV: &str = "PATINA_SANDBOX_SECCOMP_LOG";
+
+fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::Renderer => "renderer",
+        Role::Network => "network",
+    }
+}
+
+/// Whether [`FORCE_FAILURE_ENV`] asks for `stage` (`<spawn|lockdown>-<role>`): `explicit` is
+/// the value given to a child's command, if any, else this process's. Debug builds only.
+fn forced_failure(stage: &str, explicit: Option<&std::ffi::OsStr>) -> bool {
+    if !cfg!(debug_assertions) {
+        return false;
+    }
+    let inherited = std::env::var_os(FORCE_FAILURE_ENV);
+    let Some(value) = explicit.or(inherited.as_deref()) else {
+        return false;
+    };
+    value
+        .to_string_lossy()
+        .split(',')
+        .any(|s| s.trim() == stage)
+}
+
 /// Name of the AppContainer a role runs in on Windows (its SID is derived from the name).
 pub fn app_container_name(role: Role) -> &'static str {
     match role {
@@ -146,6 +187,12 @@ pub fn app_container_name(role: Role) -> &'static str {
 /// capabilities; both roles get a job object and the start-up mitigations. Linux: the renderer
 /// asks for new user, network and IPC namespaces (best effort). macOS: nothing.
 pub fn prepare_spawn(cmd: &mut Command, role: Role) -> io::Result<()> {
+    let stage = format!("spawn-{}", role_name(role));
+    if forced_failure(&stage, cmd.env_value(FORCE_FAILURE_ENV)) {
+        return Err(io::Error::other(format!(
+            "{FORCE_FAILURE_ENV} asked for {stage} to fail (debug build)"
+        )));
+    }
     os::prepare_spawn(cmd, role)
 }
 
@@ -158,6 +205,15 @@ pub fn allow_network_dir(cmd: &mut Command, dir: &Path) {
 /// Lock the calling process down for `role`. Called by the child after the handshake and
 /// before the first byte of web content.
 pub fn lockdown(role: Role) -> Result<SandboxLevel, SandboxError> {
+    let stage = format!("lockdown-{}", role_name(role));
+    if forced_failure(&stage, None) {
+        return Err(SandboxError {
+            step: "forced failure",
+            source: io::Error::other(format!(
+                "{FORCE_FAILURE_ENV} asked for {stage} to fail (debug build)"
+            )),
+        });
+    }
     os::lockdown(role)
 }
 

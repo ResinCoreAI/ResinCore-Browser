@@ -47,4 +47,4 @@ pub use memory::{ChildMemory, ChildTiles, TilePools};
 pub use memory::{MAX_BLOB_BYTES, MAX_TILE_REGIONS, SharedMemory};
 pub use memory::{MAX_RENDERER_PROCESSES, POOL_BYTES, POOL_TILES, TILE_BYTES};
 pub use net::{FakeNet, FakeResponse, NetLink};
-pub use runtime::{InProcessRuntime, ProcessRuntime, Runtime};
+pub use runtime::{ChildFailure, InProcessRuntime, ProcessRuntime, Runtime};

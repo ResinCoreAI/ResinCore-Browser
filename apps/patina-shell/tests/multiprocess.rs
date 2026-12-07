@@ -2,12 +2,18 @@
 //! the built `resincore` binary is started with `--type=renderer` / `--type=net` by
 //! `ProcessRuntime`, pages come from a loopback server in this file, and every child is
 //! killed and reaped when the runtime is dropped (also when an assertion fails).
+//!
+//! The `sandboxed_*` tests run the same with the real sandbox (design §14, WP-SI): no
+//! `--no-sandbox`, so a child whose lockdown fails exits instead of serving pages. On Linux
+//! they ask for `patina_sandbox::SECCOMP_LOG_ENV`, so every system call the filter denies is
+//! named on stderr (the CI log) while it still fails as it would without the variable.
 
 use std::io::{Read as _, Write as _};
 use std::net::{Ipv6Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use patina_browser::{
     Browser, CHROME_H, Command, FakeEnvironment, ProcessRuntime, Profile, Runtime, ShellEffect,
@@ -37,7 +43,8 @@ fn real_build() -> BuildId {
     BuildId(id)
 }
 
-/// A loopback HTTP/1.1 server: `/<rrggbb>` is a page with that background colour. A TLS
+/// A loopback HTTP/1.1 server: `/<rrggbb>` is a page with that background colour, and
+/// `/<rrggbb>?cache` the same page allowed into the HTTP cache for 10 minutes. A TLS
 /// ClientHello (the HTTPS-first attempt) gets bytes that are not TLS, so the network service
 /// falls back to `http:` at once.
 fn serve() -> u16 {
@@ -77,14 +84,20 @@ fn answer(mut s: TcpStream) {
     }
     let text = String::from_utf8_lossy(&head);
     let path = text.split_whitespace().nth(1).unwrap_or("/");
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
     let colour = path.trim_start_matches('/');
+    let cache = if query == "cache" {
+        "Cache-Control: max-age=600\r\n"
+    } else {
+        ""
+    };
     let body = format!(
         "<!doctype html><title>{colour}</title>\
          <body style='margin:0;background:#{colour}'><div style='height:100px'></div></body>"
     );
     let reply = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\
-         Connection: close\r\n\r\n{body}",
+         {cache}Connection: close\r\n\r\n{body}",
         body.len()
     );
     let _ = s.write_all(reply.as_bytes());
@@ -99,7 +112,25 @@ struct Session {
 }
 
 impl Session {
+    /// Children with `--no-sandbox`: a failed lockdown is a warning (the sandboxed runs are the
+    /// `sandboxed_*` tests).
     fn new(build: BuildId) -> Session {
+        Session::with(build, |rt| rt.no_sandbox(true))
+    }
+
+    /// Children with the real sandbox (a failed lockdown ends them), the network process
+    /// keeping its data in `network_dir` if given.
+    fn sandboxed(build: BuildId, network_dir: Option<&Path>) -> Session {
+        Session::with(build, |rt| {
+            let rt = rt.child_env(patina_sandbox::SECCOMP_LOG_ENV, "1");
+            match network_dir {
+                Some(dir) => rt.profile_dir(dir),
+                None => rt,
+            }
+        })
+    }
+
+    fn with(build: BuildId, configure: impl FnOnce(ProcessRuntime) -> ProcessRuntime) -> Session {
         let pools = TilePools::new();
         let mut browser = Browser::new(
             Profile::ephemeral(),
@@ -109,8 +140,7 @@ impl Session {
             },
         );
         browser.use_process_tiles(pools.clone());
-        // A failed lockdown is a warning here: the sandbox has its own tests (WP-SB).
-        let rt = ProcessRuntime::new(env!("CARGO_BIN_EXE_resincore"), pools).no_sandbox(true);
+        let rt = configure(ProcessRuntime::new(env!("CARGO_BIN_EXE_resincore"), pools));
         let mut s = Session {
             browser,
             rt,
@@ -199,14 +229,86 @@ fn report(line: &str) {
     let _ = writeln!(std::io::stderr(), "{line}");
 }
 
+/// Whether process `pid` runs (a zombie does not), by OS means: `tasklist` on Windows, `ps`
+/// elsewhere.
+#[cfg(windows)]
+fn pid_alive(pid: u32) -> bool {
+    let filter = format!("PID eq {pid}");
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", filter.as_str(), "/NH", "/FO", "CSV"])
+        .output()
+        .expect("run tasklist");
+    String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+}
+
+/// Whether process `pid` runs (a zombie does not), by OS means: `tasklist` on Windows, `ps`
+/// elsewhere.
+#[cfg(not(windows))]
+fn pid_alive(pid: u32) -> bool {
+    let pid = pid.to_string();
+    let out = std::process::Command::new("ps")
+        .args(["-p", pid.as_str(), "-o", "stat="])
+        .output()
+        .expect("run ps");
+    let stat = String::from_utf8_lossy(&out.stdout);
+    let stat = stat.trim();
+    out.status.success() && !stat.is_empty() && !stat.starts_with('Z')
+}
+
+/// A fresh directory under the temp directory (never the user's profile), removed on drop.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "resincore-mp-{name}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("temporary directory");
+        TempDir(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Whether `dir` holds a cached body (`<id>.body`, written by the network process).
+fn has_cached_body(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().ends_with(".body"))
+    })
+}
+
 #[test]
 fn sites_get_processes_crashes_stay_in_their_tab_and_the_network_restarts() {
     let _serial = serial();
+    sites_crashes_and_restarts(Session::new(real_build()), "mp");
+}
+
+/// The same with the real sandbox: lockdown succeeds in every child (or they exit), and the
+/// crash and restart paths work for sandboxed children.
+#[test]
+fn sandboxed_sites_get_processes_crashes_stay_in_their_tab_and_the_network_restarts() {
+    let _serial = serial();
+    let s = sites_crashes_and_restarts(Session::sandboxed(real_build(), None), "si");
+    assert!(!s.rt.sandbox_failed(), "{:?}", s.rt.failure());
+}
+
+/// Three tabs on two sites, a killed renderer and a killed network process (design §20.7
+/// MP); `tag` prefixes the reported numbers. Returns the session for more checks.
+fn sites_crashes_and_restarts(mut s: Session, tag: &str) -> Session {
     let port = serve();
     let a_red = format!("http://127.0.0.1:{port}/ff0000");
     let b_blue = format!("http://localhost:{port}/0000ff");
     let a_green = format!("http://127.0.0.1:{port}/00ff00");
-    let mut s = Session::new(real_build());
 
     // Two tabs of different sites: two renderer processes. A third tab of the first site
     // shares the first one's process.
@@ -257,7 +359,7 @@ fn sites_get_processes_crashes_stay_in_their_tab_and_the_network_restarts() {
     let answered = s.last_response.expect("a response").duration_since(asked);
     let committed = asked.elapsed();
     report(&format!(
-        "mp.net_restart_ms {} | mp.next_request_ms {} (committed after {} ms)",
+        "{tag}.net_restart_ms {} | {tag}.next_request_ms {} (committed after {} ms)",
         restart.as_millis(),
         answered.as_millis(),
         committed.as_millis()
@@ -267,6 +369,46 @@ fn sites_get_processes_crashes_stay_in_their_tab_and_the_network_restarts() {
         answered < Duration::from_secs(1),
         "request took {answered:?}"
     );
+    s
+}
+
+/// Design §14 end to end (WP-SI): with the real sandbox, a page from a loopback server loads
+/// in a sandboxed renderer through a sandboxed network process and is composited; the network
+/// process keeps its HTTP cache in the directory it was given (the sandbox lets it write
+/// there and nowhere else); when the runtime is dropped no child is left.
+#[test]
+fn sandboxed_children_load_a_page_and_leave_none_behind() {
+    let _serial = serial();
+    let port = serve();
+    let dir = TempDir::new("network");
+    let url = format!("http://127.0.0.1:{port}/00ff00?cache");
+    let started = Instant::now();
+    let mut s = Session::sandboxed(real_build(), Some(&dir.0));
+    s.open(0, &url);
+    let ok = s.pump_until(WAIT, |s| s.page_pixel() == Some(0xFF00_FF00));
+    assert!(ok, "the page is composited: {:?}", s.page_pixel());
+    let loaded = started.elapsed();
+    assert!(!s.rt.sandbox_failed(), "{:?}", s.rt.failure());
+    let renderer = s.pid(0);
+    let net = s.rt.net_pid().expect("network process");
+    assert_ne!(renderer, std::process::id());
+    assert!(pid_alive(renderer) && pid_alive(net), "{renderer} {net}");
+    let cache = dir.0.join("http-cache");
+    let ok = s.pump_until(WAIT, |_| has_cached_body(&cache));
+    assert!(ok, "no cached body in {}", cache.display());
+    // The spare renderer started after the first frame is a child too.
+    let ok = s.pump_until(WAIT, |s| s.rt.renderer_process_count() >= 2);
+    assert!(ok, "a spare renderer process");
+    drop(s);
+    let left: Vec<u32> = [renderer, net]
+        .into_iter()
+        .filter(|p| pid_alive(*p))
+        .collect();
+    assert!(left.is_empty(), "children left behind: {left:?}");
+    report(&format!(
+        "si.sandboxed_first_page_ms {} (two sandboxed children started)",
+        loaded.as_millis()
+    ));
 }
 
 #[test]

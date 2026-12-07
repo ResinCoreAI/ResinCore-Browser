@@ -26,6 +26,8 @@ use crate::event::{
 use crate::history::SessionHistory;
 use crate::memory::{SharedMemory, TilePools};
 
+mod sandbox;
+
 /// Most tabs open at once.
 pub const MAX_TABS: usize = 500;
 /// Most subresource requests one renderer may have outstanding (design §4.1 quota).

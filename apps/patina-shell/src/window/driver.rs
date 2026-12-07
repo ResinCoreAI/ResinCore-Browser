@@ -5,16 +5,20 @@
 //! frame, which composites only those regions into a canvas kept between frames.
 //!
 //! With child processes ([`ProcessRuntime`]), the first effect that needs a child (a renderer
-//! or the network) is checked: if its process could not be started, the driver goes on with
-//! an [`InProcessRuntime`] (as `--single-process`) and says so on stderr. Later failures are
-//! the process runtime's (a crashed tab, a failed request).
+//! or the network) is checked: if its process could not be started because the executable is
+//! missing ([`ChildFailure::Start`]), the driver goes on with an [`InProcessRuntime`] (as
+//! `--single-process`) and says so on stderr. A sandbox failure ([`ChildFailure::Sandbox`],
+//! at spawn or when a child's lockdown fails later) never falls back: web content must not
+//! run unsandboxed (phase-3 design §14, ARCHITECTURE §5). The tabs that needed the child show
+//! an error page saying the sandbox could not be applied ([`SANDBOX_FAILED`]), and stderr
+//! says why. Other later failures are the process runtime's (a crashed tab, a failed request).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use patina_browser::{
-    Browser, Command, DamageRect, Environment, InProcessRuntime, Monotonic, ProcessRuntime,
-    Profile, Runtime, SharedMemory, ShellEffect, ShellEvent, TabContent, TilePools,
+    Browser, ChildFailure, Command, DamageRect, Environment, InProcessRuntime, Monotonic,
+    ProcessRuntime, Profile, Runtime, SharedMemory, ShellEffect, ShellEvent, TabContent, TilePools,
 };
 use patina_gfx::Canvas;
 use patina_gfx::present::PresentRect;
@@ -30,6 +34,10 @@ pub(crate) const MAX_EVENTS_PER_CALL: usize = 4096;
 /// What the window title gets when child processes run without a sandbox (`--no-sandbox`).
 pub(crate) const NO_SANDBOX_MARK: &str = " [NO SANDBOX]";
 
+/// The error page of a tab whose renderer or network process could not be sandboxed.
+pub(crate) const SANDBOX_FAILED: &str =
+    "The sandbox could not be applied, so this page is not shown.";
+
 /// A [`Runtime`] the window can drive: it also takes the shared memory of a renderer's channel
 /// before that renderer is spawned (the `Runtime` contract has no way to reach the browser).
 pub(crate) trait ShellRuntime: Runtime {
@@ -37,11 +45,17 @@ pub(crate) trait ShellRuntime: Runtime {
     /// `renderer` goes to [`Runtime::run`].
     fn attach_memory(&mut self, renderer: RendererId, memory: SharedMemory);
 
-    /// Right after `run(fx)`: whether the child process `fx` needs runs (the renderer's
-    /// process for a `SpawnRenderer`, the network process for a `ToNet`). A runtime without
-    /// child processes always says yes.
-    fn child_started(&self, _fx: &ShellEffect) -> bool {
-        true
+    /// Right after `run(fx)`: why the child process `fx` needs (the renderer's process for a
+    /// `SpawnRenderer`, the network process for a `ToNet`) does not run; `None` when it runs.
+    /// A runtime without child processes always says `None`.
+    fn child_failure(&self, _fx: &ShellEffect) -> Option<ChildFailure> {
+        None
+    }
+
+    /// Renderer channels reported gone because their process could not be sandboxed, and
+    /// whether requests failed because the network process could not be, since the last call.
+    fn take_refusals(&mut self) -> (Vec<RendererId>, bool) {
+        (Vec::new(), false)
     }
 
     /// Process ids of the child processes of `renderers` and of the network (none for a
@@ -62,12 +76,24 @@ impl ShellRuntime for ProcessRuntime {
         ProcessRuntime::attach_memory(self, renderer, memory);
     }
 
-    fn child_started(&self, fx: &ShellEffect) -> bool {
-        match fx {
+    fn child_failure(&self, fx: &ShellEffect) -> Option<ChildFailure> {
+        let runs = match fx {
             ShellEffect::SpawnRenderer { renderer, .. } => self.renderer_pid(*renderer).is_some(),
             ShellEffect::ToNet(_) => self.net_pid().is_some(),
             _ => true,
+        };
+        if runs {
+            return None;
         }
+        // Fail closed: a child that does not run for a reason the runtime did not record is
+        // not a reason to run its pages here.
+        Some(self.failure().cloned().unwrap_or_else(|| {
+            ChildFailure::Sandbox("the child process is not running".to_owned())
+        }))
+    }
+
+    fn take_refusals(&mut self) -> (Vec<RendererId>, bool) {
+        (self.take_refused_renderers(), self.take_net_refused())
     }
 
     fn child_pids(&self, renderers: &[RendererId]) -> Vec<u32> {
@@ -300,12 +326,38 @@ impl Driver {
             if let Some(runtime) = self.runtime.as_mut() {
                 runtime.poll(&mut polled);
             }
-            if polled.is_empty() {
+            // Refusals first: the `RendererGone` and failed requests among `polled` then find
+            // nothing left to do.
+            let refused = self.refuse(&mut queue);
+            if polled.is_empty() && !refused {
                 return;
             }
             queue.extend(polled);
             self.run(&mut queue);
         }
+    }
+
+    /// Show the sandbox error page for what the runtime refused to run (see the module
+    /// docs); `false` if it refused nothing since the last call.
+    fn refuse(&mut self, queue: &mut VecDeque<ShellEvent>) -> bool {
+        let (renderers, net) = match self.runtime.as_mut() {
+            Some(runtime) => runtime.take_refusals(),
+            None => return false,
+        };
+        if renderers.is_empty() && !net {
+            return false;
+        }
+        let mut effects = Vec::new();
+        for id in renderers {
+            effects.extend(self.browser.renderer_refused(id, SANDBOX_FAILED));
+        }
+        if net {
+            effects.extend(self.browser.net_refused(SANDBOX_FAILED));
+        }
+        for fx in effects {
+            self.carry_out(fx, queue);
+        }
+        true
     }
 
     fn run(&mut self, queue: &mut VecDeque<ShellEvent>) {
@@ -336,22 +388,31 @@ impl Driver {
         runtime.run(fx)
     }
 
-    /// `fx` was the first effect that needed a child process. If that process did not start,
-    /// the child-process runtime has started nothing and holds nothing but its report of this
-    /// failure: replace it with an in-process runtime and give `fx` to that one.
+    /// `fx` was the first effect that needed a child process. If that process did not start
+    /// because the executable is missing, the child-process runtime has started nothing and
+    /// holds nothing but its report of this failure: replace it with an in-process runtime
+    /// and give `fx` to that one. A sandbox failure keeps the runtime, which refuses to run
+    /// anything from now on (fail closed).
     fn check_first_child(&mut self, fx: ShellEffect) {
         self.untried = false;
-        let started = match &self.runtime {
-            Some(runtime) => runtime.child_started(&fx),
-            None => true,
+        let failure = match &self.runtime {
+            Some(runtime) => runtime.child_failure(&fx),
+            None => None,
         };
-        if started {
-            return;
+        match failure {
+            None => return,
+            Some(ChildFailure::Sandbox(why)) => {
+                eprintln!(
+                    "resincore: the sandbox could not be applied ({why}); no page is shown \
+                     (--no-sandbox runs child processes without it, for debugging only)"
+                );
+                return;
+            }
+            Some(ChildFailure::Start(why)) => eprintln!(
+                "resincore: cannot start a child process ({why}); pages and the network run \
+                 in this process instead (as with --single-process)"
+            ),
         }
-        eprintln!(
-            "resincore: cannot start a child process; pages and the network run in this \
-             process instead (as with --single-process)"
-        );
         let mut runtime: Box<dyn ShellRuntime> = Box::new(InProcessRuntime::new());
         if let Some(slot) = &self.waker {
             runtime.set_waker(shared_waker(slot));
@@ -456,6 +517,7 @@ mod tests {
     use std::net::{TcpListener, TcpStream};
     use std::path::PathBuf;
     use std::rc::Rc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
     use patina_browser::{CHROME_H, FakeNet, ImeEvent, Size, TabContent};
@@ -657,14 +719,22 @@ mod tests {
     /// ClientHello (the HTTPS-first attempt) gets bytes that are not TLS, so the network falls
     /// back to `http:` at once.
     fn serve() -> u16 {
+        serve_counting().0
+    }
+
+    /// [`serve`], with the number of connections it accepted.
+    fn serve_counting() -> (u16, Arc<AtomicUsize>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("addr").port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = hits.clone();
         std::thread::spawn(move || {
             for s in listener.incoming().flatten() {
+                counter.fetch_add(1, Ordering::SeqCst);
                 std::thread::spawn(move || answer(s));
             }
         });
-        port
+        (port, hits)
     }
 
     fn answer(mut s: TcpStream) {
@@ -823,5 +893,65 @@ mod tests {
         let pixel = d.draw(true).0.pixel(20, CHROME_H + 20);
         assert!(ok, "state {:?}, pixel {pixel:x?}", d.load_state());
         assert!(d.child_pids().is_empty(), "everything runs in this process");
+    }
+
+    /// Fail closed (design §14, ARCHITECTURE §5): a sandbox that cannot be applied, at spawn
+    /// or in the child's lockdown, of the renderer or of the network process, leaves the tab
+    /// with the sandbox error page. No in-process runtime takes over (the page never shows),
+    /// no renderer is left with the tab, and when the network process is the one refused,
+    /// no request reaches the server. The failure is forced with
+    /// `patina_sandbox::FORCE_FAILURE_ENV`, which only debug builds (tests) honour.
+    #[test]
+    fn a_sandbox_failure_shows_an_error_and_runs_no_content() {
+        let bin = built_binary();
+        let build = crate::role::build_id_of(&bin).expect("build id");
+        // (forced failure, whether the network process is the one refused)
+        let cases = [
+            ("spawn-network", true),
+            ("lockdown-network", true),
+            ("spawn-renderer", false),
+            ("lockdown-renderer", false),
+        ];
+        let want = format!("error: {SANDBOX_FAILED}");
+        // The error page of the active tab is about an address ending in `tail`.
+        let error_for = |d: &Driver, tail: &str| {
+            d.load_state().as_deref() == Some(want.as_str())
+                && matches!(active_content(d), Some(TabContent::Error { url, .. }) if url.ends_with(tail))
+        };
+        for (force, network_refused) in cases {
+            let (port, hits) = serve_counting();
+            let pools = TilePools::new();
+            let runtime = ProcessRuntime::new(bin.clone(), pools.clone())
+                .child_env(patina_sandbox::FORCE_FAILURE_ENV, force);
+            let backend = Backend {
+                runtime: Box::new(runtime),
+                build,
+                pools: Some(pools),
+                no_sandbox: false,
+            };
+            let mut d = Driver::new(backend, Box::new(SharedClipboard::default()));
+            d.event(ShellEvent::Resize(Size::new(640, 400)));
+            d.event(ShellEvent::Command(Command::Navigate(format!(
+                "http://127.0.0.1:{port}/00ff00"
+            ))));
+            let ok = settle(&mut d, |d| error_for(&*d, "/00ff00"));
+            assert!(ok, "{force}: state {:?}", d.load_state());
+            assert!(!page_shows(&mut d, 0xFF00_FF00), "{force}: the page shows");
+            let tab = d.browser().tabs().into_iter().next().expect("a tab");
+            assert_eq!(tab.renderer, None, "{force}: the tab kept a renderer");
+            // A second navigation is refused too: nothing restarts after a sandbox failure,
+            // and nothing falls back to this process.
+            d.event(ShellEvent::Command(Command::Navigate(format!(
+                "http://127.0.0.1:{port}/0000ff"
+            ))));
+            let ok = settle(&mut d, |d| error_for(&*d, "/0000ff"));
+            assert!(ok, "{force}: second navigation, state {:?}", d.load_state());
+            assert!(!page_shows(&mut d, 0xFF00_00FF), "{force}: the page shows");
+            if network_refused {
+                let hits = hits.load(Ordering::SeqCst);
+                assert_eq!(hits, 0, "{force}: a request reached the server");
+            }
+            d.shutdown();
+        }
     }
 }

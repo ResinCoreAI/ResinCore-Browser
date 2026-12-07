@@ -17,8 +17,19 @@
 //! Large bodies cross the pipe as blobs right before the message that names them
 //! (`patina_ipc::pipe`), and are put back into the channel's memory on arrival, so the
 //! browser sees the same [`Bytes::Shared`] regions as in process.
+//!
+//! The sandbox fails closed (design §14, ARCHITECTURE §5). A child that cannot be started
+//! because the executable is missing is a [`ChildFailure::Start`]; anything else that keeps a
+//! child from running sandboxed (`prepare_spawn`, the confined spawn, or the child's own
+//! lockdown, which ends it with `patina_sandbox::LOCKDOWN_FAILED_EXIT`) is a
+//! [`ChildFailure::Sandbox`]. After a sandbox failure no child starts any more: new channels
+//! are reported gone at once and listed by [`ProcessRuntime::take_refused_renderers`],
+//! requests fail and [`ProcessRuntime::take_net_refused`] says so, so the window can show
+//! why instead of content. With [`ProcessRuntime::no_sandbox`] a failed `prepare_spawn` is a
+//! warning and the child starts without the spawn-time confinement.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -28,9 +39,10 @@ use std::time::{Duration, Instant};
 use patina_ipc::net::{FromNet, NetError, ToNet};
 use patina_ipc::pipe::{Incoming, PipeReader, PipeReceiver, PipeSender, Waker};
 use patina_ipc::renderer::{Bytes, FromRenderer, MAX_SELECTION, ToRenderer};
-use patina_ipc::transport::Frame;
+use patina_ipc::transport::{Frame, TransportError};
 use patina_ipc::types::{RendererId, ShmId};
-use patina_platform::{ChannelPair, ChildProcess, Command, OsPipe, Stdio};
+use patina_platform::process::SpawnSandbox;
+use patina_platform::{ChannelPair, ChildProcess, Command, ExitStatus, OsPipe, Stdio};
 use patina_sandbox::Role;
 
 use super::Runtime;
@@ -54,6 +66,61 @@ const SPARE_RETRY: Duration = Duration::from_secs(5);
 const MAX_ATTACHED: usize = 4096;
 /// How long a killed child may take to be reaped.
 const REAP: Duration = Duration::from_secs(5);
+/// How long a child that closed its pipe may take to exit by itself before it is killed (its
+/// exit code tells a failed lockdown from a crash).
+const EXIT_WAIT: Duration = Duration::from_millis(500);
+/// Most extra environment variables given to children ([`ProcessRuntime::child_env`]).
+const MAX_CHILD_ENV: usize = 16;
+
+/// Why a child process could not run (see the module docs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChildFailure {
+    /// The executable is missing or is not a file: nothing to do with the sandbox. The
+    /// browser may run its pages in its own process instead (as `--single-process`).
+    Start(String),
+    /// Anything else: the sandbox could not be applied (`prepare_spawn`, the confined spawn,
+    /// or the child's lockdown failed), or the child could not be set up so that it would be.
+    /// No web content may run; the runtime starts no more children.
+    Sandbox(String),
+}
+
+impl std::fmt::Display for ChildFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ChildFailure::Start(why) => write!(f, "cannot start a child process: {why}"),
+            ChildFailure::Sandbox(why) => write!(f, "the sandbox could not be applied: {why}"),
+        }
+    }
+}
+
+/// `status` as a log shows it (Windows status codes in hex).
+fn show_status(status: Option<ExitStatus>) -> String {
+    match status {
+        Some(ExitStatus::Code(c)) => format!("exit code {c} ({:#x})", c as u32),
+        Some(ExitStatus::Signal(s)) => format!("signal {s}"),
+        None => "no exit status".to_owned(),
+    }
+}
+
+/// Whether a child ended because its lockdown failed.
+fn lockdown_failed(status: Option<ExitStatus>) -> bool {
+    status
+        == Some(ExitStatus::Code(i32::from(
+            patina_sandbox::LOCKDOWN_FAILED_EXIT,
+        )))
+}
+
+/// End a lost child and return how it ended: when it closed its pipe (`closed`), give it
+/// [`EXIT_WAIT`] to exit by itself first; then kill it and reap it.
+fn end_child(child: &mut ChildProcess, closed: bool) -> Option<ExitStatus> {
+    if closed {
+        if let Ok(Some(status)) = child.wait_timeout(EXIT_WAIT) {
+            return Some(status);
+        }
+    }
+    let _ = child.kill();
+    child.wait_timeout(REAP).ok().flatten()
+}
 
 /// Shared slot for the event-loop waker given to [`Runtime::set_waker`].
 type WakerSlot = Arc<Mutex<Option<Box<dyn Fn() + Send>>>>;
@@ -82,6 +149,16 @@ pub struct ProcessRuntime {
     pools: TilePools,
     profile_dir: Option<PathBuf>,
     no_sandbox: bool,
+    /// Extra environment variables of every child.
+    child_env: Vec<(OsString, OsString)>,
+    /// The last child that could not run, and why.
+    failure: Option<ChildFailure>,
+    /// A child could not be sandboxed: no child starts any more (fail closed).
+    sandbox_failed: bool,
+    /// Channels reported gone because of a sandbox failure, not yet taken.
+    refused: Vec<RendererId>,
+    /// Requests failed because the network process could not be sandboxed, not yet taken.
+    net_refused: bool,
     /// Renderer processes by their number in `pools`.
     procs: BTreeMap<u32, RendererProc>,
     /// The process of each open channel.
@@ -127,6 +204,11 @@ impl ProcessRuntime {
             pools,
             profile_dir: None,
             no_sandbox: false,
+            child_env: Vec::new(),
+            failure: None,
+            sandbox_failed: false,
+            refused: Vec::new(),
+            net_refused: false,
             procs: BTreeMap::new(),
             routes: BTreeMap::new(),
             memories: BTreeMap::new(),
@@ -153,10 +235,60 @@ impl ProcessRuntime {
         self
     }
 
-    /// Children are started with `--no-sandbox`: a failed lockdown is a warning, not an exit.
+    /// Children are started with `--no-sandbox`: a failed lockdown is a warning, not an exit,
+    /// and a failed `prepare_spawn` starts the child without its spawn-time confinement
+    /// (debugging only).
     pub fn no_sandbox(mut self, yes: bool) -> ProcessRuntime {
         self.no_sandbox = yes;
         self
+    }
+
+    /// Every child gets the environment variable `key` = `value` on top of the inherited
+    /// environment (tests: `patina_sandbox::FORCE_FAILURE_ENV`, `SECCOMP_LOG_ENV`). At most
+    /// 16; more are ignored.
+    pub fn child_env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
+        if self.child_env.len() < MAX_CHILD_ENV {
+            self.child_env.push((key.into(), value.into()));
+        }
+        self
+    }
+
+    /// The last child that could not run, and why.
+    pub fn failure(&self) -> Option<&ChildFailure> {
+        self.failure.as_ref()
+    }
+
+    /// Whether a child could not be sandboxed; from then on no child starts.
+    pub fn sandbox_failed(&self) -> bool {
+        self.sandbox_failed
+    }
+
+    /// Channels that were reported with [`ShellEvent::RendererGone`] because their renderer
+    /// could not be sandboxed, since the last call. The window shows an error page for them
+    /// (`Browser::renderer_refused`) instead of the crash page.
+    pub fn take_refused_renderers(&mut self) -> Vec<RendererId> {
+        std::mem::take(&mut self.refused)
+    }
+
+    /// Whether requests failed (or `NetRestarted` was reported without a restart) because the
+    /// network process could not be sandboxed, since the last call. The window then fails
+    /// the navigations with an error page that says so (`Browser::net_refused`).
+    pub fn take_net_refused(&mut self) -> bool {
+        std::mem::take(&mut self.net_refused)
+    }
+
+    /// Note a child that could not run; a sandbox failure stops every later start.
+    fn note_failure(&mut self, failure: ChildFailure) {
+        if let ChildFailure::Sandbox(why) = &failure {
+            if !self.sandbox_failed {
+                eprintln!(
+                    "resincore: the sandbox could not be applied ({why}); no child process \
+                     starts any more and no page is shown"
+                );
+            }
+            self.sandbox_failed = true;
+        }
+        self.failure = Some(failure);
     }
 
     /// Process id of the renderer process channel `id` lives in.
@@ -241,38 +373,77 @@ impl ProcessRuntime {
     }
 
     /// Start a child of `role` with a channel pipe and the extra arguments; returns it with
-    /// the parent's end of the pipe.
+    /// the parent's end of the pipe. Only a missing executable is a
+    /// [`ChildFailure::Start`]; every other failure counts as the sandbox's (fail closed).
     fn start_child(
         &self,
         role: Role,
         shm: Option<&patina_platform::SharedMemory>,
-    ) -> io::Result<(ChildProcess, PipeSender, PipeReceiver)> {
-        let ChannelPair { parent, child } = ChannelPair::new()?;
+    ) -> Result<(ChildProcess, PipeSender, PipeReceiver), ChildFailure> {
+        let (name, arg) = match role {
+            Role::Renderer => ("renderer", "--type=renderer"),
+            Role::Network => ("network", "--type=net"),
+        };
+        if self.sandbox_failed {
+            return Err(ChildFailure::Sandbox(format!(
+                "{name} process not started after an earlier sandbox failure"
+            )));
+        }
+        match std::fs::metadata(&self.exe) {
+            Ok(m) if m.is_file() => {}
+            Ok(_) => {
+                return Err(ChildFailure::Start(format!(
+                    "{} is not a file",
+                    self.exe.display()
+                )));
+            }
+            Err(e) => {
+                return Err(ChildFailure::Start(format!("{}: {e}", self.exe.display())));
+            }
+        }
+        let refuse =
+            |what: &str, e: io::Error| ChildFailure::Sandbox(format!("{name} {what}: {e}"));
+        let ChannelPair { parent, child } = ChannelPair::new().map_err(|e| refuse("pipe", e))?;
         let mut cmd = Command::new(&self.exe);
-        cmd.arg(match role {
-            Role::Renderer => "--type=renderer",
-            Role::Network => "--type=net",
-        });
-        let token = cmd.pass_pipe(child)?;
+        cmd.arg(arg);
+        let token = cmd.pass_pipe(child).map_err(|e| refuse("pipe", e))?;
         cmd.arg(format!("--channel={token}"));
         if let Some(shm) = shm {
-            let token = cmd.pass_shm(shm)?;
+            let token = cmd.pass_shm(shm).map_err(|e| refuse("tile section", e))?;
             cmd.arg(format!("--shm={token}"));
         }
         if role == Role::Network {
             if let Some(dir) = &self.profile_dir {
-                let mut a = std::ffi::OsString::from("--profile-dir=");
+                // The sandbox can open only a directory that exists (Landlock, Seatbelt).
+                if let Err(e) = std::fs::create_dir_all(dir) {
+                    eprintln!("resincore: network directory {}: {e}", dir.display());
+                }
+                let mut a = OsString::from("--profile-dir=");
                 a.push(dir.as_os_str());
                 cmd.arg(a);
+                patina_sandbox::allow_network_dir(&mut cmd, dir);
             }
         }
         if self.no_sandbox {
             cmd.arg("--no-sandbox");
         }
+        for (k, v) in &self.child_env {
+            cmd.env(k, v);
+        }
         cmd.stdio(Stdio::Inherit);
-        patina_sandbox::prepare_spawn(&mut cmd, role)?;
-        let child = ChildProcess::spawn(cmd)?;
-        let (sender, receiver) = self.connect(parent)?;
+        if let Err(e) = patina_sandbox::prepare_spawn(&mut cmd, role) {
+            if !self.no_sandbox {
+                return Err(refuse("prepare_spawn", e));
+            }
+            eprintln!(
+                "resincore: warning: --no-sandbox: the {name} process starts without its \
+                 spawn-time sandbox ({e})"
+            );
+            cmd.sandbox(SpawnSandbox::default());
+        }
+        let child = ChildProcess::spawn(cmd).map_err(|e| refuse("spawn", e))?;
+        // On an error below, dropping `child` kills and reaps it.
+        let (sender, receiver) = self.connect(parent).map_err(|e| refuse("pipe", e))?;
         Ok((child, sender, receiver))
     }
 
@@ -284,10 +455,19 @@ impl ProcessRuntime {
         Ok((sender, receiver))
     }
 
-    /// Start the renderer process `proc` of the pools.
-    fn start_renderer(&mut self, proc: u32) -> io::Result<()> {
-        let section = self.pools.section(proc)?;
-        let (child, sender, receiver) = self.start_child(Role::Renderer, Some(&section))?;
+    /// Start the renderer process `proc` of the pools; a failure is noted.
+    fn start_renderer(&mut self, proc: u32) -> Result<(), ChildFailure> {
+        let started = match self.pools.section(proc) {
+            Ok(section) => self.start_child(Role::Renderer, Some(&section)),
+            Err(e) => Err(ChildFailure::Sandbox(format!("renderer tile section: {e}"))),
+        };
+        let (child, sender, receiver) = match started {
+            Ok(c) => c,
+            Err(f) => {
+                self.note_failure(f.clone());
+                return Err(f);
+            }
+        };
         self.procs.insert(
             proc,
             RendererProc {
@@ -302,8 +482,15 @@ impl ProcessRuntime {
         Ok(())
     }
 
-    fn start_net(&mut self) -> io::Result<()> {
-        let (child, sender, receiver) = self.start_child(Role::Network, None)?;
+    /// Start the network process; a failure is noted.
+    fn start_net(&mut self) -> Result<(), ChildFailure> {
+        let (child, sender, receiver) = match self.start_child(Role::Network, None) {
+            Ok(c) => c,
+            Err(f) => {
+                self.note_failure(f.clone());
+                return Err(f);
+            }
+        };
         self.net = Some(NetProc {
             child,
             sender,
@@ -336,7 +523,11 @@ impl ProcessRuntime {
                 p.channels.insert(id);
             }
             _ => {
+                self.routes.remove(&id);
                 self.memories.remove(&id);
+                if self.sandbox_failed {
+                    self.refused.push(id);
+                }
                 self.pending.push(ShellEvent::RendererGone(id));
             }
         }
@@ -365,16 +556,31 @@ impl ProcessRuntime {
         }
     }
 
-    /// Renderer process `proc` died or broke the contract: kill it and report its channels.
-    fn renderer_process_lost(&mut self, proc: u32) {
+    /// Renderer process `proc` died (`closed`: it closed its pipe) or broke the contract: end
+    /// it and report its channels. A failed lockdown is a sandbox failure.
+    fn renderer_process_lost(&mut self, proc: u32, closed: bool) {
         let Some(mut p) = self.procs.remove(&proc) else {
             return;
         };
-        reap(&mut p.child);
+        let pid = p.child.id();
+        let status = end_child(&mut p.child, closed);
         self.pools.mark_dead(proc);
+        eprintln!(
+            "resincore: renderer process {pid} ended ({})",
+            show_status(status)
+        );
+        let refused = lockdown_failed(status);
+        if refused {
+            self.note_failure(ChildFailure::Sandbox(format!(
+                "renderer process {pid}: lockdown failed"
+            )));
+        }
         for id in p.channels {
             self.routes.remove(&id);
             self.memories.remove(&id);
+            if refused {
+                self.refused.push(id);
+            }
             self.pending.push(ShellEvent::RendererGone(id));
         }
     }
@@ -411,26 +617,34 @@ impl ProcessRuntime {
         if sent.is_ok() {
             sent = p.sender.send(id.0, &frame);
         }
-        if sent.is_err() {
+        if let Err(e) = sent {
             // Closed (it died) or a full queue (it stopped reading): either way it is lost.
-            self.renderer_process_lost(proc);
+            self.renderer_process_lost(proc, e == TransportError::Closed);
         }
     }
 
     fn send_net(&mut self, msg: ToNet) {
-        if self.net.is_none() && self.start_net().is_err() {
+        if self.net.is_none() && self.start_net().is_err() && !self.sandbox_failed {
             self.net_retry_at = Some(Instant::now() + NET_RETRY);
         }
-        let sent = match (&self.net, Frame::from_message(&msg)) {
-            (Some(n), Ok(frame)) => n.sender.send(NET_ROUTE, &frame).is_ok(),
-            _ => false,
+        let result = match (&self.net, Frame::from_message(&msg)) {
+            (Some(n), Ok(frame)) => Some(n.sender.send(NET_ROUTE, &frame)),
+            _ => None,
         };
-        if !sent {
+        if result == Some(Err(TransportError::Closed)) {
+            // It is gone: find out now whether its lockdown failed.
+            self.lose_net(true);
+        }
+        if result != Some(Ok(())) {
             if let ToNet::Fetch { req, .. } = msg {
-                self.pending.push(ShellEvent::Net(FromNet::Failed {
-                    req,
-                    error: NetError::Connect,
-                }));
+                let error = if self.sandbox_failed && self.net.is_none() {
+                    self.net_refused = true;
+                    NetError::Blocked
+                } else {
+                    NetError::Connect
+                };
+                self.pending
+                    .push(ShellEvent::Net(FromNet::Failed { req, error }));
             }
         }
     }
@@ -464,7 +678,7 @@ impl ProcessRuntime {
                 Some(item) => item,
                 None => {
                     if !matches!(p.child.try_wait(), Ok(None)) {
-                        self.renderer_process_lost(proc);
+                        self.renderer_process_lost(proc, true);
                     }
                     return;
                 }
@@ -477,7 +691,7 @@ impl ProcessRuntime {
                         continue;
                     }
                     let Ok(msg) = frame.message::<FromRenderer>() else {
-                        return self.renderer_process_lost(proc);
+                        return self.renderer_process_lost(proc, false);
                     };
                     if matches!(msg, FromRenderer::Frame { .. }) {
                         self.framed = true;
@@ -496,14 +710,37 @@ impl ProcessRuntime {
                         }
                     }
                 }
-                Err(_) => return self.renderer_process_lost(proc),
+                Err(e) => {
+                    return self.renderer_process_lost(proc, e == TransportError::Closed);
+                }
             }
         }
     }
 
-    fn lose_net(&mut self) {
-        if let Some(mut n) = self.net.take() {
-            reap(&mut n.child);
+    /// The network process ended (`closed`: it closed its pipe) or broke the contract: end
+    /// it. It is started again, unless a child could not be sandboxed (its own lockdown, say):
+    /// then the requests in flight fail through `NetRestarted` and nothing restarts.
+    fn lose_net(&mut self, closed: bool) {
+        let Some(mut n) = self.net.take() else {
+            return;
+        };
+        let pid = n.child.id();
+        let status = end_child(&mut n.child, closed);
+        eprintln!(
+            "resincore: network process {pid} ended ({})",
+            show_status(status)
+        );
+        if lockdown_failed(status) {
+            self.note_failure(ChildFailure::Sandbox(format!(
+                "network process {pid}: lockdown failed"
+            )));
+        }
+        if self.sandbox_failed {
+            self.net_refused = true;
+            self.net_lost = false;
+            self.net_retry_at = None;
+            self.pending.push(ShellEvent::NetRestarted);
+            return;
         }
         self.net_lost = true;
         self.net_retry_at = Some(Instant::now());
@@ -519,19 +756,19 @@ impl ProcessRuntime {
                     match frame.message::<FromNet>() {
                         Ok(msg) => out.push(ShellEvent::Net(msg)),
                         Err(_) => {
-                            self.lose_net();
+                            self.lose_net(false);
                             break;
                         }
                     }
                 }
-                Some(_) => {
+                Some(other) => {
                     // End of stream, a broken unit, another route or a blob: start again.
-                    self.lose_net();
+                    self.lose_net(matches!(other, Err(TransportError::Closed)));
                     break;
                 }
                 None => {
                     if !matches!(n.child.try_wait(), Ok(None)) {
-                        self.lose_net();
+                        self.lose_net(true);
                     }
                     break;
                 }
@@ -546,7 +783,14 @@ impl ProcessRuntime {
                     self.net_restarts = self.net_restarts.saturating_add(1);
                     out.push(ShellEvent::NetRestarted);
                 }
-                Err(_) => {
+                Err(ChildFailure::Sandbox(_)) => {
+                    // Not again (fail closed): the requests in flight fail.
+                    self.net_lost = false;
+                    self.net_retry_at = None;
+                    self.net_refused = true;
+                    out.push(ShellEvent::NetRestarted);
+                }
+                Err(ChildFailure::Start(_)) => {
                     self.net_retry_at = Some(Instant::now() + NET_RETRY);
                     self.wake_after(NET_RETRY);
                 }
@@ -556,7 +800,7 @@ impl ProcessRuntime {
 
     /// Keep one spare renderer process after the first frame (design §13.2), below the cap.
     fn keep_spare(&mut self) {
-        if !self.framed || self.procs.len() >= MAX_RENDERER_PROCESSES {
+        if !self.framed || self.sandbox_failed || self.procs.len() >= MAX_RENDERER_PROCESSES {
             return;
         }
         if self.spare_retry_at.is_some_and(|t| Instant::now() < t) {
@@ -573,7 +817,7 @@ impl ProcessRuntime {
                 }
                 r
             }
-            Err(e) => Err(e),
+            Err(e) => Err(ChildFailure::Sandbox(format!("spare renderer: {e}"))),
         };
         if started.is_err() {
             self.spare_retry_at = Some(Instant::now() + SPARE_RETRY);

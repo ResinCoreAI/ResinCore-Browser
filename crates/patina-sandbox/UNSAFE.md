@@ -20,7 +20,7 @@ The spawn-time attributes (AppContainer, job, start-up mitigations, Linux namesp
 | `token_state` | `OpenProcessToken`, `OwnedHandle::from_raw_handle`, read of `TOKEN_MANDATORY_LABEL`, `GetSidSubAuthorityCount`, `GetSidSubAuthority` | The token handle is owned right after it was opened (closed once); the label buffer is aligned and checked to hold the struct; its SID points into the same live buffer; the sub-authority index is below the SID's own count. |
 | `registry_write_probe` | `RegCreateKeyExW`, `RegCloseKey`, `RegDeleteKeyW` | Predefined root key, NUL-terminated subkey, null class and security attributes; the key is closed once, only after a successful create. |
 
-## `src/ffi/linux.rs` (7)
+## `src/ffi/linux.rs` (15)
 
 | Function | Calls | Invariant |
 |---|---|---|
@@ -30,6 +30,10 @@ The spawn-time attributes (AppContainer, job, start-up mitigations, Linux namesp
 | `Ruleset::allow_beneath` | `syscall(landlock_add_rule, PATH_BENEATH)` | The rule struct is `#[repr(C, packed)]` like the kernel's; the ruleset and the `O_PATH` directory descriptor stay open for the whole call. |
 | `Ruleset::restrict_self` | `syscall(landlock_restrict_self)` | A descriptor we own, zero flags. |
 | `seccomp_install` | `syscall(seccomp, SET_MODE_FILTER, TSYNC, &sock_fprog)` | The program is copied into a `Vec<libc::sock_filter>` (libc's layout of the kernel struct) that outlives the call; length checked to 1..=4096 (`BPF_MAXINSNS`); the kernel copies and verifies the program before installing it. A positive result (a thread that could not be synchronized) is an error. |
+
+| `set_syscall_result` (x86-64, aarch64; an `unsafe fn`) | write of RAX / x0 in `ucontext_t.uc_mcontext` | Only called from the `SIGSYS` handler with the `ucontext_t` the kernel passed it, which is live until the handler returns; the register holds the trapped call's result. |
+| `on_denied_call` (the `SIGSYS` handler) | unaligned read of `si_syscall`, `libc::write`, `set_syscall_result` | The `siginfo_t` pointer is the kernel's (null-checked); `si_syscall` is the `i32` at byte 24 of the 64-bit layout (`_sigsys`: `_call_addr` then `_syscall`), inside the 128-byte struct. Only async-signal-safe work: an atomic counter, a stack buffer, `write(2)` (allowed by both filters). The call returns `-EPERM`, as `SECCOMP_RET_ERRNO` would. |
+| `install_denied_call_logger` | `mem::zeroed::<sigaction>`, `sigemptyset`, `sigaction(SIGSYS)` | An all-zero `sigaction` is valid (no handler, no restorer); the handler is a function pointer of the `SA_SIGINFO` signature; the struct outlives the call; the old action is not requested. Installed before the filter, and only when `SECCOMP_LOG_ENV=1` (diagnostics: the denial itself is the same). |
 
 ## `src/ffi/macos.rs` (4)
 
