@@ -96,11 +96,6 @@ const SKIP: &[(&str, Known, &str)] = &[
         "scrollbars of `overflow: scroll` are not painted (WP-L1 overflow)",
     ),
     (
-        "table-cell-width-0.html",
-        Fail,
-        "the reference is built with flexbox and `width: fit-content` (WP-L2)",
-    ),
-    (
         "th-text-align.html",
         Fail,
         "`th` centring when the parent's text-align is initial is a UA cascade rule (patina-css)",

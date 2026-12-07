@@ -99,6 +99,32 @@ pub(crate) fn clamp_width(s: &LayoutStyle, w: i32, cb_w: Option<i32>, pb_h: i32)
     w.max(content_from_spec(s, min, pb_h)).max(0)
 }
 
+/// The preferred aspect ratio `(width, height)` of a non-replaced box (`aspect-ratio` with a
+/// ratio; `auto` only matters for replaced boxes), or `None`.
+pub(crate) fn box_ratio(s: &LayoutStyle) -> Option<(u32, u32)> {
+    s.aspect_ratio.ratio.filter(|&(a, b)| a > 0 && b > 0)
+}
+
+/// Converts a size through `aspect-ratio` (CSS Sizing 4 §5): the content size in the other
+/// axis of a box whose content size in one axis is `v`. `to_height` converts a width; `pb_from`
+/// / `pb_to` are the padding plus border in the two axes (the ratio applies to the border box
+/// under `box-sizing: border-box`).
+pub(crate) fn ratio_convert(
+    s: &LayoutStyle,
+    (rw, rh): (u32, u32),
+    v: i32,
+    to_height: bool,
+    pb_from: i32,
+    pb_to: i32,
+) -> i32 {
+    let (num, den) = if to_height { (rh, rw) } else { (rw, rh) };
+    let scale = |x: i32| clamp(i64::from(x) * i64::from(num) / i64::from(den.max(1)));
+    match s.box_sizing {
+        BoxSizing::ContentBox => scale(v).max(0),
+        BoxSizing::BorderBox => sub(scale(add(v, pb_from)), pb_to).max(0),
+    }
+}
+
 /// Apply `min-height` / `max-height` to a content height.
 pub(crate) fn clamp_height(s: &LayoutStyle, h: i32, cb_h: Option<i32>, pb_v: i32) -> i32 {
     let mut h = h;
@@ -181,6 +207,25 @@ pub(crate) fn outer(st: &State, cache: &mut [Option<(i32, i32)>], bx: u32) -> (i
         (Length::Auto, Some(a)) => (a, a),
         _ => intrinsic(st, cache, bx),
     };
+    // A non-replaced box with `aspect-ratio` and an automatic width takes its width from a
+    // fixed height through the ratio, and stays within its min/max height converted the same
+    // way (CSS Sizing 4 §5.1); its content can still make it wider.
+    if let (Length::Auto, None, Some(r)) = (s.width, attr_w, box_ratio(&s)) {
+        let pb_v = add(e.padding.vertical(), e.border.vertical());
+        let conv = |h: i32| ratio_convert(&s, r, content_from_spec(&s, h, pb_v), false, pb_v, pb);
+        if let Length::Px(h) = s.height {
+            let t = conv(h);
+            (lo, hi) = (lo.max(t), lo.max(t));
+        }
+        if let Length::Px(h) = s.max_height {
+            let t = conv(h);
+            hi = hi.min(t).max(lo.min(t));
+        }
+        if let Length::Px(h) = s.min_height {
+            let t = conv(h);
+            (lo, hi) = (lo.max(t), hi.max(t));
+        }
+    }
     let fixed_cb = Some(0);
     if matches!(s.max_width, Length::Px(_)) || matches!(s.min_width, Length::Px(_)) {
         lo = clamp_width(&s, lo, fixed_cb, pb);

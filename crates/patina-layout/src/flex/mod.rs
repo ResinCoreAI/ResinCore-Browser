@@ -552,6 +552,30 @@ fn replaced_main(c: &Container, it: &Item, r: &ReplacedItem, cross: Option<i32>)
     Some(v.max(0))
 }
 
+/// The `aspect-ratio` of a non-replaced item whose main-size property is automatic.
+fn ratio_of(st: &State, c: &Container, it: &Item) -> Option<(u32, u32)> {
+    if st.bx(it.bx)?.kind == BoxKind::Replaced {
+        return None;
+    }
+    let s = &it.style;
+    let auto = if c.row {
+        s.width.is_auto() && s.size_keywords.width.is_none()
+    } else {
+        s.height.is_auto() && s.size_keywords.height.is_none()
+    };
+    auto.then(|| crate::measure::box_ratio(s)).flatten()
+}
+
+/// An inner cross size of a non-replaced item converted through its aspect ratio `r` into
+/// the main axis.
+fn to_main(c: &Container, it: &Item, r: (u32, u32), cross: i32) -> i32 {
+    if c.row {
+        crate::measure::ratio_convert(&it.style, r, cross, false, it.pb_v(), it.pb_h())
+    } else {
+        crate::measure::ratio_convert(&it.style, r, cross, true, it.pb_h(), it.pb_v())
+    }
+}
+
 /// The inner cross size an item is known to have before its main size is resolved: its
 /// definite cross-size property, or the stretched size in a single-line container with a
 /// definite cross size (§9.8 1).
@@ -630,6 +654,16 @@ fn row_main_sizes(engine: &mut Engine<'_>, c: &mut Container) {
             let it = &c.items[i];
             if let Some(v) = replaced_main(c, it, &r, known_cross(c, it)) {
                 (lo, hi) = (v, v);
+            }
+        }
+        // A non-replaced item with `aspect-ratio` and an automatic width: with a known
+        // height its content size is the width through the ratio (§9.2 step 3 E). Its
+        // max-height does not limit its width (csswg-drafts issue 10997).
+        if let Some(r) = ratio_of(engine.st, c, &c.items[i]) {
+            let it = &c.items[i];
+            if let Some(x) = known_cross(c, it) {
+                let t = to_main(c, it, r, x);
+                (lo, hi) = (t, t);
             }
         }
         let it = &mut c.items[i];
@@ -794,8 +828,14 @@ fn column_main(engine: &mut Engine<'_>, c: &mut Container) {
             _ => content,
         }
         .max(0);
-        it.max_main = spec(st.max_height).unwrap_or(MAX_COORD);
-        it.min_main = if st.min_height.is_auto() {
+        // An intrinsic size keyword is the content height in the block axis.
+        it.max_main = match st.size_keywords.max_height {
+            Some(_) => content,
+            None => spec(st.max_height).unwrap_or(MAX_COORD),
+        };
+        it.min_main = if st.size_keywords.min_height.is_some() {
+            content
+        } else if st.min_height.is_auto() {
             if scroll_container(&st) {
                 0
             } else {
@@ -1227,10 +1267,12 @@ fn push_item(engine: &mut Engine<'_>, c: &mut Container, i: usize) {
     c.cur = i;
     let cb_h = c.spec_h;
     // A replaced item without a height of its own takes its natural (or ratio) height.
+    // So does a non-replaced item with `aspect-ratio` (its height from its width).
     let spec_h = it.spec_h.or_else(|| {
         (b.kind == BoxKind::Replaced && it.style.height.is_auto())
             .then(|| crate::replaced::used_height(st, it.bx, it.w.max(0)))
             .flatten()
+            .or_else(|| crate::flow::ratio_height(st, it.bx, it.w.max(0), it.pb_v()))
             .map(|h| clamp_height(&it.style, h, cb_h, it.pb_v()))
     });
     engine.frames[c.fi].waiting = Waiting::Flex;

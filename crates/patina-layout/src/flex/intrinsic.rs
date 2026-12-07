@@ -10,7 +10,9 @@
 use crate::boxtree::{BoxKind, ItemKind, NONE, Placement, State};
 use crate::geom::{MAX_COORD, add};
 use crate::measure::{clamp_width, content_from_spec, edges, intrinsic, outer};
-use crate::style::{Display, DisplayInside, FlexBasis, FlexDirection, FlexWrap, Length};
+use crate::style::{
+    AlignItems, Display, DisplayInside, FlexBasis, FlexDirection, FlexWrap, LayoutStyle, Length,
+};
 
 /// The flex items of container `b`, in document order (absolutely positioned children and
 /// anonymous items holding only white space are not flex items).
@@ -138,7 +140,21 @@ pub(crate) fn intrinsic_content(
         }
         return Some((min.max(0), max.max(min).max(0)));
     }
-    let flex: Vec<RowItem> = items.iter().map(|&c| row_item(st, cache, c)).collect();
+    let line = match s.height {
+        Length::Px(v) if !wrap => {
+            let ce = edges(&s, 0);
+            Some(content_from_spec(
+                &s,
+                v,
+                add(ce.padding.vertical(), ce.border.vertical()),
+            ))
+        }
+        _ => None,
+    };
+    let flex: Vec<RowItem> = items
+        .iter()
+        .map(|&c| row_item(st, cache, c, &s, line))
+        .collect();
     let gaps = crate::geom::clamp(i64::from(gap) * flex.len().saturating_sub(1) as i64);
     let max = add(row_size(&flex, |it| (it.base, it.max_contrib)), gaps);
     let min = if wrap {
@@ -239,7 +255,15 @@ struct RowItem {
     max_contrib: i32,
 }
 
-fn row_item(st: &State, cache: &mut [Option<(i32, i32)>], c: u32) -> RowItem {
+/// `line` is the inner height of the container's single line when it is a fixed length: an
+/// item with `aspect-ratio` stretched to it takes its width from it.
+fn row_item(
+    st: &State,
+    cache: &mut [Option<(i32, i32)>],
+    c: u32,
+    container: &LayoutStyle,
+    line: Option<i32>,
+) -> RowItem {
     let s = *st.style(c);
     let e = edges(&s, 0);
     let pb = add(e.padding.horizontal(), e.border.horizontal());
@@ -254,10 +278,25 @@ fn row_item(st: &State, cache: &mut [Option<(i32, i32)>], c: u32) -> RowItem {
         }
         _ => None,
     };
-    let (lo, hi) = match replaced {
+    let (mut lo, mut hi) = match replaced {
         Some(w) => (w, w),
         None => intrinsic(st, cache, c),
     };
+    let stretched = matches!(
+        s.align_self.unwrap_or(container.align_items),
+        AlignItems::Normal | AlignItems::Stretch
+    ) && s.height.is_auto()
+        && !s.margin[0].is_auto()
+        && !s.margin[2].is_auto();
+    let is_box = st.bx(c).is_some_and(|b| b.kind != BoxKind::Replaced);
+    if let (true, true, Length::Auto, Some(r), Some(h)) =
+        (stretched, is_box, s.width, crate::measure::box_ratio(&s), line)
+    {
+        let pb_v = add(e.padding.vertical(), e.border.vertical());
+        let inner = (h - px(s.margin[0]) - px(s.margin[2]) - pb_v).max(0);
+        let t = crate::measure::ratio_convert(&s, r, inner, false, pb_v, pb);
+        (lo, hi) = (lo.max(t), hi.max(t));
+    }
     let spec = |l: Length| match l {
         Length::Px(v) => Some(content_from_spec(&s, v, pb)),
         _ => None,

@@ -642,6 +642,7 @@ impl Engine<'_> {
             .resolve_opt(cb_h)
             .map(|v| content_from_spec(s, v, pb_v))
             .or(attr)
+            .or_else(|| ratio_height(st, bx, w, pb_v))
             .map(|h| clamp_height(s, h, cb_h, pb_v))
     }
 
@@ -1008,7 +1009,26 @@ impl Engine<'_> {
         }
         let pb_v = add(f.padding.vertical(), f.border.vertical());
         if let Some(h) = f.spec_h {
+            // `min-height` / `max-height` given as an intrinsic size keyword: in the block
+            // axis each of them is the content height (CSS Sizing 3 §3.2).
+            let measured = content_h.max(0);
+            let k = s.size_keywords;
             content_h = h;
+            // A height from `aspect-ratio` grows to fit the content (the automatic minimum
+            // size of CSS Sizing 4 §5.2) unless the box clips or has a `min-height`.
+            if !s.clips()
+                && s.min_height.is_auto()
+                && k.min_height.is_none()
+                && ratio_height(st, bx, f.w, pb_v).is_some()
+            {
+                content_h = content_h.max(clamp_height(&s, measured, f.cb_h, pb_v));
+            }
+            if k.max_height.is_some() {
+                content_h = content_h.min(measured);
+            }
+            if k.min_height.is_some() {
+                content_h = content_h.max(measured);
+            }
         } else {
             content_h = clamp_height(&s, content_h.max(0), f.cb_h, pb_v);
         }
@@ -1566,6 +1586,21 @@ fn note_dispatch(_slot: usize) {
         }
         d.set(v);
     });
+}
+
+/// Content height of non-replaced box `bx` with content width `w` from its `aspect-ratio`, when
+/// its `height` is `auto` (CSS Sizing 4 §5.1); `None` without a ratio. Percentage padding
+/// counts as 0 for a `border-box` ratio.
+pub(crate) fn ratio_height(st: &State, bx: u32, w: i32, pb_v: i32) -> Option<i32> {
+    let b = st.bx(bx)?;
+    let s = st.style_at(b.style);
+    if b.kind == BoxKind::Replaced || !s.height.is_auto() || s.size_keywords.height.is_some() {
+        return None;
+    }
+    let r = crate::measure::box_ratio(s)?;
+    let e = edges(s, 0);
+    let pb_h = add(e.padding.horizontal(), e.border.horizontal());
+    Some(crate::measure::ratio_convert(s, r, w, true, pb_h, pb_v))
 }
 
 /// Offset of a relatively positioned box (CSS 2.1 §9.4.3).

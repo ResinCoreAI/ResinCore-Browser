@@ -223,15 +223,19 @@ fn fuzzy(html: &str) -> (u8, usize) {
 }
 
 /// The URL a vendored page is loaded at: the vendored tree is served at the root of this
-/// origin, so root-relative and relative `src` values resolve as on the WPT server.
-const ORIGIN: &str = "file:///wpt/";
+/// origin, so root-relative and relative `src` values resolve as on the WPT server (nothing
+/// is fetched: the runner maps the URLs back to files).
+const ORIGIN: &str = "http://wpt.test/";
 
 /// Answers the page's image requests from the vendored tree, as a host does through
-/// `Page::pending_resources` / `Page::resource_arrived` (WP-IM). A URL outside the tree (or a
-/// missing file) is a network error, so the page shows what it shows for a broken image.
-fn load_images(root: &Path, path: &Path, page: &mut Page) {
+/// `Page::pending_resources` / `Page::resource_arrived` (WP-IM). A URL that cannot be served is
+/// a network error (the page shows what it shows for a broken image) and is returned, so a
+/// file missing from the vendored tree is reported instead of passing as two broken images.
+/// `data:` URLs are not decoded by the runner (only SVG ones occur, and SVG is out of scope).
+fn load_images(root: &Path, path: &Path, page: &mut Page) -> Vec<String> {
+    let mut missing = Vec::new();
     let Ok(rel) = path.strip_prefix(root) else {
-        return;
+        return missing;
     };
     let rel = rel.to_string_lossy().replace('\\', "/");
     page.set_image_base_url(&format!("{ORIGIN}{rel}"));
@@ -243,12 +247,22 @@ fn load_images(root: &Path, path: &Path, page: &mut Page) {
             .strip_prefix(ORIGIN)
             .and_then(|p| resolve(root, root, &format!("/{p}")))
             .and_then(|p| std::fs::read(p).ok());
+        if bytes.is_none() && !url.starts_with("data:") {
+            missing.push(url.clone());
+        }
         let result = bytes.as_deref().ok_or(ResourceError::Network);
         page.resource_arrived(req, result);
     }
+    missing
 }
 
-fn render(root: &Path, path: &Path, html: &str, fonts: &Arc<FontSet>) -> Canvas {
+/// Renders a page; `Err` names an image it links that is not in the vendored tree.
+fn render(
+    root: &Path,
+    path: &Path,
+    html: &str,
+    fonts: &Arc<FontSet>,
+) -> std::result::Result<Canvas, String> {
     let doc = patina_html::parse_str(html, &patina_html::ParseOptions::default()).document;
     let loader = Loader { root, page: path };
     let opts = LoadOptions {
@@ -257,9 +271,12 @@ fn render(root: &Path, path: &Path, html: &str, fonts: &Arc<FontSet>) -> Canvas 
         ..LoadOptions::default()
     };
     let mut page = Page::from_document_with(doc, Viewport::new(WIDTH, HEIGHT), &opts);
-    load_images(root, path, &mut page);
+    let missing = load_images(root, path, &mut page);
+    if let Some(url) = missing.first() {
+        return Err(format!("image {url} is not vendored"));
+    }
     // Painting lays the page out again with the natural sizes of the images that arrived.
-    page.render_viewport(0, WIDTH, HEIGHT)
+    Ok(page.render_viewport(0, WIDTH, HEIGHT))
 }
 
 /// HTML elements without an end tag.
@@ -550,8 +567,13 @@ fn run_case(
             blank: false,
         };
     }
-    let test = render(root, &case.path, &test_html, fonts);
-    let reference = render(root, &case.reference, &ref_html, fonts);
+    let (test, reference) = match (
+        render(root, &case.path, &test_html, fonts),
+        render(root, &case.reference, &ref_html, fonts),
+    ) {
+        (Ok(t), Ok(r)) => (t, r),
+        (Err(e), _) | (_, Err(e)) => return result(Outcome::Broken(e)),
+    };
     let (tolerance, max_pixels) = fuzzy(&test_html);
     let strict = tolerance.max(FLAT_TOLERANCE);
     let (a, b) = (test.to_rgba8(), reference.to_rgba8());
@@ -674,6 +696,11 @@ fn wpt_css_flexbox_reftests() {
                     "pass"
                 }
                 (Outcome::Pass, _) => "pass",
+                // An unreadable page or a missing image is a vendoring error, listed or not.
+                (Outcome::Broken(why), _) => {
+                    problems.push(format!("{}: {why}", case.name));
+                    "FAIL"
+                }
                 (_, Some(Expect::Fail)) => "fail",
                 (Outcome::Fail(why) | Outcome::Broken(why), _) => {
                     problems.push(format!("{}: {why}", case.name));

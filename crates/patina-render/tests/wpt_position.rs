@@ -18,10 +18,6 @@ use patina_render::{LoadOptions, Page, ResourceLoader, Viewport};
 /// Tests that are vendored and run but fail, with the reason.
 const KNOWN_FAILURES: &[(&str, &str)] = &[
     (
-        "css/css-position/position-absolute-fit-content.html",
-        "`max-height: fit-content`: patina-css computes intrinsic size keywords to `none`",
-    ),
-    (
         "css/css-position/sticky/position-sticky-stacking-context-002.html",
         "needs `linear-gradient` backgrounds (phase 3 paints background colours only)",
     ),
