@@ -9,6 +9,14 @@
 //!   `BodyEnd` for documents, `ResourceData` for the renderer's `RequestResource`), tiles
 //!   granted, received, composited and released (design §4.4), lifecycle hooks (§16), and
 //!   validation of everything a renderer sends (a bad message stops the renderer).
+//! - Shell features (design §15): history with address-bar suggestions, bookmarks (the star),
+//!   downloads (bottom bar, `patina://downloads`), the session journal restored at start,
+//!   error pages (network, certificate, crash, HTTPS-first), the update bar (the check itself
+//!   is a [`SystemRequest`] for the embedder) and `patina://history`, `patina://bookmarks`,
+//!   `patina://sandbox`.
+//! - [`Profile`]: history, bookmarks, downloads, the session journal and settings, in
+//!   `patina-store` tables of a directory ([`Profile::open`]) or in memory
+//!   ([`Profile::ephemeral`]); every table is bounded.
 //! - [`RendererLink`]: the browser's end of a renderer channel, messages by value.
 //!   [`InProcessRenderer`] drives `patina_render::host::RendererHost` directly; a
 //!   `Loopback`-backed link (through `patina-ipc`'s codec) and wave B's pipe implement the same
@@ -29,16 +37,22 @@ mod history;
 mod link;
 mod memory;
 mod net;
+mod profile;
 mod runtime;
 
 pub use address::{AddressBar, EditKey, MAX_ADDRESS_CHARS, Typed, classify};
 pub use browser::{
-    Browser, Environment, FakeEnvironment, Focus, MAX_RESOURCE_BYTES, MAX_RESOURCES_PER_RENDERER,
-    MAX_TABS, PRODUCT, Profile, TabContent, TabInfo,
+    Browser, DownloadInfo, Environment, ErrorKind, FakeEnvironment, Focus, LAST_UPDATE_CHECK,
+    MAX_ACTIVE_DOWNLOADS, MAX_PAGE_ITEMS, MAX_RESOURCE_BYTES, MAX_RESOURCES_PER_RENDERER,
+    MAX_SUGGESTIONS, MAX_TABS, PRODUCT, ShellPage, TabContent, TabInfo, UPDATE_INTERVAL_MS,
 };
-pub use chrome::{CHROME_H, Hit, Layout, TAB_STRIP_H, TOOLBAR_H};
+pub use chrome::{
+    BAR_H, BarAction, BarItem, BarView, CHROME_H, Hit, Layout, LineStyle, PageAction, PageLine,
+    PageView, SUGGESTION_H, TAB_STRIP_H, TOOLBAR_H,
+};
 pub use event::{
-    Command, DamageRect, ImeEvent, Monotonic, ShellEffect, ShellEvent, Size, TabId, UiInput,
+    Command, DamageRect, ImeEvent, Monotonic, ShellEffect, ShellEvent, Size, SystemRequest, TabId,
+    UiInput, UpdateStatus,
 };
 pub use harness::{BrowserHarness, MAX_PUMP_ROUNDS, RendererFactory, px};
 pub use history::{HistoryEntry, SessionHistory};
@@ -47,4 +61,8 @@ pub use memory::{ChildMemory, ChildTiles, TilePools};
 pub use memory::{MAX_BLOB_BYTES, MAX_TILE_REGIONS, SharedMemory};
 pub use memory::{MAX_RENDERER_PROCESSES, POOL_BYTES, POOL_TILES, TILE_BYTES};
 pub use net::{FakeNet, FakeResponse, NetLink};
+pub use profile::{
+    BookmarkItem, DOWNLOADS_SUBDIR, MAX_MEMORY_BOOKMARKS, MAX_MEMORY_DOWNLOADS, MAX_MEMORY_HISTORY,
+    Profile, Visited,
+};
 pub use runtime::{InProcessRuntime, ProcessRuntime, Runtime};

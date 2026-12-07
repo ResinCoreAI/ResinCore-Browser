@@ -244,6 +244,24 @@ pub enum FromRenderer {
     ImeCaret(Option<IpcRect>),
     /// Form state for the session journal (never includes password fields).
     FormState(BoundedVec<u8, MAX_FORM_STATE>),
+    /// The sandbox level the renderer's process reached, sent once after its lockdown (for
+    /// `patina://sandbox`; design §14.1). A claim of the renderer, shown, never trusted.
+    SandboxStatus(SandboxReport),
+}
+
+/// Longest text naming what a reduced sandbox lacks (bytes).
+pub const MAX_SANDBOX_NOTE: usize = 64;
+
+/// A process's sandbox level as it crosses the boundary (the IPC form of
+/// `patina_sandbox::SandboxLevel`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum SandboxReport {
+    /// Every protection the design lists for the role and OS.
+    Full,
+    /// Part of them; the text names what is missing (for example `win32k`).
+    Reduced(BoundedString<MAX_SANDBOX_NOTE>),
+    /// No lockdown.
+    None,
 }
 
 // ---- Wire form (design §12.1). The `u16` tag of a message is its frame message id. ----
@@ -321,6 +339,13 @@ wire_enum!(FromRenderer: u16 {
     9 => FindResult { matches, current },
     10 => ImeCaret(rect),
     11 => FormState(state),
+    12 => SandboxStatus(level),
+});
+
+wire_enum!(SandboxReport: u8 {
+    0 => Full,
+    1 => Reduced(note),
+    2 => None,
 });
 
 impl ToRenderer {
@@ -330,7 +355,7 @@ impl ToRenderer {
 
 impl FromRenderer {
     /// Highest message id; ids run from 1 to this.
-    pub const MAX_ID: u16 = 11;
+    pub const MAX_ID: u16 = 12;
 }
 
 crate::transport::impl_message!(ToRenderer, crate::transport::Interface::Renderer);

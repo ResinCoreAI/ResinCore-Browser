@@ -1,6 +1,8 @@
 //! The browser's own UI (design §5): geometry, hit testing and drawing of the tab strip, the
-//! toolbar (back, forward, reload/stop, address field), the loading indicator, the
-//! open-as-https question, and the pages the browser draws itself (new tab, error, crashed).
+//! toolbar (back, forward, reload/stop, address field with its bookmark star), the loading
+//! indicator, the open-as-https question, the address-bar suggestions, the bars at the bottom
+//! (downloads, update), and the pages the browser draws itself ([`PageView`]: new tab, error,
+//! crashed, `patina://` pages).
 //!
 //! Everything is a `DisplayList` of rectangles plus [`UiText`] glyphs, rastered by the same
 //! rasterizer as pages, and a few anti-aliased icons filled with [`fill_path`]. Geometry is in
@@ -43,6 +45,13 @@ const ICON_OFF: Rgba = Rgba::rgb(0xBD, 0xC1, 0xC6);
 const THROBBER_OFF: Rgba = Rgba::rgb(0xD2, 0xE3, 0xFC);
 const PAGE_BG: Rgba = Rgba::rgb(0xF8, 0xF9, 0xFA);
 const BUTTON_BLUE: Rgba = Rgba::rgb(0x1A, 0x73, 0xE8);
+const BAR_BG: Rgba = Rgba::rgb(0xF1, 0xF3, 0xF4);
+const STAR_ON: Rgba = Rgba::rgb(0x1A, 0x73, 0xE8);
+
+/// Height of one bar at the bottom of the window (downloads, update).
+pub const BAR_H: u32 = 36;
+/// Height of one row of the address-bar suggestions.
+pub const SUGGESTION_H: u32 = 28;
 
 /// One tab as the strip shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +83,14 @@ pub struct ChromeView<'a> {
     pub address: &'a AddressBar,
     /// The open-as-https question, as the URL it would open.
     pub prompt: Option<&'a str>,
+    /// The line under the question.
+    pub prompt_note: &'a str,
+    /// The bookmark star: `Some(bookmarked)` when shown.
+    pub star: Option<bool>,
+    /// Address-bar suggestions `(title, url)` under the field.
+    pub suggestions: &'a [(String, String)],
+    /// The highlighted suggestion.
+    pub suggestion_selected: Option<usize>,
     /// Clock (ms), for the loading animation.
     pub now: u64,
 }
@@ -95,6 +112,8 @@ pub enum Hit {
     Reload,
     /// The address field.
     Address,
+    /// The bookmark star at the right end of the address field.
+    Star,
     /// "Open" in the question.
     PromptOpen,
     /// "Cancel" in the question.
@@ -124,6 +143,8 @@ pub struct Layout {
     pub reload: PxRect,
     /// Address field.
     pub address: PxRect,
+    /// Bookmark star (inside the right end of the address field).
+    pub star: PxRect,
 }
 
 fn sat(v: u32) -> i32 {
@@ -159,6 +180,12 @@ impl Layout {
             width.saturating_sub(ax as u32 + MARGIN as u32).max(1),
             BUTTON,
         );
+        let star = PxRect::new(
+            address.x + sat(address.width) - BUTTON as i32,
+            BUTTON_Y,
+            BUTTON,
+            BUTTON,
+        );
         Layout {
             width,
             tabs,
@@ -167,7 +194,19 @@ impl Layout {
             forward,
             reload,
             address,
+            star,
         }
+    }
+
+    /// Rows of `n` address-bar suggestions, hanging below the field.
+    pub fn suggestion_rows(&self, n: usize) -> Vec<PxRect> {
+        let w = self.address.width;
+        (0..n)
+            .map(|i| {
+                let y = CHROME_H as i32 - 4 + (i as i32).saturating_mul(SUGGESTION_H as i32);
+                PxRect::new(self.address.x, y, w, SUGGESTION_H)
+            })
+            .collect()
     }
 
     /// Close button of tab `i` (`None` for pinned or narrow inactive tabs).
@@ -223,6 +262,7 @@ impl Layout {
             (self.back, Hit::Back),
             (self.forward, Hit::Forward),
             (self.reload, Hit::Reload),
+            (self.star, Hit::Star),
             (self.address, Hit::Address),
         ];
         checks
@@ -466,7 +506,14 @@ pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts
         PxRect::new(0, CHROME_H as i32 - 1, width, 1),
         LINE,
     );
-    draw_address(&mut list, &layout, view.address, &fonts.text);
+    let star = view.star.filter(|_| !view.address.focused);
+    draw_address(
+        &mut list,
+        &layout,
+        view.address,
+        &fonts.text,
+        star.is_some(),
+    );
     if view.loading {
         // An indeterminate progress line sweeping along the bottom of the toolbar.
         let w = i64::from(width.max(1));
@@ -509,21 +556,118 @@ pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts
             cross(canvas, c, 4 * 64, 48, TEXT_DIM, units);
         }
     }
+    if let Some(on) = star {
+        star_icon(canvas, layout.star, on, units);
+    }
 
     if let Some(url) = view.prompt {
-        draw_prompt(canvas, &layout, url, fonts, clip);
+        draw_prompt(canvas, &layout, url, view.prompt_note, fonts, clip);
+    } else if !view.suggestions.is_empty() && view.address.focused {
+        draw_suggestions(canvas, &layout, view, fonts, clip);
     }
 }
 
-fn draw_address(list: &mut DisplayList, layout: &Layout, a: &AddressBar, text: &UiText) {
+/// `(cos, sin) × 1024` of the ten points of a star, from the top, clockwise (y down).
+const STAR: [(i32, i32); 10] = [
+    (0, -1024),
+    (602, -828),
+    (974, -316),
+    (974, 316),
+    (602, 828),
+    (0, 1024),
+    (-602, 828),
+    (-974, 316),
+    (-974, -316),
+    (-602, -828),
+];
+
+/// Star points around the centre: outer radius `r` (1/64 px), inner radius 40% of it.
+fn star_points(r: i32) -> Vec<(i32, i32)> {
+    STAR.iter()
+        .enumerate()
+        .map(|(i, &(c, s))| {
+            let rr = if i % 2 == 0 { r } else { r * 2 / 5 };
+            (c * rr / 1024, s * rr / 1024)
+        })
+        .collect()
+}
+
+/// The bookmark star centred in `r`: filled blue when `on`, an outline otherwise.
+fn star_icon(canvas: &mut Canvas, r: PxRect, on: bool, clip: patina_gfx::Rect) {
+    let (cx, cy) = centre(r);
+    if on {
+        fill_path(
+            canvas,
+            &polygon(cx, cy, &star_points(8 * 64)),
+            STAR_ON,
+            clip,
+        );
+    } else {
+        fill_path(canvas, &polygon(cx, cy, &star_points(8 * 64)), ICON, clip);
+        fill_path(
+            canvas,
+            &polygon(cx, cy, &star_points(5 * 64)),
+            FIELD_BG,
+            clip,
+        );
+    }
+}
+
+fn draw_suggestions(
+    canvas: &mut Canvas,
+    layout: &Layout,
+    view: &ChromeView<'_>,
+    fonts: &mut Fonts,
+    clip: PxRect,
+) {
+    let rows = layout.suggestion_rows(view.suggestions.len());
+    let mut list = DisplayList::default();
+    if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
+        let all = PxRect::new(
+            first.x,
+            first.y,
+            first.width,
+            (last.y + sat(last.height) - first.y).max(0) as u32,
+        );
+        fill(&mut list, all, LINE);
+        fill(&mut list, inset(all, 1), TOOLBAR_BG);
+    }
+    for (i, (r, (title, url))) in rows.iter().zip(view.suggestions).enumerate() {
+        if view.suggestion_selected == Some(i) {
+            fill(&mut list, *r, SELECTION);
+        }
+        let text_box = PxRect::new(r.x + 12, r.y, r.width.saturating_sub(24), r.height);
+        list.items.push(Item::PushClip {
+            rect: text_box.to_units(),
+        });
+        let top = line_top(&fonts.text, *r);
+        let mut x = text_box.x;
+        if !title.is_empty() {
+            fonts.text.draw(&mut list, x, top, title, TEXT);
+            x = x.saturating_add(sat(fonts.text.advance(title)) + 12);
+        }
+        fonts.text.draw(&mut list, x, top, url, FOCUS);
+        list.items.push(Item::PopClip);
+    }
+    fonts.small.raster(&list, canvas, clip);
+}
+
+fn draw_address(
+    list: &mut DisplayList,
+    layout: &Layout,
+    a: &AddressBar,
+    text: &UiText,
+    star: bool,
+) {
     let field = layout.address;
     fill(list, field, if a.focused { FOCUS } else { FIELD_BG });
     let inner = inset(field, if a.focused { 2 } else { 0 });
     fill(list, inner, if a.focused { TOOLBAR_BG } else { FIELD_BG });
+    let star_w = if star { BUTTON } else { 0 };
     let text_box = PxRect::new(
         field.x + 12,
         field.y,
-        field.width.saturating_sub(24),
+        field.width.saturating_sub(24 + star_w),
         field.height,
     );
     let caret_x = text.advance(a.text.get(..a.cursor).unwrap_or(&a.text));
@@ -551,7 +695,14 @@ fn draw_address(list: &mut DisplayList, layout: &Layout, a: &AddressBar, text: &
     list.items.push(Item::PopClip);
 }
 
-fn draw_prompt(canvas: &mut Canvas, layout: &Layout, url: &str, fonts: &mut Fonts, clip: PxRect) {
+fn draw_prompt(
+    canvas: &mut Canvas,
+    layout: &Layout,
+    url: &str,
+    note: &str,
+    fonts: &mut Fonts,
+    clip: PxRect,
+) {
     let (b, open, cancel) = layout.prompt();
     let mut list = DisplayList::default();
     fill(&mut list, b, LINE);
@@ -564,13 +715,9 @@ fn draw_prompt(canvas: &mut Canvas, layout: &Layout, url: &str, fonts: &mut Font
     fonts
         .text
         .draw(&mut list, inner.x, inner.y, &question, TEXT);
-    fonts.small.draw(
-        &mut list,
-        inner.x,
-        inner.y + 20,
-        "This is not a web address and no search engine is set.",
-        TEXT_DIM,
-    );
+    fonts
+        .small
+        .draw(&mut list, inner.x, inner.y + 20, note, TEXT_DIM);
     list.items.push(Item::PopClip);
     fill(&mut list, open, BUTTON_BLUE);
     fill(&mut list, cancel, LINE);
@@ -585,77 +732,214 @@ fn draw_prompt(canvas: &mut Canvas, layout: &Layout, url: &str, fonts: &mut Font
     fonts.small.raster(&list, canvas, clip);
 }
 
-/// A page the browser draws itself in the content area.
+/// How a line of a browser page looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineStyle {
+    /// The heading (20 px).
+    Heading,
+    /// Body text.
+    Text,
+    /// Secondary text.
+    Dim,
+    /// A link (blue, clickable).
+    Link,
+    /// A button.
+    Button,
+}
+
+/// What clicking a line of a browser page does.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BrowserPage<'a> {
-    /// The new-tab page.
-    NewTab,
-    /// `about:blank`: white.
-    Blank,
-    /// A navigation failed.
-    Error {
-        /// The address that failed.
-        url: &'a str,
-        /// Why, in words.
-        reason: &'a str,
-    },
-    /// The tab's renderer died or was stopped for a bad message.
-    Crashed,
+pub enum PageAction {
+    /// Open this URL in the tab.
+    Open(String),
+    /// Reload the tab.
+    Reload,
+    /// Show the downloads folder (a system request).
+    OpenDownloadsFolder,
+}
+
+/// One line of a browser page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageLine {
+    /// Text.
+    pub text: String,
+    /// Look.
+    pub style: LineStyle,
+    /// What a click does.
+    pub action: Option<PageAction>,
+}
+
+impl PageLine {
+    /// A line without an action.
+    pub fn new(style: LineStyle, text: &str) -> PageLine {
+        PageLine {
+            text: text.to_owned(),
+            style,
+            action: None,
+        }
+    }
+
+    /// A clickable line.
+    pub fn action(style: LineStyle, text: &str, action: PageAction) -> PageLine {
+        PageLine {
+            text: text.to_owned(),
+            style,
+            action: Some(action),
+        }
+    }
+}
+
+/// A page the browser draws itself in the content area (new tab, error, crash, `patina://`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageView {
+    /// White background (`about:blank`, a tab waiting for its page) instead of grey.
+    pub white: bool,
+    /// Lines from the top.
+    pub lines: Vec<PageLine>,
+}
+
+/// Where each line of `page` goes in content area `area` (in order).
+pub fn page_rects(fonts: &Fonts, area: PxRect, page: &PageView) -> Vec<PxRect> {
+    let x = area.x + 48;
+    let mut y = area.y + 48;
+    let mut out = Vec::with_capacity(page.lines.len());
+    for l in &page.lines {
+        let (font, gap) = match l.style {
+            LineStyle::Heading => (&fonts.big, 12),
+            LineStyle::Button => (&fonts.text, 10),
+            _ => (&fonts.text, 6),
+        };
+        let w = font.advance(&l.text);
+        let r = if l.style == LineStyle::Button {
+            PxRect::new(x, y, w.saturating_add(32), 32)
+        } else {
+            PxRect::new(x, y, w, font.line_height())
+        };
+        y = y.saturating_add(sat(r.height)).saturating_add(gap);
+        out.push(r);
+    }
+    out
 }
 
 /// Draw a browser page into `area` of `canvas`, only inside `clip`.
 pub fn draw_page(
     canvas: &mut Canvas,
     area: PxRect,
-    page: &BrowserPage<'_>,
+    page: &PageView,
     fonts: &mut Fonts,
     clip: PxRect,
 ) {
     let mut list = DisplayList::default();
-    let bg = if matches!(page, BrowserPage::Blank) {
-        Rgba::WHITE
-    } else {
-        PAGE_BG
-    };
-    fill(&mut list, area, bg);
+    fill(
+        &mut list,
+        area,
+        if page.white { Rgba::WHITE } else { PAGE_BG },
+    );
     list.items.push(Item::PushClip {
         rect: area.to_units(),
     });
-    let (x, mut y) = (area.x + 48, area.y + 48);
-    let mut line = |list: &mut DisplayList, t: &UiText, s: &str, c: Rgba, gap: i32| {
-        t.draw(list, x, y, s, c);
-        y += sat(t.line_height()) + gap;
-    };
-    match page {
-        BrowserPage::Blank => {}
-        BrowserPage::NewTab => {
-            line(&mut list, &fonts.big, "New tab", TEXT, 12);
-            line(
-                &mut list,
-                &fonts.text,
-                "Type a web address in the bar above.",
-                TEXT_DIM,
-                0,
-            );
-        }
-        BrowserPage::Error { url, reason } => {
-            line(
-                &mut list,
-                &fonts.big,
-                "This page could not be opened",
-                TEXT,
-                12,
-            );
-            line(&mut list, &fonts.text, url, TEXT_DIM, 6);
-            line(&mut list, &fonts.text, reason, TEXT_DIM, 0);
-        }
-        BrowserPage::Crashed => {
-            line(&mut list, &fonts.big, "This page stopped working", TEXT, 12);
-            line(&mut list, &fonts.text, "Reload to try again.", TEXT_DIM, 0);
+    let rects = page_rects(fonts, area, page);
+    for (l, r) in page.lines.iter().zip(&rects) {
+        match l.style {
+            LineStyle::Heading => fonts.big.draw(&mut list, r.x, r.y, &l.text, TEXT),
+            LineStyle::Text => fonts.text.draw(&mut list, r.x, r.y, &l.text, TEXT),
+            LineStyle::Dim => fonts.text.draw(&mut list, r.x, r.y, &l.text, TEXT_DIM),
+            LineStyle::Link => fonts.text.draw(&mut list, r.x, r.y, &l.text, FOCUS),
+            LineStyle::Button => {
+                fill(&mut list, *r, BUTTON_BLUE);
+                let top = line_top(&fonts.text, *r);
+                fonts
+                    .text
+                    .draw(&mut list, r.x + 16, top, &l.text, TOOLBAR_BG);
+            }
         }
     }
     list.items.push(Item::PopClip);
     fonts.small.raster(&list, canvas, clip);
+}
+
+/// What clicking a bar item does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarAction {
+    /// Open `patina://downloads`.
+    ShowDownloads,
+    /// Show the downloads folder.
+    OpenDownloadsFolder,
+    /// Hide the download bar.
+    CloseDownloads,
+    /// Restart into the staged update.
+    Restart,
+    /// Hide the update bar.
+    CloseUpdate,
+}
+
+/// One item of a bar, left to right.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BarItem {
+    /// Text.
+    pub text: String,
+    /// Drawn as a button.
+    pub button: bool,
+    /// What a click does.
+    pub action: Option<BarAction>,
+}
+
+/// A bar at the bottom of the window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BarView {
+    /// Items from the left.
+    pub items: Vec<BarItem>,
+    /// The close button at the right end.
+    pub close: BarAction,
+}
+
+/// Where each item of `bar` goes in bar rectangle `r`, then the close button (last).
+pub fn bar_rects(fonts: &Fonts, r: PxRect, bar: &BarView) -> Vec<PxRect> {
+    let mut x = r.x + 12;
+    let mut out = Vec::with_capacity(bar.items.len() + 1);
+    for it in &bar.items {
+        let w = fonts.text.advance(&it.text);
+        let item = if it.button {
+            PxRect::new(x, r.y + 4, w.saturating_add(24), r.height.saturating_sub(8))
+        } else {
+            PxRect::new(x, r.y, w, r.height)
+        };
+        x = x.saturating_add(sat(item.width)).saturating_add(16);
+        out.push(item);
+    }
+    out.push(PxRect::new(
+        r.x + sat(r.width) - 36,
+        r.y + 4,
+        28,
+        r.height.saturating_sub(8),
+    ));
+    out
+}
+
+/// Draw `bar` into rectangle `r`, only inside `clip`.
+pub fn draw_bar(canvas: &mut Canvas, r: PxRect, bar: &BarView, fonts: &mut Fonts, clip: PxRect) {
+    let mut list = DisplayList::default();
+    fill(&mut list, r, BAR_BG);
+    fill(&mut list, PxRect::new(r.x, r.y, r.width, 1), LINE);
+    let rects = bar_rects(fonts, r, bar);
+    let close = rects.last().copied().unwrap_or_default();
+    list.items.push(Item::PushClip {
+        rect: PxRect::new(r.x, r.y, (close.x - r.x).max(0) as u32, r.height).to_units(),
+    });
+    for (it, b) in bar.items.iter().zip(&rects) {
+        let top = line_top(&fonts.text, *b);
+        if it.button {
+            fill(&mut list, *b, BUTTON_BLUE);
+            fonts
+                .text
+                .draw(&mut list, b.x + 12, top, &it.text, TOOLBAR_BG);
+        } else {
+            fonts.text.draw(&mut list, b.x, top, &it.text, TEXT);
+        }
+    }
+    list.items.push(Item::PopClip);
+    fonts.small.raster(&list, canvas, clip);
+    cross(canvas, close, 4 * 64, 48, TEXT_DIM, clip.to_units());
 }
 
 #[cfg(test)]

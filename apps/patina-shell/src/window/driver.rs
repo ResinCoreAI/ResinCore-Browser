@@ -209,6 +209,8 @@ impl Driver {
             | ShellEffect::ToRenderer(..)
             | ShellEffect::CloseRenderer(_)
             | ShellEffect::ToNet(_) => {}
+            // Update checks, restart and "open folder" are not wired to the window yet.
+            ShellEffect::System(_) => {}
         }
     }
 

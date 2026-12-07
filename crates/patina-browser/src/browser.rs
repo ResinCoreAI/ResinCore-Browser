@@ -2,29 +2,40 @@
 //! network contracts, and compositing (design §5).
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use patina_gfx::Canvas;
 use patina_ipc::codec::{BoundedString, BoundedVec};
 use patina_ipc::net::{Credentials, Destination, FromNet, NetError, NetMethod, ToNet};
 use patina_ipc::renderer::{
-    Bytes, FromRenderer, MAX_TILES, ResourceError, ResponseMeta, TileUpdate, ToRenderer,
+    Bytes, FromRenderer, MAX_TILES, ResourceError, ResponseMeta, SandboxReport, TileUpdate,
+    ToRenderer,
 };
 use patina_ipc::types::{
     BodyId, BuildId, CursorKind, Disposition, EditCommand, InputEvent, IpcPoint, IpcRect, Key,
     Lifecycle, Modifiers, MouseButton, NamedKey, NavId, NavMethod, RendererId, ReqId, ResourceKind,
     ShmId, TileId,
 };
+use patina_net::download::{DownloadFile, parse_content_disposition, suggested_filename};
 use patina_render::PxRect;
 use patina_render::host::TILE_SIDE;
+use patina_store::downloads::{DownloadRecord, DownloadState};
+use patina_store::session::{MAX_ENTRIES_PER_TAB, SessionEntry, TabSnapshot};
 use patina_url::Url;
 
 use crate::address::{AddressBar, EditKey, Typed, classify};
-use crate::chrome::{self, BrowserPage, CHROME_H, ChromeView, Fonts, Hit, Layout, TabView};
+use crate::chrome::{
+    self, BAR_H, BarAction, BarItem, BarView, CHROME_H, ChromeView, Fonts, Hit, Layout, LineStyle,
+    PageAction, PageLine, PageView, TabView,
+};
 use crate::event::{
-    Command, DamageRect, ImeEvent, Monotonic, ShellEffect, ShellEvent, Size, TabId, UiInput,
+    Command, DamageRect, ImeEvent, Monotonic, ShellEffect, ShellEvent, Size, SystemRequest, TabId,
+    UiInput, UpdateStatus,
 };
 use crate::history::SessionHistory;
 use crate::memory::{SharedMemory, TilePools};
+pub(crate) use crate::profile::Profile;
+use crate::profile::Visited;
 
 /// Most tabs open at once.
 pub const MAX_TABS: usize = 500;
@@ -41,22 +52,25 @@ const MAX_STALE_NAVS: usize = 16;
 /// Product name in the window title.
 pub const PRODUCT: &str = "ResinCore Browser";
 
-/// The user profile. Phase 3 wave A keeps nothing on disk; `patina-store` (history,
-/// bookmarks, session journal) attaches here after WP-ST merges.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Profile {
-    /// Profile name (for the window title of non-default profiles later).
-    pub name: String,
-}
-
-impl Profile {
-    /// A profile that keeps nothing.
-    pub fn ephemeral() -> Profile {
-        Profile {
-            name: "ephemeral".into(),
-        }
-    }
-}
+/// Most address-bar suggestions shown.
+pub const MAX_SUGGESTIONS: usize = 6;
+/// Most items listed on a `patina://` page.
+pub const MAX_PAGE_ITEMS: usize = 100;
+/// Shortest time between two update checks (ms).
+pub const UPDATE_INTERVAL_MS: i64 = 24 * 60 * 60 * 1000;
+/// Profile setting holding the wall-clock time (Unix ms) of the last update check.
+pub const LAST_UPDATE_CHECK: &str = "update.last_check_ms";
+/// Most downloads running at once.
+pub const MAX_ACTIVE_DOWNLOADS: usize = 64;
+/// Most downloads of this run remembered (finished ones beyond it are forgotten here; the
+/// profile keeps its own bounded list).
+const MAX_SESSION_DOWNLOADS: usize = 200;
+/// Most renderer sandbox reports kept.
+const MAX_SANDBOX_REPORTS: usize = 256;
+/// The note under the open-as-https question.
+const PROMPT_NOT_URL: &str = "This is not a web address and no search engine is set.";
+/// The note under the open-as-http question of an HTTPS-first failure.
+const PROMPT_NO_HTTPS: &str = "This site has no secure connection. Open it without one?";
 
 /// What the browser needs from its surroundings at start (design §5). Clipboard, spawning
 /// and the network are effects and events, not calls, so the core never blocks on them.
@@ -65,6 +79,11 @@ pub trait Environment {
     fn build_id(&self) -> BuildId;
     /// The clock at start.
     fn now(&self) -> Monotonic;
+    /// Wall-clock time (Unix ms) at [`Environment::now`], for history, downloads and the
+    /// update interval. `None` (the default) reads the system clock whenever it is needed.
+    fn wall_clock_ms(&self) -> Option<i64> {
+        None
+    }
 }
 
 /// A deterministic environment for tests.
@@ -83,6 +102,75 @@ impl Environment for FakeEnvironment {
     fn now(&self) -> Monotonic {
         self.now
     }
+    /// The system clock at start; from then on the browser advances it only by `Tick`s, so a
+    /// test decides how much time passes (stores that expire old records still see a real
+    /// date).
+    fn wall_clock_ms(&self) -> Option<i64> {
+        Some(patina_store::now_ms())
+    }
+}
+
+/// What kind of error page a failed navigation shows (design §15).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    /// The address is not valid or cannot be opened.
+    Address,
+    /// The network failed (name, connection, timeout, ...): "Try again".
+    Network,
+    /// The server's certificate is not valid: the page is not loaded.
+    Certificate,
+    /// A typed host has no working `https://`: the question offers `http://`.
+    HttpsFirst,
+}
+
+/// A page the browser itself serves at `patina://<name>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellPage {
+    /// `patina://history`.
+    History,
+    /// `patina://bookmarks`.
+    Bookmarks,
+    /// `patina://downloads`.
+    Downloads,
+    /// `patina://sandbox`: the sandbox level of each process.
+    Sandbox,
+}
+
+impl ShellPage {
+    /// The page for `url`, if it is one.
+    pub fn from_url(url: &str) -> Option<ShellPage> {
+        let rest = url
+            .get(..9)
+            .filter(|s| s.eq_ignore_ascii_case("patina://"))?;
+        let name = url[rest.len()..].trim_end_matches('/');
+        match name.to_ascii_lowercase().as_str() {
+            "history" => Some(ShellPage::History),
+            "bookmarks" => Some(ShellPage::Bookmarks),
+            "downloads" => Some(ShellPage::Downloads),
+            "sandbox" => Some(ShellPage::Sandbox),
+            _ => None,
+        }
+    }
+
+    /// Its address.
+    pub fn url(self) -> &'static str {
+        match self {
+            ShellPage::History => "patina://history",
+            ShellPage::Bookmarks => "patina://bookmarks",
+            ShellPage::Downloads => "patina://downloads",
+            ShellPage::Sandbox => "patina://sandbox",
+        }
+    }
+
+    /// Its title.
+    pub fn title(self) -> &'static str {
+        match self {
+            ShellPage::History => "History",
+            ShellPage::Bookmarks => "Bookmarks",
+            ShellPage::Downloads => "Downloads",
+            ShellPage::Sandbox => "Sandbox",
+        }
+    }
 }
 
 /// What a tab's content area shows.
@@ -100,9 +188,44 @@ pub enum TabContent {
         url: String,
         /// Reason in words.
         reason: String,
+        /// Which error page.
+        kind: ErrorKind,
     },
     /// The renderer died or was stopped.
     Crashed,
+    /// Restored from the session and not loaded yet: no renderer until the tab is activated.
+    Discarded,
+    /// A `patina://` page.
+    Shell(ShellPage),
+}
+
+/// One download, as the download bar and `patina://downloads` show it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadInfo {
+    /// Id in the profile's download list (0 if the profile could not store it).
+    pub id: u64,
+    /// Source URL.
+    pub url: String,
+    /// File name (sanitized; empty until the response arrived).
+    pub name: String,
+    /// Where the file is (the final path; the bytes are in `<path>.part` until done).
+    pub path: Option<PathBuf>,
+    /// State.
+    pub state: DownloadState,
+    /// Bytes received.
+    pub received: u64,
+    /// Total size, if known.
+    pub total: Option<u64>,
+}
+
+#[derive(Debug)]
+struct Download {
+    /// Key of this run (`NetPurpose::Download`).
+    key: u64,
+    info: DownloadInfo,
+    record: DownloadRecord,
+    file: Option<DownloadFile>,
+    req: Option<ReqId>,
 }
 
 /// How a navigation moves the session history when it commits.
@@ -121,6 +244,9 @@ struct PendingNav {
     /// Set once `Navigate` went to the renderer.
     nav: Option<NavId>,
     renderer_body: Option<BodyId>,
+    /// The address bar added `https://` to a typed host: a failed secure connection offers
+    /// `http://` (HTTPS-first, design §15).
+    https_first: bool,
 }
 
 #[derive(Debug)]
@@ -223,8 +349,15 @@ struct Channel {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NetPurpose {
-    Document { tab: TabId },
-    Resource { renderer: RendererId, req: ReqId },
+    Document {
+        tab: TabId,
+    },
+    Resource {
+        renderer: RendererId,
+        req: ReqId,
+    },
+    /// A download (its index key in `Browser::downloads`).
+    Download(u64),
 }
 
 #[derive(Debug)]
@@ -275,6 +408,41 @@ pub struct Browser {
     out: Vec<ShellEffect>,
     /// Renderer processes and their tile sections, when renderers run in processes.
     pools: Option<TilePools>,
+    /// Wall clock (Unix ms) at `mono_base`, if the environment fixes it.
+    wall_base: Option<i64>,
+    mono_base: u64,
+    /// `composite` ran once.
+    frame_shown: bool,
+    /// The first frame was shown and an event followed: deferred work may start.
+    started: bool,
+    /// The restored active tab loads once started.
+    restore_pending: bool,
+    last_update_check: Option<i64>,
+    update: Option<UpdateStatus>,
+    update_dismissed: bool,
+    downloads: Vec<Download>,
+    next_download: u64,
+    download_bar: bool,
+    /// Bars shown at the bottom of the window, bottom first.
+    bars: Vec<BarView>,
+    suggestions: Vec<Visited>,
+    suggestion: Option<usize>,
+    suggest_text: String,
+    prompt_note: &'static str,
+    /// Sandbox level each renderer site reported.
+    sandbox: BTreeMap<String, SandboxReport>,
+    /// The browser page shown in the content area (`None`: the renderer's tiles).
+    page: Option<PageView>,
+    page_dirty: bool,
+    page_channels: usize,
+    /// The tab and content `page` was built for.
+    page_for: Option<(TabId, TabContent)>,
+    session_dirty: bool,
+    journaled: BTreeMap<u64, TabSnapshot>,
+    journaled_selected: Option<u64>,
+    star: Option<bool>,
+    star_url: String,
+    star_dirty: bool,
 }
 
 impl std::fmt::Debug for Browser {
@@ -371,9 +539,81 @@ fn content_type(headers: &[(BoundedString<256>, BoundedString<8192>)]) -> (Strin
     }
 }
 
+fn header<'h>(
+    headers: &'h [(BoundedString<256>, BoundedString<8192>)],
+    name: &str,
+) -> Option<&'h str> {
+    headers
+        .iter()
+        .find(|(k, _)| k.as_str().eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.as_str())
+}
+
+/// Whether the renderer shows a document of MIME type `mime` (empty: it sniffs).
+fn renderable(mime: &str) -> bool {
+    mime.is_empty()
+        || mime.eq_ignore_ascii_case("text/html")
+        || mime.eq_ignore_ascii_case("application/xhtml+xml")
+        || mime
+            .get(..5)
+            .is_some_and(|p| p.eq_ignore_ascii_case("text/"))
+}
+
+/// `s` cut to at most `max` bytes at a character boundary.
+fn clip(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_owned();
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_owned()
+}
+
+/// Addresses recorded in the history and offered for bookmarks.
+fn is_web(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "file"))
+}
+
+fn sandbox_text(r: Option<&SandboxReport>, in_process: bool) -> String {
+    match r {
+        Some(SandboxReport::Full) => "full".into(),
+        Some(SandboxReport::Reduced(why)) => format!("reduced ({})", why.as_str()),
+        Some(SandboxReport::None) => "none".into(),
+        None if in_process => "none (runs inside the browser process)".into(),
+        None => "not reported".into(),
+    }
+}
+
+fn download_line(d: &DownloadInfo) -> String {
+    let name = if d.name.is_empty() {
+        "(no name)"
+    } else {
+        d.name.as_str()
+    };
+    format!("{name}  -  {}  -  {}", download_state_text(d), d.url)
+}
+
+fn download_state_text(d: &DownloadInfo) -> String {
+    match d.state {
+        DownloadState::InProgress => match d.total.filter(|t| *t > 0) {
+            Some(t) => format!("{}%", d.received.min(t).saturating_mul(100) / t),
+            None => format!("{} bytes", d.received),
+        },
+        DownloadState::Complete => "done".into(),
+        DownloadState::Failed => "failed".into(),
+        DownloadState::Cancelled => "cancelled".into(),
+        DownloadState::Interrupted => "interrupted".into(),
+    }
+}
+
 impl Browser {
-    /// A browser with one new tab, for a 1280 × 800 window.
+    /// A browser for a 1280 × 800 window: the tabs of the profile's session journal, the
+    /// selected one active (it loads after the first frame, the others when activated), or
+    /// one new tab.
     pub fn new(profile: Profile, env: &dyn Environment) -> Browser {
+        let last_update_check = profile.setting_int(LAST_UPDATE_CHECK);
         let mut b = Browser {
             build: env.build_id(),
             profile,
@@ -400,10 +640,116 @@ impl Browser {
             fonts: Fonts::new(),
             out: Vec::new(),
             pools: None,
+            wall_base: env.wall_clock_ms(),
+            mono_base: env.now().0,
+            frame_shown: false,
+            started: false,
+            restore_pending: false,
+            last_update_check,
+            update: None,
+            update_dismissed: false,
+            downloads: Vec::new(),
+            next_download: 1,
+            download_bar: false,
+            bars: Vec::new(),
+            suggestions: Vec::new(),
+            suggestion: None,
+            suggest_text: String::new(),
+            prompt_note: PROMPT_NOT_URL,
+            sandbox: BTreeMap::new(),
+            page: None,
+            page_dirty: true,
+            page_channels: 0,
+            page_for: None,
+            session_dirty: false,
+            journaled: BTreeMap::new(),
+            journaled_selected: None,
+            star: None,
+            star_url: String::new(),
+            star_dirty: true,
         };
-        b.open_tab(None, true);
+        if !b.restore_session() {
+            b.open_tab(None, true);
+        }
+        b.refresh_page();
         b.out.clear();
         b
+    }
+
+    /// Bring back the tabs of the session journal (design §10). Returns whether any came back.
+    fn restore_session(&mut self) -> bool {
+        let (snapshots, selected) = self.profile.session();
+        for s in &snapshots {
+            self.journaled.insert(s.id, s.clone());
+        }
+        self.journaled_selected = selected;
+        let mut used: Vec<u32> = Vec::new();
+        let mut restored: Vec<(Tab, u64)> = Vec::new();
+        for s in snapshots.iter().take(MAX_TABS) {
+            let id = u32::try_from(s.id)
+                .ok()
+                .filter(|i| *i != 0 && !used.contains(i));
+            let id = match id {
+                Some(i) => i,
+                None => {
+                    // Not a browser tab id: a new one (the journal is reconciled later).
+                    let mut i = 1u32;
+                    while used.contains(&i) || snapshots.iter().any(|o| o.id == u64::from(i)) {
+                        i = i.saturating_add(1);
+                    }
+                    i
+                }
+            };
+            used.push(id);
+            let mut tab = Tab::new(TabId(id));
+            tab.pinned = s.pinned;
+            for e in &s.entries {
+                tab.history.push(&e.url, &e.title);
+            }
+            let i = s.current.min(s.entries.len().saturating_sub(1));
+            if let Some(cur) = s.entries.get(i) {
+                tab.history.go_to(i, &cur.url, &cur.title);
+                tab.url = cur.url.clone();
+                tab.title = cur.title.clone();
+                tab.content = TabContent::Discarded;
+            }
+            restored.push((tab, s.id));
+        }
+        if restored.is_empty() {
+            return false;
+        }
+        // Pinned tabs stay before the others.
+        restored.sort_by_key(|(t, _)| !t.pinned);
+        let active = restored
+            .iter()
+            .position(|(_, old)| Some(*old) == selected)
+            .unwrap_or(0);
+        self.next_tab = used
+            .iter()
+            .max()
+            .copied()
+            .unwrap_or(0)
+            .wrapping_add(1)
+            .max(1);
+        self.tabs = restored.into_iter().map(|(t, _)| t).collect();
+        self.active = usize::MAX;
+        self.activate_restored(active);
+        self.session_dirty = true;
+        true
+    }
+
+    /// Make restored tab `ti` active without loading it (it loads once started).
+    fn activate_restored(&mut self, ti: usize) {
+        self.active = ti.min(self.tabs.len().saturating_sub(1));
+        let t = &self.tabs[self.active];
+        self.address.set(&t.url);
+        if t.content == TabContent::NewTab {
+            self.address.focus_all();
+            self.focus = Focus::Address;
+        } else {
+            self.focus = Focus::Content;
+            self.restore_pending = true;
+        }
     }
 
     /// Handle one event; returns what the outside world must do, in order.
@@ -419,6 +765,7 @@ impl Browser {
             ShellEvent::RendererGone(id) => self.renderer_gone(id),
             ShellEvent::NetRestarted => self.net_restarted(),
         }
+        self.after_event();
         std::mem::take(&mut self.out)
     }
 
@@ -427,6 +774,91 @@ impl Browser {
     /// The profile.
     pub fn profile(&self) -> &Profile {
         &self.profile
+    }
+
+    /// The profile, mutably (to read its stores; changes go through events).
+    pub fn profile_mut(&mut self) -> &mut Profile {
+        &mut self.profile
+    }
+
+    /// The browser page in the content area (`None` while the renderer's page shows).
+    pub fn page(&self) -> Option<&PageView> {
+        self.page.as_ref()
+    }
+
+    /// Window rectangle of the first clickable line of the browser page whose text contains
+    /// `text` (else of the first such line).
+    pub fn page_line_rect(&self, text: &str) -> Option<PxRect> {
+        let page = self.page.as_ref()?;
+        let rects = chrome::page_rects(&self.fonts, self.content_rect(), page);
+        let lines: Vec<(&PageLine, PxRect)> = page
+            .lines
+            .iter()
+            .zip(rects)
+            .filter(|(l, _)| l.text.contains(text))
+            .collect();
+        lines
+            .iter()
+            .find(|(l, _)| l.action.is_some())
+            .or(lines.first())
+            .map(|(_, r)| *r)
+    }
+
+    /// The bars at the bottom of the window, bottom first.
+    pub fn bars(&self) -> &[BarView] {
+        &self.bars
+    }
+
+    /// Window rectangle of the first clickable bar item whose text contains `text` (else of
+    /// the first such item).
+    pub fn bar_item_rect(&self, text: &str) -> Option<PxRect> {
+        let mut items: Vec<(bool, PxRect)> = Vec::new();
+        for (i, bar) in self.bars.iter().enumerate() {
+            let rects = chrome::bar_rects(&self.fonts, self.bar_rect(i), bar);
+            for (it, r) in bar.items.iter().zip(rects) {
+                if it.text.contains(text) {
+                    items.push((it.action.is_some(), r));
+                }
+            }
+        }
+        items
+            .iter()
+            .find(|(clickable, _)| *clickable)
+            .or(items.first())
+            .map(|(_, r)| *r)
+    }
+
+    /// Downloads of this run, oldest first.
+    pub fn downloads(&self) -> Vec<DownloadInfo> {
+        self.downloads.iter().map(|d| d.info.clone()).collect()
+    }
+
+    /// What the updater last reported.
+    pub fn update_status(&self) -> Option<&UpdateStatus> {
+        self.update.as_ref()
+    }
+
+    /// Address-bar suggestions shown (title, URL).
+    pub fn suggestions(&self) -> Vec<(String, String)> {
+        self.suggestions
+            .iter()
+            .map(|v| (v.title.clone(), v.url.clone()))
+            .collect()
+    }
+
+    /// The selected suggestion.
+    pub fn suggestion_selected(&self) -> Option<usize> {
+        self.suggestion
+    }
+
+    /// The bookmark star: `Some(bookmarked)` when shown.
+    pub fn bookmark_star(&self) -> Option<bool> {
+        self.star
+    }
+
+    /// The sandbox level each renderer site reported.
+    pub fn sandbox_reports(&self) -> &BTreeMap<String, SandboxReport> {
+        &self.sandbox
     }
 
     /// Window size.
@@ -535,7 +967,44 @@ impl Browser {
             let (b, _, _) = Layout::new(self.size.width, &pinned).prompt();
             r.height = r.height.max((b.y + b.height as i32).max(0) as u32);
         }
+        if !self.suggestions.is_empty() {
+            r.height = r
+                .height
+                .max(self.suggestions_bottom(self.suggestions.len()));
+        }
         self.out.push(ShellEffect::Redraw(r));
+    }
+
+    /// Bottom edge (px) of a list of `n` suggestions.
+    fn suggestions_bottom(&self, n: usize) -> u32 {
+        let (layout, _) = self.layout();
+        layout
+            .suggestion_rows(n)
+            .last()
+            .map_or(CHROME_H, |r| (r.y + r.height as i32).max(0) as u32)
+    }
+
+    /// Whether the suggestion list is drawn.
+    fn suggestions_shown(&self) -> bool {
+        self.prompt.is_none() && self.address.focused && !self.suggestions.is_empty()
+    }
+
+    /// Rectangle of bar `i` (0 = the bottom one).
+    fn bar_rect(&self, i: usize) -> PxRect {
+        let up = (i as u32).saturating_add(1).saturating_mul(BAR_H);
+        let y = self.size.height.saturating_sub(up).max(CHROME_H);
+        PxRect::new(0, y as i32, self.size.width, BAR_H)
+    }
+
+    /// The wall clock (Unix ms).
+    fn wall_ms(&self) -> i64 {
+        match self.wall_base {
+            Some(base) => {
+                let since = i64::try_from(self.now.0.saturating_sub(self.mono_base)).unwrap_or(0);
+                base.saturating_add(since)
+            }
+            None => patina_store::now_ms(),
+        }
     }
 
     fn send_renderer(&mut self, id: RendererId, msg: ToRenderer) {
@@ -796,12 +1265,24 @@ impl Browser {
                     return self.bad_message(id, "commit with an invalid URL");
                 };
                 self.commit(ti, u.as_str(), title.as_str(), TabContent::Page);
+                if is_web(u.as_str()) {
+                    let t = Some(title.as_str()).filter(|t| !t.is_empty());
+                    let now = self.wall_ms();
+                    self.profile.record_visit(u.as_str(), t, now);
+                    self.mark_history_changed();
+                }
             }
             FromRenderer::TitleChanged(t) => {
                 let tab = &mut self.tabs[ti];
                 tab.title = t.into_string();
                 let title = tab.title.clone();
                 tab.history.replace_current(None, &title);
+                if tab.content == TabContent::Page && is_web(&tab.url) {
+                    let url = tab.url.clone();
+                    self.profile.set_history_title(&url, &title);
+                    self.mark_history_changed();
+                }
+                self.session_dirty = true;
                 if ti == self.active {
                     self.set_title();
                 }
@@ -836,8 +1317,11 @@ impl Browser {
                             self.navigate(new, target, NavKind::New, method, body);
                         }
                     }
-                    // Downloads arrive with WP-NE and the download bar (wave B).
-                    Disposition::Download => {}
+                    Disposition::Download => {
+                        let doc = self.channels.get(&id).map_or("", |c| c.doc_url.as_str());
+                        let site = origin_of(doc);
+                        self.start_download(&target, method, body, site);
+                    }
                 }
             }
             FromRenderer::RequestResource { req, url, kind } => {
@@ -889,6 +1373,21 @@ impl Browser {
                 }
             }
             FromRenderer::FormState(v) => self.tabs[ti].form_state = v.into_vec(),
+            FromRenderer::SandboxStatus(level) => {
+                let Some(site) = self.channels.get(&id).map(|c| c.site.clone()) else {
+                    return;
+                };
+                if !self.sandbox.contains_key(&site) && self.sandbox.len() >= MAX_SANDBOX_REPORTS {
+                    let live: Vec<String> =
+                        self.channels.values().map(|c| c.site.clone()).collect();
+                    self.sandbox.retain(|s, _| live.contains(s));
+                    if self.sandbox.len() >= MAX_SANDBOX_REPORTS {
+                        return;
+                    }
+                }
+                self.sandbox.insert(site, level);
+                self.page_dirty = true;
+            }
         }
     }
 
@@ -1101,12 +1600,23 @@ impl Browser {
                             self.drop_net_request(req, true);
                             return self.fail_navigation(ti, "The server sent an invalid address.");
                         }
+                        let disposition = header(headers.as_slice(), "content-disposition");
+                        let attachment = disposition
+                            .and_then(parse_content_disposition)
+                            .is_some_and(|d| d.attachment);
+                        if (200..300).contains(&status) && (attachment || !renderable(&mime)) {
+                            return self.document_to_download(ti, req, &meta, disposition);
+                        }
                         self.start_document(ti, req, meta);
                     }
                     NetPurpose::Resource { .. } => {
                         if let Some(r) = self.net.get_mut(&req) {
                             r.meta = Some(meta);
                         }
+                    }
+                    NetPurpose::Download(key) => {
+                        let disposition = header(headers.as_slice(), "content-disposition");
+                        self.download_response(key, &meta, disposition);
                     }
                 }
             }
@@ -1146,6 +1656,7 @@ impl Browser {
                             r.bytes.extend_from_slice(data.as_slice());
                         }
                     }
+                    NetPurpose::Download(key) => self.download_chunk(key, data.as_slice()),
                 }
             }
             FromNet::BodyEnd { body } => {
@@ -1172,6 +1683,7 @@ impl Browser {
                     } => {
                         self.deliver_resource(renderer, rreq, r);
                     }
+                    NetPurpose::Download(key) => self.download_end(key, None),
                 }
             }
             FromNet::Failed { req, error } => {
@@ -1189,10 +1701,11 @@ impl Browser {
                                 .as_ref()
                                 .is_some_and(|p| p.net_req == req)
                             {
-                                self.fail_navigation(ti, net_reason(error));
+                                self.fail_net(ti, error);
                             }
                         }
                     }
+                    NetPurpose::Download(key) => self.download_end(key, Some(error)),
                     NetPurpose::Resource {
                         renderer,
                         req: rreq,
@@ -1215,9 +1728,273 @@ impl Browser {
                     }
                 }
             }
-            // The download bar arrives in wave B.
-            FromNet::DownloadProgress { .. } => {}
+            FromNet::DownloadProgress {
+                req,
+                received,
+                total,
+            } => {
+                let Some(NetPurpose::Download(key)) = self.net.get(&req).map(|r| r.purpose) else {
+                    return;
+                };
+                if let Some(d) = self.downloads.iter_mut().find(|d| d.key == key) {
+                    if d.info.state == DownloadState::InProgress {
+                        d.info.received = d.info.received.max(received);
+                        d.info.total = total.or(d.info.total);
+                        self.page_dirty = true;
+                    }
+                }
+            }
         }
+    }
+
+    // ---- Downloads -------------------------------------------------------------------
+
+    fn download_index(&self, key: u64) -> Option<usize> {
+        self.downloads.iter().position(|d| d.key == key)
+    }
+
+    /// A new download of `url` (not requested yet); `None` if too many are running.
+    fn new_download(&mut self, url: &str) -> Option<u64> {
+        let running = self
+            .downloads
+            .iter()
+            .filter(|d| d.info.state == DownloadState::InProgress)
+            .count();
+        let key = self.next_download;
+        self.next_download = self.next_download.wrapping_add(1).max(1);
+        let now = self.wall_ms();
+        let record = DownloadRecord {
+            id: 0,
+            url: clip(url, patina_store::MAX_URL_BYTES),
+            target_path: String::new(),
+            mime: String::new(),
+            state: DownloadState::InProgress,
+            received_bytes: 0,
+            total_bytes: None,
+            started_ms: now,
+            finished_ms: None,
+        };
+        let mut d = Download {
+            key,
+            info: DownloadInfo {
+                id: 0,
+                url: url.to_owned(),
+                name: String::new(),
+                path: None,
+                state: DownloadState::InProgress,
+                received: 0,
+                total: None,
+            },
+            record,
+            file: None,
+            req: None,
+        };
+        d.record.id = self.profile.add_download(&d.record);
+        d.info.id = d.record.id;
+        if self.downloads.len() >= MAX_SESSION_DOWNLOADS {
+            if let Some(i) = self
+                .downloads
+                .iter()
+                .position(|d| d.info.state != DownloadState::InProgress)
+            {
+                self.downloads.remove(i);
+            }
+        }
+        // At most `MAX_ACTIVE_DOWNLOADS` run, so a finished one was removed above.
+        let refused = running >= MAX_ACTIVE_DOWNLOADS;
+        self.downloads.push(d);
+        self.download_bar = true;
+        self.page_dirty = true;
+        if refused {
+            self.finish_download(key, DownloadState::Failed);
+            return None;
+        }
+        Some(key)
+    }
+
+    /// A download asked for by a page (`Disposition::Download`).
+    fn start_download(
+        &mut self,
+        url: &str,
+        method: NetMethod,
+        body: Option<Vec<u8>>,
+        site: BoundedString<512>,
+    ) {
+        let Some(key) = self.new_download(url) else {
+            return;
+        };
+        let req = self.new_net_request(NetPurpose::Download(key));
+        if let Some(i) = self.download_index(key) {
+            self.downloads[i].req = Some(req);
+        }
+        self.out.push(ShellEffect::ToNet(ToNet::Fetch {
+            req,
+            url: BoundedString::truncated(url),
+            method,
+            headers: BoundedVec::default(),
+            body: body.and_then(BoundedVec::new),
+            destination: Destination::Download,
+            top_level_site: site.clone(),
+            initiator_site: Some(site),
+            credentials: Credentials::Include,
+        }));
+    }
+
+    /// A document response the renderer does not show (an attachment, or a type it cannot
+    /// render) becomes a download; the tab stays where it was.
+    fn document_to_download(
+        &mut self,
+        ti: usize,
+        req: ReqId,
+        meta: &ResponseMeta,
+        disposition: Option<&str>,
+    ) {
+        let current = self.tabs[ti]
+            .loading
+            .as_ref()
+            .is_some_and(|p| p.net_req == req);
+        if !current {
+            return self.drop_net_request(req, true);
+        }
+        // The request goes on as the download: only the tab's navigation ends.
+        if let Some(p) = self.tabs[ti].loading.as_mut() {
+            p.net_req = ReqId(0);
+        }
+        self.cancel_loading(ti, false);
+        if ti == self.active {
+            if !self.address.focused {
+                let url = self.tabs[ti].url.clone();
+                self.address.set(&url);
+            }
+            self.set_title();
+            self.redraw_chrome();
+        }
+        let Some(key) = self.new_download(meta.url.as_str()) else {
+            return self.drop_net_request(req, true);
+        };
+        if let Some(r) = self.net.get_mut(&req) {
+            r.purpose = NetPurpose::Download(key);
+        }
+        if let Some(i) = self.download_index(key) {
+            self.downloads[i].req = Some(req);
+        }
+        self.download_response(key, meta, disposition);
+    }
+
+    /// Response headers of a download arrived: open its file.
+    fn download_response(&mut self, key: u64, meta: &ResponseMeta, disposition: Option<&str>) {
+        let Some(i) = self.download_index(key) else {
+            return;
+        };
+        if self.downloads[i].info.state != DownloadState::InProgress || self.downloads[i].file.is_some() {
+            return;
+        }
+        if !(200..300).contains(&meta.status) {
+            return self.finish_download(key, DownloadState::Failed);
+        }
+        let Ok(url) = Url::parse(meta.url.as_str()) else {
+            return self.finish_download(key, DownloadState::Failed);
+        };
+        let mime = meta.mime.as_str();
+        let name = suggested_filename(disposition, &url, Some(mime).filter(|m| !m.is_empty()));
+        let file = self
+            .profile
+            .downloads_dir()
+            .map(PathBuf::from)
+            .and_then(|dir| {
+                std::fs::create_dir_all(&dir).ok()?;
+                DownloadFile::create(&dir, &name).ok()
+            });
+        let Some(file) = file else {
+            self.downloads[i].info.name = name;
+            return self.finish_download(key, DownloadState::Failed);
+        };
+        let path = file.final_path().to_path_buf();
+        let d = &mut self.downloads[i];
+        d.info.name = path
+            .file_name()
+            .map_or(name, |n| n.to_string_lossy().into_owned());
+        d.info.url = url.as_str().to_owned();
+        d.info.path = Some(path.clone());
+        d.record.url = clip(url.as_str(), patina_store::MAX_URL_BYTES);
+        d.record.target_path = clip(
+            &path.to_string_lossy(),
+            patina_store::downloads::MAX_PATH_BYTES,
+        );
+        d.record.mime = clip(mime, patina_store::downloads::MAX_MIME_BYTES);
+        d.file = Some(file);
+        let rec = d.record.clone();
+        self.profile.update_download(&rec);
+        self.page_dirty = true;
+    }
+
+    fn download_chunk(&mut self, key: u64, bytes: &[u8]) {
+        let Some(i) = self.download_index(key) else {
+            return;
+        };
+        let d = &mut self.downloads[i];
+        let Some(file) = d.file.as_mut() else {
+            return;
+        };
+        if file.write(bytes).is_err() {
+            return self.finish_download(key, DownloadState::Failed);
+        }
+        d.info.received = d.info.received.max(file.written());
+        self.page_dirty = true;
+    }
+
+    /// The body ended (`error: None`) or the request failed.
+    fn download_end(&mut self, key: u64, error: Option<NetError>) {
+        if let Some(i) = self.download_index(key) {
+            self.downloads[i].req = None;
+        }
+        let state = match error {
+            None => DownloadState::Complete,
+            Some(NetError::Cancelled) => DownloadState::Cancelled,
+            Some(_) => DownloadState::Failed,
+        };
+        self.finish_download(key, state);
+    }
+
+    /// End download `key` in `state`: the file is finished (renamed) or removed, the request
+    /// cancelled if it still runs, the profile told.
+    fn finish_download(&mut self, key: u64, state: DownloadState) {
+        let Some(i) = self.download_index(key) else {
+            return;
+        };
+        if self.downloads[i].info.state != DownloadState::InProgress {
+            return;
+        }
+        if let Some(req) = self.downloads[i].req.take() {
+            self.drop_net_request(req, true);
+        }
+        let now = self.wall_ms();
+        let d = &mut self.downloads[i];
+        let mut state = state;
+        match d.file.take() {
+            Some(f) if state == DownloadState::Complete => {
+                let src = Url::parse(&d.info.url);
+                match src
+                    .map_err(|_| ())
+                    .and_then(|u| f.finish(&u).map_err(|_| ()))
+                {
+                    Ok(p) => d.info.path = Some(p),
+                    Err(()) => state = DownloadState::Failed,
+                }
+            }
+            Some(f) => f.cancel(),
+            // Ended before a file was opened.
+            None if state == DownloadState::Complete => state = DownloadState::Failed,
+            None => {}
+        }
+        d.info.state = state;
+        d.record.state = state;
+        d.record.received_bytes = d.info.received;
+        d.record.total_bytes = d.info.total;
+        d.record.finished_ms = Some(now);
+        let rec = d.record.clone();
+        self.profile.update_download(&rec);
+        self.page_dirty = true;
     }
 
     fn deliver_resource(&mut self, renderer: RendererId, req: ReqId, r: NetRequest) {
@@ -1326,12 +2103,24 @@ impl Browser {
             }
         }
         let Ok(u) = Url::parse(&url) else {
-            return self.fail_now(ti, &url, "This is not a valid web address.", kind);
+            return self.fail_now(
+                ti,
+                &url,
+                "This is not a valid web address.",
+                kind,
+                ErrorKind::Address,
+            );
         };
         match u.scheme() {
             "http" | "https" | "file" => {}
             "about" if u.as_str() == "about:blank" => {
                 self.commit_with_kind(ti, u.as_str(), "", TabContent::Blank, kind);
+                return;
+            }
+            "patina" if ShellPage::from_url(u.as_str()).is_some() => {
+                if let Some(p) = ShellPage::from_url(u.as_str()) {
+                    self.commit_with_kind(ti, p.url(), p.title(), TabContent::Shell(p), kind);
+                }
                 return;
             }
             _ => {
@@ -1340,6 +2129,7 @@ impl Browser {
                     u.as_str(),
                     "This kind of address cannot be opened.",
                     kind,
+                    ErrorKind::Address,
                 );
             }
         }
@@ -1369,6 +2159,7 @@ impl Browser {
             net_req: req,
             nav: None,
             renderer_body: None,
+            https_first: false,
         });
         if ti == self.active {
             self.set_title();
@@ -1410,10 +2201,11 @@ impl Browser {
         }
     }
 
-    fn fail_now(&mut self, ti: usize, url: &str, reason: &str, kind: NavKind) {
+    fn fail_now(&mut self, ti: usize, url: &str, reason: &str, kind: NavKind, error: ErrorKind) {
         let content = TabContent::Error {
             url: url.to_owned(),
             reason: reason.to_owned(),
+            kind: error,
         };
         self.commit_with_kind(ti, url, "", content, kind);
     }
@@ -1422,7 +2214,37 @@ impl Browser {
         let Some(p) = self.tabs.get_mut(ti).and_then(|t| t.loading.take()) else {
             return;
         };
-        self.fail_now(ti, &p.url, reason, p.kind);
+        self.fail_now(ti, &p.url, reason, p.kind, ErrorKind::Network);
+    }
+
+    /// The tab's document request failed with `error`: the error page of its kind. A typed
+    /// host whose `https://` cannot be reached securely asks whether to open `http://`.
+    fn fail_net(&mut self, ti: usize, error: NetError) {
+        let Some(p) = self.tabs.get_mut(ti).and_then(|t| t.loading.take()) else {
+            return;
+        };
+        let not_secure = matches!(
+            error,
+            NetError::Connect | NetError::Tls | NetError::Timeout | NetError::Certificate
+        );
+        let insecure = if p.https_first && not_secure {
+            p.url
+                .strip_prefix("https://")
+                .map(|rest| format!("http://{rest}"))
+        } else {
+            None
+        };
+        let kind = match (&insecure, error) {
+            (Some(_), _) => ErrorKind::HttpsFirst,
+            (None, NetError::Certificate) => ErrorKind::Certificate,
+            (None, _) => ErrorKind::Network,
+        };
+        self.fail_now(ti, &p.url, net_reason(error), p.kind, kind);
+        if let Some(http) = insecure.filter(|_| ti == self.active) {
+            self.prompt = Some(http);
+            self.prompt_note = PROMPT_NO_HTTPS;
+            self.redraw_chrome();
+        }
     }
 
     /// A navigation committed (by the renderer, or a browser page).
@@ -1445,6 +2267,9 @@ impl Browser {
         let Some(tab) = self.tabs.get_mut(ti) else {
             return;
         };
+        self.session_dirty = true;
+        self.page_dirty = true;
+        self.star_dirty = true;
         tab.loading = None;
         match kind {
             NavKind::New => tab.history.push(url, title),
@@ -1526,10 +2351,22 @@ impl Browser {
             Typed::Nothing => {}
             Typed::Open(url) => {
                 let ti = self.active;
+                // The address bar added the scheme to a typed host (HTTPS-first).
+                let guessed = url.starts_with("https://")
+                    && !text
+                        .trim_start()
+                        .get(..6)
+                        .is_some_and(|s| s.eq_ignore_ascii_case("https:"));
                 self.navigate(ti, url, NavKind::New, NetMethod::Get, None);
+                if guessed {
+                    if let Some(p) = self.tabs.get_mut(ti).and_then(|t| t.loading.as_mut()) {
+                        p.https_first = true;
+                    }
+                }
             }
             Typed::Ask(url) => {
                 self.prompt = Some(url);
+                self.prompt_note = PROMPT_NOT_URL;
                 self.redraw_chrome();
             }
             Typed::Invalid => {
@@ -1538,7 +2375,13 @@ impl Browser {
                 self.cancel_loading(ti, false);
                 self.address.focused = false;
                 self.focus = Focus::Content;
-                self.fail_now(ti, &t, "This is not a valid web address.", NavKind::New);
+                self.fail_now(
+                    ti,
+                    &t,
+                    "This is not a valid web address.",
+                    NavKind::New,
+                    ErrorKind::Address,
+                );
             }
         }
     }
@@ -1550,8 +2393,12 @@ impl Browser {
         if self.tabs.len() >= MAX_TABS {
             return None;
         }
-        let id = TabId(self.next_tab);
-        self.next_tab = self.next_tab.wrapping_add(1).max(1);
+        let mut id = TabId(self.next_tab);
+        while self.tabs.iter().any(|t| t.id == id) {
+            id = TabId(id.0.wrapping_add(1).max(1));
+        }
+        self.next_tab = id.0.wrapping_add(1).max(1);
+        self.session_dirty = true;
         self.tabs.push(Tab::new(id));
         let ti = self.tabs.len() - 1;
         if activate {
@@ -1582,6 +2429,9 @@ impl Browser {
         self.prompt = None;
         self.drag = None;
         self.capture = false;
+        self.session_dirty = true;
+        self.page_dirty = true;
+        self.star_dirty = true;
         let t = &self.tabs[ti];
         let shown = t.loading.as_ref().map_or(t.url.clone(), |p| p.url.clone());
         self.address.set(&shown);
@@ -1593,6 +2443,15 @@ impl Browser {
         }
         self.set_title();
         self.redraw_all();
+        // A tab restored from the session loads when it is first shown.
+        let t = &self.tabs[ti];
+        if t.content == TabContent::Discarded && t.loading.is_none() {
+            if self.started {
+                self.reload(ti);
+            } else {
+                self.restore_pending = true;
+            }
+        }
     }
 
     fn close_tab(&mut self, ti: usize) {
@@ -1618,6 +2477,7 @@ impl Browser {
             self.drop_net_request(req, true);
         }
         self.tabs.remove(ti);
+        self.session_dirty = true;
         if self.tabs.is_empty() {
             self.active = 0;
             self.out.push(ShellEffect::Exit);
@@ -1657,6 +2517,7 @@ impl Browser {
         let active = self.tabs.get(self.active).map(|t| t.id);
         let t = self.tabs.remove(ti);
         self.tabs.insert(to, t);
+        self.session_dirty = true;
         if let Some(i) = active.and_then(|a| self.tab_index(a)) {
             self.active = i;
         }
@@ -1672,6 +2533,7 @@ impl Browser {
         t.pinned = pinned;
         let at = self.tabs.iter().filter(|t| t.pinned).count();
         self.tabs.insert(at, t);
+        self.session_dirty = true;
         if let Some(i) = active.and_then(|a| self.tab_index(a)) {
             self.active = i;
         }
@@ -1785,7 +2647,28 @@ impl Browser {
             } => {
                 let (x, y) = (pos.x.div_euclid(64), pos.y.div_euclid(64));
                 let (layout, pinned) = self.layout();
-                let hit = layout.hit(x, y, &pinned, self.active, self.prompt.is_some());
+                if self.suggestions_shown() && button == MouseButton::Primary {
+                    let rows = layout.suggestion_rows(self.suggestions.len());
+                    if let Some(i) = rows.iter().position(|r| r.contains(x, y)) {
+                        return self.open_suggestion(i);
+                    }
+                }
+                let mut hit = layout.hit(x, y, &pinned, self.active, self.prompt.is_some());
+                if hit == Hit::Star && (self.star.is_none() || self.address.focused) {
+                    hit = Hit::Address;
+                }
+                if hit == Hit::Content {
+                    if let Some(i) = (0..self.bars.len()).find(|i| self.bar_rect(*i).contains(x, y))
+                    {
+                        if button == MouseButton::Primary {
+                            self.click_bar(i, x, y);
+                        }
+                        return;
+                    }
+                    if button == MouseButton::Primary && self.click_page(x, y) {
+                        return;
+                    }
+                }
                 if self.prompt.is_some()
                     && !matches!(
                         hit,
@@ -1843,6 +2726,7 @@ impl Browser {
                             self.set_focus(Focus::Address);
                         }
                     }
+                    Hit::Star => self.command(Command::ToggleBookmark),
                     Hit::PromptOpen => self.command(Command::AcceptPrompt),
                     Hit::PromptCancel => self.command(Command::DismissPrompt),
                     Hit::Prompt | Hit::Chrome => {}
@@ -1943,6 +2827,7 @@ impl Browser {
                     "w" if ctrl => Some(Command::CloseTab(active)),
                     "l" if ctrl => Some(Command::FocusAddress),
                     "d" if alt && !ctrl => Some(Command::FocusAddress),
+                    "d" if ctrl => Some(Command::ToggleBookmark),
                     "r" if ctrl => Some(Command::Reload),
                     "c" if ctrl => Some(Command::Copy),
                     "x" if ctrl => Some(Command::Cut),
@@ -1994,8 +2879,23 @@ impl Browser {
                     if self.prompt.is_some() {
                         return self.command(Command::AcceptPrompt);
                     }
+                    if let Some(i) = self.suggestion.filter(|_| self.suggestions_shown()) {
+                        return self.open_suggestion(i);
+                    }
                     let text = self.address.text.clone();
                     return self.submit(&text);
+                }
+                NamedKey::ArrowDown | NamedKey::ArrowUp if self.suggestions_shown() => {
+                    let count = self.suggestions.len().max(1);
+                    let down = matches!(n, NamedKey::ArrowDown);
+                    self.suggestion = Some(match self.suggestion {
+                        None if down => 0,
+                        None => count - 1,
+                        Some(i) if down => (i + 1) % count,
+                        Some(i) => (i + count - 1) % count,
+                    });
+                    self.redraw_chrome();
+                    return;
                 }
                 NamedKey::Escape => {
                     if self.prompt.is_some() {
@@ -2172,6 +3072,570 @@ impl Browser {
                 }
             }
             Command::Quit => self.out.push(ShellEffect::Exit),
+            Command::ToggleBookmark => self.toggle_bookmark(),
+            Command::UpdateResult(status) => {
+                self.update_dismissed = false;
+                self.update = match status {
+                    UpdateStatus::UpToDate | UpdateStatus::Failed => None,
+                    s => Some(s),
+                };
+            }
+            Command::DismissUpdateBar => self.update_dismissed = true,
+            Command::DismissDownloadBar => self.download_bar = false,
+        }
+    }
+
+    /// Bookmark the active page, or remove its bookmarks.
+    fn toggle_bookmark(&mut self) {
+        let Some(t) = self.tabs.get(self.active) else {
+            return;
+        };
+        if t.content != TabContent::Page || !is_web(&t.url) {
+            return;
+        }
+        let (url, title) = (t.url.clone(), t.title.clone());
+        if self.profile.is_bookmarked(&url) {
+            self.profile.remove_bookmarks(&url);
+        } else {
+            let now = self.wall_ms();
+            self.profile.add_bookmark(&url, &title, now);
+        }
+        self.star_dirty = true;
+        self.page_dirty = true;
+    }
+
+    /// Open suggestion `i` in the active tab.
+    fn open_suggestion(&mut self, i: usize) {
+        let Some(url) = self.suggestions.get(i).map(|v| v.url.clone()) else {
+            return;
+        };
+        let ti = self.active;
+        self.navigate(ti, url, NavKind::New, NetMethod::Get, None);
+    }
+
+    /// A primary click at (`x`, `y`) on bar `i`.
+    fn click_bar(&mut self, i: usize, x: i32, y: i32) {
+        let Some(bar) = self.bars.get(i) else {
+            return;
+        };
+        let rects = chrome::bar_rects(&self.fonts, self.bar_rect(i), bar);
+        let close = rects.last().copied().unwrap_or_default();
+        let action = if close.contains(x, y) {
+            Some(bar.close)
+        } else {
+            bar.items
+                .iter()
+                .zip(&rects)
+                .find(|(_, r)| r.contains(x, y))
+                .and_then(|(it, _)| it.action)
+        };
+        match action {
+            Some(BarAction::ShowDownloads) => {
+                self.open_tab(Some(ShellPage::Downloads.url().to_owned()), true);
+            }
+            Some(BarAction::OpenDownloadsFolder) => self.open_downloads_folder(),
+            Some(BarAction::CloseDownloads) => self.download_bar = false,
+            Some(BarAction::Restart) => self
+                .out
+                .push(ShellEffect::System(SystemRequest::RestartToUpdate)),
+            Some(BarAction::CloseUpdate) => self.update_dismissed = true,
+            None => {}
+        }
+    }
+
+    /// A primary click at (`x`, `y`) on the browser page: `true` if it hit an action.
+    fn click_page(&mut self, x: i32, y: i32) -> bool {
+        let Some(page) = self.page.as_ref() else {
+            return false;
+        };
+        let rects = chrome::page_rects(&self.fonts, self.content_rect(), page);
+        let action = page
+            .lines
+            .iter()
+            .zip(&rects)
+            .find(|(l, r)| l.action.is_some() && r.contains(x, y))
+            .and_then(|(l, _)| l.action.clone());
+        let ti = self.active;
+        match action {
+            Some(PageAction::Open(url)) => {
+                self.navigate(ti, url, NavKind::New, NetMethod::Get, None);
+            }
+            Some(PageAction::Reload) => self.reload(ti),
+            Some(PageAction::OpenDownloadsFolder) => self.open_downloads_folder(),
+            None => return false,
+        }
+        true
+    }
+
+    /// Ask the embedder to show the folder of the newest finished download (else the
+    /// downloads folder).
+    fn open_downloads_folder(&mut self) {
+        let newest = self
+            .downloads
+            .iter()
+            .rev()
+            .filter(|d| d.info.state == DownloadState::Complete)
+            .find_map(|d| d.info.path.as_ref()?.parent().map(PathBuf::from));
+        let dir = newest.or_else(|| self.profile.downloads_dir().map(PathBuf::from));
+        if let Some(dir) = dir {
+            self.out
+                .push(ShellEffect::System(SystemRequest::OpenFolder(dir)));
+        }
+    }
+
+    // ---- After every event -----------------------------------------------------------
+
+    /// Work that follows any event: deferred start-up, the update check, suggestions, the
+    /// bookmark star, the session journal, the browser page and the bars.
+    fn after_event(&mut self) {
+        if !self.started && self.frame_shown {
+            self.started = true;
+            if std::mem::take(&mut self.restore_pending) {
+                let ti = self.active;
+                if self
+                    .tabs
+                    .get(ti)
+                    .is_some_and(|t| t.content == TabContent::Discarded && t.loading.is_none())
+                {
+                    self.reload(ti);
+                }
+            }
+        }
+        self.maybe_check_update();
+        self.refresh_suggestions();
+        self.refresh_star();
+        self.write_journal();
+        if self.channels.len() != self.page_channels {
+            self.page_channels = self.channels.len();
+            self.page_dirty = true;
+        }
+        let shown = self
+            .tabs
+            .get(self.active)
+            .map(|t| (t.id, t.content.clone()));
+        if shown != self.page_for {
+            self.page_for = shown;
+            self.page_dirty = true;
+        }
+        self.refresh_page();
+        self.refresh_bars();
+    }
+
+    fn maybe_check_update(&mut self) {
+        if !self.started {
+            return;
+        }
+        let now = self.wall_ms();
+        let due = match self.last_update_check {
+            None => true,
+            // A clock set back checks again.
+            Some(last) => now >= last.saturating_add(UPDATE_INTERVAL_MS) || now < last,
+        };
+        if due {
+            self.last_update_check = Some(now);
+            self.profile.set_setting_int(LAST_UPDATE_CHECK, now);
+            self.out
+                .push(ShellEffect::System(SystemRequest::CheckForUpdate));
+        }
+    }
+
+    fn refresh_suggestions(&mut self) {
+        let editing = self.focus == Focus::Address
+            && self.address.focused
+            && !self.address.all_selected
+            && self.prompt.is_none();
+        let text = if editing {
+            self.address.text.trim().to_owned()
+        } else {
+            String::new()
+        };
+        if text == self.suggest_text {
+            return;
+        }
+        let old = self.suggestions.len();
+        self.suggest_text = text;
+        self.suggestion = None;
+        self.suggestions = if self.suggest_text.is_empty() {
+            Vec::new()
+        } else {
+            let t = self.suggest_text.clone();
+            self.profile.suggest(&t, MAX_SUGGESTIONS)
+        };
+        let n = old.max(self.suggestions.len());
+        if n > 0 {
+            let bottom = self.suggestions_bottom(n);
+            self.out.push(ShellEffect::Redraw(PxRect::new(
+                0,
+                0,
+                self.size.width,
+                bottom,
+            )));
+        }
+    }
+
+    fn refresh_star(&mut self) {
+        let url = self
+            .tabs
+            .get(self.active)
+            .and_then(|t| (t.content == TabContent::Page && is_web(&t.url)).then(|| t.url.clone()));
+        let url = url.filter(|_| self.started);
+        if !self.star_dirty && url.as_deref().unwrap_or("") == self.star_url {
+            return;
+        }
+        self.star_dirty = false;
+        let star = url.as_deref().map(|u| self.profile.is_bookmarked(u));
+        self.star_url = url.unwrap_or_default();
+        if star != self.star {
+            self.star = star;
+            self.redraw_chrome();
+        }
+    }
+
+    /// The session snapshot of tab `ti` (at most `MAX_ENTRIES_PER_TAB` entries around the
+    /// current one; scroll and form state are not journaled yet).
+    fn snapshot(&self, ti: usize) -> Option<TabSnapshot> {
+        let t = self.tabs.get(ti)?;
+        let all = t.history.entries();
+        let cur = t.history.index().min(all.len().saturating_sub(1));
+        let start = cur.saturating_sub(MAX_ENTRIES_PER_TAB - 1);
+        let end = all.len().min(start + MAX_ENTRIES_PER_TAB);
+        let entries = all
+            .get(start..end)
+            .unwrap_or_default()
+            .iter()
+            .map(|e| SessionEntry {
+                url: if e.url.len() > patina_store::MAX_URL_BYTES {
+                    "about:blank".into()
+                } else {
+                    e.url.clone()
+                },
+                title: clip(&e.title, patina_store::MAX_TITLE_BYTES),
+                scroll_x: 0,
+                scroll_y: 0,
+                form_state: Vec::new(),
+            })
+            .collect();
+        Some(TabSnapshot {
+            id: u64::from(t.id.0),
+            order: u32::try_from(ti).unwrap_or(u32::MAX),
+            pinned: t.pinned,
+            current: cur - start,
+            entries,
+        })
+    }
+
+    /// Bring the profile's session journal up to date (only what changed is written).
+    fn write_journal(&mut self) {
+        if !self.session_dirty || !self.profile.has_session() {
+            return;
+        }
+        self.session_dirty = false;
+        let snaps: Vec<TabSnapshot> = (0..self.tabs.len())
+            .filter_map(|i| self.snapshot(i))
+            .collect();
+        let live: Vec<u64> = snaps.iter().map(|s| s.id).collect();
+        let gone: Vec<u64> = self
+            .journaled
+            .keys()
+            .filter(|id| !live.contains(*id))
+            .copied()
+            .collect();
+        for id in gone {
+            self.profile.remove_session_tab(id);
+            self.journaled.remove(&id);
+        }
+        for s in snaps {
+            if self.journaled.get(&s.id) != Some(&s) {
+                self.profile.put_session_tab(&s);
+                self.journaled.insert(s.id, s);
+            }
+        }
+        let selected = self.tabs.get(self.active).map(|t| u64::from(t.id.0));
+        if selected != self.journaled_selected {
+            self.profile.set_session_selected(selected);
+            self.journaled_selected = selected;
+        }
+    }
+
+    fn mark_history_changed(&mut self) {
+        if matches!(
+            self.tabs.get(self.active).map(|t| &t.content),
+            Some(TabContent::Shell(ShellPage::History))
+        ) {
+            self.page_dirty = true;
+        }
+    }
+
+    /// Rebuild the browser page of the active tab; a changed page is drawn again.
+    fn refresh_page(&mut self) {
+        if !self.page_dirty {
+            return;
+        }
+        self.page_dirty = false;
+        let page = self.build_page();
+        if page != self.page {
+            self.page = page;
+            let r = self.content_rect();
+            self.out.push(ShellEffect::Redraw(r));
+        }
+    }
+
+    fn build_page(&mut self) -> Option<PageView> {
+        let t = self.tabs.get(self.active)?;
+        let line = PageLine::new;
+        let lines = match t.content.clone() {
+            TabContent::Page => return None,
+            TabContent::Blank | TabContent::Discarded => {
+                return Some(PageView {
+                    white: true,
+                    lines: Vec::new(),
+                });
+            }
+            TabContent::NewTab => vec![
+                line(LineStyle::Heading, "New tab"),
+                line(LineStyle::Dim, "Type a web address in the bar above."),
+            ],
+            TabContent::Error { url, reason, kind } => match kind {
+                ErrorKind::Address => vec![
+                    line(LineStyle::Heading, "This page could not be opened"),
+                    line(LineStyle::Dim, &url),
+                    line(LineStyle::Dim, &reason),
+                ],
+                ErrorKind::Network => vec![
+                    line(LineStyle::Heading, "This page could not be opened"),
+                    line(LineStyle::Dim, &url),
+                    line(LineStyle::Dim, &reason),
+                    PageLine::action(LineStyle::Button, "Try again", PageAction::Reload),
+                ],
+                ErrorKind::Certificate => vec![
+                    line(LineStyle::Heading, "This connection is not private"),
+                    line(LineStyle::Dim, &url),
+                    line(LineStyle::Text, &reason),
+                    line(
+                        LineStyle::Text,
+                        "Someone may be pretending to be this site. The page was not loaded.",
+                    ),
+                    PageLine::action(LineStyle::Button, "Try again", PageAction::Reload),
+                ],
+                ErrorKind::HttpsFirst => vec![
+                    line(LineStyle::Heading, "This site has no secure connection"),
+                    line(LineStyle::Dim, &url),
+                    line(LineStyle::Dim, &reason),
+                    line(
+                        LineStyle::Text,
+                        "The question above opens it without a secure connection.",
+                    ),
+                ],
+            },
+            TabContent::Crashed => vec![
+                line(LineStyle::Heading, "This page stopped working"),
+                line(LineStyle::Dim, "Reload to try again."),
+                PageLine::action(LineStyle::Button, "Reload", PageAction::Reload),
+            ],
+            TabContent::Shell(p) => self.shell_page(p),
+        };
+        Some(PageView {
+            white: false,
+            lines,
+        })
+    }
+
+    fn shell_page(&mut self, page: ShellPage) -> Vec<PageLine> {
+        let mut lines = vec![PageLine::new(LineStyle::Heading, page.title())];
+        match page {
+            ShellPage::History => {
+                let items = self.profile.recent_history(MAX_PAGE_ITEMS);
+                if items.is_empty() {
+                    lines.push(PageLine::new(LineStyle::Dim, "No pages visited yet."));
+                }
+                for v in items {
+                    let text = if v.title.is_empty() {
+                        v.url.clone()
+                    } else {
+                        format!("{}  -  {}", v.title, v.url)
+                    };
+                    lines.push(PageLine::action(
+                        LineStyle::Link,
+                        &text,
+                        PageAction::Open(v.url),
+                    ));
+                }
+            }
+            ShellPage::Bookmarks => {
+                let items = self.profile.bookmarks(MAX_PAGE_ITEMS);
+                if items.is_empty() {
+                    lines.push(PageLine::new(
+                        LineStyle::Dim,
+                        "No bookmarks yet: the star in the address bar adds one.",
+                    ));
+                }
+                for b in items {
+                    let text = if b.title.is_empty() {
+                        b.url.clone()
+                    } else {
+                        format!("{}  -  {}", b.title, b.url)
+                    };
+                    lines.push(PageLine::action(
+                        LineStyle::Link,
+                        &text,
+                        PageAction::Open(b.url),
+                    ));
+                }
+            }
+            ShellPage::Downloads => {
+                if self.profile.downloads_dir().is_some() {
+                    lines.push(PageLine::action(
+                        LineStyle::Button,
+                        "Open folder",
+                        PageAction::OpenDownloadsFolder,
+                    ));
+                }
+                let records = self.profile.downloads(MAX_PAGE_ITEMS);
+                // This run's downloads first (newest first), with live progress; then the
+                // profile's older ones.
+                let live: Vec<DownloadInfo> = self
+                    .downloads
+                    .iter()
+                    .rev()
+                    .map(|d| d.info.clone())
+                    .collect();
+                let mut shown = 0usize;
+                for d in &live {
+                    lines.push(PageLine::new(LineStyle::Text, &download_line(d)));
+                    shown += 1;
+                }
+                for r in records {
+                    if shown >= MAX_PAGE_ITEMS {
+                        break;
+                    }
+                    if r.id != 0 && live.iter().any(|d| d.id == r.id) {
+                        continue;
+                    }
+                    let info = DownloadInfo {
+                        id: r.id,
+                        name: std::path::Path::new(&r.target_path)
+                            .file_name()
+                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+                        url: r.url,
+                        path: None,
+                        state: r.state,
+                        received: r.received_bytes,
+                        total: r.total_bytes,
+                    };
+                    lines.push(PageLine::new(LineStyle::Text, &download_line(&info)));
+                    shown += 1;
+                }
+                if shown == 0 {
+                    lines.push(PageLine::new(LineStyle::Dim, "No downloads."));
+                }
+            }
+            ShellPage::Sandbox => {
+                let in_process = self.pools.is_none();
+                lines.push(PageLine::new(
+                    LineStyle::Text,
+                    "Browser process: not sandboxed (it hands out what the others may use)",
+                ));
+                lines.push(PageLine::new(
+                    LineStyle::Text,
+                    "Network process: not reported",
+                ));
+                let mut sites: Vec<&str> =
+                    self.channels.values().map(|c| c.site.as_str()).collect();
+                sites.sort_unstable();
+                sites.dedup();
+                if sites.is_empty() {
+                    lines.push(PageLine::new(LineStyle::Dim, "No renderer is running."));
+                }
+                for site in sites.into_iter().take(MAX_PAGE_ITEMS) {
+                    let level = sandbox_text(self.sandbox.get(site), in_process);
+                    lines.push(PageLine::new(
+                        LineStyle::Text,
+                        &format!("Renderer for {site}: {level}"),
+                    ));
+                }
+            }
+        }
+        lines
+    }
+
+    /// The bars to show, bottom first; changes are drawn again.
+    fn refresh_bars(&mut self) {
+        let mut bars = Vec::new();
+        if self.download_bar {
+            if let Some(d) = self.downloads.last() {
+                let name = if d.info.name.is_empty() {
+                    d.info.url.as_str()
+                } else {
+                    d.info.name.as_str()
+                };
+                let mut items = vec![BarItem {
+                    text: format!("{name}: {}", download_state_text(&d.info)),
+                    button: false,
+                    action: None,
+                }];
+                if d.info.state == DownloadState::Complete {
+                    items.push(BarItem {
+                        text: "Open folder".into(),
+                        button: true,
+                        action: Some(BarAction::OpenDownloadsFolder),
+                    });
+                }
+                items.push(BarItem {
+                    text: "All downloads".into(),
+                    button: true,
+                    action: Some(BarAction::ShowDownloads),
+                });
+                bars.push(BarView {
+                    items,
+                    close: BarAction::CloseDownloads,
+                });
+            }
+        }
+        if !self.update_dismissed {
+            let items = match &self.update {
+                Some(UpdateStatus::Available(v)) => vec![BarItem {
+                    text: format!(
+                        "Update available: version {v}. It is downloaded in the background."
+                    ),
+                    button: false,
+                    action: None,
+                }],
+                Some(UpdateStatus::Staged(v)) => vec![
+                    BarItem {
+                        text: format!("Restart to finish updating to version {v}."),
+                        button: false,
+                        action: None,
+                    },
+                    BarItem {
+                        text: "Restart".into(),
+                        button: true,
+                        action: Some(BarAction::Restart),
+                    },
+                ],
+                _ => Vec::new(),
+            };
+            if !items.is_empty() {
+                bars.push(BarView {
+                    items,
+                    close: BarAction::CloseUpdate,
+                });
+            }
+        }
+        if bars == self.bars {
+            return;
+        }
+        let n = bars.len().max(self.bars.len());
+        self.bars = bars;
+        if n > 0 {
+            let top = self.bar_rect(n - 1);
+            let bottom = self.size.height;
+            let r = PxRect::new(
+                0,
+                top.y,
+                self.size.width,
+                bottom.saturating_sub(top.y.max(0) as u32),
+            );
+            self.out.push(ShellEffect::Redraw(r));
         }
     }
 
@@ -2185,10 +3649,18 @@ impl Browser {
         if is_empty(clip) {
             return;
         }
+        self.frame_shown = true;
         let content = self.content_rect();
         let area = intersect(clip, content);
         if !is_empty(area) {
             self.composite_content(out, content, area);
+            let rects: Vec<PxRect> = (0..self.bars.len()).map(|i| self.bar_rect(i)).collect();
+            for (bar, r) in self.bars.iter().zip(rects) {
+                let vis = intersect(intersect(r, area), content);
+                if !is_empty(vis) {
+                    chrome::draw_bar(out, r, bar, &mut self.fonts, vis);
+                }
+            }
         }
         let tabs: Vec<TabView> = self
             .tabs
@@ -2210,6 +3682,7 @@ impl Browser {
                         t.loading.is_some(),
                     )
                 });
+        let suggestions: Vec<(String, String)> = self.suggestions();
         let view = ChromeView {
             tabs: &tabs,
             active: self.active,
@@ -2218,6 +3691,10 @@ impl Browser {
             loading,
             address: &self.address,
             prompt: self.prompt.as_deref(),
+            prompt_note: self.prompt_note,
+            star: self.star,
+            suggestions: &suggestions,
+            suggestion_selected: self.suggestion,
             now: self.now.0,
         };
         chrome::draw_chrome(out, &view, &mut self.fonts, clip);
@@ -2227,15 +3704,8 @@ impl Browser {
         let Some(tab) = self.tabs.get(self.active) else {
             return;
         };
-        let page = match &tab.content {
-            TabContent::Page => None,
-            TabContent::NewTab => Some(BrowserPage::NewTab),
-            TabContent::Blank => Some(BrowserPage::Blank),
-            TabContent::Error { url, reason } => Some(BrowserPage::Error { url, reason }),
-            TabContent::Crashed => Some(BrowserPage::Crashed),
-        };
-        if let Some(p) = page {
-            chrome::draw_page(out, content, &p, &mut self.fonts, area);
+        if let Some(p) = &self.page {
+            chrome::draw_page(out, content, p, &mut self.fonts, area);
             return;
         }
         out.fill_rect_px(

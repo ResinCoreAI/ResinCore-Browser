@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use patina_ipc::codec::{BoundedString, BoundedVec};
-use patina_ipc::net::{FromNet, NetError, ToNet};
+use patina_ipc::net::{Destination, FromNet, NetError, ToNet};
 use patina_ipc::renderer::Bytes;
 use patina_ipc::types::{BodyId, ReqId};
 
@@ -29,6 +29,8 @@ pub struct FakeResponse {
     pub content_type: String,
     /// Body.
     pub body: Vec<u8>,
+    /// More response headers (name, value), after `Content-Type`.
+    pub headers: Vec<(String, String)>,
 }
 
 impl FakeResponse {
@@ -38,6 +40,7 @@ impl FakeResponse {
             status: 200,
             content_type: "text/html; charset=utf-8".into(),
             body: body.as_bytes().to_vec(),
+            headers: Vec::new(),
         }
     }
 
@@ -47,6 +50,26 @@ impl FakeResponse {
             status: 200,
             content_type: "text/css".into(),
             body: body.as_bytes().to_vec(),
+            headers: Vec::new(),
+        }
+    }
+
+    /// A `200` response of `content_type` with `body`, sent as an attachment named
+    /// `filename` (`Content-Disposition`), or with no such header for `None`.
+    pub fn file(content_type: &str, body: &[u8], filename: Option<&str>) -> FakeResponse {
+        let headers = filename
+            .map(|f| {
+                vec![(
+                    "content-disposition".to_owned(),
+                    format!("attachment; filename=\"{f}\""),
+                )]
+            })
+            .unwrap_or_default();
+        FakeResponse {
+            status: 200,
+            content_type: content_type.to_owned(),
+            body: body.to_vec(),
+            headers,
         }
     }
 }
@@ -54,9 +77,10 @@ impl FakeResponse {
 #[derive(Debug, Default)]
 struct FakeState {
     pages: BTreeMap<String, FakeResponse>,
+    errors: BTreeMap<String, NetError>,
     queue: VecDeque<FromNet>,
-    /// Requests held while paused.
-    held: Vec<(ReqId, String)>,
+    /// Requests held while paused (id, URL, a download).
+    held: Vec<(ReqId, String, bool)>,
     paused: bool,
     next_body: u32,
     chunk: usize,
@@ -88,6 +112,11 @@ impl FakeNet {
         self.add(url, FakeResponse::html(html));
     }
 
+    /// Fail requests for `url` with `error` (instead of [`NetError::Dns`] for unknown URLs).
+    pub fn fail(&self, url: &str, error: NetError) {
+        self.0.borrow_mut().errors.insert(url.to_owned(), error);
+    }
+
     /// Split bodies into chunks of `n` bytes (1..=64 KiB).
     pub fn set_chunk_size(&self, n: usize) {
         self.0.borrow_mut().chunk = n.clamp(1, patina_ipc::MAX_INLINE_BYTES);
@@ -104,8 +133,8 @@ impl FakeNet {
                 std::mem::take(&mut s.held)
             }
         };
-        for (req, url) in held {
-            self.answer(req, &url);
+        for (req, url, download) in held {
+            self.answer(req, &url, download);
         }
     }
 
@@ -119,14 +148,14 @@ impl FakeNet {
         self.0.borrow().cancelled.clone()
     }
 
-    fn answer(&self, req: ReqId, url: &str) {
+    /// Answer `req` for `url`; a `download` request also gets `DownloadProgress` after
+    /// each chunk, as `NetService` sends.
+    fn answer(&self, req: ReqId, url: &str, download: bool) {
         let mut s = self.0.borrow_mut();
         let key = url.split('#').next().unwrap_or(url);
         let Some(page) = s.pages.get(key).cloned() else {
-            s.queue.push_back(FromNet::Failed {
-                req,
-                error: NetError::Dns,
-            });
+            let error = s.errors.get(key).copied().unwrap_or(NetError::Dns);
+            s.queue.push_back(FromNet::Failed { req, error });
             return;
         };
         s.next_body = s.next_body.wrapping_add(1);
@@ -136,6 +165,12 @@ impl FakeNet {
             BoundedString::truncated("content-type"),
             BoundedString::truncated(&page.content_type),
         ));
+        for (name, value) in &page.headers {
+            let _ = headers.push((
+                BoundedString::truncated(name),
+                BoundedString::truncated(value),
+            ));
+        }
         s.queue.push_back(FromNet::Response {
             req,
             url: BoundedString::truncated(key),
@@ -145,9 +180,19 @@ impl FakeNet {
             orb_blocked: false,
         });
         let chunk = s.chunk.max(1);
+        let total = page.body.len() as u64;
+        let mut received = 0u64;
         for part in page.body.chunks(chunk) {
             let bytes = Bytes::Inline(BoundedVec::new(part.to_vec()).unwrap_or_default());
             s.queue.push_back(FromNet::BodyChunk { body, bytes });
+            received += part.len() as u64;
+            if download {
+                s.queue.push_back(FromNet::DownloadProgress {
+                    req,
+                    received,
+                    total: Some(total),
+                });
+            }
         }
         s.queue.push_back(FromNet::BodyEnd { body });
     }
@@ -156,7 +201,13 @@ impl FakeNet {
 impl NetLink for FakeNet {
     fn send(&mut self, msg: ToNet) {
         match msg {
-            ToNet::Fetch { req, url, .. } => {
+            ToNet::Fetch {
+                req,
+                url,
+                destination,
+                ..
+            } => {
+                let download = destination == Destination::Download;
                 let paused = {
                     let mut s = self.0.borrow_mut();
                     s.fetched.push(url.as_str().to_owned());
@@ -166,15 +217,15 @@ impl NetLink for FakeNet {
                     self.0
                         .borrow_mut()
                         .held
-                        .push((req, url.as_str().to_owned()));
+                        .push((req, url.as_str().to_owned(), download));
                 } else {
-                    self.answer(req, url.as_str());
+                    self.answer(req, url.as_str(), download);
                 }
             }
             ToNet::Cancel(req) => {
                 let mut s = self.0.borrow_mut();
                 s.cancelled.push(req);
-                s.held.retain(|(r, _)| *r != req);
+                s.held.retain(|(r, _, _)| *r != req);
                 // Drop queued events of the request (its response and body).
                 let mut body = None;
                 s.queue.retain(|m| match m {
@@ -187,7 +238,9 @@ impl NetLink for FakeNet {
                     FromNet::BodyChunk { body: b, .. } | FromNet::BodyEnd { body: b } => {
                         Some(*b) != body
                     }
-                    FromNet::Failed { req: r, .. } => *r != req,
+                    FromNet::Failed { req: r, .. } | FromNet::DownloadProgress { req: r, .. } => {
+                        *r != req
+                    }
                     _ => true,
                 });
             }
