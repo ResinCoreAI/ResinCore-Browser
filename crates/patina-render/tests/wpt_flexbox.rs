@@ -13,9 +13,10 @@
 //! - `fail` — in scope but failing, with the reason. Counted as a failure.
 //!
 //! A test that fails without a line, or that passes with a `fail` line, fails this test, so
-//! the list never goes stale. Tests that use the Ahem font are skipped with the reason
-//! "needs Ahem" while `crates/patina-text/data/test-fonts` has no Ahem font, and run as soon
-//! as it does.
+//! the list never goes stale. Pages are rendered with the embedded fonts plus the Ahem test
+//! font (`patina_text::font::test_fonts`); if `Ahem.ttf` is missing, tests that use it are
+//! skipped with the reason "needs Ahem". Two rates are reported: over all in-scope tests, and
+//! over those that do not use Ahem.
 //!
 //! Environment (debugging): `PATINA_WPT_FILTER=<substring>` runs only matching tests (the
 //! rate gate is then off), `PATINA_WPT_DUMP=<dir>` writes test and reference PNGs of every
@@ -23,8 +24,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use patina_gfx::Canvas;
+use patina_text::FontSet;
 use patina_render::{LoadOptions, Page, ResourceLoader, Viewport};
 
 /// The pass rate the design asks for (§20.3, L2), over the in-scope tests.
@@ -34,9 +37,11 @@ const MIN_PASS_PERCENT: usize = 90;
 /// usual "no red" test) leave an anti-aliased seam. With `n` boxes under the top one, all at
 /// coverage `c`, the seam differs from the reference by `(1-c)(1-(1-c)^n)` of the colour
 /// difference: at most 64 (n = 1), 98 (n = 2), 120 (n = 3) per channel. Differences up to 128
-/// are tolerated (a test's `<meta name=fuzzy>` can allow more); a box misplaced by a whole
-/// pixel differs by the full colour difference.
+/// are tolerated on pixels that lie on a drawn edge of either image (a test's
+/// `<meta name=fuzzy>` can allow more); elsewhere only [`FLAT_TOLERANCE`].
 const SEAM_TOLERANCE: u8 = 128;
+/// Allowed channel difference away from edges (rounding of blended colours).
+const FLAT_TOLERANCE: u8 = 2;
 const WIDTH: u32 = 800;
 const HEIGHT: u32 = 600;
 
@@ -48,15 +53,14 @@ fn skip_file() -> PathBuf {
     patina_testutil::workspace_root().join("crates/patina-layout/tests/wpt-flexbox-skip.txt")
 }
 
-/// `true` once WP-FT has vendored the Ahem test font.
-fn ahem_available() -> bool {
-    let dir = patina_testutil::workspace_root().join("crates/patina-text/data/test-fonts");
-    std::fs::read_dir(dir).is_ok_and(|entries| {
-        entries.filter_map(|e| e.ok()).any(|e| {
-            let n = e.file_name().to_string_lossy().to_ascii_lowercase();
-            n.starts_with("ahem") && (n.ends_with(".ttf") || n.ends_with(".otf"))
-        })
-    })
+/// The fonts pages are rendered with: the embedded faces plus the Ahem test font of WP-FT
+/// (`crates/patina-text/data/test-fonts/Ahem.ttf`), and whether Ahem is in the set. Without
+/// the file, the embedded faces alone.
+fn fonts() -> (Arc<FontSet>, bool) {
+    match patina_text::font::test_fonts::with_ahem() {
+        Ok(set) => (Arc::new(set), true),
+        Err(_) => (patina_render::embedded_fonts(), false),
+    }
 }
 
 // ------------------------------------------------------------------ tiny HTML scanning
@@ -214,11 +218,12 @@ fn fuzzy(html: &str) -> (u8, usize) {
     out
 }
 
-fn render(root: &Path, path: &Path, html: &str) -> Canvas {
+fn render(root: &Path, path: &Path, html: &str, fonts: &Arc<FontSet>) -> Canvas {
     let doc = patina_html::parse_str(html, &patina_html::ParseOptions::default()).document;
     let loader = Loader { root, page: path };
     let opts = LoadOptions {
         loader: &loader,
+        fonts: Arc::clone(fonts),
         ..LoadOptions::default()
     };
     Page::from_document_with(doc, Viewport::new(WIDTH, HEIGHT), &opts)
@@ -280,19 +285,54 @@ fn read_page(path: &Path) -> Option<String> {
     Some(if xml { xhtml_as_html(&text) } else { text })
 }
 
-/// Pixels whose largest channel difference exceeds `tolerance`, and the largest difference.
-fn differences(a: &[u8], b: &[u8], tolerance: u8) -> (usize, u8) {
-    let mut count = 0;
-    let mut worst = 0;
-    for (p, q) in a.chunks(4).zip(b.chunks(4)) {
-        let d = p
+/// Largest channel difference between pixel `i` of `a` and pixel `j` of `b`.
+fn pixel_diff(a: &[u8], i: usize, b: &[u8], j: usize) -> u8 {
+    match (a.get(i * 4..i * 4 + 4), b.get(j * 4..j * 4 + 4)) {
+        (Some(p), Some(q)) => p
             .iter()
             .zip(q)
             .map(|(x, y)| x.abs_diff(*y))
             .max()
-            .unwrap_or(0);
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// `true` when pixel `i` of `img` (an image `width` pixels wide) differs from one of its four
+/// neighbours by more than `strict`: it lies on a drawn edge.
+fn on_edge(img: &[u8], width: usize, i: usize, strict: u8) -> bool {
+    let (x, len) = (i % width, img.len() / 4);
+    let mut near = [None; 4];
+    if x > 0 {
+        near[0] = Some(i - 1);
+    }
+    if x + 1 < width {
+        near[1] = Some(i + 1);
+    }
+    if i >= width {
+        near[2] = Some(i - width);
+    }
+    if i + width < len {
+        near[3] = Some(i + width);
+    }
+    near.into_iter()
+        .flatten()
+        .any(|j| pixel_diff(img, i, img, j) > strict)
+}
+
+/// Pixels that differ beyond what is allowed, and the largest difference. Away from drawn
+/// edges a pixel may differ by `strict` (a test's fuzzy allowance, at least 2); on an edge of
+/// either image (where the anti-aliased seams live) by `seam`. Flat regions are thus held
+/// close, so a pale box that is missing or misplaced is still caught.
+fn differences(a: &[u8], b: &[u8], width: usize, strict: u8, seam: u8) -> (usize, u8) {
+    let mut count = 0;
+    let mut worst = 0;
+    let n = a.len().min(b.len()) / 4;
+    for i in 0..n {
+        let d = pixel_diff(a, i, b, i);
         worst = worst.max(d);
-        if d > tolerance {
+        if d > seam || (d > strict && !on_edge(a, width, i, strict) && !on_edge(b, width, i, strict))
+        {
             count += 1;
         }
     }
@@ -443,7 +483,12 @@ struct Result {
     blank: bool,
 }
 
-fn run_case(root: &Path, case: &Case, ahem: bool, dump: Option<&Path>) -> Result {
+fn run_case(
+    root: &Path,
+    case: &Case,
+    (fonts, ahem): (&Arc<FontSet>, bool),
+    dump: Option<&Path>,
+) -> Result {
     let result = |outcome| Result {
         outcome,
         ahem: false,
@@ -471,11 +516,13 @@ fn run_case(root: &Path, case: &Case, ahem: bool, dump: Option<&Path>) -> Result
             blank: false,
         };
     }
-    let test = render(root, &case.path, &test_html);
-    let reference = render(root, &case.reference, &ref_html);
+    let test = render(root, &case.path, &test_html, fonts);
+    let reference = render(root, &case.reference, &ref_html, fonts);
     let (tolerance, max_pixels) = fuzzy(&test_html);
-    let tolerance = tolerance.max(SEAM_TOLERANCE);
-    let (count, worst) = differences(&test.to_rgba8(), &reference.to_rgba8(), tolerance);
+    let strict = tolerance.max(FLAT_TOLERANCE);
+    let (a, b) = (test.to_rgba8(), reference.to_rgba8());
+    let width = test.width as usize;
+    let (count, worst) = differences(&a, &b, width, strict, tolerance.max(SEAM_TOLERANCE));
     let same = count <= max_pixels;
     if same != case.mismatch {
         return Result {
@@ -497,7 +544,7 @@ fn run_case(root: &Path, case: &Case, ahem: bool, dump: Option<&Path>) -> Result
     let why = if case.mismatch {
         "renders the same as its mismatch reference".to_owned()
     } else {
-        format!("{count} pixels differ (largest {worst}, fuzzy {tolerance}/{max_pixels})")
+        format!("{count} pixels differ (largest {worst}, fuzzy {strict}/{max_pixels})")
     };
     Result {
         outcome: Outcome::Fail(why),
@@ -512,7 +559,7 @@ fn wpt_css_flexbox_reftests() {
     let cases = discover(&root);
     let filter = std::env::var("PATINA_WPT_FILTER").ok();
     let dump = std::env::var("PATINA_WPT_DUMP").ok().map(PathBuf::from);
-    let ahem = ahem_available();
+    let (fonts, ahem) = fonts();
     let skips = read_skips();
     assert!(
         filter.is_some() || cases.len() >= 900,
@@ -541,9 +588,10 @@ fn wpt_css_flexbox_reftests() {
             .map(|part| {
                 let root = &root;
                 let dump = dump.as_deref();
+                let fonts = &fonts;
                 s.spawn(move || {
                     part.iter()
-                        .map(|c| run_case(root, c, ahem, dump))
+                        .map(|c| run_case(root, c, (fonts, ahem), dump))
                         .collect::<Vec<_>>()
                 })
             })
@@ -554,7 +602,6 @@ fn wpt_css_flexbox_reftests() {
     });
 
     let mut problems = Vec::new();
-    let mut warnings = Vec::new();
     let mut report = String::new();
     // Counts over the in-scope tests: all of them, and those without Ahem.
     let (mut pass, mut total) = (0usize, 0usize);
@@ -589,14 +636,7 @@ fn wpt_css_flexbox_reftests() {
                 (Outcome::Pass, _) => "pass",
                 (_, Some(Expect::Fail)) => "fail",
                 (Outcome::Fail(why) | Outcome::Broken(why), _) => {
-                    // Ahem tests depend on how WP-FT exposes the font: report them, but do
-                    // not fail the run on them until their expectations are recorded.
-                    let line = format!("{}: {why}", case.name);
-                    if r.ahem {
-                        warnings.push(line);
-                    } else {
-                        problems.push(line);
-                    }
+                    problems.push(format!("{}: {why}", case.name));
                     "FAIL"
                 }
             }
@@ -632,12 +672,6 @@ fn wpt_css_flexbox_reftests() {
         pct(pass, total),
         pct(pass_plain, total_plain),
     );
-    if !warnings.is_empty() {
-        println!(
-            "Ahem tests failing (not gated):\n{}",
-            warnings.join("\n")
-        );
-    }
     assert!(
         problems.is_empty(),
         "WPT css-flexbox expectation mismatches:\n{}",
@@ -649,6 +683,29 @@ fn wpt_css_flexbox_reftests() {
             "pass rate {pass_plain}/{total_plain} is below {MIN_PASS_PERCENT}%"
         );
     }
+}
+
+#[test]
+fn comparator_catches_pale_boxes_but_tolerates_seams() {
+    // 8x8 white images; a lightgreen (144,238,144) 4x4 box differs by 111 from white.
+    let white = vec![255u8; 8 * 8 * 4];
+    let mut boxed = white.clone();
+    for y in 2..6 {
+        for x in 2..6 {
+            let i = (y * 8 + x) * 4;
+            boxed[i..i + 3].copy_from_slice(&[144, 238, 144]);
+        }
+    }
+    // A missing pale box: its interior pixels are flat in the reference and differ.
+    let (count, _) = differences(&boxed, &white, 8, FLAT_TOLERANCE, SEAM_TOLERANCE);
+    assert!(count >= 4, "{count}");
+    // A seam: one edge column of the box half covered (blend 50%) differs by ~56, tolerated.
+    let mut seam = boxed.clone();
+    for y in 2..6 {
+        let i = (y * 8 + 1) * 4;
+        seam[i..i + 3].copy_from_slice(&[200, 247, 200]);
+    }
+    assert_eq!(differences(&seam, &boxed, 8, FLAT_TOLERANCE, SEAM_TOLERANCE).0, 0);
 }
 
 #[test]
