@@ -121,10 +121,9 @@ pub(crate) fn intrinsic_content(
         _ => 0,
     };
     let (mut min, mut max) = (0i32, 0i32);
-    let mut n = 0usize;
     let mut items = Vec::new();
     for_each_item(st, b, |c| items.push(c));
-    for c in items {
+    for (n, c) in items.into_iter().enumerate() {
         let (lo, hi) = contribution(st, cache, c);
         if row {
             if n > 0 {
@@ -139,7 +138,6 @@ pub(crate) fn intrinsic_content(
             min = min.max(lo);
             max = max.max(hi);
         }
-        n += 1;
     }
     Some((min.max(0), max.max(min).max(0)))
 }
