@@ -1,4 +1,5 @@
-//! ResinCoreScript front-end: ES2020 lexer and parser (phase-2 design §10).
+//! ResinCoreScript: the ES2020 lexer and parser (phase-2 design §10) and the engine in
+//! [`vm`] (phase-4 design).
 //!
 //! [`parse_script`] and [`parse_module`] turn source text into an [`Ast`] (an arena of
 //! nodes addressed by index, ADR 0010) or a [`SyntaxError`]. The parser:
@@ -30,6 +31,7 @@ mod parser;
 mod unicode;
 #[rustfmt::skip]
 mod unicode_tables;
+pub mod vm;
 
 use std::borrow::Cow;
 use std::fmt;

@@ -1,0 +1,727 @@
+//! [`Runtime`]: one heap, one realm, the register stack and the frames (phase-4 design §5).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::heap::{CONFIGURABLE, Heap, Native, ObjClass, Object, Prop, PropKey, WC};
+use super::interp::{Frame, NativeFn};
+use super::value::{Kind, ObjRef, StrRef, SymRef, Value};
+use crate::{ParseLimits, SyntaxError};
+
+/// Resource limits of one runtime (phase-4 design §14.1).
+#[derive(Clone, Debug)]
+pub struct RuntimeLimits {
+    /// Heap budget in bytes (estimated). Exceeding it after a collection terminates the
+    /// running script.
+    pub max_heap_bytes: usize,
+    /// Deepest JavaScript call stack (frames).
+    pub max_frames: usize,
+    /// Deepest nesting of builtin → JavaScript calls (each uses Rust stack).
+    pub max_native_depth: u32,
+    /// Most registers (values) on the register stack.
+    pub max_registers: usize,
+    /// Interpreter safepoints (back-edges, calls, returns) before termination; `None` for
+    /// no limit.
+    pub max_steps: Option<u64>,
+    /// Collect garbage at every safepoint (tests).
+    pub gc_stress: bool,
+    /// Parser limits for scripts, `eval` and `Function`.
+    pub parse: ParseLimits,
+}
+
+impl Default for RuntimeLimits {
+    fn default() -> Self {
+        RuntimeLimits {
+            max_heap_bytes: 256 * 1024 * 1024,
+            max_frames: 10_000,
+            max_native_depth: 64,
+            max_registers: 1 << 20,
+            max_steps: None,
+            gc_stress: false,
+            parse: ParseLimits::default(),
+        }
+    }
+}
+
+/// Why a script was stopped without a catchable exception.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Termination {
+    /// The interrupt flag was set.
+    Interrupted,
+    /// `max_steps` safepoints were reached.
+    StepLimit,
+    /// The heap budget was exhausted.
+    OutOfMemory,
+}
+
+/// An abrupt completion inside the engine.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Abrupt {
+    Throw(Value),
+    Terminate(Termination),
+}
+
+pub(crate) type JsResult<T> = Result<T, Abrupt>;
+
+/// The result of running a script that did not complete normally.
+#[derive(Debug, Clone)]
+pub enum EvalError {
+    /// The source did not parse (or was too large to compile).
+    Syntax(SyntaxError),
+    /// An uncaught exception: the value and its `String(value)`-style description.
+    Thrown {
+        /// The thrown value (valid until the next collection unless it is rooted).
+        value: Value,
+        /// Description: `name: message` for errors, `String(value)` otherwise.
+        message: String,
+    },
+    /// The script was stopped.
+    Terminated(Termination),
+}
+
+/// Frequently used property names and the well-known symbols.
+pub(crate) struct Names {
+    pub(crate) length: StrRef,
+    pub(crate) prototype: StrRef,
+    pub(crate) constructor: StrRef,
+    pub(crate) name: StrRef,
+    pub(crate) message: StrRef,
+    pub(crate) value: StrRef,
+    pub(crate) done: StrRef,
+    pub(crate) next: StrRef,
+    pub(crate) get: StrRef,
+    pub(crate) set: StrRef,
+    pub(crate) writable: StrRef,
+    pub(crate) enumerable: StrRef,
+    pub(crate) configurable: StrRef,
+    pub(crate) to_string: StrRef,
+    pub(crate) value_of: StrRef,
+    pub(crate) callee: StrRef,
+    pub(crate) caller: StrRef,
+    pub(crate) arguments: StrRef,
+    pub(crate) return_: StrRef,
+    pub(crate) raw: StrRef,
+    pub(crate) to_json: StrRef,
+    pub(crate) index: StrRef,
+    pub(crate) input: StrRef,
+    pub(crate) last_index: StrRef,
+    pub(crate) empty: StrRef,
+    pub(crate) undefined: StrRef,
+    pub(crate) null: StrRef,
+    pub(crate) true_: StrRef,
+    pub(crate) false_: StrRef,
+    pub(crate) object: StrRef,
+    pub(crate) function: StrRef,
+    pub(crate) number: StrRef,
+    pub(crate) string: StrRef,
+    pub(crate) boolean: StrRef,
+    pub(crate) symbol: StrRef,
+    pub(crate) bigint: StrRef,
+    pub(crate) default: StrRef,
+    pub(crate) proto: StrRef,
+    pub(crate) eval: StrRef,
+    pub(crate) this_: StrRef,
+    pub(crate) new_target: StrRef,
+    pub(crate) sym_iterator: SymRef,
+    pub(crate) sym_async_iterator: SymRef,
+    pub(crate) sym_has_instance: SymRef,
+    pub(crate) sym_to_primitive: SymRef,
+    pub(crate) sym_to_string_tag: SymRef,
+    pub(crate) sym_unscopables: SymRef,
+    pub(crate) sym_is_concat_spreadable: SymRef,
+    pub(crate) sym_species: SymRef,
+    pub(crate) sym_match: SymRef,
+    pub(crate) sym_match_all: SymRef,
+    pub(crate) sym_replace: SymRef,
+    pub(crate) sym_search: SymRef,
+    pub(crate) sym_split: SymRef,
+}
+
+/// The intrinsic objects of the realm.
+pub(crate) struct Intrinsics {
+    pub(crate) global: ObjRef,
+    pub(crate) object_proto: ObjRef,
+    pub(crate) function_proto: ObjRef,
+    pub(crate) array_proto: ObjRef,
+    pub(crate) string_proto: ObjRef,
+    pub(crate) number_proto: ObjRef,
+    pub(crate) boolean_proto: ObjRef,
+    pub(crate) symbol_proto: ObjRef,
+    pub(crate) error_proto: ObjRef,
+    pub(crate) type_error_proto: ObjRef,
+    pub(crate) range_error_proto: ObjRef,
+    pub(crate) reference_error_proto: ObjRef,
+    pub(crate) syntax_error_proto: ObjRef,
+    pub(crate) eval_error_proto: ObjRef,
+    pub(crate) uri_error_proto: ObjRef,
+    pub(crate) iterator_proto: ObjRef,
+    pub(crate) array_iter_proto: ObjRef,
+    pub(crate) string_iter_proto: ObjRef,
+    pub(crate) regexp_proto: ObjRef,
+    pub(crate) object_ctor: ObjRef,
+    pub(crate) function_ctor: ObjRef,
+    pub(crate) array_ctor: ObjRef,
+    pub(crate) eval_fn: ObjRef,
+    pub(crate) throw_type_error: ObjRef,
+    pub(crate) array_values: ObjRef,
+}
+
+/// One JavaScript runtime: heap, realm, stacks and limits.
+pub struct Runtime {
+    pub(crate) heap: Heap,
+    pub(crate) stack: Vec<Value>,
+    pub(crate) frames: Vec<Frame>,
+    pub(crate) scope_roots: Vec<Value>,
+    pub(crate) names: Names,
+    pub(crate) intr: Intrinsics,
+    pub(crate) limits: RuntimeLimits,
+    pub(crate) interrupt: Arc<AtomicBool>,
+    pub(crate) steps: u64,
+    pub(crate) native_depth: u32,
+    pub(crate) gc_threshold: usize,
+    /// Global declarative record: name → (value, mutable).
+    pub(crate) global_lex: HashMap<StrRef, (Value, bool)>,
+    /// Symbol registry (`Symbol.for`).
+    pub(crate) symbol_registry: HashMap<StrRef, SymRef>,
+    pub(crate) rng: u64,
+    pub(crate) collections: u64,
+    /// An error from returning out of an entry frame (see `Runtime::run`).
+    pub(crate) escaping: Option<Abrupt>,
+}
+
+pub(crate) const MIN_GC_THRESHOLD: usize = 1 << 20;
+
+impl Runtime {
+    /// A runtime with a fresh realm.
+    pub fn new(limits: RuntimeLimits) -> Runtime {
+        let mut heap = Heap::default();
+        let names = Names::new(&mut heap);
+        let seed = {
+            use std::hash::{BuildHasher, Hasher};
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_u64(0x5EED);
+            h.finish() | 1
+        };
+        // Placeholder intrinsics; `realm::init` fills them before anything runs.
+        let z = ObjRef(0);
+        let intr = Intrinsics {
+            global: z,
+            object_proto: z,
+            function_proto: z,
+            array_proto: z,
+            string_proto: z,
+            number_proto: z,
+            boolean_proto: z,
+            symbol_proto: z,
+            error_proto: z,
+            type_error_proto: z,
+            range_error_proto: z,
+            reference_error_proto: z,
+            syntax_error_proto: z,
+            eval_error_proto: z,
+            uri_error_proto: z,
+            iterator_proto: z,
+            array_iter_proto: z,
+            string_iter_proto: z,
+            regexp_proto: z,
+            object_ctor: z,
+            function_ctor: z,
+            array_ctor: z,
+            eval_fn: z,
+            throw_type_error: z,
+            array_values: z,
+        };
+        let mut rt = Runtime {
+            heap,
+            stack: Vec::new(),
+            frames: Vec::new(),
+            scope_roots: Vec::new(),
+            names,
+            intr,
+            limits,
+            interrupt: Arc::new(AtomicBool::new(false)),
+            steps: 0,
+            native_depth: 0,
+            gc_threshold: MIN_GC_THRESHOLD,
+            global_lex: HashMap::new(),
+            symbol_registry: HashMap::new(),
+            rng: seed,
+            collections: 0,
+            escaping: None,
+        };
+        super::realm::init(&mut rt);
+        rt.collect_garbage();
+        rt
+    }
+
+    /// The flag that stops running scripts at the next safepoint (phase-4 design §14.2).
+    pub fn interrupt_handle(&self) -> Arc<AtomicBool> {
+        self.interrupt.clone()
+    }
+
+    /// Estimated heap bytes in use.
+    pub fn heap_bytes(&self) -> usize {
+        self.heap.bytes
+    }
+
+    /// Number of collections so far.
+    pub fn collections(&self) -> u64 {
+        self.collections
+    }
+
+    /// Seed `Math.random` (tests).
+    pub fn set_random_seed(&mut self, seed: u64) {
+        self.rng = seed | 1;
+    }
+
+    /// Run `src` as a classic script in the global scope and return its completion value.
+    pub fn eval_script(&mut self, src: &str) -> Result<Value, EvalError> {
+        self.interrupt.store(false, Ordering::Relaxed);
+        self.steps = 0;
+        let r = match self.compile_script(src) {
+            Ok(f) => self.run_script_code(f),
+            Err(e) => return Err(EvalError::Syntax(e)),
+        };
+        self.scope_roots.clear();
+        match r {
+            Ok(v) => Ok(v),
+            Err(Abrupt::Throw(v)) => {
+                let message = self.describe_exception(v);
+                Err(EvalError::Thrown { value: v, message })
+            }
+            Err(Abrupt::Terminate(t)) => Err(EvalError::Terminated(t)),
+        }
+    }
+
+    /// `String(v)` for display, never running user code (objects are described, not
+    /// converted).
+    pub fn display(&mut self, v: Value) -> String {
+        match v.kind() {
+            Kind::String(s) => self.rust_string(s),
+            Kind::Object(o) => {
+                if self.is_error_object(o) {
+                    self.describe_exception(v)
+                } else if self.is_callable(v) {
+                    "function".into()
+                } else if matches!(
+                    self.heap.obj(o).map(|o| &o.class),
+                    Some(ObjClass::Array { .. })
+                ) {
+                    "[object Array]".into()
+                } else {
+                    "[object Object]".into()
+                }
+            }
+            Kind::Symbol(s) => {
+                let d = self
+                    .heap
+                    .symbols
+                    .get(s.0)
+                    .map(|s| s.description)
+                    .unwrap_or(Value::UNDEFINED);
+                match d.as_string() {
+                    Some(d) => format!("Symbol({})", self.rust_string(d)),
+                    None => "Symbol()".into(),
+                }
+            }
+            _ => self.primitive_to_string(v),
+        }
+    }
+
+    /// Collect garbage now.
+    pub fn collect_garbage(&mut self) {
+        super::gc::collect(self);
+    }
+
+    pub(crate) fn describe_exception(&mut self, v: Value) -> String {
+        if let Some(o) = v.as_object() {
+            if self.is_error_object(o) || self.heap.obj(o).is_some() {
+                let name = self.get_raw_data(o, PropKey::Str(self.names.name));
+                let msg = self.get_raw_data(o, PropKey::Str(self.names.message));
+                let name = name
+                    .and_then(Value::as_string)
+                    .map(|s| self.rust_string(s))
+                    .unwrap_or_else(|| "Error".into());
+                let msg = msg
+                    .and_then(Value::as_string)
+                    .map(|s| self.rust_string(s))
+                    .unwrap_or_default();
+                return if msg.is_empty() {
+                    name
+                } else {
+                    format!("{name}: {msg}")
+                };
+            }
+        }
+        self.display(v)
+    }
+
+    /// Value of a data property found on `o` or its prototypes, without calling getters.
+    pub(crate) fn get_raw_data(&self, o: ObjRef, key: PropKey) -> Option<Value> {
+        let mut cur = Some(o);
+        let mut hops = 0;
+        while let Some(r) = cur {
+            let obj = self.heap.obj(r)?;
+            if let Some(p) = obj.props.get(key) {
+                return match p.slot {
+                    super::heap::Slot::Data(v) => Some(v),
+                    super::heap::Slot::Accessor(..) => None,
+                };
+            }
+            cur = obj.proto;
+            hops += 1;
+            if hops > 10_000 {
+                return None;
+            }
+        }
+        None
+    }
+
+    pub(crate) fn is_error_object(&self, o: ObjRef) -> bool {
+        matches!(self.heap.obj(o).map(|o| &o.class), Some(ObjClass::Error))
+    }
+
+    // ---- allocation helpers (results are rooted in the current native scope) ----
+
+    #[inline]
+    pub(crate) fn root(&mut self, v: Value) -> Value {
+        if !v.is_number() && v.kind() != Kind::Undefined {
+            self.scope_roots.push(v);
+        }
+        v
+    }
+
+    pub(crate) fn alloc_obj(&mut self, proto: Option<ObjRef>, class: ObjClass) -> ObjRef {
+        let r = self.heap.alloc_object(Object::new(proto, class));
+        self.scope_roots.push(Value::object(r));
+        r
+    }
+
+    pub(crate) fn new_object(&mut self) -> ObjRef {
+        let p = self.intr.object_proto;
+        self.alloc_obj(Some(p), ObjClass::Ordinary)
+    }
+
+    pub(crate) fn new_array(&mut self, items: Vec<Value>) -> ObjRef {
+        let p = self.intr.array_proto;
+        let len = items.len() as u32;
+        self.alloc_obj(
+            Some(p),
+            ObjClass::Array {
+                dense: items,
+                length: len,
+                length_writable: true,
+            },
+        )
+    }
+
+    pub(crate) fn new_string_units(&mut self, units: Vec<u16>) -> StrRef {
+        let r = self.heap.alloc_string(units.into_boxed_slice());
+        self.scope_roots.push(Value::string(r));
+        r
+    }
+
+    pub(crate) fn new_str(&mut self, s: &str) -> Value {
+        Value::string(self.new_string_units(s.encode_utf16().collect()))
+    }
+
+    pub(crate) fn intern(&mut self, s: &str) -> StrRef {
+        self.heap.intern_str(s)
+    }
+
+    pub(crate) fn key(&mut self, s: &str) -> PropKey {
+        let units: Vec<u16> = s.encode_utf16().collect();
+        self.key_from_units(&units)
+    }
+
+    pub(crate) fn key_from_units(&mut self, units: &[u16]) -> PropKey {
+        if let Some(i) = array_index_of(units) {
+            return PropKey::Index(i);
+        }
+        PropKey::Str(self.heap.intern(units))
+    }
+
+    pub(crate) fn rust_string(&self, s: StrRef) -> String {
+        String::from_utf16_lossy(self.heap.str_units(s))
+    }
+
+    pub(crate) fn native_fn(&mut self, name: &str, length: u32, f: NativeFn, ctor: bool) -> ObjRef {
+        let p = self.intr.function_proto;
+        let o = self.alloc_obj(
+            Some(p),
+            ObjClass::Native(Native {
+                f,
+                ctor,
+                data: Value::UNDEFINED,
+            }),
+        );
+        let len_key = PropKey::Str(self.names.length);
+        let name_key = PropKey::Str(self.names.name);
+        let name_v = Value::string(self.intern(name));
+        if let Some(obj) = self.heap.obj_mut(o) {
+            obj.props.set(
+                len_key,
+                Prop::data(Value::number(length as f64), CONFIGURABLE),
+            );
+            obj.props.set(name_key, Prop::data(name_v, CONFIGURABLE));
+        }
+        o
+    }
+
+    /// Define a builtin method on `target` (writable, configurable, not enumerable).
+    pub(crate) fn define_method(&mut self, target: ObjRef, name: &str, length: u32, f: NativeFn) {
+        let func = self.native_fn(name, length, f, false);
+        let key = self.key(name);
+        self.put(target, key, Value::object(func), WC);
+    }
+
+    pub(crate) fn define_method_sym(
+        &mut self,
+        target: ObjRef,
+        sym: SymRef,
+        name: &str,
+        length: u32,
+        f: NativeFn,
+    ) -> ObjRef {
+        let func = self.native_fn(name, length, f, false);
+        self.put(target, PropKey::Sym(sym), Value::object(func), WC);
+        func
+    }
+
+    pub(crate) fn define_getter(&mut self, target: ObjRef, key: PropKey, name: &str, f: NativeFn) {
+        let func = self.native_fn(&format!("get {name}"), 0, f, false);
+        if let Some(o) = self.heap.obj_mut(target) {
+            o.props.set(
+                key,
+                Prop {
+                    slot: super::heap::Slot::Accessor(Value::object(func), Value::UNDEFINED),
+                    flags: CONFIGURABLE,
+                },
+            );
+        }
+    }
+
+    /// Put an own property directly (realm setup; no checks).
+    pub(crate) fn put(&mut self, target: ObjRef, key: PropKey, v: Value, flags: u8) {
+        if let Some(o) = self.heap.obj_mut(target) {
+            o.props.set(key, Prop::data(v, flags));
+        }
+    }
+
+    pub(crate) fn put_str(&mut self, target: ObjRef, name: &str, v: Value, flags: u8) {
+        let key = self.key(name);
+        self.put(target, key, v, flags);
+    }
+
+    pub(crate) fn next_random(&mut self) -> f64 {
+        // xorshift64*
+        let mut x = self.rng;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.rng = x;
+        let r = x.wrapping_mul(0x2545_F491_4F6C_DD1D);
+        (r >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+impl Names {
+    fn new(heap: &mut Heap) -> Names {
+        let mut s = |t: &str| heap.intern_str(t);
+        let n = Names {
+            length: s("length"),
+            prototype: s("prototype"),
+            constructor: s("constructor"),
+            name: s("name"),
+            message: s("message"),
+            value: s("value"),
+            done: s("done"),
+            next: s("next"),
+            get: s("get"),
+            set: s("set"),
+            writable: s("writable"),
+            enumerable: s("enumerable"),
+            configurable: s("configurable"),
+            to_string: s("toString"),
+            value_of: s("valueOf"),
+            callee: s("callee"),
+            caller: s("caller"),
+            arguments: s("arguments"),
+            return_: s("return"),
+            raw: s("raw"),
+            to_json: s("toJSON"),
+            index: s("index"),
+            input: s("input"),
+            last_index: s("lastIndex"),
+            empty: s(""),
+            undefined: s("undefined"),
+            null: s("null"),
+            true_: s("true"),
+            false_: s("false"),
+            object: s("object"),
+            function: s("function"),
+            number: s("number"),
+            string: s("string"),
+            boolean: s("boolean"),
+            symbol: s("symbol"),
+            bigint: s("bigint"),
+            default: s("default"),
+            proto: s("__proto__"),
+            eval: s("eval"),
+            this_: s("this"),
+            new_target: s("new.target"),
+            sym_iterator: SymRef(0),
+            sym_async_iterator: SymRef(0),
+            sym_has_instance: SymRef(0),
+            sym_to_primitive: SymRef(0),
+            sym_to_string_tag: SymRef(0),
+            sym_unscopables: SymRef(0),
+            sym_is_concat_spreadable: SymRef(0),
+            sym_species: SymRef(0),
+            sym_match: SymRef(0),
+            sym_match_all: SymRef(0),
+            sym_replace: SymRef(0),
+            sym_search: SymRef(0),
+            sym_split: SymRef(0),
+        };
+        let mut sym = |d: &str| {
+            let desc = heap.intern_str(d);
+            heap.alloc_symbol(Value::string(desc))
+        };
+        Names {
+            sym_iterator: sym("Symbol.iterator"),
+            sym_async_iterator: sym("Symbol.asyncIterator"),
+            sym_has_instance: sym("Symbol.hasInstance"),
+            sym_to_primitive: sym("Symbol.toPrimitive"),
+            sym_to_string_tag: sym("Symbol.toStringTag"),
+            sym_unscopables: sym("Symbol.unscopables"),
+            sym_is_concat_spreadable: sym("Symbol.isConcatSpreadable"),
+            sym_species: sym("Symbol.species"),
+            sym_match: sym("Symbol.match"),
+            sym_match_all: sym("Symbol.matchAll"),
+            sym_replace: sym("Symbol.replace"),
+            sym_search: sym("Symbol.search"),
+            sym_split: sym("Symbol.split"),
+            ..n
+        }
+    }
+
+    pub(crate) fn all_strings(&self) -> [StrRef; 41] {
+        [
+            self.length,
+            self.prototype,
+            self.constructor,
+            self.name,
+            self.message,
+            self.value,
+            self.done,
+            self.next,
+            self.get,
+            self.set,
+            self.writable,
+            self.enumerable,
+            self.configurable,
+            self.to_string,
+            self.value_of,
+            self.callee,
+            self.caller,
+            self.arguments,
+            self.return_,
+            self.raw,
+            self.to_json,
+            self.index,
+            self.input,
+            self.last_index,
+            self.empty,
+            self.undefined,
+            self.null,
+            self.true_,
+            self.false_,
+            self.object,
+            self.function,
+            self.number,
+            self.string,
+            self.boolean,
+            self.symbol,
+            self.bigint,
+            self.default,
+            self.proto,
+            self.eval,
+            self.this_,
+            self.new_target,
+        ]
+    }
+
+    pub(crate) fn all_symbols(&self) -> [SymRef; 13] {
+        [
+            self.sym_iterator,
+            self.sym_async_iterator,
+            self.sym_has_instance,
+            self.sym_to_primitive,
+            self.sym_to_string_tag,
+            self.sym_unscopables,
+            self.sym_is_concat_spreadable,
+            self.sym_species,
+            self.sym_match,
+            self.sym_match_all,
+            self.sym_replace,
+            self.sym_search,
+            self.sym_split,
+        ]
+    }
+}
+
+impl Intrinsics {
+    pub(crate) fn all(&self) -> [ObjRef; 25] {
+        [
+            self.global,
+            self.object_proto,
+            self.function_proto,
+            self.array_proto,
+            self.string_proto,
+            self.number_proto,
+            self.boolean_proto,
+            self.symbol_proto,
+            self.error_proto,
+            self.type_error_proto,
+            self.range_error_proto,
+            self.reference_error_proto,
+            self.syntax_error_proto,
+            self.eval_error_proto,
+            self.uri_error_proto,
+            self.iterator_proto,
+            self.array_iter_proto,
+            self.string_iter_proto,
+            self.regexp_proto,
+            self.object_ctor,
+            self.function_ctor,
+            self.array_ctor,
+            self.eval_fn,
+            self.throw_type_error,
+            self.array_values,
+        ]
+    }
+}
+
+/// `CanonicalNumericIndexString` restricted to array indices: "0".."4294967294".
+pub(crate) fn array_index_of(units: &[u16]) -> Option<u32> {
+    if units.is_empty() || units.len() > 10 {
+        return None;
+    }
+    if units.len() > 1 && units[0] == u16::from(b'0') {
+        return None;
+    }
+    let mut v: u64 = 0;
+    for &c in units {
+        if !(0x30..=0x39).contains(&c) {
+            return None;
+        }
+        v = v * 10 + (c - 0x30) as u64;
+    }
+    if v < u32::MAX as u64 {
+        Some(v as u32)
+    } else {
+        None
+    }
+}
