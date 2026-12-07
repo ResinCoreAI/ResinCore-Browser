@@ -78,6 +78,12 @@ pub(crate) enum PseudoClass {
     ReadOnly,
     ReadWrite,
     Defined,
+    // Dynamic state from `selector::ElementState` (phase 3, WP-IX).
+    Hover,
+    Active,
+    Focus,
+    FocusVisible,
+    FocusWithin,
 }
 
 /// One simple selector.

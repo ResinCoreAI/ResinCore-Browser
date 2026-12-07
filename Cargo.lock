@@ -1097,6 +1097,7 @@ dependencies = [
  "patina-paint",
  "patina-testutil",
  "patina-text",
+ "patina-url",
 ]
 
 [[package]]

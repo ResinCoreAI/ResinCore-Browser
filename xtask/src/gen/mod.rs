@@ -18,6 +18,7 @@ mod linebreak;
 mod psl;
 mod thaidict;
 mod width;
+mod wordbreak;
 
 /// One output file of a generator.
 pub struct Output {
@@ -48,6 +49,7 @@ const GENERATORS: &[(&str, GenFn)] = &[
     ("linebreak", linebreak::generate),
     ("thaidict", thaidict::generate),
     ("psl", psl::generate),
+    ("wordbreak", wordbreak::generate),
 ];
 
 /// Entry point for `cargo xtask gen`.

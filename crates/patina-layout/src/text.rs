@@ -54,7 +54,9 @@ pub struct GlyphRun {
     /// reads; [`crate::adapters::TextShaper`] converts from `patina_text`, which is y down).
     pub offsets: Vec<(i32, i32)>,
     /// Byte offset of each glyph's cluster in the shaped text (non-decreasing). In a text
-    /// fragment, relative to the start of the fragment's text.
+    /// fragment whose `node` is a DOM text node: the offset in that node's data (phase 3);
+    /// in other text fragments (alt text, `<wbr>`): relative to the start of the fragment's
+    /// text.
     pub clusters: Vec<u32>,
 }
 

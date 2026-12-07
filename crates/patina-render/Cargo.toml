@@ -21,6 +21,7 @@ patina-gfx.workspace = true
 patina-ipc.workspace = true
 patina-image.workspace = true
 patina-encoding.workspace = true
+patina-url.workspace = true
 
 [dev-dependencies]
 patina-testutil.workspace = true

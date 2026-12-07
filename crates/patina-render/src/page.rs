@@ -186,7 +186,7 @@ impl Page {
     /// Decode `bytes` (HTML encoding sniffing; `charset` is the transport label, e.g. from a
     /// `Content-Type` header) and lay the document out for `viewport`.
     pub fn load_bytes(bytes: &[u8], charset: Option<&str>, viewport: Viewport) -> Page {
-        let doc = patina_html::parse_bytes(
+        let out = patina_html::parse_bytes(
             &ByteInput {
                 bytes,
                 override_label: None,
@@ -195,9 +195,11 @@ impl Page {
                 locale: None,
             },
             &ParseOptions::default(),
-        )
-        .document;
-        Page::from_document(doc, viewport)
+        );
+        let mut page = Page::from_document(out.document, viewport);
+        // Forms submit in the document's encoding (WP-IX).
+        page.set_document_encoding(out.encoding);
+        page
     }
 
     /// Lay out a parsed document with the default [`LoadOptions`].
@@ -243,7 +245,7 @@ impl Page {
         page
     }
 
-    fn update_stats(&mut self, shape: (u64, u64)) {
+    pub(crate) fn update_stats(&mut self, shape: (u64, u64)) {
         self.stats.elements = self.styles.element_count();
         self.stats.style_groups = self.styles.group_count();
         self.stats.boxes = self.state.as_ref().map_or(0, LayoutState::box_count);
@@ -370,7 +372,9 @@ impl Page {
     pub fn display_list(&self, scroll_y: i32, top: i32) -> DisplayList {
         let shift = (i64::from(scroll_y) - i64::from(top)) * i64::from(PX);
         let shift = shift.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-        build_display_list(&self.tree, &self.tree, shift)
+        let list = build_display_list(&self.tree, &self.tree, shift);
+        // Selection, find highlights, form control contents and the caret (WP-IX).
+        self.decorate_display_list(list, shift)
     }
 
     /// Paint the page into `canvas`: document row `scroll_y` lands on canvas row
@@ -393,6 +397,7 @@ impl Page {
         if area.width == 0 || area.height == 0 {
             return;
         }
+        self.prepare_interaction();
         canvas.fill_rect_px(
             area.x,
             area.y,
@@ -485,7 +490,7 @@ fn intersect(a: PxRect, b: PxRect) -> PxRect {
 
 /// Build the box tree and lay it out. Returns the state, the paintable tree and the shaper's
 /// `(calls, truncated pieces)`.
-fn build_layout(
+pub(crate) fn build_layout(
     doc: &Document,
     styles: &Styles,
     fonts: &FontSet,

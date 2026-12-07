@@ -56,6 +56,7 @@ pub use computed::{
     LineHeight, ListStyleType, MEDIUM_BORDER, MEDIUM_FONT_SIZE, Overflow, OverflowWrap, Position,
     Sides, TextAlign, TextDecorationLine, Visibility, WhiteSpace, WordBreak,
 };
+pub use selector::{ElementState, dynamic};
 pub use sheet::CompiledSheet;
 pub use stylesheet::{
     CssError, CssErrorKind, CssLimits, Origin, Stylesheet, parse_stylesheet, stylesheet_parse_count,

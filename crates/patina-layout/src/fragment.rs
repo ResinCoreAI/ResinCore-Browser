@@ -92,7 +92,8 @@ pub struct Fragment {
     /// intersected with ancestor clips: paint nests them.
     pub clip: Option<Rect>,
     /// DOM node that generated the fragment (addition, for tests and hit testing); `None` for
-    /// anonymous boxes and the initial containing block.
+    /// anonymous boxes and the initial containing block. For text from a DOM text node it is
+    /// that text node, and the run's clusters are offsets into its data.
     pub node: Option<NodeId>,
 }
 
