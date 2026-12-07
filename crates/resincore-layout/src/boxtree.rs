@@ -11,6 +11,7 @@
 //!   flat in the deepest box (as if the elements were `display: contents`).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use resincore_common::atoms;
 use resincore_dom::{Document, NodeId, NodeKind, NodeRef};
@@ -164,19 +165,23 @@ pub(crate) struct Span {
     pub p0: u32,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct Ifc {
     pub text: String,
     pub items: Vec<Item>,
     /// Soft wrap opportunities (byte offsets after the break), increasing.
-    pub breaks: Vec<u32>,
-    pub spans: Vec<Span>,
-    pub glyphs: Vec<u16>,
-    pub advances: Vec<i32>,
-    pub offsets: Vec<(i32, i32)>,
+    ///
+    /// This and the shaped arrays below are shared (`Arc`) with the IFC of the previous box
+    /// tree when [`prepare_text`] reused them (WP-BN): copying and comparing them is then a
+    /// pointer operation. They are written only while the IFC is prepared.
+    pub breaks: Arc<Vec<u32>>,
+    pub spans: Arc<Vec<Span>>,
+    pub glyphs: Arc<Vec<u16>>,
+    pub advances: Arc<Vec<i32>>,
+    pub offsets: Arc<Vec<(i32, i32)>>,
     /// Absolute paragraph byte offsets.
-    pub clusters: Vec<u32>,
-    pub prefix: Vec<i32>,
+    pub clusters: Arc<Vec<u32>>,
+    pub prefix: Arc<Vec<i32>>,
     /// Source of the paragraph text (addition, phase-3 hit testing): sorted segments
     /// `(paragraph offset, DOM text node, byte offset in its data)`; paragraph offset `p` in a
     /// segment starting at `s` maps to `dom + (p - s)`. White-space processing starts a new
@@ -191,7 +196,7 @@ pub(crate) struct Ifc {
 #[derive(Clone, Debug)]
 pub(crate) struct Marker {
     pub kind: ListStyleType,
-    pub run: GlyphRun,
+    pub run: Arc<GlyphRun>,
     pub font: FontId,
     pub metrics: FontMetrics,
 }
@@ -304,6 +309,7 @@ pub(crate) fn build(
     breaker: &dyn LineBreaker,
     replaced: &dyn crate::ReplacedSource,
     limits: &LayoutLimits,
+    prev: Option<&State>,
 ) -> Result<State, LayoutError> {
     let viewport_style = LayoutStyle {
         display: Display::Block,
@@ -348,7 +354,7 @@ pub(crate) fn build(
     }
     let mut st = b.st;
     finish_static(&mut st);
-    prepare_text(&mut st, shaper, breaker);
+    prepare_text(&mut st, shaper, breaker, prev);
     Ok(st)
 }
 
@@ -1054,9 +1060,26 @@ impl Builder<'_> {
             }
             first = false;
         };
-        let mut chars = text.char_indices().peekable();
-        while let Some((di, c)) = chars.next() {
-            let newline = c == '\n' || (c == '\r' && chars.peek().map(|p| p.1) != Some('\n'));
+        let bytes = text.as_bytes();
+        let mut pos = 0usize;
+        while pos < bytes.len() {
+            // A run without white space or line breaks is copied as it is (the delimiters are
+            // ASCII, so the run ends on a character boundary), with one source note: within
+            // the run the segment stays contiguous, as it would one character at a time.
+            let run = bytes[pos..]
+                .iter()
+                .position(|&b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c))
+                .unwrap_or(bytes.len() - pos);
+            if run > 0 {
+                note(ifc, pos);
+                ifc.text.push_str(&text[pos..pos + run]);
+                ifc.last_space = false;
+                pos += run;
+                continue;
+            }
+            let (di, c) = (pos, char::from(bytes[pos]));
+            pos += 1;
+            let newline = c == '\n' || (c == '\r' && bytes.get(pos) != Some(&b'\n'));
             if c == '\r' && !newline {
                 continue; // CR LF: the LF does the work
             }
@@ -1094,6 +1117,47 @@ impl Builder<'_> {
         }
         close(ifc, start);
         Ok(())
+    }
+}
+
+/// Empty shared arrays: a new IFC points at these until [`prepare_text`] writes its own (or
+/// takes those of the previous tree), so building one allocates nothing for them.
+struct EmptyArrays {
+    u32s: Arc<Vec<u32>>,
+    spans: Arc<Vec<Span>>,
+    u16s: Arc<Vec<u16>>,
+    i32s: Arc<Vec<i32>>,
+    pairs: Arc<Vec<(i32, i32)>>,
+}
+
+fn empty_arrays() -> &'static EmptyArrays {
+    static EMPTY: std::sync::OnceLock<EmptyArrays> = std::sync::OnceLock::new();
+    EMPTY.get_or_init(|| EmptyArrays {
+        u32s: Arc::default(),
+        spans: Arc::default(),
+        u16s: Arc::default(),
+        i32s: Arc::default(),
+        pairs: Arc::default(),
+    })
+}
+
+impl Default for Ifc {
+    fn default() -> Ifc {
+        let e = empty_arrays();
+        Ifc {
+            text: String::new(),
+            items: Vec::new(),
+            breaks: Arc::clone(&e.u32s),
+            spans: Arc::clone(&e.spans),
+            glyphs: Arc::clone(&e.u16s),
+            advances: Arc::clone(&e.i32s),
+            offsets: Arc::clone(&e.pairs),
+            clusters: Arc::clone(&e.u32s),
+            prefix: Arc::clone(&e.i32s),
+            dom: Vec::new(),
+            has_lines: false,
+            last_space: false,
+        }
     }
 }
 
@@ -1268,8 +1332,104 @@ fn finish_static(st: &mut State) {
     }
 }
 
+/// The prepared text of IFC `old` of the previous box tree `prev` fits IFC `new` of `st`:
+/// the same paragraph text, the same items (ranges, wrapping, white space, kinds) and equal
+/// styles and primary fonts on every text item. Break opportunities and shaping are functions
+/// of exactly these and of the shaper (WP-BN: [`prepare_text`] copies them instead of asking
+/// the shaper and the line breaker again).
+/// Whether style `a` of one tree equals style `b` of another (value and primary font),
+/// memoized over the pass: a paragraph's items compare the same few styles again and again.
+struct StyleEq {
+    cols: usize,
+    memo: Vec<u8>,
+}
+
+impl StyleEq {
+    fn new(st: &State, prev: &State) -> StyleEq {
+        let cols = prev.styles.len();
+        StyleEq {
+            cols,
+            memo: vec![0; st.styles.len().saturating_mul(cols).min(1 << 20)],
+        }
+    }
+
+    fn same(&mut self, st: &State, a: u32, prev: &State, b: u32) -> bool {
+        let slot = (a as usize)
+            .checked_mul(self.cols)
+            .and_then(|i| i.checked_add(b as usize))
+            .filter(|&i| (b as usize) < self.cols && i < self.memo.len());
+        if let Some(&v) = slot.and_then(|i| self.memo.get(i)) {
+            if v != 0 {
+                return v == 1;
+            }
+        }
+        let eq = st.style_at(a) == prev.style_at(b) && st.font_of(a) == prev.font_of(b);
+        if let Some(i) = slot {
+            self.memo[i] = if eq { 1 } else { 2 };
+        }
+        eq
+    }
+}
+
+fn same_text_input(st: &State, new: &Ifc, prev: &State, old: &Ifc, eq: &mut StyleEq) -> bool {
+    new.text == old.text
+        && new.items.len() == old.items.len()
+        && new.items.iter().zip(&old.items).all(|(a, b)| {
+            a.start == b.start
+                && a.end == b.end
+                && a.wrap == b.wrap
+                && a.ws == b.ws
+                && match (a.kind, b.kind) {
+                    (ItemKind::Text { style: sa, .. }, ItemKind::Text { style: sb, .. }) => {
+                        eq.same(st, sa, prev, sb)
+                    }
+                    (ka, kb) => core::mem::discriminant(&ka) == core::mem::discriminant(&kb),
+                }
+        })
+}
+
+/// Copy the prepared text of `old` into `new` (see [`same_text_input`]).
+fn copy_prepared(new: &mut Ifc, old: &Ifc) {
+    new.breaks = Arc::clone(&old.breaks);
+    new.spans = Arc::clone(&old.spans);
+    new.glyphs = Arc::clone(&old.glyphs);
+    new.advances = Arc::clone(&old.advances);
+    new.offsets = Arc::clone(&old.offsets);
+    new.clusters = Arc::clone(&old.clusters);
+    new.prefix = Arc::clone(&old.prefix);
+    for (a, b) in new.items.iter_mut().zip(&old.items) {
+        if let (
+            ItemKind::Text {
+                span_start,
+                span_end,
+                ..
+            },
+            ItemKind::Text {
+                span_start: s0,
+                span_end: s1,
+                ..
+            },
+        ) = (&mut a.kind, b.kind)
+        {
+            *span_start = s0;
+            *span_end = s1;
+        }
+    }
+}
+
 /// Shape every text item, find break opportunities, and prepare per-style fonts and markers.
-pub(crate) fn prepare_text(st: &mut State, shaper: &dyn Shaper, breaker: &dyn LineBreaker) {
+///
+/// With `prev` (the box tree this one replaces, built with the same shaper and line breaker:
+/// [`crate::LayoutState::update`]), an IFC whose text input equals that of the IFC with the
+/// same index in `prev` ([`same_text_input`]) and a marker equal to the one at the same
+/// position copy the prepared glyphs instead of shaping again (WP-BN; the result is the same,
+/// only faster than the shaping cache).
+pub(crate) fn prepare_text(
+    st: &mut State,
+    shaper: &dyn Shaper,
+    breaker: &dyn LineBreaker,
+    prev: Option<&State>,
+) {
     st.style_font = st
         .styles
         .iter()
@@ -1281,8 +1441,17 @@ pub(crate) fn prepare_text(st: &mut State, shaper: &dyn Shaper, breaker: &dyn Li
     let mut spans_buf: Vec<(u32, FontId)> = Vec::new();
     let mut run = GlyphRun::default();
     let mut breaks: Vec<(u32, BreakKind)> = Vec::new();
+    let mut style_eq: Option<StyleEq> = None;
     for ifc_idx in 0..st.ifcs.len() {
         let mut ifc = std::mem::take(&mut st.ifcs[ifc_idx]);
+        if let Some((prev, old)) = prev.and_then(|p| Some((p, p.ifcs.get(ifc_idx)?))) {
+            let eq = style_eq.get_or_insert_with(|| StyleEq::new(st, prev));
+            if same_text_input(st, &ifc, prev, old, eq) {
+                copy_prepared(&mut ifc, old);
+                st.ifcs[ifc_idx] = ifc;
+                continue;
+            }
+        }
         // Break opportunities over the whole paragraph, with the options of the first text.
         let opts = ifc
             .items
@@ -1301,7 +1470,7 @@ pub(crate) fn prepare_text(st: &mut State, shaper: &dyn Shaper, breaker: &dyn Li
             breaker.line_breaks(&ifc.text, &opts, &mut breaks);
             sanitize_breaks(&mut breaks, &ifc.text);
         }
-        ifc.breaks.clear();
+        Arc::make_mut(&mut ifc.breaks).clear();
         let mut k = 0usize;
         for &(o, _) in &breaks {
             // Drop opportunities after characters that may not wrap (nowrap/pre).
@@ -1315,7 +1484,7 @@ pub(crate) fn prepare_text(st: &mut State, shaper: &dyn Shaper, breaker: &dyn Li
                     continue;
                 }
             }
-            ifc.breaks.push(o);
+            Arc::make_mut(&mut ifc.breaks).push(o);
         }
         // Shape text items.
         for it_i in 0..ifc.items.len() {
@@ -1352,7 +1521,7 @@ pub(crate) fn prepare_text(st: &mut State, shaper: &dyn Shaper, breaker: &dyn Li
                 let p0 = ifc.prefix.len() as u32;
                 let base = it.start + prev;
                 let mut acc: i64 = 0;
-                ifc.prefix.push(0);
+                Arc::make_mut(&mut ifc.prefix).push(0);
                 for k in 0..run.glyphs.len() {
                     let mut adv = run.advances[k];
                     let cl = base + run.clusters[k];
@@ -1362,14 +1531,14 @@ pub(crate) fn prepare_text(st: &mut State, shaper: &dyn Shaper, breaker: &dyn Li
                     {
                         adv = s.font.size.saturating_mul(4).min(MAX_COORD / 16);
                     }
-                    ifc.glyphs.push(run.glyphs[k]);
-                    ifc.advances.push(adv);
-                    ifc.offsets.push(run.offsets[k]);
-                    ifc.clusters.push(cl);
+                    Arc::make_mut(&mut ifc.glyphs).push(run.glyphs[k]);
+                    Arc::make_mut(&mut ifc.advances).push(adv);
+                    Arc::make_mut(&mut ifc.offsets).push(run.offsets[k]);
+                    Arc::make_mut(&mut ifc.clusters).push(cl);
                     acc += i64::from(adv);
-                    ifc.prefix.push(crate::geom::clamp(acc));
+                    Arc::make_mut(&mut ifc.prefix).push(crate::geom::clamp(acc));
                 }
-                ifc.spans.push(Span {
+                Arc::make_mut(&mut ifc.spans).push(Span {
                     start: base,
                     end: it.start + end,
                     font,
@@ -1389,7 +1558,20 @@ pub(crate) fn prepare_text(st: &mut State, shaper: &dyn Shaper, breaker: &dyn Li
         }
         st.ifcs[ifc_idx] = ifc;
     }
-    // Markers.
+    // Markers, in box order; those of `prev` in the same order for reuse.
+    let mut prev_markers = prev.into_iter().flat_map(|p| {
+        p.boxes
+            .iter()
+            .filter(|b| b.marker != NONE)
+            .filter_map(move |b| {
+                Some((
+                    b.list_value?,
+                    p.style_at(b.style),
+                    p.font_of(b.style),
+                    p.markers.get(b.marker as usize)?,
+                ))
+            })
+    });
     for i in 0..st.boxes.len() {
         let Some(value) = st.boxes[i].list_value else {
             continue;
@@ -1397,6 +1579,14 @@ pub(crate) fn prepare_text(st: &mut State, shaper: &dyn Shaper, breaker: &dyn Li
         let s = *st.style_at(st.boxes[i].style);
         let kind = s.list_style_type;
         if kind == ListStyleType::None {
+            continue;
+        }
+        let reuse = prev_markers.next().filter(|&(v, ps, pf, _)| {
+            v == value && *ps == s && pf == st.font_of(st.boxes[i].style)
+        });
+        if let Some((_, _, _, m)) = reuse {
+            st.boxes[i].marker = st.markers.len() as u32;
+            st.markers.push(m.clone());
             continue;
         }
         let text = marker_text(kind, value);
@@ -1413,7 +1603,7 @@ pub(crate) fn prepare_text(st: &mut State, shaper: &dyn Shaper, breaker: &dyn Li
         st.boxes[i].marker = st.markers.len() as u32;
         st.markers.push(Marker {
             kind,
-            run: run.clone(),
+            run: Arc::new(run.clone()),
             font,
             metrics: shaper.metrics(font, s.font.size).sanitized(),
         });

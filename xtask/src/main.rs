@@ -17,9 +17,11 @@
 //! - `bench-startup --bin <exe> [--runs N] [--max-ms M] [-- args...]`: median
 //!   wall-clock time to run the binary to exit; fails above `M` ms.
 //! - `bench-startup --first-frame [--bin <exe>] [--runs N] [--page <file>]`: run
-//!   `resincore open --exit-after-first-frame` and report `startup.first_frame_cold_ms`
-//!   (first run) and `startup.first_frame_warm_ms` (median of the others) (phase-2 design
-//!   §9, §12). Skips with a message when there is no display.
+//!   `resincore open --exit-after-first-frame` with the ADR 0012 profile and with an empty
+//!   one, and report `startup.first_frame_cold_ms` (first run) and
+//!   `startup.first_frame_warm_ms` (median of the others), from process creation to the
+//!   first present (phase-3 design §17, `first_frame.rs`); warns above the budget. Skips with
+//!   a message when there is no display.
 //! - `gen <atoms|entities|encoding|idna|width|all> [--check]`: generate static tables.
 //! - `vendor-check [--write]`: verify (or rewrite) `MANIFEST.sha256` of vendored test data.
 //! - `fetch-data [--only <name>]`: download the files of `xtask/data-sources.lock` into
@@ -45,6 +47,7 @@ mod bench;
 #[path = "gen/mod.rs"]
 mod codegen;
 mod data;
+mod first_frame;
 mod vendor;
 
 type Result<T> = std::result::Result<T, String>;
@@ -197,10 +200,7 @@ fn ci() -> Result<()> {
         ],
     )?;
 
-    let mut bin = root.join("target/release/resincore");
-    if !bin.is_file() {
-        bin.set_extension("exe");
-    }
+    let bin = bench::exe(&bench::target_dir(&root).join("release"), "resincore");
     let bin_str = bin.to_str().ok_or("non-UTF-8 path")?.to_owned();
     println!(
         "
@@ -501,24 +501,15 @@ fn bench_startup(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Exit code of `resincore open` when there is no display (`apps/resincore-shell/src/open.rs`).
-const EXIT_NO_DISPLAY: i32 = 9;
-
-/// `bench-startup --first-frame`: time from `main` to the first present of `resincore open`,
-/// as the shell reports it (`first_frame_us <n>` on stderr). The first run after a build is
-/// the cold estimate and the median of the others the warm value (design §9; the full cold
-/// definition waits for R1, ADR 0012). Wall-clock: reported, never a gate here.
+/// `bench-startup --first-frame`: `startup.first_frame_cold_ms` / `_warm_ms` of
+/// `resincore open` ([`first_frame`]), with the ADR 0012 profile and with an empty one.
+/// Wall-clock: never a gate here. Values over the `[max]` of `benches/budgets.toml` (2x the R1
+/// target) are reported as warnings (GitHub annotations on CI).
 fn bench_first_frame(args: &[String]) -> Result<()> {
     let root = workspace_root();
     let bin = match opt(args, "--bin") {
         Some(b) => PathBuf::from(b),
-        None => {
-            let mut b = root.join("target/release/resincore");
-            if !b.is_file() {
-                b.set_extension("exe");
-            }
-            b
-        }
+        None => bench::exe(&bench::target_dir(&root).join("release"), "resincore"),
     };
     let runs: usize = opt(args, "--runs")
         .unwrap_or("10")
@@ -528,74 +519,56 @@ fn bench_first_frame(args: &[String]) -> Result<()> {
         || root.join("tests/data/static-10/th-news.html"),
         PathBuf::from,
     );
-    if cfg!(all(unix, not(target_os = "macos")))
-        && ["DISPLAY", "WAYLAND_DISPLAY"]
-            .iter()
-            .all(|v| env::var_os(v).is_none_or(|x| x.is_empty()))
-    {
-        println!("first-frame: SKIPPED (no display: DISPLAY and WAYLAND_DISPLAY are unset)");
-        return Ok(());
-    }
-    if !bin.is_file() {
-        return Err(format!(
-            "{}: not found (cargo build --release -p resincore-shell)",
-            bin.display()
-        ));
-    }
-    let mut times_ms: Vec<f64> = Vec::with_capacity(runs + 1);
-    for _ in 0..=runs {
-        let mut child = Command::new(&bin)
-            .args(["open", "--exit-after-first-frame"])
-            .arg(&page)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("{}: {e}", bin.display()))?;
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let status = loop {
-            match child.try_wait().map_err(|e| e.to_string())? {
-                Some(s) => break s,
-                None if Instant::now() > deadline => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err("resincore open did not exit within 30 s".into());
-                }
-                None => std::thread::sleep(Duration::from_millis(5)),
-            }
-        };
-        let mut err = String::new();
-        if let Some(mut pipe) = child.stderr.take() {
-            use std::io::Read as _;
-            let _ = pipe.read_to_string(&mut err);
-        }
-        if status.code() == Some(EXIT_NO_DISPLAY) {
-            println!("first-frame: SKIPPED ({})", err.trim());
+    let target = bench::target_dir(&root);
+    let full = first_frame::scratch_dir(&target, "profile-full")?;
+    first_frame::full_profile(&full)?;
+    let empty = first_frame::scratch_dir(&target, "profile-empty")?;
+    let measured = match first_frame::measure(&bin, &page, &full, runs)? {
+        Ok(m) => m,
+        Err(reason) => {
+            println!("first-frame: SKIPPED ({reason})");
             return Ok(());
         }
-        if !status.success() {
-            return Err(format!(
-                "resincore open exited with {status}: {}",
-                err.trim()
-            ));
+    };
+    let bare = match first_frame::measure(&bin, &page, &empty, runs)? {
+        Ok(m) => m,
+        Err(reason) => {
+            println!("first-frame: SKIPPED ({reason})");
+            return Ok(());
         }
-        let us: f64 = err
-            .lines()
-            .find_map(|l| l.strip_prefix("first_frame_us "))
-            .and_then(|v| v.trim().parse().ok())
-            .ok_or_else(|| format!("no first_frame_us line in: {}", err.trim()))?;
-        times_ms.push(us / 1000.0);
-    }
-    let cold = times_ms[0];
-    let mut warm: Vec<f64> = times_ms[1..].to_vec();
-    warm.sort_by(f64::total_cmp);
-    let median = warm.get(warm.len() / 2).copied().unwrap_or(cold);
-    println!("startup.first_frame_cold_ms {cold:.1}");
-    println!("startup.first_frame_warm_ms {median:.1}");
+    };
+    println!("startup.first_frame_cold_ms {:.1}", measured.cold);
+    println!("startup.first_frame_warm_ms {:.1}", measured.warm);
     println!(
-        "first-frame: {} at 1280x800, cold = first run, warm = median of {runs} runs (R1 targets: < 300 / < 100 ms)",
+        "first-frame: process creation to first present of {} at 1280x800 with the ADR 0012 \
+         profile (10,000 history entries, 500 bookmarks, 20 tabs); cold = first run after the \
+         build (not ADR 0012 cold: that needs R1 after a reboot), warm = median of {runs} runs \
+         (R1 targets: < 300 / < 100 ms)",
         page.display()
     );
+    println!(
+        "first-frame: from main: cold {:.1} ms, warm {:.1} ms; empty profile: cold {:.1} ms, \
+         warm {:.1} ms",
+        measured.cold_main, measured.warm_main, bare.cold, bare.warm
+    );
+    let budgets = fs::read_to_string(root.join("benches/budgets.toml"))
+        .map_err(|e| format!("benches/budgets.toml: {e}"))
+        .and_then(|t| bench::parse_budgets(&t))?;
+    for (key, value) in [
+        ("startup.first_frame_cold_ms", measured.cold),
+        ("startup.first_frame_warm_ms", measured.warm),
+    ] {
+        if let Some(&limit) = budgets.max.get(key) {
+            if value > limit {
+                let text = format!("{key} = {value:.1} ms is over its budget {limit} ms (2x R1)");
+                if env::var_os("GITHUB_ACTIONS").is_some() {
+                    println!("::warning::{text}");
+                } else {
+                    println!("warning: {text}");
+                }
+            }
+        }
+    }
     Ok(())
 }
 

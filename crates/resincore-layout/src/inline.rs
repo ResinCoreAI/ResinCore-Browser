@@ -1000,7 +1000,7 @@ impl Engine<'_> {
                 };
                 let frag = self.new_frag(
                     IKind::Text {
-                        run,
+                        run: std::sync::Arc::new(run),
                         font: sp.font,
                         size: s.font.size,
                         color: s.color,

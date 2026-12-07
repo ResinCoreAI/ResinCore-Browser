@@ -9,6 +9,7 @@
 //!   containing block, so an `overflow: hidden` ancestor of the containing block clips them).
 
 use core::ops::Range;
+use std::sync::Arc;
 
 use resincore_dom::NodeId;
 
@@ -49,8 +50,9 @@ pub enum FragmentKind {
     },
     /// Glyphs of one text piece on one line.
     Text {
-        /// Glyphs with final advances (justification included) and offsets.
-        run: GlyphRun,
+        /// Glyphs with final advances (justification included) and offsets (shared: a
+        /// reused layout and the fragment tree point at the same run).
+        run: Arc<GlyphRun>,
         /// Font of every glyph.
         font: FontId,
         /// Font size in px (addition: paint's `Glyphs` item needs it).
@@ -71,7 +73,7 @@ pub enum FragmentKind {
         /// Marker color.
         color: Rgba,
         /// Glyphs of the marker text (`"3. "`, `"๓. "`); empty for `Disc`.
-        run: GlyphRun,
+        run: Arc<GlyphRun>,
         /// Font of the glyphs.
         font: FontId,
         /// Font size in px.

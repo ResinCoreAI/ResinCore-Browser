@@ -13,8 +13,9 @@
 //!    shipped binary, plus `mem.blank_rss` and `mem.static10_rss_mean` (peak RSS of
 //!    `resincore render` on an empty page and on each static-10 page at 1280 x 800: the
 //!    offscreen pipeline, without a window). `--from` reads a saved `resincore-bench` JSON
-//!    instead. `startup.first_frame_cold_ms` / `_warm_ms` open a real window, so they are
-//!    never measured here: `cargo xtask bench-startup --first-frame` measures them by hand.
+//!    instead. Unless `--no-shell` (as in `cargo xtask ci`), it also opens the browser window
+//!    to measure `startup.first_frame_cold_ms` / `_warm_ms` (`first_frame.rs`; reported as
+//!    unavailable when there is no display).
 //! 2. Compares with `benches/budgets.toml` (absolute limits) and
 //!    `benches/baselines/phase-2.json` (deterministic values per pointer width) and prints
 //!    a table. `--check` makes any failed gate an error; `--wall-advisory` turns failures
@@ -50,7 +51,14 @@ const RSS_KEY: &str = "dump.rss_peak_bytes";
 const BLANK_RSS_KEY: &str = "mem.blank_rss";
 /// Mean peak RSS of `resincore render` over the static-10 pages.
 const STATIC10_RSS_KEY: &str = "mem.static10_rss_mean";
-/// Metrics that need a window: never measured by `bench`.
+/// Phase-3 memory budgets summed over every process (design §17, ADR 0012), measured with the
+/// per-process memory API of WP-LC (`resincore-platform`); not measurable before it is merged.
+const MEM_TOTAL_KEYS: [&str; 3] = [
+    "mem.blank_total",
+    "mem.static10_tab_mean",
+    "mem.tabs20_total",
+];
+/// Metrics that need a window: measured unless `--no-shell` or `--from`.
 const FIRST_FRAME_KEYS: [&str; 2] = ["startup.first_frame_cold_ms", "startup.first_frame_warm_ms"];
 /// How long the RSS measurement waits for `resincore dump` to finish its work.
 const RSS_TIMEOUT: Duration = Duration::from_secs(60);
@@ -603,14 +611,14 @@ fn parse_options(root: &Path, args: &[String]) -> Result<Options> {
     Ok(o)
 }
 
-fn target_dir(root: &Path) -> PathBuf {
+pub(crate) fn target_dir(root: &Path) -> PathBuf {
     env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .map(|p| if p.is_absolute() { p } else { root.join(p) })
         .unwrap_or_else(|| root.join("target"))
 }
 
-fn exe(dir: &Path, name: &str) -> PathBuf {
+pub(crate) fn exe(dir: &Path, name: &str) -> PathBuf {
     let plain = dir.join(name);
     if plain.is_file() {
         plain
@@ -857,16 +865,21 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     };
     let mut bench = parse_bench(&raw)?;
     let bench_only = bench.clone();
-    for key in FIRST_FRAME_KEYS {
+    for key in MEM_TOTAL_KEYS {
         bench.unavailable.insert(
             key.into(),
-            "opens a window: not run by `bench` or `ci`; measure by hand with \
-             `cargo xtask bench-startup --first-frame`"
-                .into(),
+            "needs the per-process memory measurement of WP-LC (not merged yet)".into(),
         );
     }
-
     if o.no_shell || o.from.is_some() {
+        for key in FIRST_FRAME_KEYS {
+            bench.unavailable.insert(
+                key.into(),
+                "opens a window: not measured with --no-shell or --from (`cargo xtask ci`); \
+                 `cargo xtask bench` or `cargo xtask bench-startup --first-frame`"
+                    .into(),
+            );
+        }
         for key in ["startup.version_ms", "binary.size"] {
             bench.unavailable.insert(
                 key.into(),
@@ -920,6 +933,30 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             Err(reason) => {
                 eprintln!("bench: mem.* skipped: {reason}");
                 for key in [BLANK_RSS_KEY, STATIC10_RSS_KEY] {
+                    bench.unavailable.insert(key.into(), reason.clone());
+                }
+            }
+        }
+        let page = root.join("tests/data/static-10/th-news.html");
+        let profile = crate::first_frame::scratch_dir(&target_dir(root), "profile-full")?;
+        crate::first_frame::full_profile(&profile)?;
+        match crate::first_frame::measure(&shell, &page, &profile, 10)? {
+            Ok(ff) => {
+                for (key, value) in FIRST_FRAME_KEYS.iter().zip([ff.cold, ff.warm]) {
+                    bench.metrics.insert(
+                        (*key).into(),
+                        Measurement {
+                            kind: Kind::Wall,
+                            unit: "ms".into(),
+                            value: (value * 1000.0).round() / 1000.0,
+                            median: Some((value * 1000.0).round() / 1000.0),
+                        },
+                    );
+                }
+            }
+            Err(reason) => {
+                eprintln!("bench: first-frame skipped: {reason}");
+                for key in FIRST_FRAME_KEYS {
                     bench.unavailable.insert(key.into(), reason.clone());
                 }
             }

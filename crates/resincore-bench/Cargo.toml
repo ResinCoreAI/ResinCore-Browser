@@ -24,6 +24,9 @@ resincore-layout.workspace = true
 resincore-gfx.workspace = true
 resincore-render.workspace = true
 resincore-ipc.workspace = true
+resincore-platform.workspace = true
+resincore-image.workspace = true
+resincore-store.workspace = true
 
 [lints]
 workspace = true
