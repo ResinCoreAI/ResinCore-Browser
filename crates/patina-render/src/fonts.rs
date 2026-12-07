@@ -1,9 +1,14 @@
 //! Fonts for the pipeline: the embedded font set and the rasterizer's [`GlyphSource`] over a
 //! `patina_text::FontSet`.
+//!
+//! Font ids that reach the rasterizer are `patina_text::FontId`s: the face index plus the
+//! synthetic bold/italic bits that face selection set ([`patina_text::FontSet::select`]).
+//! [`FontGlyphs`] passes the bits on as [`Synthesis`], and `patina-gfx` emboldens or shears the
+//! outline with integer math.
 
 use std::sync::{Arc, OnceLock};
 
-use patina_gfx::{GlyphSource, OutlineSink};
+use patina_gfx::{GlyphSource, OutlineSink, Synthesis};
 use patina_paint::FontId;
 use patina_text::{FontSet, OutlineBuilder};
 
@@ -17,7 +22,8 @@ pub fn embedded_fonts() -> Arc<FontSet> {
         .clone()
 }
 
-/// [`GlyphSource`] over a font set: paint's `FontId(n)` is the set's face `n`.
+/// [`GlyphSource`] over a font set: paint's `FontId(n)` is the set's `patina_text::FontId(n)`
+/// (face index and synthesis bits).
 #[derive(Clone, Copy, Debug)]
 pub struct FontGlyphs<'a>(pub &'a FontSet);
 
@@ -63,5 +69,13 @@ impl GlyphSource for FontGlyphs<'_> {
         self.0
             .get(patina_text::FontId(font.0))
             .map_or(0, |f| f.units_per_em())
+    }
+
+    fn synthesis(&self, font: FontId) -> Synthesis {
+        let id = patina_text::FontId(font.0);
+        Synthesis {
+            bold: id.synthetic_bold(),
+            italic: id.synthetic_italic(),
+        }
     }
 }

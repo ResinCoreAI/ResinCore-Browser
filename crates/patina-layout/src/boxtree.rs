@@ -517,7 +517,7 @@ impl Builder<'_> {
             if style.text_decoration.any() {
                 d.underline |= style.text_decoration.underline;
                 d.line_through |= style.text_decoration.line_through;
-                d.color = style.color;
+                d.color = style.text_decoration_color;
             }
             d
         };
