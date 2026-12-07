@@ -220,10 +220,8 @@ pub(crate) fn annotate(
                         of
                     };
                 }
-                p.fixed = st
-                    .bx(bx)
-                    .is_some_and(|b| b.placement == Placement::Fixed);
-                if let Some(r) = engine.ext.replaced.get(&fid) {
+                p.fixed = st.bx(bx).is_some_and(|b| b.placement == Placement::Fixed);
+                if let Some((r, _)) = engine.ext.replaced.get(&fid) {
                     let (ax, ay) = origin[i];
                     p.replaced = Some(Rect::new(add(ax, r.x), add(ay, r.y), r.width, r.height));
                 }
@@ -245,7 +243,12 @@ pub(crate) fn annotate(
                 ..
             } => {
                 let s = (*size_px * 64.0) as i32;
-                Rect::new(origin.x, sub(origin.y, s), run.width().max(0), add(s, s / 4))
+                Rect::new(
+                    origin.x,
+                    sub(origin.y, s),
+                    run.width().max(0),
+                    add(s, s / 4),
+                )
             }
             FragmentKind::Marker { rect, .. } => *rect,
         }
@@ -323,12 +326,21 @@ pub(crate) fn annotate(
         else {
             continue;
         };
-        let limit = crate::positioned::sticky_limit(rec, *border_box);
+        let mut limit = crate::positioned::sticky_limit(rec, *border_box);
+        // A containing block that is the scroll container itself reaches as far as its
+        // scrollable content (browsers agree): a header sticks through the whole list.
+        if let Some(s) = out.get(ci as usize).and_then(|f| f.paint.scroll) {
+            limit.width = limit.width.saturating_add(s.max.0);
+            limit.height = limit.height.saturating_add(s.max.1);
+        }
         // Nearest scroll container ancestor.
         let mut a = parent.get(si as usize).copied().unwrap_or(NONE);
         let mut guard = 0usize;
         while a != NONE && guard <= n {
-            if out.get(a as usize).is_some_and(|f| f.paint.scroll.is_some()) {
+            if out
+                .get(a as usize)
+                .is_some_and(|f| f.paint.scroll.is_some())
+            {
                 break;
             }
             a = parent.get(a as usize).copied().unwrap_or(NONE);

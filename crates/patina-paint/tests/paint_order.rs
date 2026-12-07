@@ -1,7 +1,9 @@
 //! CSS 2.1 Appendix E paint order, scroll containers, fixed and sticky boxes and images in the
 //! display list builder (phase-3 design §6, WP-L1).
 
-use patina_paint::fixture::{FixtureFragment, FixtureKind, FixtureStyles, FixtureText, FixtureTree};
+use patina_paint::fixture::{
+    FixtureFragment, FixtureKind, FixtureStyles, FixtureText, FixtureTree,
+};
 use patina_paint::{
     BoxStyle, FontId, FragmentSource, FragmentView, ImageKeys, Item, LayerView, NO_FRAGMENT,
     PaintLimits, PaintParams, PaintView, Point, Rect, Rgba, StickyView, build_display_list_params,
@@ -48,7 +50,12 @@ fn styles(n: u8) -> FixtureStyles {
     s
 }
 
-fn boxed(style: u32, r: Rect, children: std::ops::Range<u32>, clip: Option<Rect>) -> FixtureFragment {
+fn boxed(
+    style: u32,
+    r: Rect,
+    children: std::ops::Range<u32>,
+    clip: Option<Rect>,
+) -> FixtureFragment {
     FixtureFragment {
         kind: FixtureKind::Box {
             style: patina_paint::StyleId(style),
@@ -110,16 +117,16 @@ fn appendix_e_order() {
     let r = Rect::from_px(0, 0, 10, 10);
     let tree = FixtureTree {
         fragments: vec![
-            boxed(10, r, 1..7, None),  // 0 root
-            boxed(1, r, 7..8, None),   // 1 block A, holds text
-            boxed(2, r, 0..0, None),   // 2 float F
-            boxed(3, r, 8..9, None),   // 3 positioned z-auto P
-            boxed(4, r, 0..0, None),   // 4 context z -1
-            boxed(5, r, 0..0, None),   // 5 context z 2
-            boxed(6, r, 9..10, None),  // 6 context z 0, opacity
-            text(0, 640),              // 7 text in A
-            boxed(7, r, 0..0, None),   // 8 block in P
-            boxed(8, r, 0..0, None),   // 9 positioned in context 6
+            boxed(10, r, 1..7, None), // 0 root
+            boxed(1, r, 7..8, None),  // 1 block A, holds text
+            boxed(2, r, 0..0, None),  // 2 float F
+            boxed(3, r, 8..9, None),  // 3 positioned z-auto P
+            boxed(4, r, 0..0, None),  // 4 context z -1
+            boxed(5, r, 0..0, None),  // 5 context z 2
+            boxed(6, r, 9..10, None), // 6 context z 0, opacity
+            text(0, 640),             // 7 text in A
+            boxed(7, r, 0..0, None),  // 8 block in P
+            boxed(8, r, 0..0, None),  // 9 positioned in context 6
         ],
         root: 0,
     };
@@ -139,8 +146,18 @@ fn appendix_e_order() {
     assert_eq!(
         names(&list.items),
         [
-            "fill:10", "fill:4", "fill:1", "fill:2", "text", "fill:3", "fill:7", "group:128",
-            "fill:6", "fill:8", "/group", "fill:5"
+            "fill:10",
+            "fill:4",
+            "fill:1",
+            "fill:2",
+            "text",
+            "fill:3",
+            "fill:7",
+            "group:128",
+            "fill:6",
+            "fill:8",
+            "/group",
+            "fill:5"
         ]
     );
 }
@@ -177,7 +194,12 @@ fn clips_follow_the_fragment_tree_not_the_paint_order() {
     let tree = FixtureTree {
         fragments: vec![
             boxed(10, Rect::from_px(0, 0, 100, 100), 1..2, None),
-            boxed(1, Rect::from_px(0, 0, 50, 50), 2..4, Some(Rect::from_px(0, 0, 50, 50))),
+            boxed(
+                1,
+                Rect::from_px(0, 0, 50, 50),
+                2..4,
+                Some(Rect::from_px(0, 0, 50, 50)),
+            ),
             boxed(2, Rect::from_px(0, 0, 80, 80), 0..0, None),
             boxed(3, Rect::from_px(0, 0, 80, 80), 0..0, None),
         ],
@@ -200,7 +222,12 @@ fn scroll_containers_fixed_sticky_and_images() {
         fragments: vec![
             boxed(10, Rect::from_px(0, 0, 100, 2000), 1..4, None),
             // 1 scroll container, clip = padding box, scrolled 20 px down.
-            boxed(1, Rect::from_px(0, 100, 50, 50), 4..6, Some(Rect::from_px(0, 100, 50, 50))),
+            boxed(
+                1,
+                Rect::from_px(0, 100, 50, 50),
+                4..6,
+                Some(Rect::from_px(0, 100, 50, 50)),
+            ),
             // 2 fixed box at the top of the viewport.
             boxed(2, Rect::from_px(0, 0, 10, 10), 0..0, None),
             // 3 sticky box, top: 0, in the viewport.
@@ -296,7 +323,12 @@ fn sticky_in_a_scroll_container_and_bottom_insets() {
     let tree = FixtureTree {
         fragments: vec![
             boxed(10, Rect::from_px(0, 0, 100, 2000), 1..2, None),
-            boxed(1, Rect::from_px(0, 100, 50, 100), 2..4, Some(Rect::from_px(0, 100, 50, 100))),
+            boxed(
+                1,
+                Rect::from_px(0, 100, 50, 100),
+                2..4,
+                Some(Rect::from_px(0, 100, 50, 100)),
+            ),
             // Sticks to the container's top.
             boxed(2, Rect::from_px(0, 150, 10, 10), 0..0, None),
             // Sticks to the container's bottom (bottom: 5 px).
@@ -347,7 +379,14 @@ fn hostile_paint_facts_stay_valid() {
     let r = Rect::from_px(0, 0, 10, 10);
     let n = 300u32;
     let fragments: Vec<_> = (0..n)
-        .map(|i| boxed(i % 20, r, if i + 1 < n { i + 1..i + 2 } else { 0..0 }, Some(r)))
+        .map(|i| {
+            boxed(
+                i % 20,
+                r,
+                if i + 1 < n { i + 1..i + 2 } else { 0..0 },
+                Some(r),
+            )
+        })
         .collect();
     let paint: Vec<_> = (0..n)
         .map(|i| PaintView {

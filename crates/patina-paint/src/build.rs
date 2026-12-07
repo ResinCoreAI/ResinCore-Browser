@@ -184,6 +184,23 @@ fn translate(r: &Rect, t: (i32, i32)) -> Rect {
     }
 }
 
+/// `r` with each edge moved to the nearest whole pixel (halves round up), as browsers snap
+/// box backgrounds, borders and images to device pixels: two boxes that share an edge then
+/// leave no antialiased seam, and a box edge falls where a clip at the same place does (the
+/// rasterizer rounds clips the same way).
+fn snap(r: &Rect) -> Rect {
+    let px = |v: i64| (v + 32).div_euclid(64) * 64;
+    let c = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
+    let (x0, y0) = (px(i64::from(r.x)), px(i64::from(r.y)));
+    let (x1, y1) = (px(r.right()), px(r.bottom()));
+    Rect {
+        x: c(x0) as i32,
+        y: c(y0) as i32,
+        width: c((x1 - x0).max(0)) as i32,
+        height: c((y1 - y0).max(0)) as i32,
+    }
+}
+
 /// How far a sticky box with border box `b` moves along one axis: `lo`/`hi` are the insets
 /// at the start and end, `port` the scrollport and `limit` the area it must stay in, as
 /// `(start, end)` pairs. The start inset wins when both apply.
@@ -751,7 +768,7 @@ where
         if !self.clip_to(f) {
             return;
         }
-        let rect = translate(&border_box, self.trans(f));
+        let rect = snap(&translate(&border_box, self.trans(f)));
         if st.background.a != 0 {
             self.push(
                 Item::FillRect {
@@ -786,7 +803,7 @@ where
         if !self.clip_to(f) {
             return;
         }
-        let dest = translate(&dest, self.trans(f));
+        let dest = snap(&translate(&dest, self.trans(f)));
         self.push(Item::Image { image, dest }, dest);
     }
 

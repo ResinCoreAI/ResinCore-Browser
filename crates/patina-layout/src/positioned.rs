@@ -16,8 +16,10 @@ use std::collections::HashMap;
 
 use patina_dom::NodeId;
 
+use crate::boxtree::State;
 use crate::flow::Engine;
 use crate::geom::{Edges, Rect, add, sub};
+use crate::style::Position;
 
 /// A sticky box seen during layout, resolved into [`crate::StickyInfo`] when the fragment
 /// tree is emitted (its containing block's size is final only then).
@@ -42,9 +44,10 @@ pub(crate) struct Ext<'s> {
     pub scroll: &'s HashMap<NodeId, (i32, i32)>,
     /// Sticky boxes in layout order.
     pub sticky: Vec<StickyRec>,
-    /// Content box (relative to the border box) of replaced boxes with known content, by
-    /// intermediate fragment.
-    pub replaced: HashMap<u32, Rect>,
+    /// Content box (relative to the border box) of replaced boxes sized as replaced, by
+    /// intermediate fragment, and whether their content is known (then the alt text is not
+    /// shown).
+    pub replaced: HashMap<u32, (Rect, bool)>,
 }
 
 impl<'s> Ext<'s> {
@@ -90,13 +93,64 @@ pub(crate) fn offset(engine: &mut Engine<'_>, fi: usize) -> Option<(i32, i32)> {
             bottom: add(p.border.bottom, p.padding.bottom),
             left: add(p.border.left, p.padding.left),
         },
-        margin: f.margin,
+        // `auto` margins count as 0 here (they only placed the box; browsers agree).
+        margin: {
+            let m = |i: usize, used: i32| {
+                if s.margin.get(i) == Some(&crate::style::Length::Auto) {
+                    0
+                } else {
+                    used
+                }
+            };
+            Edges {
+                top: m(0, f.margin.top),
+                right: m(1, f.margin.right),
+                bottom: m(2, f.margin.bottom),
+                left: m(3, f.margin.left),
+            }
+        },
         insets,
     };
     if insets.iter().any(Option::is_some) && engine.ext.sticky.len() < 1 << 20 {
         engine.ext.sticky.push(rec);
     }
     Some((0, 0))
+}
+
+/// Most block-level boxes inside relatively positioned inline boxes that are recorded.
+const MAX_INLINE_REL: usize = 1 << 16;
+
+/// Record the relatively positioned boxes among `inlines` (open inline boxes, outermost
+/// first) around block-level box `bx`.
+pub(crate) fn note_inline_rel(st: &mut State, inlines: &[u32], bx: u32) {
+    let rel: Vec<u32> = inlines
+        .iter()
+        .copied()
+        .filter(|&ib| st.style(ib).position == Position::Relative)
+        .take(64)
+        .collect();
+    if !rel.is_empty() && st.inline_rel.len() < MAX_INLINE_REL {
+        st.inline_rel.insert(bx, rel);
+    }
+}
+
+/// `rel` plus the relative offsets of the inline boxes around block-level box `bx` (CSS 2.1
+/// §9.2.1.1: their translation also moves the block). The inlines' insets resolve against the
+/// same containing block as the block's.
+pub(crate) fn add_inline_rel(
+    st: &State,
+    bx: u32,
+    rel: (i32, i32),
+    cb_w: i32,
+    cb_h: Option<i32>,
+) -> (i32, i32) {
+    let Some(list) = st.inline_rel.get(&bx) else {
+        return rel;
+    };
+    list.iter().fold(rel, |(x, y), &ib| {
+        let (dx, dy) = crate::flow::relative_offset(st.style(ib), cb_w, cb_h);
+        (add(x, dx), add(y, dy))
+    })
 }
 
 /// Lay out the absolutely positioned box of `engine.abs[entry]`, whose containing block is

@@ -133,8 +133,16 @@ fn facts(st: &State, bx: u32, cb_w: i32) -> Option<Facts> {
     };
     Some(Facts {
         content,
-        spec_w: css_w.or(if s.width.is_auto() { b.attr_size.0 } else { None }),
-        spec_h: css_h.or(if s.height.is_auto() { b.attr_size.1 } else { None }),
+        spec_w: css_w.or(if s.width.is_auto() {
+            b.attr_size.0
+        } else {
+            None
+        }),
+        spec_h: css_h.or(if s.height.is_auto() {
+            b.attr_size.1
+        } else {
+            None
+        }),
         ratio,
     })
 }
@@ -180,7 +188,13 @@ pub(crate) fn finish(engine: &mut Engine<'_>, fi: usize) {
     let st = engine.st;
     let f = &engine.frames[fi];
     let Some(b) = st.bx(f.bx) else { return };
-    if b.kind != BoxKind::Replaced || !st.replaced.contains_key(&f.bx) {
+    if b.kind != BoxKind::Replaced {
+        return;
+    }
+    // Content known, or a size from CSS or attributes: the box is sized as replaced, so its
+    // content box is the same before and after the content arrives.
+    let known = st.replaced.contains_key(&f.bx);
+    if !known && used_width(st, f.bx, f.cb_w).is_none() {
         return;
     }
     let rect = Rect::new(
@@ -190,11 +204,16 @@ pub(crate) fn finish(engine: &mut Engine<'_>, fi: usize) {
         f.content_h.max(0),
     );
     let frag = f.frag;
-    engine.ext.replaced.insert(frag, rect);
+    engine.ext.replaced.insert(frag, (rect, known));
 }
 
 /// The fragment `fid` is a replaced box showing its content: its children (alt text) are not
 /// emitted.
 pub(crate) fn hides_children(engine: &Engine<'_>, fid: u32) -> bool {
-    fid != NONE && engine.ext.replaced.contains_key(&fid)
+    fid != NONE
+        && engine
+            .ext
+            .replaced
+            .get(&fid)
+            .is_some_and(|(_, known)| *known)
 }

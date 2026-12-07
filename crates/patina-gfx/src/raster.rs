@@ -397,7 +397,7 @@ impl Groups {
             width: rect.width,
             height: rect.height,
         };
-        self.clip = self.clip.intersect(&round_out(&moved));
+        self.clip = self.clip.intersect(&round_rect(&moved));
     }
 
     fn pop_clip(&mut self) {
@@ -607,22 +607,6 @@ pub(crate) fn round_rect(r: &Rect) -> IRect {
         y0: c(r.y as i64),
         x1: c(r.right()),
         y1: c(r.bottom()),
-    }
-}
-
-/// The whole pixels a 1/64 px clip rectangle touches (edges rounded outward), so content that
-/// ends exactly at a fractional clip edge keeps its antialiased edge pixel, as it does
-/// unclipped (phase-3 WP-L1).
-pub(crate) fn round_out(r: &Rect) -> IRect {
-    let c = |v: i64| v.clamp(i32::MIN as i64 / 2, i32::MAX as i64 / 2) as i32;
-    if r.is_empty() {
-        return IRect::default();
-    }
-    IRect {
-        x0: c((r.x as i64).div_euclid(64)),
-        y0: c((r.y as i64).div_euclid(64)),
-        x1: c((r.right() + 63).div_euclid(64)),
-        y1: c((r.bottom() + 63).div_euclid(64)),
     }
 }
 

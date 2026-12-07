@@ -192,6 +192,9 @@ pub(crate) struct State {
     /// The root element's box and, when its `overflow` propagates to the viewport, the
     /// `<body>` box (CSS Overflow 3 §3.3): their `overflow` does not clip (WP-L1).
     pub propagated: Vec<u32>,
+    /// Relatively positioned inline boxes around a block-level box inside them, outermost
+    /// first: their offset moves the block too (CSS 2.1 §9.2.1.1, WP-L1).
+    pub inline_rel: HashMap<u32, Vec<u32>>,
 }
 
 impl State {
@@ -286,6 +289,7 @@ pub(crate) fn build(
             truncated: false,
             replaced: HashMap::new(),
             propagated: Vec::new(),
+            inline_rel: HashMap::new(),
         },
         style_map: HashMap::new(),
         anon_map: HashMap::new(),
@@ -582,7 +586,8 @@ impl Builder<'_> {
                 let parent = self.container_box(ci);
                 let bx = self.new_box(BoxKind::Block, style_idx, Some(node.id()), placement)?;
                 self.append_child(parent, bx);
-                let propagated = crate::overflow::propagates(&self.st, parent, is_html && name == atoms::BODY);
+                let propagated =
+                    crate::overflow::propagates(&self.st, parent, is_html && name == atoms::BODY);
                 if propagated {
                     self.st.propagated.push(bx);
                 }
@@ -595,6 +600,8 @@ impl Builder<'_> {
                     let value = self.next_list_value(ci, node);
                     self.st.boxes[bx as usize].list_value = Some(value);
                 }
+                let inlines = self.inline_boxes(ci);
+                crate::positioned::note_inline_rel(&mut self.st, &inlines, bx);
                 self.set_has_block_children(ci);
                 self.open_container(node, bx, style_idx, false, own_deco(top.deco), cb_here(bx))
             }
@@ -719,7 +726,11 @@ impl Builder<'_> {
                 self.st.replaced.insert(bx, c);
             }
             // A percentage is no pixel size (the presentational hint maps it to CSS).
-            let px_attr = |v: &str| (!v.trim_end().ends_with('%')).then(|| parse_int(v)).flatten();
+            let px_attr = |v: &str| {
+                (!v.trim_end().ends_with('%'))
+                    .then(|| parse_int(v))
+                    .flatten()
+            };
             let w = node.attr(atoms::WIDTH).and_then(px_attr);
             let h = node.attr(atoms::HEIGHT).and_then(px_attr);
             let px = |v: i32| v.clamp(0, MAX_COORD / PX) * PX;
@@ -783,6 +794,19 @@ impl Builder<'_> {
             }
         }
         Ok(new_target)
+    }
+
+    /// The inline boxes open above container `ci`, outermost first.
+    fn inline_boxes(&self, ci: usize) -> Vec<u32> {
+        self.stack
+            .get(ci + 1..)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|e| match e.kind {
+                EntryKind::Inline { bx } => Some(bx),
+                _ => None,
+            })
+            .collect()
     }
 
     /// A block-level box arrives in container `ci`: close open inline boxes and move inline

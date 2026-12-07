@@ -1001,6 +1001,7 @@ impl Engine<'_> {
         } else {
             (0, 0)
         };
+        let rel = crate::positioned::add_inline_rel(st, bx, rel, cb_w, cb_h);
         {
             let fr = &mut self.frags[frag as usize];
             fr.w = w;

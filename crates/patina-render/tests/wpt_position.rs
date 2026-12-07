@@ -16,7 +16,16 @@ use patina_gfx::Canvas;
 use patina_render::{LoadOptions, Page, ResourceLoader, Viewport};
 
 /// Tests that are vendored and run but fail, with the reason.
-const KNOWN_FAILURES: &[(&str, &str)] = &[];
+const KNOWN_FAILURES: &[(&str, &str)] = &[
+    (
+        "css/css-position/position-absolute-fit-content.html",
+        "`max-height: fit-content`: patina-css computes intrinsic size keywords to `none`",
+    ),
+    (
+        "css/css-position/sticky/position-sticky-stacking-context-002.html",
+        "needs `linear-gradient` backgrounds (phase 3 paints background colours only)",
+    ),
+];
 
 /// Vendored tests that are not run, with the reason (none: the selection rule already left out
 /// what Patina cannot run).
@@ -239,7 +248,10 @@ fn wpt_position_and_overflow_reftests() {
                     if let Some(png) =
                         patina_testutil::png::encode_rgba(WIDTH, HEIGHT, &c.to_rgba8())
                     {
-                        let _ = std::fs::write(Path::new(&out).join(format!("{stem}.{suffix}.png")), png);
+                        let _ = std::fs::write(
+                            Path::new(&out).join(format!("{stem}.{suffix}.png")),
+                            png,
+                        );
                     }
                 }
             }
@@ -258,16 +270,26 @@ fn wpt_position_and_overflow_reftests() {
     }
     let unexpected: Vec<&String> = failed
         .iter()
-        .filter(|f| !KNOWN_FAILURES.iter().any(|(t, _)| f.starts_with(&format!("{t}:"))))
+        .filter(|f| {
+            !KNOWN_FAILURES
+                .iter()
+                .any(|(t, _)| f.starts_with(&format!("{t}:")))
+        })
         .collect();
     let stale: Vec<&&str> = KNOWN_FAILURES
         .iter()
         .map(|(t, _)| t)
         .filter(|t| passed.iter().any(|p| p == *t))
         .collect();
-    assert!(unexpected.is_empty(), "unexpected failures: {unexpected:#?}");
+    assert!(
+        unexpected.is_empty(),
+        "unexpected failures: {unexpected:#?}"
+    );
     assert!(stale.is_empty(), "listed as failing but pass: {stale:?}");
-    assert!(passed.len() * 10 >= run * 9, "pass rate {rate} % is below 90 %");
+    assert!(
+        passed.len() * 10 >= run * 9,
+        "pass rate {rate} % is below 90 %"
+    );
 }
 
 #[test]
