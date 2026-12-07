@@ -43,6 +43,9 @@ pub use event::{
 pub use harness::{BrowserHarness, MAX_PUMP_ROUNDS, RendererFactory, px};
 pub use history::{HistoryEntry, SessionHistory};
 pub use link::{InProcessRenderer, RendererLink};
+pub use memory::{ChildMemory, ChildTiles, TilePools};
 pub use memory::{MAX_BLOB_BYTES, MAX_TILE_REGIONS, SharedMemory};
+pub use memory::{MAX_RENDERER_PROCESSES, POOL_BYTES, POOL_TILES, TILE_BYTES};
 pub use net::{FakeNet, FakeResponse, NetLink};
+pub use runtime::ProcessRuntime;
 pub use runtime::Runtime;

@@ -26,6 +26,8 @@ patina-net.workspace = true
 patina-render.workspace = true
 patina-update.workspace = true
 patina-url.workspace = true
+# WP-MP: the network process keeps cookies and HSTS entries in the profile's tables.
+patina-store.workspace = true
 # ADR 0016: the window and input of `resincore open` only. No Wayland client-side decorations
 # (they pull a third-party glyph rasterizer); X11 and Wayland libraries are loaded at run time.
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
