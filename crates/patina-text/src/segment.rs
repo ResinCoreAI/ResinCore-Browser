@@ -15,8 +15,10 @@ mod dict_table;
 mod grapheme;
 pub(crate) mod tcc;
 pub(crate) mod thai;
-// UAX #29 word boundaries for double-click selection (phase-3 design §8, WP-IX). P0: empty.
+// UAX #29 word boundaries for double-click selection (phase-3 design §8, WP-IX).
 mod word;
+
+pub use word::{dictionary_word_boundaries, word_boundaries};
 
 pub(crate) use grapheme::next_boundary as next_grapheme_boundary;
 

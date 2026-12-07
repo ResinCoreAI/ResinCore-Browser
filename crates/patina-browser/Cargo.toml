@@ -20,5 +20,8 @@ patina-paint.workspace = true
 patina-gfx.workspace = true
 patina-render.workspace = true
 
+[dev-dependencies]
+patina-testutil.workspace = true
+
 [lints]
 workspace = true

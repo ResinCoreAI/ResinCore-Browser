@@ -10,6 +10,12 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+# ADR 0020: the codecs the plan allows. No codec type is visible outside this crate.
+# zune-jpeg is built without its SIMD features (root Cargo.toml) so JPEG pixels are the same
+# on every CPU.
+png.workspace = true
+zune-jpeg.workspace = true
+image-webp.workspace = true
 
 [lints]
 workspace = true

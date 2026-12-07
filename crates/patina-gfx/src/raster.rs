@@ -139,9 +139,15 @@ impl Rasterizer {
                 // Phase-3 placeholder: groups draw their content directly (WP-L1 adds
                 // opacity).
                 Item::PushStackingContext { .. } | Item::PopStackingContext => {}
-                // Phase-3 placeholder: WP-IM scales `images.image(*image)` into `dest`.
-                Item::Image { image, .. } => {
-                    let _ = images.image(*image);
+                // Phase-3 design §7: the bitmap scaled into `dest` (nearest or bilinear, fixed
+                // point), inside the current clip.
+                Item::Image { image, dest } => {
+                    if clip.is_empty() || ignored_pushes > 0 {
+                        continue;
+                    }
+                    if let Some(px) = images.image(*image) {
+                        crate::image::draw_image(target, &px, dest, clip);
+                    }
                 }
                 _ if clip.is_empty() || ignored_pushes > 0 => {}
                 Item::FillRect { rect, color }

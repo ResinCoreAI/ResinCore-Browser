@@ -13,8 +13,8 @@
 //! - Markers: their glyph run. A `disc` marker from layout has an empty run (the bullet is a
 //!   rectangle to fill as a circle); the integration crate shapes a bullet glyph into it.
 //!
-//! Known gap: decoration lines are drawn in the text's colour, not in the colour of the box
-//! that set `text-decoration` (paint's [`Decoration`] has no colour).
+//! Decoration lines are drawn in layout's `Decoration::color`: the `text-decoration-color` of
+//! the box that set `text-decoration` (one colour per run: the innermost decorating box wins).
 
 use patina_layout::{BorderStyle, FragmentKind, FragmentTree, Visibility};
 
@@ -129,6 +129,7 @@ impl FragmentSource for LayoutTree {
                 decoration: Decoration {
                     underline: d.underline,
                     line_through: d.line_through,
+                    color: Some(color(&d.color)),
                     metrics: Some(DecorationMetrics {
                         underline_offset: d.underline_offset,
                         underline_thickness: d.thickness,

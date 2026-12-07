@@ -920,12 +920,18 @@ impl Engine<'_> {
             }
             let (ga, gb) = glyph_range(ifc, sp, lo, hi);
             let mut run = GlyphRun::default();
+            // Text from a DOM text node: the fragment's node is that text node and its
+            // clusters are byte offsets into the node's data (phase-3 hit testing).
+            let src = ifc.source(lo).map(|(n, _)| n);
             for g in ga..gb {
                 let gi = g as usize;
                 run.glyphs.push(ifc.glyphs[gi]);
                 run.advances.push(ifc.advances[gi]);
                 run.offsets.push(ifc.offsets[gi]);
-                run.clusters.push(ifc.clusters[gi].saturating_sub(lo));
+                run.clusters.push(match src {
+                    Some(_) => ifc.source(ifc.clusters[gi]).map_or(0, |(_, d)| d),
+                    None => ifc.clusters[gi].saturating_sub(lo),
+                });
             }
             // Justification: space after the last glyph before each opportunity.
             for &(o, extra) in &opps {
@@ -967,7 +973,7 @@ impl Engine<'_> {
                         color: s.color,
                         deco: decoration,
                     },
-                    None,
+                    src,
                 );
                 {
                     let fr = &mut self.frags[frag as usize];

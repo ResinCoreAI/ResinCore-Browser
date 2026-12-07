@@ -8,10 +8,10 @@
 //!   which [`crate::CssLimits::max_selector_nesting`] caps (default 32).
 //! - `:nth-*()` positions are computed once per parent and cached for the styling pass.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use patina_common::{Atom, atoms};
-use patina_dom::{Document, Namespace, NodeKind, NodeRef};
+use patina_dom::{Document, Namespace, NodeId, NodeKind, NodeRef};
 
 use crate::sheet::{
     AttrOp, Combinator, Compound, PseudoClass, R32, Selector, SheetData, SheetView, Simple,
@@ -406,13 +406,18 @@ impl SelectorParser<'_> {
                     "read-only" => Simple::Pseudo(PseudoClass::ReadOnly),
                     "read-write" => Simple::Pseudo(PseudoClass::ReadWrite),
                     "defined" => Simple::Pseudo(PseudoClass::Defined),
-                    // Dynamic state that a static render never has.
-                    "visited" | "hover" | "active" | "focus" | "focus-within" | "focus-visible"
-                    | "target" | "target-within" | "current" | "past" | "future" | "playing"
-                    | "paused" | "autofill" | "placeholder-shown" | "default" | "indeterminate"
-                    | "valid" | "invalid" | "in-range" | "out-of-range" | "user-valid"
-                    | "user-invalid" | "fullscreen" | "modal" | "popover-open" | "open"
-                    | "closed" | "blank" => Simple::Never,
+                    // Dynamic state the page supplies through `ElementState` (phase 3).
+                    "hover" => Simple::Pseudo(PseudoClass::Hover),
+                    "active" => Simple::Pseudo(PseudoClass::Active),
+                    "focus" => Simple::Pseudo(PseudoClass::Focus),
+                    "focus-visible" => Simple::Pseudo(PseudoClass::FocusVisible),
+                    "focus-within" => Simple::Pseudo(PseudoClass::FocusWithin),
+                    // Dynamic state the engine never has.
+                    "visited" | "target" | "target-within" | "current" | "past" | "future"
+                    | "playing" | "paused" | "autofill" | "placeholder-shown" | "default"
+                    | "indeterminate" | "valid" | "invalid" | "in-range" | "out-of-range"
+                    | "user-valid" | "user-invalid" | "fullscreen" | "modal" | "popover-open"
+                    | "open" | "closed" | "blank" => Simple::Never,
                     _ if lower.starts_with("-webkit-") || lower.starts_with("-moz-") => {
                         Simple::Never
                     }
@@ -530,8 +535,116 @@ struct NthInfo {
 }
 
 /// Per-pass matching state.
+/// Dynamic state of elements that the page supplies to the cascade (phase-3 design §8):
+/// `:hover`, `:active`, `:focus`, `:focus-visible`, `:focus-within` and the live checkedness
+/// of checkboxes, radio buttons and options (`:checked`). Without a state, the dynamic
+/// pseudo-classes never match and `:checked` follows the `checked` / `selected` attributes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ElementState {
+    /// The hovered element and its ancestors.
+    hover: HashSet<NodeId>,
+    /// The active (pressed) element and its ancestors.
+    active: HashSet<NodeId>,
+    /// The focused element.
+    focus: Option<NodeId>,
+    /// The focus ring would be shown (keyboard focus, or a text control).
+    focus_visible: bool,
+    /// The focused element and its ancestors.
+    focus_within: HashSet<NodeId>,
+    /// Live checkedness overriding the attributes.
+    checked: HashMap<NodeId, bool>,
+}
+
+/// Bits of [`crate::StyleEngine::dynamic_pseudo_classes`]: which state changes can change
+/// styles.
+pub mod dynamic {
+    /// `:hover`.
+    pub const HOVER: u8 = 1;
+    /// `:active`.
+    pub const ACTIVE: u8 = 2;
+    /// `:focus`, `:focus-visible`, `:focus-within`.
+    pub const FOCUS: u8 = 4;
+    /// `:checked`.
+    pub const CHECKED: u8 = 8;
+}
+
+/// Ancestors followed when collecting a state chain (deeper documents are cut by the parser
+/// long before this).
+const MAX_CHAIN: usize = 4096;
+
+fn chain(doc: &Document, el: Option<NodeId>, out: &mut HashSet<NodeId>) {
+    out.clear();
+    let mut cur = el.and_then(|e| doc.get(e));
+    while let Some(n) = cur {
+        if out.len() >= MAX_CHAIN {
+            break;
+        }
+        if n.is_element() {
+            out.insert(n.id());
+        }
+        cur = n.parent();
+    }
+}
+
+impl ElementState {
+    /// No hover, active, focus or checkedness overrides.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the hovered element (`None`: nothing hovered).
+    pub fn set_hover(&mut self, doc: &Document, el: Option<NodeId>) {
+        chain(doc, el, &mut self.hover);
+    }
+
+    /// Set the active element (`None`: nothing pressed).
+    pub fn set_active(&mut self, doc: &Document, el: Option<NodeId>) {
+        chain(doc, el, &mut self.active);
+    }
+
+    /// Set the focused element and whether `:focus-visible` applies to it.
+    pub fn set_focus(&mut self, doc: &Document, el: Option<NodeId>, visible: bool) {
+        self.focus = el;
+        self.focus_visible = visible && el.is_some();
+        chain(doc, el, &mut self.focus_within);
+    }
+
+    /// Set the live checkedness of a checkbox, radio button or option.
+    pub fn set_checked(&mut self, el: NodeId, checked: bool) {
+        self.checked.insert(el, checked);
+    }
+
+    /// Forget every checkedness override.
+    pub fn clear_checked(&mut self) {
+        self.checked.clear();
+    }
+
+    /// The focused element.
+    pub fn focus(&self) -> Option<NodeId> {
+        self.focus
+    }
+}
+
+/// Which dynamic pseudo-classes (bits of [`dynamic`]) the selectors of `view` use.
+pub(crate) fn dynamic_mask(view: &SheetView<'_>) -> u8 {
+    let mut mask = 0;
+    for s in view.simples {
+        mask |= match s {
+            Simple::Pseudo(PseudoClass::Hover) => dynamic::HOVER,
+            Simple::Pseudo(PseudoClass::Active) => dynamic::ACTIVE,
+            Simple::Pseudo(
+                PseudoClass::Focus | PseudoClass::FocusVisible | PseudoClass::FocusWithin,
+            ) => dynamic::FOCUS,
+            Simple::Pseudo(PseudoClass::Checked) => dynamic::CHECKED,
+            _ => 0,
+        };
+    }
+    mask
+}
+
 pub(crate) struct Matcher<'d> {
     _doc: &'d Document,
+    state: Option<&'d ElementState>,
     pub quirks: bool,
     nth: HashMap<u32, NthInfo>,
     /// Results of `:is()`/`:not()` argument lists per element: (sheet selector table
@@ -588,9 +701,11 @@ fn idx(e: NodeRef<'_>) -> u32 {
 }
 
 impl<'d> Matcher<'d> {
-    pub fn new(doc: &'d Document) -> Self {
+    /// A matcher that reads dynamic pseudo-class state from `state`.
+    pub fn with_state(doc: &'d Document, state: Option<&'d ElementState>) -> Self {
         Self {
             _doc: doc,
+            state,
             quirks: doc.quirks_mode() == patina_dom::QuirksMode::Quirks,
             nth: HashMap::new(),
             memo: HashMap::new(),
@@ -813,7 +928,20 @@ impl<'d> Matcher<'d> {
                 Self::is_html(el, &[atoms::A, atoms::AREA, atoms::LINK])
                     && el.attr(atoms::HREF).is_some()
             }
+            P::Hover => self.state.is_some_and(|s| s.hover.contains(&el.id())),
+            P::Active => self.state.is_some_and(|s| s.active.contains(&el.id())),
+            P::Focus => self.state.is_some_and(|s| s.focus == Some(el.id())),
+            P::FocusVisible => self
+                .state
+                .is_some_and(|s| s.focus_visible && s.focus == Some(el.id())),
+            P::FocusWithin => self
+                .state
+                .is_some_and(|s| s.focus_within.contains(&el.id())),
             P::Checked => {
+                let live = self.state.and_then(|s| s.checked.get(&el.id()).copied());
+                if let Some(c) = live {
+                    return c;
+                }
                 (Self::is_html(el, &[atoms::INPUT])
                     && el.attr(atoms::CHECKED).is_some()
                     && el.attr(atoms::TYPE).is_some_and(|t| {
@@ -995,5 +1123,102 @@ mod tests {
         assert!(attr_matches("en-US", AttrOp::DashMatch, "en", false));
         assert!(attr_matches("HELLO", AttrOp::Prefix, "he", true));
         assert!(!attr_matches("x", AttrOp::Prefix, "", false));
+    }
+
+    const STATE_TREE: &str = r#"<!DOCTYPE html><body><div id=o><a id=a href="/x">t</a></div>
+        <form id=f><input id=c type=checkbox checked><input id=t></form>"#;
+
+    /// Sets up an element state for a document.
+    type Setup<'a> = &'a dyn Fn(&Document, &mut ElementState);
+
+    /// Ids of elements `sel` matches under `state`, and the engine's dynamic mask.
+    fn matched_with(sel: &str, state: Option<Setup<'_>>) -> (Vec<String>, u8) {
+        let doc =
+            patina_html::parse_str(STATE_TREE, &patina_html::ParseOptions::default()).document;
+        let mut engine = crate::StyleEngine::new(crate::Viewport::from_px(800, 600));
+        let css = format!("{sel} {{ min-width: 7px }}");
+        let (sheet, _) =
+            crate::parse_stylesheet(&css, crate::Origin::Author, &crate::CssLimits::default());
+        engine.add_sheet(sheet);
+        let mut st = ElementState::new();
+        if let Some(f) = state {
+            f(&doc, &mut st);
+        }
+        let styles = engine.style_document_with_state(&doc, state.map(|_| &st));
+        let root = doc.get(doc.root()).expect("root");
+        let ids = root
+            .descendants()
+            .filter(|n| n.is_element())
+            .filter(|n| {
+                styles
+                    .get(n.id())
+                    .is_some_and(|c| c.min_width == crate::Length::Px(7 * crate::PX))
+            })
+            .filter_map(|n| n.attr(atoms::ID).map(str::to_string))
+            .collect();
+        (ids, engine.dynamic_pseudo_classes())
+    }
+
+    fn id(doc: &Document, id: &str) -> NodeId {
+        doc.get(doc.root())
+            .expect("root")
+            .descendants()
+            .find(|n| n.attr(atoms::ID) == Some(id))
+            .expect("id")
+            .id()
+    }
+
+    #[test]
+    fn dynamic_pseudo_classes_follow_element_state() {
+        // Without state nothing is hovered, active or focused.
+        assert_eq!(matched_with(":hover", None).0, Vec::<String>::new());
+        let hover_a = |d: &Document, s: &mut ElementState| s.set_hover(d, Some(id(d, "a")));
+        let (ids, mask) = matched_with(":hover", Some(&hover_a));
+        assert!(
+            ids.contains(&"a".to_owned()) && ids.contains(&"o".to_owned()),
+            "{ids:?}"
+        );
+        assert_eq!(mask & dynamic::HOVER, dynamic::HOVER);
+        assert_eq!(mask & dynamic::FOCUS, 0, "the sheet has no :focus");
+        assert_eq!(
+            matched_with("a:active", Some(&hover_a)).0,
+            Vec::<String>::new()
+        );
+        let press = |d: &Document, s: &mut ElementState| s.set_active(d, Some(id(d, "a")));
+        assert_eq!(
+            matched_with("a:active", Some(&press)).0,
+            vec!["a".to_owned()]
+        );
+
+        let focus_mouse =
+            |d: &Document, s: &mut ElementState| s.set_focus(d, Some(id(d, "t")), false);
+        assert_eq!(
+            matched_with(":focus", Some(&focus_mouse)).0,
+            vec!["t".to_owned()]
+        );
+        assert_eq!(
+            matched_with(":focus-visible", Some(&focus_mouse)).0,
+            Vec::<String>::new()
+        );
+        let (ids, mask) = matched_with("form:focus-within", Some(&focus_mouse));
+        assert_eq!(ids, vec!["f".to_owned()]);
+        assert_eq!(mask & dynamic::FOCUS, dynamic::FOCUS);
+        let focus_key = |d: &Document, s: &mut ElementState| s.set_focus(d, Some(id(d, "t")), true);
+        assert_eq!(
+            matched_with(":focus-visible", Some(&focus_key)).0,
+            vec!["t".to_owned()]
+        );
+
+        // Live checkedness overrides the attribute.
+        assert_eq!(matched_with(":checked", None).0, vec!["c".to_owned()]);
+        let uncheck = |d: &Document, s: &mut ElementState| s.set_checked(id(d, "c"), false);
+        let (ids, mask) = matched_with(":checked", Some(&uncheck));
+        assert_eq!(ids, Vec::<String>::new());
+        assert_eq!(mask & dynamic::CHECKED, dynamic::CHECKED);
+        let check_t = |d: &Document, s: &mut ElementState| s.set_checked(id(d, "t"), true);
+        assert_eq!(
+            matched_with(":checked", Some(&check_t)).0,
+            vec!["c".to_owned(), "t".to_owned()]
+        );
     }
 }
