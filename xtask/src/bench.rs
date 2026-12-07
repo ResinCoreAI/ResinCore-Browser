@@ -15,7 +15,8 @@
 //!    offscreen pipeline, without a window). `--from` reads a saved `resincore-bench` JSON
 //!    instead. Unless `--no-shell` (as in `cargo xtask ci`), it also opens the browser window
 //!    to measure `startup.first_frame_cold_ms` / `_warm_ms` (`first_frame.rs`; reported as
-//!    unavailable when there is no display).
+//!    unavailable when there is no display), and runs WP-LC's `tests/memory.rs` of `resincore-shell` in release for
+//!    `mem.blank_total`, `mem.static10_tab_mean` and `mem.tabs20_total`.
 //! 2. Compares with `benches/budgets.toml` (absolute limits) and
 //!    `benches/baselines/phase-2.json` (deterministic values per pointer width) and prints
 //!    a table. `--check` makes any failed gate an error; `--wall-advisory` turns failures
@@ -51,8 +52,9 @@ const RSS_KEY: &str = "dump.rss_peak_bytes";
 const BLANK_RSS_KEY: &str = "mem.blank_rss";
 /// Mean peak RSS of `resincore render` over the static-10 pages.
 const STATIC10_RSS_KEY: &str = "mem.static10_rss_mean";
-/// Phase-3 memory budgets summed over every process (design §17, ADR 0012), measured with the
-/// per-process memory API of WP-LC (`resincore-platform`); not measurable before it is merged.
+/// Phase-3 memory budgets summed over every process (design §16.7, §17, ADR 0012): printed by
+/// WP-LC's `apps/resincore-shell/tests/memory.rs` (real child processes, measured with the
+/// per-process memory API of `resincore-platform`), run in release by [`mem_totals`].
 const MEM_TOTAL_KEYS: [&str; 3] = [
     "mem.blank_total",
     "mem.static10_tab_mean",
@@ -817,6 +819,61 @@ fn peak_working_set(pid: u32) -> std::result::Result<f64, String> {
     }
 }
 
+/// Run WP-LC's memory test in release and read its `mem.*` lines ([`MEM_TOTAL_KEYS`]).
+fn mem_totals(root: &Path, cargo: &str) -> std::result::Result<Vec<(String, f64)>, String> {
+    let test = "memory_of_blank_static10_and_twenty_tabs";
+    let args = [
+        "test",
+        "--release",
+        "-p",
+        "resincore-shell",
+        "--test",
+        "memory",
+        "--",
+        test,
+        "--exact",
+        "--nocapture",
+    ];
+    eprintln!("bench: cargo {}", args.join(" "));
+    let out = Command::new(cargo)
+        .args(args)
+        .current_dir(root)
+        .stdout(Stdio::null())
+        .output()
+        .map_err(|e| format!("cargo test: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stderr);
+    let values = parse_mem_lines(&text);
+    if values.len() == MEM_TOTAL_KEYS.len() {
+        // A test that failed on a target still printed its figures: the gate reports it.
+        Ok(values)
+    } else {
+        Err(format!(
+            "tests/memory.rs printed {} of {} figures ({})",
+            values.len(),
+            MEM_TOTAL_KEYS.len(),
+            out.status
+        ))
+    }
+}
+
+/// `mem.<key> <n> MB ...` lines of `tests/memory.rs`, as bytes (1 MB = 10^6 B, ADR 0012).
+fn parse_mem_lines(text: &str) -> Vec<(String, f64)> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        let (Some(key), Some(n), Some("MB")) = (words.next(), words.next(), words.next()) else {
+            continue;
+        };
+        if !MEM_TOTAL_KEYS.contains(&key) || out.iter().any(|(k, _)| k == key) {
+            continue;
+        }
+        if let Ok(mb) = n.parse::<f64>() {
+            out.push((key.to_owned(), (mb * 1e6).round()));
+        }
+    }
+    out
+}
+
 /// Entry point of `cargo xtask bench` (and its alias `bench-phase1`).
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
     let o = parse_options(root, args)?;
@@ -865,13 +922,14 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     };
     let mut bench = parse_bench(&raw)?;
     let bench_only = bench.clone();
-    for key in MEM_TOTAL_KEYS {
-        bench.unavailable.insert(
-            key.into(),
-            "needs the per-process memory measurement of WP-LC (not merged yet)".into(),
-        );
-    }
     if o.no_shell || o.from.is_some() {
+        for key in MEM_TOTAL_KEYS {
+            bench.unavailable.insert(
+                key.into(),
+                "starts real child processes: not measured with --no-shell or --from; `cargo xtask bench`"
+                    .into(),
+            );
+        }
         for key in FIRST_FRAME_KEYS {
             bench.unavailable.insert(
                 key.into(),
@@ -957,6 +1015,27 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             Err(reason) => {
                 eprintln!("bench: first-frame skipped: {reason}");
                 for key in FIRST_FRAME_KEYS {
+                    bench.unavailable.insert(key.into(), reason.clone());
+                }
+            }
+        }
+        match mem_totals(root, &cargo) {
+            Ok(values) => {
+                for (key, value) in values {
+                    bench.metrics.insert(
+                        key,
+                        Measurement {
+                            kind: Kind::Os,
+                            unit: "bytes".into(),
+                            value,
+                            median: None,
+                        },
+                    );
+                }
+            }
+            Err(reason) => {
+                eprintln!("bench: mem totals skipped: {reason}");
+                for key in MEM_TOTAL_KEYS {
                     bench.unavailable.insert(key.into(), reason.clone());
                 }
             }
@@ -1424,5 +1503,25 @@ mod tests {
         assert_eq!(b64.rustc, "rustc 1.0");
         let b32 = parse_baseline(&text, 32).expect("parse").expect("32");
         assert_eq!(b32.metrics["tok.allocs"], 7.0);
+    }
+
+    #[test]
+    fn memory_test_lines_become_bytes() {
+        let text = "noise
+mem.blank_total 41.2 MB (browser 9.0 MB + ...)
+                    mem.static10_tab_mean 3.5 MB (x)
+mem.tabs20_total 120.0 MB after freeze
+                    mem.tabs20_one_site_each 150.0 MB (estimate)
+mem.blank_total 1 MB
+";
+        let v = parse_mem_lines(text);
+        assert_eq!(
+            v,
+            vec![
+                ("mem.blank_total".to_owned(), 41_200_000.0),
+                ("mem.static10_tab_mean".to_owned(), 3_500_000.0),
+                ("mem.tabs20_total".to_owned(), 120_000_000.0),
+            ]
+        );
     }
 }

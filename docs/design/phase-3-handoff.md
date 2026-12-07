@@ -1,20 +1,21 @@
-# เฟส 3 — สถานะและแผนส่งต่องาน (2026-12-07, อัปเดตหลัง WP-SW และการเปลี่ยนชื่อ)
+# เฟส 3 — สถานะและแผนส่งต่องาน (2026-12-07, อัปเดตหลัง merge wave A + B เข้า `main`)
 
 เอกสารนี้สรุปทุกอย่างที่คนรับช่วงต้องรู้เพื่อทำเฟส 3 ต่อจนปิดเฟส อ่านคู่กับ [phase-3.md](phase-3.md) (design เต็ม) — โดยเฉพาะ §20 (work package), §23 + §23.1 (คำถามและคำตัดสินของเจ้าของ) และ §24 (สถานะรายงานจริงของทุก WP พร้อมช่องว่างที่ยังเหลือ)
 
 ## 1. สถานะของ branch และ PR
 
+**Wave A และ wave B อยู่ใน `main` แล้ว** — PR #4 merge เป็น `9d18d5c`, PR #5 merge เป็น `dcae4cc` (2026-12-07) · งานใหม่ให้แตก branch จาก `main`
+
 | สิ่ง | ที่อยู่ | สถานะ |
 |---|---|---|
-| Wave A (P0, P0.1, IP, NE, PL, ST, L0, IM, BR, IX, FT, L1, L3, L2, L4, L2b) | branch `feat/phase-3` · PR #4 (draft, base `main`) | GitHub CI เขียวครบ 3 OS บน `9a28342` (run 47799398638); `86b9988` เพิ่มแค่เอกสาร |
-| Wave B (P1, SH, MP, SB, MW, SF, SI, SW) + rename | branch `feat/phase-3b` (แตกจาก `feat/phase-3`) · PR #5 (draft, base `main`) | ครบทุก WP ของ wave B · การ merge SI ทำให้ compile ไม่ผ่าน (run 47837241303 — `TabContent::Error` ขาด `kind`) แก้แล้วใน `dd813cf` และเขียวบน `98eda94` (run 47839041858) · WP-SW (`fbb8dd8`) และ rename (`19d8a0a`) fast-forward เข้ามาแล้ว เขียวครบ 3 OS บน `19d8a0a` (run 47850173592) |
-| Branch ของแต่ละ WP ใน wave B | `wp-mp`, `wp-sb`, `wp-sh`, `wp-mw`, `wp-sf`, `wp-si` บน origin | merge เข้า `feat/phase-3b` หมดแล้ว เก็บไว้อ้างอิง |
-| WP-SW | branch `wp-sw` (แตกจาก `feat/phase-3b` ที่ `98eda94`) | ทำครบ 6 ข้อของ §3.1 เขียวบน `fbb8dd8` (run 47844426277) · merge เข้า `feat/phase-3b` แล้ว เก็บไว้อ้างอิง — ดูแถว SW ใน [phase-3.md §24](phase-3.md#24-สถานะ-implementation-จริง) |
-| เปลี่ยนชื่อ Patina → ResinCore | branch `rename-resincore` (ต่อจาก `wp-sw`) | crate ทั้งหมดเป็น `resincore-*`, app เป็น `apps/resincore-shell`, scheme เป็น `resincore://` · merge เข้า `feat/phase-3b` แล้ว — ดู §1.1 |
+| Wave A (P0, P0.1, IP, NE, PL, ST, L0, IM, BR, IX, FT, L1, L3, L2, L4, L2b) | PR #4 (`feat/phase-3`) | merge แล้ว · CI เขียวครบ 3 OS บน `9a28342` (run 47799398638) |
+| Wave B (P1, SH, MP, SB, MW, SF, SI, SW) + rename | PR #5 (`feat/phase-3b`) | merge แล้ว · CI เขียวครบ 3 OS บน head `bd623db` (run 47852608475) · การ merge SI เคยทำให้ compile ไม่ผ่าน (run 47837241303 — `TabContent::Error` ขาด `kind`) แก้ใน `dd813cf` |
+| Branch ของแต่ละ WP | `wp-mp`, `wp-sb`, `wp-sh`, `wp-mw`, `wp-sf`, `wp-si`, `wp-sw`, `rename-resincore`, `feat/phase-3`, `feat/phase-3b` บน origin | merge หมดแล้ว เก็บไว้อ้างอิง |
+| Wave C — LC (tab lifecycle + memory pressure) | branch ที่ชื่อมี `wp-lc` (แตกจาก `bd623db`) | กำลังทำ: design ใน phase-3.md, implementation, CI · ยังไม่ merge |
+| Wave C — BN (benchmark ปิดเฟส + perf) | branch ที่ชื่อมี `wp-bn` (แตกจาก `bd623db`) | กำลังทำ · ยังไม่ merge · LC และ BN แก้ `phase-3.md` คนละหัวข้อ อาจต้องแก้ conflict ตอน merge |
+| Pre-review ของ `unsafe` | branch ที่ชื่อมี `unsafe-review` → `docs/reviews/unsafe-pre-review.md` | กำลังทำ · เป็นแค่ pre-review ไม่แทน review ของคนตาม ADR 0011 C.3 |
 
-ลำดับ merge: PR #4 ก่อน แล้ว PR #5 (เพราะ `feat/phase-3b` มี wave A อยู่ข้างใน diff ของ #5 จะเล็กลงเองเมื่อ #4 เข้า `main`)
-
-**ระวัง:** PR #4 (`feat/phase-3`) ยังใช้ชื่อ `patina-*` · ถ้าจะแก้อะไรบน `feat/phase-3` หลังจากนี้ ให้ merge เข้า `feat/phase-3b` แล้วแก้ชื่อตามใน merge commit (path ของ crate เปลี่ยนทั้งหมด git ตาม rename ได้เองเป็นส่วนใหญ่)
+**ระวัง:** `feat/phase-3` และ branch ของ wave A ยังใช้ชื่อ `patina-*` · อย่าแตก branch ใหม่จากตรงนั้น
 
 ### 1.1 การเปลี่ยนชื่อ (`19d8a0a`)
 
@@ -33,7 +34,7 @@
 
 ## 3. งานที่เหลือของเฟส 3
 
-### 3.1 ปิด wave B (WP-SW — เสร็จ, CI เขียว, merge เข้า `feat/phase-3b` แล้ว · เก็บรายการไว้อ้างอิง)
+### 3.1 ปิด wave B (WP-SW — เสร็จ, อยู่ใน `main` แล้ว · เก็บรายการไว้อ้างอิง)
 
 เป็นเจ้าของ `apps/resincore-shell/src/**`, `crates/resincore-browser/src/**`, การเพิ่ม message แบบ additive ใน `resincore-ipc/src/net.rs`
 
@@ -57,7 +58,7 @@
 - First frame ของ `open` ยังไม่เคยวัดใน release build (ตัวเลขที่มีเป็น debug)
 - จาก WP-SW: build แบบ debug ไม่เช็กอัปเดต (ตอบ `Failed` ทันที) · พบอัปเดตแล้วติดตั้ง (stage) ทันทีโดยไม่ถามก่อน ผู้ใช้กด restart เอง · เปิดโฟลเดอร์ด้วย `explorer` / `open` / `xdg-open` แทน `ShellExecuteW` (ไม่ต้องเพิ่ม `unsafe`) · restart ใช้ path ของ exe ที่จับไว้ตอนเริ่ม หลังหน้าต่างปิดแล้ว · การ check/restart จริงยังไม่เคยลองกับ release ที่ลงลายเซ็น
 
-### 3.3 Wave C (ยังไม่ได้เติมรายละเอียดใน phase-3.md — ต้องเติมก่อนเริ่มตาม §20.4)
+### 3.3 Wave C (กำลังทำบน branch ของ LC และ BN — แต่ละ branch เติม design ของตัวเองใน phase-3.md ก่อนเขียนโค้ดตาม §20.4)
 
 **LC — tab lifecycle + memory pressure** (§16, ARCHITECTURE §8.3–§8.4)
 
@@ -94,7 +95,8 @@ pixels-10 ต้องเป็นหน้าไทย 6 + หน้าไท�
    - Clipboard ของ Linux/macOS ทำในเฟส 3 หรือไม่ (§23 ข้อ 11)
    - ADR 0016 (หน้าต่าง) และ 0017 (ฟอนต์) ยังเป็น Proposed
 4. **Secret ชื่อใหม่** `RESINCORE_UPDATE_SIGNING_KEY` บน GitHub (ดู §1.1) — ต้องเป็นเจ้าของ repo ทำ
-5. **ADR 0020** ต้องบันทึก feature ใหม่ของ `windows-sys` จาก WP-SB:
+5. **ภาษาอื่นนอกจากไทย/ละติน:** เจ้าของต้องการให้รองรับทุกภาษา แต่ roadmap วางไว้ที่ M6.5 (เฟส 6): bidi เต็มรูปแบบ (Arabic/Hebrew), Indic, CJK line breaking + vertical text, encoding CJK แบบ multi-byte · ต้องตัดสินว่าจะเลื่อนขึ้นมาหรือไม่ · ข้อเสนอ: เขียน design doc + ADR สำหรับการรองรับภาษาก่อน แล้วทำทีละกลุ่มอักษร (bidi + Arabic/Hebrew → Indic → CJK → ที่เหลือ) · ตอนนี้อักษรอื่นนอกจากไทย/ละตินยังไม่มี shaping ที่ถูกต้อง
+6. **ADR 0020** ต้องบันทึก feature ใหม่ของ `windows-sys` จาก WP-SB:
    - `resincore-platform`: `Win32_Security_Authorization`, `Win32_Security_Isolation`, `Win32_System_JobObjects`
    - `resincore-sandbox`: `Win32_Foundation`, `Win32_Security`, `Win32_System_JobObjects`, `Win32_System_Registry`, `Win32_System_Threading`
    - `resincore-sandbox` ใช้ `libc` บน unix เพิ่ม
@@ -109,8 +111,8 @@ pixels-10 ต้องเป็นหน้าไทย 6 + หน้าไท�
 
 ## 5. ลำดับที่แนะนำ
 
-1. ดูผล CI ของ PR #5 บน head ล่าสุด — ถ้าแดง แก้ก่อน (อ่านด้วย `gh run view <id> --log-failed`)
-2. ให้เจ้าของ review และ merge PR #4 แล้ว PR #5 · สร้าง secret ชื่อใหม่ (§1.1)
-3. ~~ทำ WP-SW (§3.1)~~ เสร็จแล้ว
-4. เติมรายละเอียด wave C ใน phase-3.md (ระดับเดียวกับ §20.6–§20.7) แล้วทำ LC และ BN
+1. รอ LC, BN และ pre-review ของ `unsafe` จบ ดูผล CI ของแต่ละ branch (อ่านด้วย `gh run view <id> --log-failed`) แล้วเปิด PR เข้า `main` ทีละอัน (LC ก่อน BN เพราะ key `mem.*` ของ BN ใช้ API วัดแรมของ LC)
+2. สร้าง secret ชื่อใหม่ (§1.1) · ตัดสินคำถามใน §4 ข้อ 3 และเรื่องภาษา (§4 ข้อ 5)
+3. ให้คนตรวจตาม §4 ข้อ 1 และ review `unsafe` ตาม ADR 0011 C.3 (ใช้ pre-review เป็นจุดเริ่ม)
+4. รัน BN บนเครื่อง R1 (ต้องเป็นคน) และบันทึกผล
 5. ปิดเฟส: เกณฑ์ §1 + §17 + การตรวจด้วยคน (§4) + อัปเดต §24

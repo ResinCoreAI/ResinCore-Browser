@@ -34,7 +34,7 @@ Shared invariants:
 | `ShmMapping::read_at` copy | M1 + bounds `offset + len <= mapped len` (checked with `checked_add`). The peer may write concurrently: callers get some mix of bytes and treat them as untrusted (copy, then validate). Formally a cross-process race on non-atomic memory; this is the standard IPC pattern and nothing in this process holds a reference to the bytes. |
 | `ShmMapping::write_at` copy | As above, plus the view was mapped with write access (`writable` is set only then). |
 
-## `src/ffi/windows.rs` (50)
+## `src/ffi/windows.rs` (54)
 
 | Function | Calls | Invariant |
 |---|---|---|
@@ -62,8 +62,11 @@ Shared invariants:
 | `OpenClipboardGuard` | `OpenClipboard`, `CloseClipboard` | Guard exists only while open; closed once. |
 | `clipboard_read` | `GetClipboardData`, `GlobalSize`, `GlobalLock`, copy, `GlobalUnlock` | Clipboard open (guard); the handle is the clipboard's and only borrowed; copy length `units * 2 <= GlobalSize` and capped at `MAX_CLIPBOARD_UNITS`; byte-wise copy, no alignment assumption. Contents are other processes' data and are decoded lossily. |
 | `clipboard_write` | `GlobalAlloc`, `GlobalLock`, copy, `GlobalUnlock`, `EmptyClipboard`, `SetClipboardData`, `GlobalFree` | Our allocation of exactly `size_of_val(units)` bytes; freed on every failure path; ownership passes to the system only when `SetClipboardData` succeeds. |
+| `private_bytes_raw` | `K32GetProcessMemoryInfo` ×2 | H2 on the process handle (a borrowed child handle, or the current-process pseudo-handle); each out-buffer is a local `PROCESS_MEMORY_COUNTERS_EX2` / `_EX` whose `cb` is its exact `size_of`, passed as the base struct pointer the API takes; the OS writes at most `cb` bytes. Phase-3 design §16.3 (WP-LC). |
+| `current_private_bytes` | `GetCurrentProcess` | No preconditions; the pseudo-handle is not closed. |
+| `physical_memory` | `GlobalMemoryStatusEx` | Out-param is a local `MEMORYSTATUSEX` whose `dwLength` is its exact size. |
 
-## `src/ffi/unix.rs` (38) — compiled for Linux and macOS, run by the `resincore-sandbox` tests in CI
+## `src/ffi/unix.rs` (42) — compiled for Linux and macOS, run by the `resincore-sandbox` tests in CI
 
 | Function | Calls | Invariant |
 |---|---|---|
@@ -87,6 +90,9 @@ Shared invariants:
 | `namespaces_usable` (Linux) | `fork`, `_exit`, `waitpid` | Runs once per process (`OnceLock`). The forked child only calls `enter_namespaces` (async-signal-safe, on maps formatted before the fork) and `_exit`, never returning into Rust code, so a multi-threaded parent is safe; the parent waits for exactly that pid (`EINTR` retried). |
 | `enter_namespaces` (Linux) | `unshare(CLONE_NEWUSER \| CLONE_NEWNET \| CLONE_NEWIPC)` | Integer flags only; called in the `pre_exec` hook (async-signal-safe); a refusal leaves the child in the parent's namespaces (reported by `resincore_sandbox::lockdown`). |
 | `mark_cloexec_from` | `syscall(SYS_close_range, CLOSE_RANGE_CLOEXEC)` (Linux), `fcntl(F_SETFD)` loop | Marks (does not close) every fd ≥ `3 + n`, so std's own exec-error pipe keeps working until exec. Fallback loop stops at `min(_SC_OPEN_MAX, 65536)`: descriptors above that are not marked (a known gap). |
+| `page_size` (Linux) | `sysconf(_SC_PAGESIZE)` | No preconditions; a failure (`-1`) falls back to 4096. Phase-3 design §16.3 (WP-LC). |
+| `process_footprint` (macOS) | `proc_pid_rusage(RUSAGE_INFO_V2)`, `assume_init` | The out-buffer is a zeroed local `MaybeUninit<rusage_info_v2>` passed as the `rusage_info_t` the API takes for that flavor; it is read only after the call returned 0. A pid that is gone or not ours fails with an error, never a fault. |
+| `physical_memory` (macOS) | `sysctlbyname("hw.memsize")` | Static NUL-terminated name; the out-buffer is a local `u64` and the length a local set to its size (a different length afterwards is an error); no new value is written (null/0). |
 
 ## Known limits for review
 

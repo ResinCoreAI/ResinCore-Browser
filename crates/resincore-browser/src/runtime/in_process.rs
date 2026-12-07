@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use resincore_ipc::codec::{BoundedString, BoundedVec};
 use resincore_ipc::net::{FromNet, NetError, ToNet};
@@ -40,6 +40,7 @@ use resincore_url::Url;
 
 use super::Runtime;
 use crate::event::{ShellEffect, ShellEvent};
+use crate::lifecycle::{MemoryReport, MemorySampler, MemorySource};
 use crate::memory::SharedMemory;
 use crate::net::NetLink;
 
@@ -94,6 +95,8 @@ pub struct InProcessRuntime {
     /// Events produced while carrying out effects (a renderer that could not start, a network
     /// thread that died), delivered by the next poll.
     events: VecDeque<ShellEvent>,
+    /// Memory sampling, if asked for ([`InProcessRuntime::memory_source`]).
+    sampler: Option<MemorySampler>,
 }
 
 impl std::fmt::Debug for InProcessRuntime {
@@ -121,7 +124,16 @@ impl InProcessRuntime {
             net: Net::Idle,
             wake: Arc::new(Mutex::new(None)),
             events: VecDeque::new(),
+            sampler: None,
         }
+    }
+
+    /// Measure memory with `source` every `interval` and report it as `ShellEvent::Memory`
+    /// (design §16.3). Everything runs in this process, so the report has the browser's own
+    /// figure only; without this call nothing is measured.
+    pub fn memory_source(mut self, source: Box<dyn MemorySource>, interval: Duration) -> Self {
+        self.sampler = Some(MemorySampler::new(source, interval));
+        self
     }
 
     /// A runtime whose network is `net`, used on the caller's thread (its answers are picked up
@@ -338,6 +350,14 @@ impl Runtime for InProcessRuntime {
         if more_renderers || more_net {
             wake_now(&self.wake);
         }
+        if let Some(s) = self.sampler.as_mut()
+            && s.due(Instant::now())
+        {
+            out.push(ShellEvent::Memory(MemoryReport {
+                browser: s.source().own().unwrap_or(0),
+                ..MemoryReport::default()
+            }));
+        }
     }
 
     fn set_waker(&mut self, waker: Box<dyn Fn() + Send>) {
@@ -427,7 +447,8 @@ impl InFlight {
             }
             FromNet::BodyChunk { .. }
             | FromNet::DownloadProgress { .. }
-            | FromNet::SandboxStatus(_) => {}
+            | FromNet::SandboxStatus(_)
+            | FromNet::SiteCookies { .. } => {}
         }
     }
 }

@@ -1088,14 +1088,25 @@ fn response_events(shared: &Shared, req: &FetchRequest, f: Final) -> Vec<FromNet
         f.body
     };
     let body_id = BodyId(shared.next_body.fetch_add(1, Ordering::Relaxed));
-    let mut events = vec![FromNet::Response {
+    let mut events = Vec::new();
+    if req.destination == Destination::Document {
+        // Before the response (design §16.5): only sites without cookies share a renderer
+        // process. Asked as for a top-level `GET` of the final URL, after the response's own
+        // `Set-Cookie` was stored.
+        let has_cookies = cookies_for(shared, req, &f.url, NetMethod::Get, now_secs()).is_some();
+        events.push(FromNet::SiteCookies {
+            req: id,
+            has_cookies,
+        });
+    }
+    events.push(FromNet::Response {
         req: id,
         url,
         status: f.status,
         headers: filter_headers(&f.headers, f.decoded),
         body: body_id,
         orb_blocked: blocked,
-    }];
+    });
     let total = body.len() as u64;
     let mut received = 0u64;
     for chunk in body.chunks(resincore_ipc::MAX_INLINE_BYTES) {

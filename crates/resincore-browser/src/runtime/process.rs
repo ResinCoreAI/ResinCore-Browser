@@ -51,7 +51,8 @@ use resincore_sandbox::Role;
 
 use super::Runtime;
 use crate::event::{ShellEffect, ShellEvent};
-use crate::memory::{MAX_RENDERER_PROCESSES, SharedMemory, TilePools};
+use crate::lifecycle::{MemoryReport, MemorySampler, MemorySource, RendererProcessMemory};
+use crate::memory::{SharedMemory, TilePools};
 
 /// Route of the network channel on its pipe.
 const NET_ROUTE: u32 = 0;
@@ -201,6 +202,8 @@ pub struct ProcessRuntime {
     spare_retry_at: Option<Instant>,
     waker: WakerSlot,
     pending: Vec<ShellEvent>,
+    /// When memory is measured next (design §16.3).
+    sampler: MemorySampler,
 }
 
 impl std::fmt::Debug for ProcessRuntime {
@@ -246,6 +249,36 @@ impl ProcessRuntime {
             spare_retry_at: None,
             waker: Arc::new(Mutex::new(None)),
             pending: Vec::new(),
+            sampler: MemorySampler::default(),
+        }
+    }
+
+    /// Measure memory with `source` every `interval` (tests: a fake source, a short interval).
+    pub fn memory_source(mut self, source: Box<dyn MemorySource>, interval: Duration) -> Self {
+        self.sampler = MemorySampler::new(source, interval);
+        self
+    }
+
+    /// Measure every process now (design §16.3): the browser, the network process, each
+    /// renderer process with its channels, and the tile buffers in use, counted once.
+    pub fn sample_memory(&mut self) -> MemoryReport {
+        let source = self.sampler.source();
+        let browser = source.own().unwrap_or(0);
+        let network = self.net.as_ref().and_then(|n| source.child(&n.child));
+        let renderers = self
+            .procs
+            .values()
+            .map(|p| RendererProcessMemory {
+                pid: p.child.id(),
+                channels: p.channels.iter().copied().collect(),
+                bytes: source.child(&p.child).unwrap_or(0),
+            })
+            .collect();
+        MemoryReport {
+            browser,
+            network,
+            renderers,
+            tiles: self.pools.tile_bytes(),
         }
     }
 
@@ -876,9 +909,10 @@ impl ProcessRuntime {
         }
     }
 
-    /// Keep one spare renderer process after the first frame (design §13.2), below the cap.
+    /// Keep one spare renderer process after the first frame (design §13.2), below the cap
+    /// ([`TilePools::process_cap`], design §16.5).
     fn keep_spare(&mut self) {
-        if !self.framed || self.sandbox_failed || self.procs.len() >= MAX_RENDERER_PROCESSES {
+        if !self.framed || self.sandbox_failed || self.procs.len() >= self.pools.process_cap() {
             return;
         }
         if self.spare_retry_at.is_some_and(|t| Instant::now() < t) {
@@ -924,6 +958,9 @@ impl Runtime for ProcessRuntime {
         self.poll_net(out);
         self.keep_spare();
         out.append(&mut self.pending);
+        if self.sampler.due(Instant::now()) {
+            out.push(ShellEvent::Memory(self.sample_memory()));
+        }
     }
 
     fn set_waker(&mut self, waker: Box<dyn Fn() + Send>) {
