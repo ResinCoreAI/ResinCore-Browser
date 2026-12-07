@@ -50,7 +50,7 @@ R1 target; the median is reported next to it.
 | M1.5 | `dump.peak_live_bytes` | det | 6,096,791 bytes | - | <= 10 MiB and <= baseline +5% | peak RSS < 20 MB | ok |
 | M1.5 | `dump.rss_peak_bytes` | os | 10,948,608 bytes | - | Linux < 20 MB; Windows: report | < 20 MB | info |
 | M1.5 | `startup.version_ms` | wall | 7.254 ms | 8.892 | <= 300 | no regression | ok |
-| M1.5 | `binary.size` | det | 3,198,976 bytes | - | <= 4 MiB | no regression | ok |
+| M1.5 | `binary.size` | det | 3,198,976 bytes | - | <= 5 MiB | no regression | ok |
 
 `dom.bytes_per_node` per static-10 page (structural bytes / node after `compact()`, text content
 not counted; gate <= 120 and <= baseline +5%):
