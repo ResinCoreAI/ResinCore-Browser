@@ -4,8 +4,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use patina_script::ParseLimits;
-use patina_script::lexer::{Tok, tokenize};
+use resincore_script::ParseLimits;
+use resincore_script::lexer::{Tok, tokenize};
 
 fuzz_target!(|data: &[u8]| {
     let Ok(src) = std::str::from_utf8(data) else {

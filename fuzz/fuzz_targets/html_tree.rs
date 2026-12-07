@@ -8,8 +8,8 @@
 //! same flags (the parse is deterministic).
 
 use libfuzzer_sys::fuzz_target;
-use patina_dom::{debug, DomLimits};
-use patina_html::{parse_bytes, ByteInput, ParseLimits, ParseOptions, ParseOutput};
+use resincore_dom::{debug, DomLimits};
+use resincore_html::{parse_bytes, ByteInput, ParseLimits, ParseOptions, ParseOutput};
 
 const MAX_NODES: u32 = 20_000;
 

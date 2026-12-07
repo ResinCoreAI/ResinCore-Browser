@@ -6,7 +6,7 @@
 use std::io::BufReader;
 
 use libfuzzer_sys::fuzz_target;
-use patina_net::{Method, http1};
+use resincore_net::{Method, http1};
 
 const MAX_RESPONSES: usize = 16;
 

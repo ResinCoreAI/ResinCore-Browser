@@ -1,14 +1,14 @@
 //! Generator `thaidict` (phase-2 design §6, ADR 0018): the static Thai word trie of
-//! `patina-text`.
+//! `resincore-text`.
 //!
 //! Inputs:
 //!
 //! - `icu-79.1/thaidict.txt` from `xtask/data-sources.lock` (ICU's Thai word list, Unicode
 //!   License v3; verified in ADR 0018), fetched by `cargo xtask fetch-data`.
-//! - `crates/patina-text/data/thai-words/supplement.txt`: a short team-written list of words
+//! - `crates/resincore-text/data/thai-words/supplement.txt`: a short team-written list of words
 //!   the ICU list lacks (committed, repository license).
 //!
-//! Output: `crates/patina-text/src/segment/dict_table.rs`, a double-array trie in one static
+//! Output: `crates/resincore-text/src/segment/dict_table.rs`, a double-array trie in one static
 //! `[u32]` array, searched without any heap.
 //!
 //! - Alphabet: U+0E01..U+0E5B as codes 1..=91 (`cp - 0x0E00`); a word with any other
@@ -32,8 +32,8 @@ use crate::Result;
 use crate::data;
 
 const ICU_DICT: &str = "icu-79.1/thaidict.txt";
-const SUPPLEMENT: &str = "crates/patina-text/data/thai-words/supplement.txt";
-const TABLE_PATH: &str = "crates/patina-text/src/segment/dict_table.rs";
+const SUPPLEMENT: &str = "crates/resincore-text/data/thai-words/supplement.txt";
+const TABLE_PATH: &str = "crates/resincore-text/src/segment/dict_table.rs";
 
 /// Size budget of the trie (phase-2 design §12, `text.thaidict_bytes`).
 const BUDGET: usize = 600 * 1024;
@@ -80,7 +80,7 @@ pub fn generate(root: &Path) -> Result<Generated> {
          //! bits 8..32 base (0 = no children). Code of a character: `cp - 0x0E00` for\n\
          //! U+0E01..U+0E5B. Child of `s` for code `c`: cell `base(s) + c` if its label is `c`.\n\
          //! Word list: ICU 79.1 `thaidict.txt` (Unicode License v3, notice in\n\
-         //! `crates/patina-text/data/thai-words/LICENSE-ICU`) and the team supplement.\n\n",
+         //! `crates/resincore-text/data/thai-words/LICENSE-ICU`) and the team supplement.\n\n",
     );
     out.push_str(&format!(
         "/// Number of distinct words in the trie.\n\
@@ -263,7 +263,7 @@ fn build(words: &[Vec<u8>]) -> Result<Vec<u32>> {
     Ok(cells)
 }
 
-/// Same walk as `patina-text`'s `segment::dict`.
+/// Same walk as `resincore-text`'s `segment::dict`.
 fn child(trie: &[u32], cell: usize, code: u8) -> Option<usize> {
     let base = (trie[cell] >> BASE_SHIFT) as usize;
     if base == 0 {

@@ -1,10 +1,10 @@
 //! External data that is locked by hash instead of vendored (phase-1 design §11.4, ADR 0015).
 //!
 //! - `cargo xtask fetch-data [--only <name>]`: download the files listed in
-//!   `xtask/data-sources.lock` into `target/data-cache/` with Patina's own HTTP client,
+//!   `xtask/data-sources.lock` into `target/data-cache/` with ResinCore's own HTTP client,
 //!   refusing any file whose SHA-256 differs from the lock.
 //! - `cargo xtask verify-unicode`: run the whole `NormalizationTest.txt` from the cache
-//!   against the NFC implementation in `patina-url`.
+//!   against the NFC implementation in `resincore-url`.
 //!
 //! `fetch-data` is the only command in the repository that uses the network; `ci` never
 //! calls it.
@@ -133,7 +133,7 @@ pub fn fetch(root: &Path, args: &[String]) -> Result<()> {
     let mut hosts: Vec<&str> = sources.iter().map(|s| url_host(&s.url)).collect();
     hosts.sort_unstable();
     hosts.dedup();
-    let client = patina_net::Client::new()
+    let client = resincore_net::Client::new()
         .https_only(true)
         .allowed_hosts(hosts.iter().copied())
         .timeout(Duration::from_secs(60));
@@ -177,7 +177,7 @@ pub fn fetch(root: &Path, args: &[String]) -> Result<()> {
 pub const NORMALIZATION_TEST: &str = "unicode-18.0.0/ucd/NormalizationTest.txt";
 
 /// Entry point for `cargo xtask verify-unicode`: runs the ignored test
-/// `idna::nfc::tests::normalization_test_full` of `patina-url` on the cached file.
+/// `idna::nfc::tests::normalization_test_full` of `resincore-url` on the cached file.
 pub fn verify_unicode(root: &Path, _args: &[String]) -> Result<()> {
     if read_cached(root, NORMALIZATION_TEST)?.is_none() {
         return Err(format!(
@@ -191,7 +191,7 @@ pub fn verify_unicode(root: &Path, _args: &[String]) -> Result<()> {
             "test",
             "-q",
             "-p",
-            "patina-url",
+            "resincore-url",
             "--lib",
             "--",
             "--ignored",
@@ -199,7 +199,7 @@ pub fn verify_unicode(root: &Path, _args: &[String]) -> Result<()> {
             "--nocapture",
             "idna::nfc::tests::normalization_test_full",
         ])
-        .env("PATINA_NORMALIZATION_TEST", &path)
+        .env("RESINCORE_NORMALIZATION_TEST", &path)
         .current_dir(root)
         .status()
         .map_err(|e| format!("cargo test: {e}"))?;

@@ -18,7 +18,7 @@ English; none has runnable script. Markup and text are hand-written; see `LICENS
 | `en-forms-misc.html` | UTF-8 | every form control, `select`/`optgroup`, `template`, inline SVG and MathML, `noscript`, comments, `ruby` |
 
 `MANIFEST.toml` records, per page, the SHA-256 of the bytes, the encoding, the simulated
-`Content-Type` and host that tests pass to `patina_encoding::sniff`, and the encoding and sniff
+`Content-Type` and host that tests pass to `resincore_encoding::sniff`, and the encoding and sniff
 step that must win. The `expected_source` values assume no `--charset` override and no locale.
 
 ## Maintenance
@@ -45,20 +45,20 @@ python tests/data/static-10/tools/build.py update
 characters as references (`&copy;`, `&middot;`). Keep the CRLF line endings of `th-gov-874.html`
 and `en-legacy-1252.html`; `.gitattributes` stores `tests/data/**` byte for byte.
 
-Changing any UTF-8 page changes the 1 MiB benchmark corpus (`patina_testutil::corpus::bench_1m`),
+Changing any UTF-8 page changes the 1 MiB benchmark corpus (`resincore_testutil::corpus::bench_1m`),
 so the pinned corpus hash in `benches/baselines/phase-1.json` must be updated in the same PR.
 Changing any page also requires re-reviewing its goldens (below).
 
 ## Goldens: human review procedure
 
 The goldens are `expected/<name>.tree` (`resincore dump <page> --tree`: `#document` and the DOM
-in html5lib test format, `patina_dom::debug::write_html5lib_tree`) and `expected/<name>.txt`
-(`resincore dump <page>`: text at width 80). `apps/patina-shell/tests/static10.rs` runs the
+in html5lib test format, `resincore_dom::debug::write_html5lib_tree`) and `expected/<name>.txt`
+(`resincore dump <page>`: text at width 80). `apps/resincore-shell/tests/static10.rs` runs the
 `resincore` binary on each page and compares byte for byte. To regenerate them after an
 intended change:
 
 ```
-PATINA_BLESS=1 cargo test -p patina-shell --test static10
+RESINCORE_BLESS=1 cargo test -p resincore-shell --test static10
 ```
 
 The pages are dumped from disk, so there is no `Content-Type` header or host. Every page sniffs
@@ -82,7 +82,7 @@ review for the changed parts.
 
 1. Open the page from disk in a current mainstream browser with JavaScript disabled, so that the
    DOM is exactly what the parser built and `noscript` content is parsed as it is with scripting
-   off (Patina's dump runs with scripting off). For the legacy pages, make sure the browser decodes
+   off (ResinCore's dump runs with scripting off). For the legacy pages, make sure the browser decodes
    the file as the manifest says: windows-874 for `th-gov-874.html` and `th-blog-874-nometa.html`,
    windows-1252 for `en-legacy-1252.html` (set the encoding by hand if the browser guesses
    otherwise; with a file URL there is no `Content-Type` header).
@@ -92,7 +92,7 @@ review for the changed parts.
    foreign elements, `attr="value"` lines sorted by name, `"text"` for text nodes, `<!-- comment -->`,
    `<!DOCTYPE …>` and `content` for template contents. Keep the serialiser script next to the PR so
    the reviewer can rerun it.
-3. Diff the result against `expected/<name>.tree`. Any difference must be either fixed in Patina or
+3. Diff the result against `expected/<name>.tree`. Any difference must be either fixed in ResinCore or
    explained (for example, a spec change that the reference browser has not shipped yet) in an
    expectation note in the PR. Pay particular attention to the constructs listed below.
 4. Check the document mode: `th-blog-874-nometa.html` must be limited-quirks, `en-legacy-1252.html`

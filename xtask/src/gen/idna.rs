@@ -1,12 +1,12 @@
-//! Generator `idna` (phase-1 design §10.4, §11.4): UTS #46 and NFC tables for `patina-url`.
+//! Generator `idna` (phase-1 design §10.4, §11.4): UTS #46 and NFC tables for `resincore-url`.
 //!
 //! Inputs are the Unicode files locked in `xtask/data-sources.lock` and fetched into
 //! `target/data-cache/` by `cargo xtask fetch-data`. Outputs:
 //!
-//! - `crates/patina-url/src/idna/tables.rs`: static sorted arrays searched with binary
+//! - `crates/resincore-url/src/idna/tables.rs`: static sorted arrays searched with binary
 //!   search (no heap); the encodings are documented in the file and decoded by
-//!   `crates/patina-url/src/idna/{mapping,nfc,bidi,joiner}.rs`.
-//! - `crates/patina-url/tests/data/NormalizationTest-sample.txt`: every 16th test line of
+//!   `crates/resincore-url/src/idna/{mapping,nfc,bidi,joiner}.rs`.
+//! - `crates/resincore-url/tests/data/NormalizationTest-sample.txt`: every 16th test line of
 //!   `NormalizationTest.txt` plus the Hangul, Thai and Vietnamese cases, for `cargo test`.
 //!
 //! Every table is decoded again here and compared with the parsed data for all
@@ -32,8 +32,8 @@ const BIDI: &str = "unicode-18.0.0/ucd/extracted/DerivedBidiClass.txt";
 const JOINING: &str = "unicode-18.0.0/ucd/extracted/DerivedJoiningType.txt";
 const NORM_TEST: &str = data::NORMALIZATION_TEST;
 
-const TABLES_PATH: &str = "crates/patina-url/src/idna/tables.rs";
-const SAMPLE_PATH: &str = "crates/patina-url/tests/data/NormalizationTest-sample.txt";
+const TABLES_PATH: &str = "crates/resincore-url/src/idna/tables.rs";
+const SAMPLE_PATH: &str = "crates/resincore-url/tests/data/NormalizationTest-sample.txt";
 
 const N: usize = 0x11_0000;
 
@@ -820,7 +820,7 @@ fn normalization_sample(text: &str, bytes: &[u8]) -> Result<String> {
     out.push_str(
         "# Do not edit by hand. Unicode License v3 (https://www.unicode.org/license.txt).\n\
          #\n\
-         # A sample of NormalizationTest.txt for `cargo test -p patina-url`: every 16th test\n\
+         # A sample of NormalizationTest.txt for `cargo test -p resincore-url`: every 16th test\n\
          # line, plus every line with conjoining Hangul jamo, Hangul syllables outside Part 1,\n\
          # Thai, or Vietnamese letters and marks in its first column. The whole file is run by\n\
          # `cargo xtask verify-unicode`. Format: source; NFC; NFD; NFKC; NFKD (hex).\n",

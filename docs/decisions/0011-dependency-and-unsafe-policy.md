@@ -6,7 +6,7 @@
 
 ## Context
 
-แผนแม่บทให้รายการข้อยกเว้นของ crate ภายนอก (TLS/crypto, `winit`, `wgpu`, image codec) และรายการ crate ที่ใช้ `unsafe` ได้ (`patina-gfx`, `patina-sandbox`, `patina-ipc`) แต่ไม่มีเกณฑ์สำหรับกรณีที่ไม่อยู่ในรายการ และ `unsafe` ส่วนใหญ่ของ binary จริงจะอยู่ใน dependency ไม่ใช่ในโค้ดของเรา
+แผนแม่บทให้รายการข้อยกเว้นของ crate ภายนอก (TLS/crypto, `winit`, `wgpu`, image codec) และรายการ crate ที่ใช้ `unsafe` ได้ (`resincore-gfx`, `resincore-sandbox`, `resincore-ipc`) แต่ไม่มีเกณฑ์สำหรับกรณีที่ไม่อยู่ในรายการ และ `unsafe` ส่วนใหญ่ของ binary จริงจะอยู่ใน dependency ไม่ใช่ในโค้ดของเรา
 
 ## Decision
 
@@ -16,7 +16,7 @@
 |---|---|---|
 | **Engine หลัก** (non-negotiable ข้อ 1) | URL, HTML, DOM, CSS, layout, text shaping/segmentation, paint, rasterizer, JS, HTTP protocol, IPC format | **ห้าม** — เขียนเอง (อนุญาตเฉพาะ `std`/`core`/`alloc`) |
 | **ข้อยกเว้นที่แผนระบุ** | `rustls` + `aws-lc-rs`, `webpki-roots`, `winit`, `wgpu`, `png`/`zune-jpeg`/`image-webp` | อนุญาต |
-| **ขอบของ OS** | FFI (`windows-sys`, `libc`), การ present ของหน้าต่าง, keychain, accessibility bridge | อนุญาตผ่าน ADR ราย crate; ห่อไว้ใน `patina-platform`/`patina-sandbox` |
+| **ขอบของ OS** | FFI (`windows-sys`, `libc`), การ present ของหน้าต่าง, keychain, accessibility bridge | อนุญาตผ่าน ADR ราย crate; ห่อไว้ใน `resincore-platform`/`resincore-sandbox` |
 | **Codec/ข้อมูล** | decompression ([ADR 0009](0009-compression-codecs.md)), ตาราง Unicode (สร้างเองจากไฟล์ข้อมูล), Public Suffix List, dictionary ไทย | ข้อมูล: สร้างด้วย `xtask`; codec: ADR |
 | **รูปแบบที่เชื่อถือได้นอก engine** | `serde_json` ([ADR 0005](0005-serde-json-scope.md)) | อนุญาตในขอบเขตที่ ADR ระบุ |
 | **เครื่องมือ build/test** | `xtask`, dev-dependency, fuzz harness | ผ่อนปรน แต่ยังผ่าน `cargo-deny` |
@@ -34,11 +34,11 @@
 ### C. `unsafe`
 
 1. ค่า workspace: `unsafe_code = "forbid"`
-2. Crate ที่ยกเว้นได้ (ไม่รับ lint ของ workspace ในข้อนี้ และประกาศ `#![deny(unsafe_op_in_unsafe_fn)]`): `patina-ipc`, `patina-sandbox`, `patina-gfx`, `patina-platform` · เพิ่มรายการได้ด้วยการแก้ ADR นี้เท่านั้น
-   - แก้ 2026-12-07 ([ADR 0021](0021-browser-renderer-contract.md)): `patina-ipc` **ไม่ใช้** ข้อยกเว้นนี้ — เป็น `forbid` เหมือน engine; FFI ของ transport และ shared memory อยู่ใน `patina-platform`
-   - เพิ่ม 2026-12-06 ([ADR 0015](0015-external-data-and-test-crates.md)): `patina-testutil` เฉพาะ module `alloc` (counting allocator ที่ห่อ `System`) — crate นี้เป็นเครื่องมือ test/วัดผล ห้ามอยู่ใน dependency ปกติของ binary ที่แจก (ตรวจใน `cargo xtask ci`)
+2. Crate ที่ยกเว้นได้ (ไม่รับ lint ของ workspace ในข้อนี้ และประกาศ `#![deny(unsafe_op_in_unsafe_fn)]`): `resincore-ipc`, `resincore-sandbox`, `resincore-gfx`, `resincore-platform` · เพิ่มรายการได้ด้วยการแก้ ADR นี้เท่านั้น
+   - แก้ 2026-12-07 ([ADR 0021](0021-browser-renderer-contract.md)): `resincore-ipc` **ไม่ใช้** ข้อยกเว้นนี้ — เป็น `forbid` เหมือน engine; FFI ของ transport และ shared memory อยู่ใน `resincore-platform`
+   - เพิ่ม 2026-12-06 ([ADR 0015](0015-external-data-and-test-crates.md)): `resincore-testutil` เฉพาะ module `alloc` (counting allocator ที่ห่อ `System`) — crate นี้เป็นเครื่องมือ test/วัดผล ห้ามอยู่ใน dependency ปกติของ binary ที่แจก (ตรวจใน `cargo xtask ci`)
 3. ใน crate ยกเว้น: `unsafe` อยู่ใน module ที่ตั้งชื่อชัด (`ffi`, `simd`, `shm`), ทุก block มี `// SAFETY:` ที่อธิบาย invariant, มี safe wrapper ที่เป็นทางเดียวที่ crate อื่นใช้, PR ที่แตะ module เหล่านี้ต้องมี review แยก
-4. Engine หลักทั้งหมด **ไม่มี `unsafe`** รวม `patina-script` ([ADR 0010](0010-patinascript-constraints.md)) และ `patina-text` — การ map ไฟล์ฟอนต์ทำใน `patina-platform` แล้วส่งเป็น `&[u8]`
+4. Engine หลักทั้งหมด **ไม่มี `unsafe`** รวม `resincore-script` ([ADR 0010](0010-resincorescript-constraints.md)) และ `resincore-text` — การ map ไฟล์ฟอนต์ทำใน `resincore-platform` แล้วส่งเป็น `&[u8]`
 5. รายงานจำนวน `unsafe` ใน dependency tree (เครื่องมือประเภท `cargo-geiger`) ถูกสร้างทุก release เพื่อให้เห็นแนวโน้ม — เป็นข้อมูล ไม่ใช่ gate
 
 ### D. Supply chain

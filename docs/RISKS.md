@@ -56,7 +56,7 @@ Engine ของ browser ที่ใช้ได้จริงคือ HTML +
 Interpreter ที่ดีช้ากว่า JIT 5–30 เท่าบนงานคำนวณหนัก เว็บแอปขนาดใหญ่จะรู้สึกหน่วง
 
 **รับมือ:**
-- เทคนิค interpreter ที่ให้ผลมาก: inline cache, quickening, superinstruction, lazy parse, bytecode cache ([ADR 0010](decisions/0010-patinascript-constraints.md))
+- เทคนิค interpreter ที่ให้ผลมาก: inline cache, quickening, superinstruction, lazy parse, bytecode cache ([ADR 0010](decisions/0010-resincorescript-constraints.md))
 - เวลาส่วนใหญ่ของหน้าเว็บทั่วไปอยู่ใน DOM/style/layout ไม่ใช่ JS ล้วน — ทำ binding และ engine ให้เร็วชดเชย
 - เป้าเทียบกับ interpreter (โหมดไม่มี JIT ของ engine อื่น) ไม่ใช่กับ JIT
 - ทบทวนเรื่อง JIT ด้วยข้อมูลจริงในเฟส 7 — เปิดไว้เป็นทางเลือก ไม่ปิดตาย

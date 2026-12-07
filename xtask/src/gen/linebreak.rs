@@ -1,5 +1,5 @@
 //! Generator `linebreak` (phase-2 design §6): character properties for UAX #14 line breaking
-//! and UAX #29 grapheme clusters in `patina-text`, plus the offline copies of the Unicode
+//! and UAX #29 grapheme clusters in `resincore-text`, plus the offline copies of the Unicode
 //! conformance tests.
 //!
 //! Inputs (Unicode 18.0.0, locked in `xtask/data-sources.lock`, fetched by
@@ -16,12 +16,12 @@
 //!
 //! Outputs:
 //!
-//! - `crates/patina-text/src/linebreak/tables.rs`: a two-stage lookup table. `STAGE1` maps
+//! - `crates/resincore-text/src/linebreak/tables.rs`: a two-stage lookup table. `STAGE1` maps
 //!   each block of 64 code points to a block of `STAGE2`, whose entries index `VALUES`.
 //!   The layout of a value is documented in the generated file and mirrored in
-//!   `patina-text`'s `linebreak::props`. Every code point is decoded again here and compared
+//!   `resincore-text`'s `linebreak::props`. Every code point is decoded again here and compared
 //!   with the parsed data before anything is written.
-//! - `crates/patina-text/tests/data/unicode/{LineBreakTest,GraphemeBreakTest}.txt`: every test
+//! - `crates/resincore-text/tests/data/unicode/{LineBreakTest,GraphemeBreakTest}.txt`: every test
 //!   line of the Unicode files with the comments removed, for `cargo test` without the cache
 //!   (ADR 0019). The full files are read from the cache when present.
 //!
@@ -56,9 +56,9 @@ const TABLE_INPUTS: [&str; 6] = [
     DERIVED_CORE,
 ];
 
-const TABLE_PATH: &str = "crates/patina-text/src/linebreak/tables.rs";
-const LB_TEST_PATH: &str = "crates/patina-text/tests/data/unicode/LineBreakTest.txt";
-const GB_TEST_PATH: &str = "crates/patina-text/tests/data/unicode/GraphemeBreakTest.txt";
+const TABLE_PATH: &str = "crates/resincore-text/src/linebreak/tables.rs";
+const LB_TEST_PATH: &str = "crates/resincore-text/tests/data/unicode/LineBreakTest.txt";
+const GB_TEST_PATH: &str = "crates/resincore-text/tests/data/unicode/GraphemeBreakTest.txt";
 
 const N: usize = 0x11_0000;
 /// Code points per `STAGE2` block.
@@ -66,7 +66,7 @@ const BLOCK: usize = 64;
 /// Size budget of the three arrays together, in bytes.
 const BUDGET: usize = 72 * 1024;
 
-/// Line_Break values in the order of `patina-text`'s `Lb` enum.
+/// Line_Break values in the order of `resincore-text`'s `Lb` enum.
 pub const LB_NAMES: [&str; 49] = [
     "XX", "AI", "AK", "AL", "AP", "AS", "B2", "BA", "BB", "BK", "CB", "CJ", "CL", "CM", "CP", "CR",
     "EB", "EM", "EX", "GL", "H2", "H3", "HH", "HL", "HY", "ID", "IN", "IS", "JL", "JT", "JV", "LF",
@@ -74,7 +74,7 @@ pub const LB_NAMES: [&str; 49] = [
     "ZWJ",
 ];
 
-/// Grapheme_Cluster_Break values in the order of `patina-text`'s `Gcb` enum.
+/// Grapheme_Cluster_Break values in the order of `resincore-text`'s `Gcb` enum.
 pub const GCB_NAMES: [&str; 14] = [
     "Other",
     "CR",
@@ -92,10 +92,10 @@ pub const GCB_NAMES: [&str; 14] = [
     "LVT",
 ];
 
-/// Indic_Conjunct_Break values in the order of `patina-text`'s `InCb` enum.
+/// Indic_Conjunct_Break values in the order of `resincore-text`'s `InCb` enum.
 pub const INCB_NAMES: [&str; 4] = ["None", "Linker", "Consonant", "Extend"];
 
-// Bit layout of a value (keep in sync with `patina-text/src/linebreak/props.rs`).
+// Bit layout of a value (keep in sync with `resincore-text/src/linebreak/props.rs`).
 const LB_MASK: u32 = 0x3F;
 const EA_BIT: u32 = 1 << 6;
 const EXTPICT_BIT: u32 = 1 << 7;

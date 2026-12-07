@@ -1,34 +1,34 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/patina-common",
-    "crates/patina-encoding",
-    "crates/patina-dom",
-    "crates/patina-html",
-    "crates/patina-dump",
-    "crates/patina-inflate",
-    "crates/patina-testutil",
-    "crates/patina-bench",
-    "crates/patina-css",
-    "crates/patina-text",
-    "crates/patina-layout",
-    "crates/patina-paint",
-    "crates/patina-gfx",
-    "crates/patina-render",
-    "crates/patina-script",
-    "crates/patina-url",
-    "crates/patina-net",
-    "crates/patina-update",
-    "crates/patina-ipc",
-    "crates/patina-platform",
-    "crates/patina-sandbox",
-    "crates/patina-image",
-    "crates/patina-store",
-    "crates/patina-browser",
-    "apps/patina-shell",
+    "crates/resincore-common",
+    "crates/resincore-encoding",
+    "crates/resincore-dom",
+    "crates/resincore-html",
+    "crates/resincore-dump",
+    "crates/resincore-inflate",
+    "crates/resincore-testutil",
+    "crates/resincore-bench",
+    "crates/resincore-css",
+    "crates/resincore-text",
+    "crates/resincore-layout",
+    "crates/resincore-paint",
+    "crates/resincore-gfx",
+    "crates/resincore-render",
+    "crates/resincore-script",
+    "crates/resincore-url",
+    "crates/resincore-net",
+    "crates/resincore-update",
+    "crates/resincore-ipc",
+    "crates/resincore-platform",
+    "crates/resincore-sandbox",
+    "crates/resincore-image",
+    "crates/resincore-store",
+    "crates/resincore-browser",
+    "apps/resincore-shell",
     "xtask",
 ]
-default-members = ["apps/patina-shell"]
+default-members = ["apps/resincore-shell"]
 exclude = ["fuzz"]
 
 [workspace.package]
@@ -41,36 +41,36 @@ authors = ["Mrgunshi Studio"]
 publish = false
 
 [workspace.dependencies]
-patina-common = { path = "crates/patina-common" }
-patina-encoding = { path = "crates/patina-encoding" }
-patina-dom = { path = "crates/patina-dom" }
-patina-html = { path = "crates/patina-html" }
-patina-dump = { path = "crates/patina-dump" }
-patina-inflate = { path = "crates/patina-inflate" }
-patina-testutil = { path = "crates/patina-testutil" }
-patina-url = { path = "crates/patina-url" }
-patina-net = { path = "crates/patina-net" }
-patina-update = { path = "crates/patina-update" }
-patina-css = { path = "crates/patina-css" }
-patina-text = { path = "crates/patina-text" }
-patina-layout = { path = "crates/patina-layout" }
-patina-paint = { path = "crates/patina-paint" }
-patina-gfx = { path = "crates/patina-gfx" }
-patina-render = { path = "crates/patina-render" }
-patina-script = { path = "crates/patina-script" }
-patina-ipc = { path = "crates/patina-ipc" }
-patina-platform = { path = "crates/patina-platform" }
-patina-sandbox = { path = "crates/patina-sandbox" }
-# OS-edge dependencies of patina-platform / patina-sandbox (ADR 0020): the versions already in
+resincore-common = { path = "crates/resincore-common" }
+resincore-encoding = { path = "crates/resincore-encoding" }
+resincore-dom = { path = "crates/resincore-dom" }
+resincore-html = { path = "crates/resincore-html" }
+resincore-dump = { path = "crates/resincore-dump" }
+resincore-inflate = { path = "crates/resincore-inflate" }
+resincore-testutil = { path = "crates/resincore-testutil" }
+resincore-url = { path = "crates/resincore-url" }
+resincore-net = { path = "crates/resincore-net" }
+resincore-update = { path = "crates/resincore-update" }
+resincore-css = { path = "crates/resincore-css" }
+resincore-text = { path = "crates/resincore-text" }
+resincore-layout = { path = "crates/resincore-layout" }
+resincore-paint = { path = "crates/resincore-paint" }
+resincore-gfx = { path = "crates/resincore-gfx" }
+resincore-render = { path = "crates/resincore-render" }
+resincore-script = { path = "crates/resincore-script" }
+resincore-ipc = { path = "crates/resincore-ipc" }
+resincore-platform = { path = "crates/resincore-platform" }
+resincore-sandbox = { path = "crates/resincore-sandbox" }
+# OS-edge dependencies of resincore-platform / resincore-sandbox (ADR 0020): the versions already in
 # the tree through winit/softbuffer, so no third copy is added. Crates pick features themselves.
 windows-sys = { version = "0.61", default-features = false }
 libc = { version = "0.2.191", default-features = false }
-patina-image = { path = "crates/patina-image" }
+resincore-image = { path = "crates/resincore-image" }
 png = { version = "0.18.1", default-features = false }
 zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
 image-webp = { version = "0.2.5", default-features = false }
-patina-store = { path = "crates/patina-store" }
-patina-browser = { path = "crates/patina-browser" }
+resincore-store = { path = "crates/resincore-store" }
+resincore-browser = { path = "crates/resincore-browser" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

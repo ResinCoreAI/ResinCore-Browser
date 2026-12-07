@@ -990,264 +990,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "patina-bench"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-css",
- "patina-dom",
- "patina-dump",
- "patina-encoding",
- "patina-gfx",
- "patina-html",
- "patina-inflate",
- "patina-ipc",
- "patina-layout",
- "patina-render",
- "patina-testutil",
- "patina-text",
- "patina-url",
-]
-
-[[package]]
-name = "patina-browser"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-gfx",
- "patina-ipc",
- "patina-net",
- "patina-paint",
- "patina-platform",
- "patina-render",
- "patina-sandbox",
- "patina-store",
- "patina-testutil",
- "patina-url",
-]
-
-[[package]]
-name = "patina-common"
-version = "0.1.0"
-dependencies = [
- "patina-testutil",
-]
-
-[[package]]
-name = "patina-css"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-dom",
- "patina-html",
- "patina-testutil",
-]
-
-[[package]]
-name = "patina-dom"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-testutil",
-]
-
-[[package]]
-name = "patina-dump"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-dom",
- "patina-testutil",
- "patina-url",
-]
-
-[[package]]
-name = "patina-encoding"
-version = "0.1.0"
-dependencies = [
- "patina-testutil",
-]
-
-[[package]]
-name = "patina-gfx"
-version = "0.1.0"
-dependencies = [
- "patina-inflate",
- "patina-paint",
- "patina-testutil",
- "raw-window-handle",
- "softbuffer",
-]
-
-[[package]]
-name = "patina-html"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-dom",
- "patina-encoding",
- "patina-testutil",
-]
-
-[[package]]
-name = "patina-image"
-version = "0.1.0"
-dependencies = [
- "image-webp",
- "png",
- "zune-jpeg",
-]
-
-[[package]]
-name = "patina-inflate"
-version = "0.1.0"
-dependencies = [
- "patina-testutil",
-]
-
-[[package]]
-name = "patina-ipc"
-version = "0.1.0"
-dependencies = [
- "patina-platform",
- "patina-testutil",
-]
-
-[[package]]
-name = "patina-layout"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-css",
- "patina-dom",
- "patina-html",
- "patina-testutil",
- "patina-text",
-]
-
-[[package]]
-name = "patina-net"
-version = "0.1.0"
-dependencies = [
- "patina-inflate",
- "patina-ipc",
- "patina-testutil",
- "patina-url",
- "rustls",
- "webpki-roots",
-]
-
-[[package]]
-name = "patina-paint"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-css",
- "patina-layout",
- "patina-testutil",
- "patina-text",
-]
-
-[[package]]
-name = "patina-platform"
-version = "0.1.0"
-dependencies = [
- "libc",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "patina-render"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-css",
- "patina-dom",
- "patina-encoding",
- "patina-gfx",
- "patina-html",
- "patina-image",
- "patina-inflate",
- "patina-ipc",
- "patina-layout",
- "patina-paint",
- "patina-testutil",
- "patina-text",
- "patina-url",
-]
-
-[[package]]
-name = "patina-sandbox"
-version = "0.1.0"
-dependencies = [
- "libc",
- "patina-platform",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "patina-script"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-testutil",
-]
-
-[[package]]
-name = "patina-shell"
-version = "0.1.0"
-dependencies = [
- "patina-browser",
- "patina-dump",
- "patina-encoding",
- "patina-gfx",
- "patina-html",
- "patina-inflate",
- "patina-ipc",
- "patina-net",
- "patina-platform",
- "patina-render",
- "patina-sandbox",
- "patina-store",
- "patina-testutil",
- "patina-update",
- "patina-url",
- "winit",
-]
-
-[[package]]
-name = "patina-store"
-version = "0.1.0"
-
-[[package]]
-name = "patina-testutil"
-version = "0.1.0"
-
-[[package]]
-name = "patina-text"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-testutil",
-]
-
-[[package]]
-name = "patina-update"
-version = "0.1.0"
-dependencies = [
- "aws-lc-rs",
- "patina-net",
- "patina-url",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "patina-url"
-version = "0.1.0"
-
-[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1398,6 +1140,264 @@ checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
 dependencies = [
  "bitflags 2.13.2",
 ]
+
+[[package]]
+name = "resincore-bench"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-css",
+ "resincore-dom",
+ "resincore-dump",
+ "resincore-encoding",
+ "resincore-gfx",
+ "resincore-html",
+ "resincore-inflate",
+ "resincore-ipc",
+ "resincore-layout",
+ "resincore-render",
+ "resincore-testutil",
+ "resincore-text",
+ "resincore-url",
+]
+
+[[package]]
+name = "resincore-browser"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-gfx",
+ "resincore-ipc",
+ "resincore-net",
+ "resincore-paint",
+ "resincore-platform",
+ "resincore-render",
+ "resincore-sandbox",
+ "resincore-store",
+ "resincore-testutil",
+ "resincore-url",
+]
+
+[[package]]
+name = "resincore-common"
+version = "0.1.0"
+dependencies = [
+ "resincore-testutil",
+]
+
+[[package]]
+name = "resincore-css"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-dom",
+ "resincore-html",
+ "resincore-testutil",
+]
+
+[[package]]
+name = "resincore-dom"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-testutil",
+]
+
+[[package]]
+name = "resincore-dump"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-dom",
+ "resincore-testutil",
+ "resincore-url",
+]
+
+[[package]]
+name = "resincore-encoding"
+version = "0.1.0"
+dependencies = [
+ "resincore-testutil",
+]
+
+[[package]]
+name = "resincore-gfx"
+version = "0.1.0"
+dependencies = [
+ "raw-window-handle",
+ "resincore-inflate",
+ "resincore-paint",
+ "resincore-testutil",
+ "softbuffer",
+]
+
+[[package]]
+name = "resincore-html"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-dom",
+ "resincore-encoding",
+ "resincore-testutil",
+]
+
+[[package]]
+name = "resincore-image"
+version = "0.1.0"
+dependencies = [
+ "image-webp",
+ "png",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "resincore-inflate"
+version = "0.1.0"
+dependencies = [
+ "resincore-testutil",
+]
+
+[[package]]
+name = "resincore-ipc"
+version = "0.1.0"
+dependencies = [
+ "resincore-platform",
+ "resincore-testutil",
+]
+
+[[package]]
+name = "resincore-layout"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-css",
+ "resincore-dom",
+ "resincore-html",
+ "resincore-testutil",
+ "resincore-text",
+]
+
+[[package]]
+name = "resincore-net"
+version = "0.1.0"
+dependencies = [
+ "resincore-inflate",
+ "resincore-ipc",
+ "resincore-testutil",
+ "resincore-url",
+ "rustls",
+ "webpki-roots",
+]
+
+[[package]]
+name = "resincore-paint"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-css",
+ "resincore-layout",
+ "resincore-testutil",
+ "resincore-text",
+]
+
+[[package]]
+name = "resincore-platform"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "resincore-render"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-css",
+ "resincore-dom",
+ "resincore-encoding",
+ "resincore-gfx",
+ "resincore-html",
+ "resincore-image",
+ "resincore-inflate",
+ "resincore-ipc",
+ "resincore-layout",
+ "resincore-paint",
+ "resincore-testutil",
+ "resincore-text",
+ "resincore-url",
+]
+
+[[package]]
+name = "resincore-sandbox"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "resincore-platform",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "resincore-script"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-testutil",
+]
+
+[[package]]
+name = "resincore-shell"
+version = "0.1.0"
+dependencies = [
+ "resincore-browser",
+ "resincore-dump",
+ "resincore-encoding",
+ "resincore-gfx",
+ "resincore-html",
+ "resincore-inflate",
+ "resincore-ipc",
+ "resincore-net",
+ "resincore-platform",
+ "resincore-render",
+ "resincore-sandbox",
+ "resincore-store",
+ "resincore-testutil",
+ "resincore-update",
+ "resincore-url",
+ "winit",
+]
+
+[[package]]
+name = "resincore-store"
+version = "0.1.0"
+
+[[package]]
+name = "resincore-testutil"
+version = "0.1.0"
+
+[[package]]
+name = "resincore-text"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-testutil",
+]
+
+[[package]]
+name = "resincore-update"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "resincore-net",
+ "resincore-url",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "resincore-url"
+version = "0.1.0"
 
 [[package]]
 name = "ring"
@@ -2280,11 +2280,11 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
- "patina-common",
- "patina-net",
- "patina-testutil",
- "patina-update",
- "patina-url",
+ "resincore-common",
+ "resincore-net",
+ "resincore-testutil",
+ "resincore-update",
+ "resincore-url",
  "serde_json",
 ]
 

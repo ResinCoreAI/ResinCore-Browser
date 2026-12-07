@@ -7,10 +7,10 @@
 //! dead ids are rejected by every method.
 
 use libfuzzer_sys::fuzz_target;
-use patina_common::atoms;
-use patina_dom::{debug, Document, DomError, DomLimits, Namespace, NodeId, QuirksMode};
+use resincore_common::atoms;
+use resincore_dom::{debug, Document, DomError, DomLimits, Namespace, NodeId, QuirksMode};
 
-const TAGS: [patina_common::Atom; 6] = [
+const TAGS: [resincore_common::Atom; 6] = [
     atoms::DIV,
     atoms::SPAN,
     atoms::TEMPLATE,
@@ -18,7 +18,7 @@ const TAGS: [patina_common::Atom; 6] = [
     atoms::SVG,
     atoms::FOREIGN_OBJECT,
 ];
-const ATTRS: [patina_common::Atom; 4] = [atoms::ID, atoms::CLASS, atoms::HREF, atoms::LANG];
+const ATTRS: [resincore_common::Atom; 4] = [atoms::ID, atoms::CLASS, atoms::HREF, atoms::LANG];
 const NAMESPACES: [Namespace; 4] = [Namespace::Html, Namespace::Svg, Namespace::None, Namespace::XLink];
 const TEXTS: [&str; 4] = ["", "a", "ไทย", "some longer text"];
 const MAX_IDS: usize = 64;

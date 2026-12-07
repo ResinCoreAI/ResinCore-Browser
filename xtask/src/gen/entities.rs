@@ -1,7 +1,7 @@
 //! Generator `entities` (phase-1 design §11.4, §6.3).
 //!
-//! Input: `crates/patina-html/data/entities.json` (HTML Standard named character references).
-//! Output: `crates/patina-html/src/tokenizer/entities_generated.rs` with
+//! Input: `crates/resincore-html/data/entities.json` (HTML Standard named character references).
+//! Output: `crates/resincore-html/src/tokenizer/entities_generated.rs` with
 //!
 //! - `NAMES`: every name without the leading `&`, concatenated in byte order,
 //! - `VALUES`: the replacement strings, concatenated (identical values share one copy),
@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use super::{Generated, Output, header};
 use crate::Result;
 
-const SOURCE: &str = "crates/patina-html/data/entities.json";
-const OUTPUT: &str = "crates/patina-html/src/tokenizer/entities_generated.rs";
+const SOURCE: &str = "crates/resincore-html/data/entities.json";
+const OUTPUT: &str = "crates/resincore-html/src/tokenizer/entities_generated.rs";
 
 /// Produce the generated files for `entities`.
 pub fn generate(root: &Path) -> Result<Generated> {

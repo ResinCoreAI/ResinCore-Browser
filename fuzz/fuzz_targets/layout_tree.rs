@@ -11,10 +11,10 @@
 use std::cell::Cell;
 
 use libfuzzer_sys::fuzz_target;
-use patina_dom::DomLimits;
-use patina_html::{ParseLimits, ParseOptions, parse_str};
-use patina_layout::fixtures::{FixtureStyles, MonoShaper, SimpleBreaker};
-use patina_layout::{
+use resincore_dom::DomLimits;
+use resincore_html::{ParseLimits, ParseOptions, parse_str};
+use resincore_layout::fixtures::{FixtureStyles, MonoShaper, SimpleBreaker};
+use resincore_layout::{
     BreakKind, FontId, FontMetrics, FontQuery, GlyphRun, LayoutInput, LayoutLimits, LayoutState,
     LineBreakOptions, LineBreaker, PX, Shaper, relayout_width,
 };

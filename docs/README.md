@@ -3,7 +3,7 @@
 ResinCore Browser คือ web browser ที่เขียนใหม่ทั้งหมดด้วย Rust: engine ของเราเอง, เปิดเร็ว, กินแรมน้อย, ปลอดภัย, และรองรับภาษาไทยดีเยี่ยม
 เจ้าของโปรเจกต์: Mrgunshi (ResinCore / Mrgunshi Studio) · ผู้ดูแลเอกสาร: ResinCore core team
 
-> **ชื่อ:** ผลิตภัณฑ์ชื่อ **ResinCore Browser** (binary `resincore`, repo `ResinCoreAI/ResinCore-Browser`) · **Patina** คือชื่อรหัสของ engine และ codebase — crate ทั้งหมดยังขึ้นต้นด้วย `patina-` และ JavaScript engine ชื่อ PatinaScript · เอกสารที่เขียนก่อน 2026-12-06 อาจเรียกผลิตภัณฑ์ว่า Patina
+> **ชื่อ:** ผลิตภัณฑ์ชื่อ **ResinCore Browser** (binary `resincore`, repo `ResinCoreAI/ResinCore-Browser`) · **ResinCore** คือชื่อรหัสของ engine และ codebase — crate ทั้งหมดยังขึ้นต้นด้วย `resincore-` และ JavaScript engine ชื่อ ResinCoreScript · เอกสารที่เขียนก่อน 2026-12-06 อาจเรียกผลิตภัณฑ์ว่า ResinCore
 
 ## เริ่มอ่านที่ไหน
 
@@ -32,10 +32,10 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 
 | เอกสาร | ขอบเขต | สถานะ |
 |---|---|---|
-| [phase-0.md](design/phase-0.md) | URL parser, HTTP/1.1 client บน rustls, CLI `patina fetch`, CI, fuzzing, startup benchmark | ใช้งาน |
-| [auto-update.md](design/auto-update.md) | `patina-update`: GitHub Releases, manifest ลงนาม ed25519, การติดตั้งและ rollback | ใช้งาน (มีคำถามเปิดใน §10) |
-| [phase-1.md](design/phase-1.md) | Text Browser: atom/arena, Encoding Standard, HTML tokenizer + tree builder, arena DOM, `patina dump`, gzip/deflate, connection pool, UTS #46, work package | ใช้งาน |
-| [phase-2.md](design/phase-2.md) | First Pixels: CSS, font + shaping ไทย, ตัดคำไทย + UAX #14, layout block/inline, display list, rasterizer, หน้าต่าง `winit`, PatinaScript front-end, work package | ใช้งาน |
+| [phase-0.md](design/phase-0.md) | URL parser, HTTP/1.1 client บน rustls, CLI `resincore fetch`, CI, fuzzing, startup benchmark | ใช้งาน |
+| [auto-update.md](design/auto-update.md) | `resincore-update`: GitHub Releases, manifest ลงนาม ed25519, การติดตั้งและ rollback | ใช้งาน (มีคำถามเปิดใน §10) |
+| [phase-1.md](design/phase-1.md) | Text Browser: atom/arena, Encoding Standard, HTML tokenizer + tree builder, arena DOM, `resincore dump`, gzip/deflate, connection pool, UTS #46, work package | ใช้งาน |
+| [phase-2.md](design/phase-2.md) | First Pixels: CSS, font + shaping ไทย, ตัดคำไทย + UAX #14, layout block/inline, display list, rasterizer, หน้าต่าง `winit`, ResinCoreScript front-end, work package | ใช้งาน |
 | [phase-3.md](design/phase-3.md) | Usable: สัญญา browser ↔ renderer, shell core แบบ headless, layout รอบสอง (flex/table/position/overflow), รูปภาพ, การโต้ตอบ + ฟอร์ม, storage, cookie/cache/HSTS, IPC, multi-process, sandbox, work package | ใช้งาน (wave B/C ระดับ interface) |
 
 ## Architecture Decision Records (`decisions/`)
@@ -50,10 +50,10 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | [0004](decisions/0004-auto-update-github-releases.md) | Auto-update ผ่าน GitHub Releases + manifest ลงนาม ed25519 | Accepted |
 | [0005](decisions/0005-serde-json-scope.md) | ขอบเขตการใช้ `serde_json` | Accepted |
 | [0006](decisions/0006-allocator.md) | Allocator: system เป็นค่าเริ่มต้น, ตัดสินใหม่ด้วยผลวัด | Accepted (เฟส 0–1) |
-| [0007](decisions/0007-idna-uts46-scope.md) | ขอบเขต IDNA/UTS #46 ใน `patina-url` | Accepted |
+| [0007](decisions/0007-idna-uts46-scope.md) | ขอบเขต IDNA/UTS #46 ใน `resincore-url` | Accepted |
 | [0008](decisions/0008-lean-process-model-and-software-first-rendering.md) | Lean process model และ software-first rendering | **Proposed** |
 | [0009](decisions/0009-compression-codecs.md) | Compression codec (เหลือเฉพาะ brotli/zstd) | **Proposed** |
-| [0010](decisions/0010-patinascript-constraints.md) | ข้อจำกัดเชิงออกแบบของ PatinaScript | **Proposed** |
+| [0010](decisions/0010-resincorescript-constraints.md) | ข้อจำกัดเชิงออกแบบของ ResinCoreScript | **Proposed** |
 | [0011](decisions/0011-dependency-and-unsafe-policy.md) | นโยบาย dependency และ `unsafe` | Accepted |
 | [0012](decisions/0012-measurement-definitions.md) | นิยามการวัด startup และ RAM | **Proposed** |
 | [0013](decisions/0013-inflate-in-house.md) | gzip/deflate: เขียน inflate เองในเฟส 1 | Accepted |

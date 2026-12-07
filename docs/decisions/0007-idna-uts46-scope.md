@@ -1,4 +1,4 @@
-# 0007 — ขอบเขต IDNA/UTS #46 ใน `patina-url`
+# 0007 — ขอบเขต IDNA/UTS #46 ใน `resincore-url`
 
 - **Status:** Accepted (ข้อ 1 ปรับตาม implementation จริง 2026-12-06)
 - **Date:** 2026-12-06
@@ -8,7 +8,7 @@
 
 URL Standard กำหนดให้ host ของ special scheme ผ่าน "domain to ASCII" ซึ่งคือ UTS #46 (mapping table, NFC normalization, Punycode, การตรวจ label, กฎ bidi/joiner) ทำให้ครบต้องมีตาราง Unicode ขนาดหลายสิบถึงร้อย KiB และโค้ด normalization
 
-`patina-url` ถูกตั้งให้ **ไม่มี dependency ภายนอก** (เป็น parser ที่เป็นส่วน engine) และเฟส 0 ต้องการแค่ URL ของ host แบบ ASCII (`example.com`, `api.github.com`) แต่ domain ไทย (`.ไทย`) เป็นส่วนของจุดขายภาษาไทย จึงต้องมีในที่สุด
+`resincore-url` ถูกตั้งให้ **ไม่มี dependency ภายนอก** (เป็น parser ที่เป็นส่วน engine) และเฟส 0 ต้องการแค่ URL ของ host แบบ ASCII (`example.com`, `api.github.com`) แต่ domain ไทย (`.ไทย`) เป็นส่วนของจุดขายภาษาไทย จึงต้องมีในที่สุด
 
 อันตรายหลัก: ถ้า parser "ปล่อยผ่าน" host ที่ไม่ใช่ ASCII โดยไม่ normalize สอง URL ที่ควรเป็น host เดียวกันจะถูกมองเป็นคนละ origin (หรือกลับกัน) — เป็นช่องโหว่ระดับ same-origin policy และ host allowlist ของ updater
 
@@ -25,17 +25,17 @@ URL Standard กำหนดให้ host ของ special scheme ผ่าน
    - ตารางสร้างจากไฟล์ข้อมูล Unicode ด้วย `xtask` เป็น static data (ไม่มี heap, ไม่มี dependency runtime) · เวอร์ชัน Unicode ที่ใช้ระบุในโค้ดและเอกสาร
    - Label `xn--` ถูก decode และตรวจตาม spec (ปิดความเบี่ยงเบนของเฟส 0)
    - ผ่านกรณี IDNA ของ `urltestdata.json` และ `IdnaTestV2`
-3. **การแสดงผล (เฟส 3):** นโยบายว่าจะแสดง Unicode หรือ Punycode ใน address bar (กัน homograph: script ผสม, ตัวอักษรที่ทำให้สับสน) เป็นความรับผิดชอบของ shell ไม่ใช่ `patina-url` — `patina-url` ให้ทั้งสองรูปและข้อมูล script ต่อ label
+3. **การแสดงผล (เฟส 3):** นโยบายว่าจะแสดง Unicode หรือ Punycode ใน address bar (กัน homograph: script ผสม, ตัวอักษรที่ทำให้สับสน) เป็นความรับผิดชอบของ shell ไม่ใช่ `resincore-url` — `resincore-url` ให้ทั้งสองรูปและข้อมูล script ต่อ label
 4. API ของ `Url` ไม่เปลี่ยนระหว่างข้อ 1 → 2: `Host::Domain(String)` เป็น ASCII (Punycode) เสมอ
 
 ## Consequences
 
 - (+) เฟส 0 รองรับ domain ไทยได้แล้ว และผ่าน WPT URL ครบ
-- (+) ไม่มี dependency ภายนอกใน `patina-url` ทั้งสองระยะ
+- (+) ไม่มี dependency ภายนอกใน `resincore-url` ทั้งสองระยะ
 - (−) เฟส 0: input ที่ต้องใช้ NFC/ตาราง UTS #46 เต็มอาจต่างจาก browser อื่น (ดูความเสี่ยงที่เหลือในข้อ 1) — ต้องปิดใน M1.4 ก่อนมี address bar
 - (−) เฟส 0: label `xn--` ที่ผิดรูปถูกยอมรับ → DNS จะปฏิเสธเอง; ไม่มีผลต่อความปลอดภัยของ origin
 - (−) ต้องอัปเดตตารางเมื่อ Unicode ออกเวอร์ชันใหม่ (งานของ `xtask`, ตรวจด้วย test)
-- ตาราง NFC ที่สร้างจะถูกใช้ร่วมกับ `patina-text`/PatinaScript ภายหลัง (ย้ายไป `patina-common`)
+- ตาราง NFC ที่สร้างจะถูกใช้ร่วมกับ `resincore-text`/ResinCoreScript ภายหลัง (ย้ายไป `resincore-common`)
 
 ## Alternatives
 

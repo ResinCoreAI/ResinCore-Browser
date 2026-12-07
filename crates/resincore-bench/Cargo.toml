@@ -1,0 +1,29 @@
+[package]
+name = "resincore-bench"
+description = "Phase measurement tool for ResinCore: prints deterministic and wall-clock metrics as JSON"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+resincore-common.workspace = true
+resincore-encoding.workspace = true
+resincore-dom.workspace = true
+resincore-html.workspace = true
+resincore-dump.workspace = true
+resincore-inflate.workspace = true
+resincore-url.workspace = true
+resincore-testutil.workspace = true
+resincore-css.workspace = true
+resincore-text.workspace = true
+resincore-layout.workspace = true
+resincore-gfx.workspace = true
+resincore-render.workspace = true
+resincore-ipc.workspace = true
+
+[lints]
+workspace = true

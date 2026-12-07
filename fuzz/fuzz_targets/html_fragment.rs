@@ -10,8 +10,8 @@
 //! the same tree too.
 
 use libfuzzer_sys::fuzz_target;
-use patina_dom::{debug, DomLimits, Namespace, QuirksMode};
-use patina_html::{parse_fragment, FragmentContext, ParseLimits, ParseOptions, ParseOutput, Parser};
+use resincore_dom::{debug, DomLimits, Namespace, QuirksMode};
+use resincore_html::{parse_fragment, FragmentContext, ParseLimits, ParseOptions, ParseOutput, Parser};
 
 const MAX_NODES: u32 = 20_000;
 

@@ -8,7 +8,7 @@
 #   <name> <version> <sha256> <license> <url>
 # <name> is the path under target/data-cache/. Only https URLs are accepted.
 #
-# Unicode version: pinned to the one `crates/patina-url/tests/data/IdnaTestV2.json`
+# Unicode version: pinned to the one `crates/resincore-url/tests/data/IdnaTestV2.json`
 # (WPT url/resources, "Update IDNA Test JSON to Unicode 18.0.0") was generated from.
 
 unicode-18.0.0/idna/IdnaMappingTable.txt 18.0.0 a03b1eb38032268c696406a83f0972d6a815acd2c8d4151d42ec0fda70ffced1 Unicode-3.0 https://www.unicode.org/Public/18.0.0/idna/IdnaMappingTable.txt

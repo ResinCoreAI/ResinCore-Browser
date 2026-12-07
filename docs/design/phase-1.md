@@ -1,7 +1,7 @@
 # Design — เฟส 1: Text Browser
 
 > สถานะ: ใช้งาน (เริ่มโค้ดได้ทันทีหลัง merge เอกสารนี้) · ผู้ดูแล: ResinCore core team
-> ขอบเขต: `patina-common`, `patina-encoding`, `patina-html`, `patina-dom`, `patina-dump`, `patina-inflate`, เครือข่ายรอบสองใน `patina-net`, UTS #46 ใน `patina-url`, CLI `patina dump`, ข้อมูลทดสอบ, การวัด, fuzz
+> ขอบเขต: `resincore-common`, `resincore-encoding`, `resincore-html`, `resincore-dom`, `resincore-dump`, `resincore-inflate`, เครือข่ายรอบสองใน `resincore-net`, UTS #46 ใน `resincore-url`, CLI `resincore dump`, ข้อมูลทดสอบ, การวัด, fuzz
 > Acceptance criteria: [ROADMAP เฟส 1](../ROADMAP.md#เฟส-1--text-browser) (M1.1–M1.5)
 > ADR ที่เกิดจากเอกสารนี้: [0013](../decisions/0013-inflate-in-house.md), [0014](../decisions/0014-atom-table-per-document.md), [0015](../decisions/0015-external-data-and-test-crates.md)
 >
@@ -12,12 +12,12 @@
 1. [เป้าหมายและสิ่งที่ไม่ทำ](#1-เป้าหมายและสิ่งที่ไม่ทำ)
 2. [Crate และกราฟ dependency](#2-crate-และกราฟ-dependency)
 3. [กติการ่วมของเฟส](#3-กติการ่วมของเฟส)
-4. [`patina-common`](#4-patina-common)
-5. [`patina-encoding`](#5-patina-encoding)
-6. [`patina-html`: tokenizer](#6-patina-html-tokenizer)
-7. [`patina-dom`](#7-patina-dom)
-8. [`patina-html`: tree builder](#8-patina-html-tree-builder)
-9. [`patina-dump` และ CLI `patina dump`](#9-patina-dump-และ-cli-patina-dump)
+4. [`resincore-common`](#4-resincore-common)
+5. [`resincore-encoding`](#5-resincore-encoding)
+6. [`resincore-html`: tokenizer](#6-resincore-html-tokenizer)
+7. [`resincore-dom`](#7-resincore-dom)
+8. [`resincore-html`: tree builder](#8-resincore-html-tree-builder)
+9. [`resincore-dump` และ CLI `resincore dump`](#9-resincore-dump-และ-cli-resincore-dump)
 10. [เครือข่ายรอบสอง (M1.4)](#10-เครือข่ายรอบสอง-m14)
 11. [ข้อมูลทดสอบและตารางที่สร้างจากข้อมูลภายนอก](#11-ข้อมูลทดสอบและตารางที่สร้างจากข้อมูลภายนอก)
 12. [การวัดความเร็วและหน่วยความจำ](#12-การวัดความเร็วและหน่วยความจำ)
@@ -30,7 +30,7 @@
 
 ## 1. เป้าหมายและสิ่งที่ไม่ทำ
 
-**ทำ:** `patina dump <url>` ดึงหน้าเว็บ (รวมที่บีบอัด gzip/deflate และ domain ไทย) → ตัดสิน encoding → decode → tokenize → สร้าง DOM ตาม HTML Standard → พิมพ์เป็นข้อความตามโครง block หรือพิมพ์ DOM tree (`--tree`) โดยทุกชั้นเป็นโค้ดของเราเอง ผ่านชุดทดสอบสาธารณะ และมี budget ความเร็ว/หน่วยความจำที่วัดได้บนเครื่องนักพัฒนา
+**ทำ:** `resincore dump <url>` ดึงหน้าเว็บ (รวมที่บีบอัด gzip/deflate และ domain ไทย) → ตัดสิน encoding → decode → tokenize → สร้าง DOM ตาม HTML Standard → พิมพ์เป็นข้อความตามโครง block หรือพิมพ์ DOM tree (`--tree`) โดยทุกชั้นเป็นโค้ดของเราเอง ผ่านชุดทดสอบสาธารณะ และมี budget ความเร็ว/หน่วยความจำที่วัดได้บนเครื่องนักพัฒนา
 
 **ไม่ทำในเฟส 1 (non-goal ชัดแจ้ง):**
 
@@ -38,13 +38,13 @@
 |---|---|
 | การรัน script, `document.write`, parser pause/re-entrancy, กรณี `scripted/` ของ html5lib-tests | เฟส 4 · tree builder รองรับ **scripting flag** ทั้งสองค่าในฐานะโหมด parse เท่านั้น |
 | CSS ทุกชนิด (`style`, `<link>`, `display`) | เฟส 2 · text renderer ใช้ตาราง tag → บทบาทที่ตายตัว |
-| การตัดคำไทย, UAX #14, grapheme cluster เต็มรูปแบบ | M2.3 · `patina dump` ตัดบรรทัดที่ whitespace เท่านั้น (ดู §9.3) |
+| การตัดคำไทย, UAX #14, grapheme cluster เต็มรูปแบบ | M2.3 · `resincore dump` ตัดบรรทัดที่ whitespace เท่านั้น (ดู §9.3) |
 | Encoding แบบ multi-byte ของ CJK (Shift_JIS, EUC-JP, ISO-2022-JP, Big5, EUC-KR, GBK, gb18030) | M6.5 · label ถูกรู้จักครบ แต่ decoder ยังไม่มี (ดู §5.2) |
 | Encoder (Unicode → byte) ของ legacy encoding | เฟส 3 (form submission) |
 | HTML serializer ตาม spec (`innerHTML` getter), `outerHTML` | เฟส 4 · มีเฉพาะ serializer รูปแบบทดสอบของ html5lib |
 | DOM API ระดับเว็บ (event, live collection, Range, MutationObserver ตัวจริง) | เฟส 4 · เฟส 1 มีแค่ hook จุดเดียวของ mutation |
-| Body แบบ streaming ใน API ของ `patina-net`, cookie, cache, proxy, HTTP/2, brotli/zstd, DNS timeout | เฟส 3/5 · response ยังเป็น `Vec<u8>` ที่มีเพดาน |
-| การอ่าน locale ของ OS ผ่าน FFI | เฟส 3 (`patina-platform`) · เฟส 1 ใช้ flag/ตัวแปร environment/TLD |
+| Body แบบ streaming ใน API ของ `resincore-net`, cookie, cache, proxy, HTTP/2, brotli/zstd, DNS timeout | เฟส 3/5 · response ยังเป็น `Vec<u8>` ที่มีเพดาน |
+| การอ่าน locale ของ OS ผ่าน FFI | เฟส 3 (`resincore-platform`) · เฟส 1 ใช้ flag/ตัวแปร environment/TLD |
 | เครือข่ายหลาย request พร้อมกัน, subresource (รูป, CSS, iframe) | เฟส 2–3 |
 | หน้าต่าง, การ render pixel | เฟส 2 |
 
@@ -54,46 +54,46 @@ Crate ใหม่ (สร้างตาม [ADR 0001](../decisions/0001-worksp
 
 | Crate | ชนิด | หน้าที่ | dependency |
 |---|---|---|---|
-| `crates/patina-common` | engine | `Atom`/`AtomTable`, `SlotArena` + `Id<T>`, `StrBuf`, `BoundedVec`, hash, ASCII helper | — |
-| `crates/patina-encoding` | engine | Encoding Standard: label, decoder, sniffing | — |
-| `crates/patina-dom` | engine | arena DOM, mutation จุดเดียว, serializer รูปแบบทดสอบ | `patina-common` |
-| `crates/patina-html` | engine | tokenizer, tree builder, `parse_bytes` (ประกอบ sniff + decode + parse) | `patina-common`, `patina-encoding`, `patina-dom` |
-| `crates/patina-dump` | engine | **text renderer** (`render_text`) และการพิมพ์ tree — เจ้าของ M1.5 | `patina-common`, `patina-dom`, `patina-url` |
-| `crates/patina-inflate` | codec (เขียนเอง, [ADR 0013](../decisions/0013-inflate-in-house.md)) | DEFLATE/zlib/gzip decoder แบบ sans-IO | — |
-| `crates/patina-testutil` | test เท่านั้น ([ADR 0015](../decisions/0015-external-data-and-test-crates.md)) | JSON reader ของ test, parser ของ `.dat`, รายการยกเว้น, counting allocator, ตัวสร้าง corpus | — |
-| `crates/patina-bench` | เครื่องมือวัด (binary `patina-bench`, ไม่อยู่ใน `default-members`) | พิมพ์ตัวชี้วัดของเฟส 1 เป็น JSON | crate ข้างบนทั้งหมด + `patina-testutil` |
+| `crates/resincore-common` | engine | `Atom`/`AtomTable`, `SlotArena` + `Id<T>`, `StrBuf`, `BoundedVec`, hash, ASCII helper | — |
+| `crates/resincore-encoding` | engine | Encoding Standard: label, decoder, sniffing | — |
+| `crates/resincore-dom` | engine | arena DOM, mutation จุดเดียว, serializer รูปแบบทดสอบ | `resincore-common` |
+| `crates/resincore-html` | engine | tokenizer, tree builder, `parse_bytes` (ประกอบ sniff + decode + parse) | `resincore-common`, `resincore-encoding`, `resincore-dom` |
+| `crates/resincore-dump` | engine | **text renderer** (`render_text`) และการพิมพ์ tree — เจ้าของ M1.5 | `resincore-common`, `resincore-dom`, `resincore-url` |
+| `crates/resincore-inflate` | codec (เขียนเอง, [ADR 0013](../decisions/0013-inflate-in-house.md)) | DEFLATE/zlib/gzip decoder แบบ sans-IO | — |
+| `crates/resincore-testutil` | test เท่านั้น ([ADR 0015](../decisions/0015-external-data-and-test-crates.md)) | JSON reader ของ test, parser ของ `.dat`, รายการยกเว้น, counting allocator, ตัวสร้าง corpus | — |
+| `crates/resincore-bench` | เครื่องมือวัด (binary `resincore-bench`, ไม่อยู่ใน `default-members`) | พิมพ์ตัวชี้วัดของเฟส 1 เป็น JSON | crate ข้างบนทั้งหมด + `resincore-testutil` |
 
-Crate เดิมที่ถูกแก้: `patina-url` (UTS #46 — ยังไม่มี dependency), `patina-net` (+ `patina-inflate`), `apps/patina-shell` (+ `patina-html`, `patina-dom`, `patina-dump`, `patina-encoding`), `xtask` (generator, fetch-data, bench), `fuzz/`
+Crate เดิมที่ถูกแก้: `resincore-url` (UTS #46 — ยังไม่มี dependency), `resincore-net` (+ `resincore-inflate`), `apps/resincore-shell` (+ `resincore-html`, `resincore-dom`, `resincore-dump`, `resincore-encoding`), `xtask` (generator, fetch-data, bench), `fuzz/`
 
 ```
                          ┌──────────────┐
-                         │ patina-common│
+                         │ resincore-common│
                          └──────┬───────┘
           ┌─────────────────────┼──────────────────────┐
           │                     │                      │
    ┌──────▼─────┐        ┌──────▼─────┐         (ไม่มี dep)        (ไม่มี dep)      (ไม่มี dep)
-   │ patina-dom │        │            │       ┌───────────────┐  ┌────────────┐  ┌──────────────┐
-   └──┬───────┬─┘        │            │       │patina-encoding│  │ patina-url │  │patina-inflate│
+   │ resincore-dom │        │            │       ┌───────────────┐  ┌────────────┐  ┌──────────────┐
+   └──┬───────┬─┘        │            │       │resincore-encoding│  │ resincore-url │  │resincore-inflate│
       │       │          │            │       └───────┬───────┘  └──┬──────┬──┘  └──────┬───────┘
       │   ┌───▼──────────▼───┐        │               │             │      │            │
-      │   │   patina-html    ◄────────┼───────────────┘             │   ┌──▼────────────▼──┐
-      │   └────────┬─────────┘        │                             │   │    patina-net    │
+      │   │   resincore-html    ◄────────┼───────────────┘             │   ┌──▼────────────▼──┐
+      │   └────────┬─────────┘        │                             │   │    resincore-net    │
    ┌──▼────────────┼──┐               │                             │   └──┬───────────┬───┘
-   │   patina-dump  ◄─┼───────────────┼─────────────────────────────┘      │           │
+   │   resincore-dump  ◄─┼───────────────┼─────────────────────────────┘      │           │
    └───────┬────────┘ │               │                                    │    ┌──────▼──────┐
-           │          │               │                                    │    │patina-update│
+           │          │               │                                    │    │resincore-update│
         ┌──▼──────────▼───────────────▼────────────────────────────────────▼────┴──────┬──────┘
-        │                     apps/patina-shell (binary `patina`)                      │
+        │                     apps/resincore-shell (binary `resincore`)                      │
         └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
 กฎของกราฟ:
 
-- `patina-url`, `patina-encoding`, `patina-inflate` **ไม่มี dependency ใด ๆ** (รวมถึง `patina-common`) → แต่ละตัวพัฒนาและ fuzz ได้อิสระ · ตาราง NFC ของ UTS #46 อยู่ใน `patina-url` ในเฟสนี้ และย้ายไป `patina-common` เมื่อ `patina-text` ต้องใช้ (เฟส 2, ตาม [ADR 0007](../decisions/0007-idna-uts46-scope.md))
-- Module `patina_html::tokenizer` ห้าม `use` อะไรจาก `patina-dom` (ตรวจใน review) — tokenizer ต้อง build/fuzz ได้โดยไม่มี DOM
-- `patina-dump` ไม่พึ่ง `patina-html` และ `patina-net`: รับ `&Document` เท่านั้น · การประกอบ fetch → parse → render อยู่ใน `apps/patina-shell/src/dump.rs`
-- `patina-testutil` เป็น `dev-dependency` ของ crate engine และ dependency ปกติของ `patina-bench` เท่านั้น · `cargo xtask ci` ตรวจว่า `cargo tree -p patina-shell -e normal` ไม่มี `patina-testutil`
-- ทุก crate engine: ไม่มี crate ภายนอก, `unsafe_code = "forbid"` ([ADR 0011](../decisions/0011-dependency-and-unsafe-policy.md)), ไม่มี `serde`/`serde_json` แม้ใน dev-dependency ([ADR 0005](../decisions/0005-serde-json-scope.md)) — test ที่ต้องอ่าน JSON ใช้ `patina_testutil::json`
+- `resincore-url`, `resincore-encoding`, `resincore-inflate` **ไม่มี dependency ใด ๆ** (รวมถึง `resincore-common`) → แต่ละตัวพัฒนาและ fuzz ได้อิสระ · ตาราง NFC ของ UTS #46 อยู่ใน `resincore-url` ในเฟสนี้ และย้ายไป `resincore-common` เมื่อ `resincore-text` ต้องใช้ (เฟส 2, ตาม [ADR 0007](../decisions/0007-idna-uts46-scope.md))
+- Module `resincore_html::tokenizer` ห้าม `use` อะไรจาก `resincore-dom` (ตรวจใน review) — tokenizer ต้อง build/fuzz ได้โดยไม่มี DOM
+- `resincore-dump` ไม่พึ่ง `resincore-html` และ `resincore-net`: รับ `&Document` เท่านั้น · การประกอบ fetch → parse → render อยู่ใน `apps/resincore-shell/src/dump.rs`
+- `resincore-testutil` เป็น `dev-dependency` ของ crate engine และ dependency ปกติของ `resincore-bench` เท่านั้น · `cargo xtask ci` ตรวจว่า `cargo tree -p resincore-shell -e normal` ไม่มี `resincore-testutil`
+- ทุก crate engine: ไม่มี crate ภายนอก, `unsafe_code = "forbid"` ([ADR 0011](../decisions/0011-dependency-and-unsafe-policy.md)), ไม่มี `serde`/`serde_json` แม้ใน dev-dependency ([ADR 0005](../decisions/0005-serde-json-scope.md)) — test ที่ต้องอ่าน JSON ใช้ `resincore_testutil::json`
 
 ## 3. กติการ่วมของเฟส
 
@@ -103,11 +103,11 @@ Crate เดิมที่ถูกแก้: `patina-url` (UTS #46 — ยั�
 4. **ทุกอย่างมีเพดาน:** ค่าเริ่มต้นอยู่ใน struct `…Limits`/`…Options` ของแต่ละ crate (ตารางรวมใน §8.5) · เกินเพดาน = หยุดอย่างมีระเบียบและตั้ง flag `truncated`/คืน error ไม่ใช่ crash
 5. **ตาราง static สร้างด้วย `xtask` แล้ว commit** (ไม่มี `build.rs`): ไฟล์ที่สร้างชื่อ `generated.rs`/`tables.rs` มี header ระบุคำสั่งที่สร้างและ SHA-256 ของไฟล์ต้นทาง · `cargo xtask gen --check` ต้องผ่านใน `cargo xtask ci` (รายละเอียด §11.4)
 6. **Streaming เท่ากับป้อนทั้งก้อน:** decoder, tokenizer, inflater, HTTP parser ต้องให้ผลเดียวกันไม่ว่า input ถูกแบ่งที่ตำแหน่งใด — มี split-point test (ทุกตำแหน่งสำหรับ input สั้น, สุ่มแบบมี seed สำหรับ input ยาว) และ fuzz target ตรวจซ้ำ
-7. **รายการยกเว้น (skip list)** ใช้กลไกเดียวกับ `patina-url`: ทุกรายการมีเหตุผล, กรณีที่ถูกยกเว้นแต่กลับมาผ่าน = test fail (ดู §11.2)
+7. **รายการยกเว้น (skip list)** ใช้กลไกเดียวกับ `resincore-url`: ทุกรายการมีเหตุผล, กรณีที่ถูกยกเว้นแต่กลับมาผ่าน = test fail (ดู §11.2)
 8. **Definition of Done ต่อ PR** ตาม ROADMAP: `cargo xtask ci` ผ่าน, parser ใหม่มี fuzz target ที่ type-check ได้, doc comment ครบ (`missing_docs = "warn"` + clippy `-D warnings`)
 9. **นโยบายคำต้องห้ามของ repo** ใช้กับไฟล์ที่ vendor เข้ามาด้วย — ตรวจข้อมูลทดสอบก่อน commit
 
-## 4. `patina-common`
+## 4. `resincore-common`
 
 Module: `atom`, `arena`, `strbuf`, `bounded`, `hash`, `ascii`
 
@@ -144,12 +144,12 @@ impl AtomTable {
 }
 ```
 
-- **Static atom:** รายการอยู่ที่ `crates/patina-common/data/atoms.txt` (หนึ่งบรรทัด: `string [CONST_NAME]`; ชื่อ const ค่าเริ่มต้น = ตัวพิมพ์ใหญ่ แทนอักขระอื่นด้วย `_`; รายการที่ต่างกันแค่ตัวพิมพ์ เช่น `foreignobject`/`foreignObject` ต้องระบุชื่อเอง) ครอบคลุม: ชื่อ element ของ HTML ทั้งหมดที่ HTML Standard กล่าวถึง (รวมที่เลิกใช้), ชื่อ element/attribute ของ SVG และ MathML ที่ tree builder ต้องปรับตัวพิมพ์หรือเทียบ, attribute ของ HTML ที่ใช้บ่อย, ชื่อ namespace prefix (`xlink`, `xml`, `xmlns`) · ประมาณ 600–800 รายการ · เฟส 2 เพิ่ม property/keyword ของ CSS ต่อท้าย
-- **การสร้าง:** `cargo xtask gen atoms` → `crates/patina-common/src/atom/generated.rs`: `static STRINGS: [&str; N]`, ตาราง perfect hash แบบ displacement สองชั้น (`static DISP: [u16; _]`, `static SLOTS: [u16; _]`), และ `pub mod atoms` · hash function อยู่ใน `patina_common::hash` (ตัวเดียวกันทั้งฝั่ง generator และ runtime — `xtask` พึ่ง `patina-common` เพื่อใช้ฟังก์ชันเดียวกัน) · lookup = 1 hash + 1 เทียบ string
+- **Static atom:** รายการอยู่ที่ `crates/resincore-common/data/atoms.txt` (หนึ่งบรรทัด: `string [CONST_NAME]`; ชื่อ const ค่าเริ่มต้น = ตัวพิมพ์ใหญ่ แทนอักขระอื่นด้วย `_`; รายการที่ต่างกันแค่ตัวพิมพ์ เช่น `foreignobject`/`foreignObject` ต้องระบุชื่อเอง) ครอบคลุม: ชื่อ element ของ HTML ทั้งหมดที่ HTML Standard กล่าวถึง (รวมที่เลิกใช้), ชื่อ element/attribute ของ SVG และ MathML ที่ tree builder ต้องปรับตัวพิมพ์หรือเทียบ, attribute ของ HTML ที่ใช้บ่อย, ชื่อ namespace prefix (`xlink`, `xml`, `xmlns`) · ประมาณ 600–800 รายการ · เฟส 2 เพิ่ม property/keyword ของ CSS ต่อท้าย
+- **การสร้าง:** `cargo xtask gen atoms` → `crates/resincore-common/src/atom/generated.rs`: `static STRINGS: [&str; N]`, ตาราง perfect hash แบบ displacement สองชั้น (`static DISP: [u16; _]`, `static SLOTS: [u16; _]`), และ `pub mod atoms` · hash function อยู่ใน `resincore_common::hash` (ตัวเดียวกันทั้งฝั่ง generator และ runtime — `xtask` พึ่ง `resincore-common` เพื่อใช้ฟังก์ชันเดียวกัน) · lookup = 1 hash + 1 เทียบ string
 - หมายเลขของ static atom **เสถียรภายใน build เดียว** เท่านั้น: ห้ามเขียนลงดิสก์หรือส่งข้ามเวอร์ชัน (IPC ในเฟส 3 ส่งได้เพราะทุก process คือ binary เดียวกัน)
 - **Dynamic atom:** อยู่ใน `AtomTable` ที่ **เอกสารเป็นเจ้าของ** (`Document` ถือหนึ่งตาราง, ถูกทิ้งพร้อมเอกสาร) · `Atom` เป็น `Copy`, ไม่มี refcount, ไม่มี global state, ไม่มี lock · atom dynamic เทียบกันได้เฉพาะที่ออกจากตารางเดียวกัน — เหตุผลและผลกระทบต่อ ARCHITECTURE §6.2 อยู่ใน ADR 0014
 - HTML เป็น ASCII case-insensitive: ผู้เรียก (tokenizer) ทำ lowercase ก่อน intern · `AtomTable` เก็บตามที่ได้รับ (SVG ต้องการชื่อที่มีตัวพิมพ์ใหญ่)
-- Test บังคับ: static atom ไม่ใช้ heap (`AllocCounter` ของ `patina-testutil`: `Atom::from_static_str` + `AtomTable::intern` ของรายการ static ทั้งหมด = 0 allocation), ทุกบรรทัดของ `atoms.txt` round-trip, dynamic: intern ซ้ำได้ค่าเดิม, เกินเพดานคืน `CapacityError`
+- Test บังคับ: static atom ไม่ใช้ heap (`AllocCounter` ของ `resincore-testutil`: `Atom::from_static_str` + `AtomTable::intern` ของรายการ static ทั้งหมด = 0 allocation), ทุกบรรทัดของ `atoms.txt` round-trip, dynamic: intern ซ้ำได้ค่าเดิม, เกินเพดานคืน `CapacityError`
 
 ### 4.2 Arena และ id แบบ generation
 
@@ -183,7 +183,7 @@ impl<T: Slot> SlotArena<T> {
 ```
 
 - Generation เริ่มที่ 1 · slot ที่ generation ถึง `u32::MAX` ถูก **ปลดระวาง** (ไม่กลับเข้า free list) → handle เก่าไม่มีทางชนกับของใหม่
-- `patina-dom` ใช้ `SlotArena<Node>` โดย `NodeId = Id<Node>` · crate อื่นในเฟสถัดไป (box tree, fragment tree) ใช้ตัวเดียวกัน
+- `resincore-dom` ใช้ `SlotArena<Node>` โดย `NodeId = Id<Node>` · crate อื่นในเฟสถัดไป (box tree, fragment tree) ใช้ตัวเดียวกัน
 
 ### 4.3 Helper
 
@@ -210,7 +210,7 @@ pub mod ascii { pub fn lower(b: u8) -> u8; pub fn eq_ignore_case(a: &[u8], b: &[
 
 `hash` ไม่ใช้ seed สุ่ม (ผลการวัดต้อง deterministic) · ตาราง hash ที่รับ key จาก input ไม่น่าเชื่อถือ (dynamic atom) ป้องกัน collision flooding ด้วยเพดานจำนวน probe + เพดานจำนวน atom ไม่ใช่ด้วย seed
 
-## 5. `patina-encoding`
+## 5. `resincore-encoding`
 
 ### 5.1 API
 
@@ -273,7 +273,7 @@ pub fn default_for_tld(host: &str) -> Option<&'static Encoding>;
 
 - ROADMAP เขียนว่า "ISO-8859-x ที่ใช้บ่อย" — เมื่อ decoder เป็นตาราง การทำครบทั้ง 28 ตัวมีต้นทุนเท่ากับทำบางตัว (ตารางรวม ≈ 7 KiB) จึงทำครบ
 - Label ครบทุกตัวตาม Encoding Standard (สร้างจาก `encodings.json`): `tis-620`, `iso-8859-11`, `iso8859-11`, `iso885911`, `dos-874`, `windows-874` → windows-874 · `iso-8859-1`, `latin1`, `ascii` ฯลฯ → windows-1252
-- Encoding ที่ไม่มี decoder: `patina_html::parse_bytes` ถอยไป windows-1252 และตั้ง `ParseOutput::encoding_unsupported = Some(encoding)` → `patina dump` เตือนใน stderr (ส่วน ASCII ของหน้ายังอ่านได้)
+- Encoding ที่ไม่มี decoder: `resincore_html::parse_bytes` ถอยไป windows-1252 และตั้ง `ParseOutput::encoding_unsupported = Some(encoding)` → `resincore dump` เตือนใน stderr (ส่วน ASCII ของหน้ายังอ่านได้)
 - UTF-8 decoder ทำตาม spec ทุกประการเรื่องจำนวน U+FFFD ต่อ sequence ผิดรูป (maximal subpart) · fast path: ช่วง ASCII ยาว และ `decode` ทั้งก้อนที่ถูกต้องอยู่แล้วคืน `Cow::Borrowed`
 - UTF-16: surrogate เดี่ยว → U+FFFD; byte คี่ที่ค้างท้าย stream → U+FFFD
 
@@ -292,7 +292,7 @@ pub fn default_for_tld(host: &str) -> Option<&'static Encoding>;
 | 7 | `locale`: ภาษา `th` → windows-874; ตารางภาษาอื่นตามคำแนะนำของ Encoding Standard | Tentative | |
 | 8 | windows-1252 | Tentative | |
 
-- ที่มาของ `locale` (ตัดสินใน shell ไม่ใช่ใน crate นี้): `--locale` → ตัวแปร `PATINA_LOCALE` → `LC_ALL`/`LC_CTYPE`/`LANG` → ไม่มี · บน Windows เฟส 1 ไม่อ่าน locale ของ OS (ต้องใช้ FFI) — ข้อ 5–6 ครอบคลุมกรณีไทยส่วนใหญ่
+- ที่มาของ `locale` (ตัดสินใน shell ไม่ใช่ใน crate นี้): `--locale` → ตัวแปร `RESINCORE_LOCALE` → `LC_ALL`/`LC_CTYPE`/`LANG` → ไม่มี · บน Windows เฟส 1 ไม่อ่าน locale ของ OS (ต้องใช้ FFI) — ข้อ 5–6 ครอบคลุมกรณีไทยส่วนใหญ่
 - **`<meta>` ที่มาช้ากว่า 1024 byte:** เมื่อ confidence เป็น Tentative และ tree builder เจอ `<meta charset>`/`http-equiv` ที่ให้ encoding ต่างจากที่ใช้อยู่ → `parse_bytes` **เริ่ม parse ใหม่หนึ่งครั้ง** ด้วย encoding นั้นแบบ Certain (ทำได้เพราะเฟส 1 มี byte ทั้งเอกสารในหน่วยความจำ) · เฟส 3 ที่ parse แบบ streaming จะทบทวน
 - Test บังคับ: ตาราง 8 ข้อข้างบนทีละข้อ + ลำดับความสำคัญทุกคู่ที่ติดกัน, prescan ไม่อ่านเกิน 1024 byte และจบเสมอ
 
@@ -302,14 +302,14 @@ WPT ส่วน encoding เกือบทั้งหมดต้องรั
 
 1. **Index ครบทุก byte:** test อ่าน `index-*.txt` ที่ vendor ไว้โดยตรง (ไม่ผ่านตารางที่สร้าง) แล้วยืนยันว่า decoder ให้ผลตรงทั้ง 256 ค่า × 28 encoding รวมช่องที่ไม่มีใน index → U+FFFD
 2. **Label ครบ:** ทุก label ใน `encodings.json` → ชื่อ canonical ถูกต้อง; label ที่มี whitespace/ตัวพิมพ์ผสมผ่าน
-3. **UTF-8/UTF-16 ผิดรูป:** ตารางกรณี `crates/patina-encoding/tests/data/utf8-malformed.txt` และ `utf16-malformed.txt` (รูปแบบของเราเอง: `hex-bytes → expected code points`) ถอดมาจากกรณีของ WPT `encoding/` (`textdecoder-fatal`, `textdecoder-utf16-surrogates`, `utf-8 invalid sequences`) พร้อมระบุที่มาใน header
-4. **Prescan:** `tests/data/html5lib-tests/encoding/*.dat` (รูปแบบ `#data` / `#encoding`) ป้อนผ่าน `sniff` โดยไม่มี transport/locale · รายการยกเว้นอยู่ที่ `crates/patina-encoding/tests/expectations/html5lib-encoding.skip`
+3. **UTF-8/UTF-16 ผิดรูป:** ตารางกรณี `crates/resincore-encoding/tests/data/utf8-malformed.txt` และ `utf16-malformed.txt` (รูปแบบของเราเอง: `hex-bytes → expected code points`) ถอดมาจากกรณีของ WPT `encoding/` (`textdecoder-fatal`, `textdecoder-utf16-surrogates`, `utf-8 invalid sequences`) พร้อมระบุที่มาใน header
+4. **Prescan:** `tests/data/html5lib-tests/encoding/*.dat` (รูปแบบ `#data` / `#encoding`) ป้อนผ่าน `sniff` โดยไม่มี transport/locale · รายการยกเว้นอยู่ที่ `crates/resincore-encoding/tests/expectations/html5lib-encoding.skip`
 5. **Split-point:** ทุกกรณีของข้อ 3 ถูกแบ่งทุกตำแหน่ง byte
 6. **ไทย:** สตริง TIS-620 ที่ครอบคลุมทุกพยัญชนะ/สระ/วรรณยุกต์ (0xA1–0xFB) และ byte เฉพาะ windows-874 (0x80 €, 0x85 …, 0x91–0x97) เทียบกับค่าที่เขียนมือ
 
 เมื่อเฟส 4 มี `TextDecoder` จะรัน WPT ตัวจริงทับอีกชั้น
 
-## 6. `patina-html`: tokenizer
+## 6. `resincore-html`: tokenizer
 
 ### 6.1 ขอบเขต
 
@@ -387,16 +387,16 @@ impl ParseError { pub fn code(self) -> &'static str; }               // เช�
 
 ### 6.4 ทดสอบ
 
-- `tests/data/html5lib-tests/tokenizer/*.test` (JSON) — runner `crates/patina-html/tests/tokenizer.rs` (การ map กรณี: §11.2) · เป้า M1.2: **100% ของ token output, รายการยกเว้นว่าง**
+- `tests/data/html5lib-tests/tokenizer/*.test` (JSON) — runner `crates/resincore-html/tests/tokenizer.rs` (การ map กรณี: §11.2) · เป้า M1.2: **100% ของ token output, รายการยกเว้นว่าง**
 - Property: ทุกกรณีของ html5lib ถูกป้อนซ้ำโดยแบ่ง chunk ที่ทุกขอบ code point (input ≤ 64 code point) และแบ่งสุ่ม 16 แบบด้วย seed คงที่ (input ยาวกว่า) → ลำดับ token หลังรวม `Characters` ที่ติดกันต้องเท่ากัน
 - ชุด static-10 และ corpus 1 MiB: tokenizer จบ, จำนวน token ตรงกับ baseline (ค่าใน `benches/baselines/phase-1.json`)
 
-## 7. `patina-dom`
+## 7. `resincore-dom`
 
 ### 7.1 โครงข้อมูล
 
 ```rust
-pub type NodeId = patina_common::arena::Id<Node>;        // { index: u32, generation: NonZeroU32 }
+pub type NodeId = resincore_common::arena::Id<Node>;        // { index: u32, generation: NonZeroU32 }
 
 #[repr(u8)] pub enum NodeKind { Document, DocumentType, DocumentFragment, Element, Text, Comment }
 #[repr(u8)] pub enum Namespace { Html, Svg, MathMl, XLink, Xml, XmlNs, None }
@@ -536,9 +536,9 @@ pub mod debug {
 }
 ```
 
-ใช้โดย test ของ tree builder, golden ของ static-10, และ `patina dump --tree`
+ใช้โดย test ของ tree builder, golden ของ static-10, และ `resincore dump --tree`
 
-## 8. `patina-html`: tree builder
+## 8. `resincore-html`: tree builder
 
 ### 8.1 ขอบเขต
 
@@ -550,7 +550,7 @@ HTML Standard §13.2.6 ครบ: insertion mode ทุกตัว (23 ตั�
 
 ```rust
 pub struct ParseOptions {
-    pub scripting: bool,              // false ใน patina dump (เนื้อหา <noscript> ถูก parse เป็น element)
+    pub scripting: bool,              // false ใน resincore dump (เนื้อหา <noscript> ถูก parse เป็น element)
     pub limits: ParseLimits,
     pub collect_errors: bool,         // false = นับอย่างเดียว
 }
@@ -596,7 +596,7 @@ impl Parser {
 
 ### 8.4 ทดสอบ
 
-- `tests/data/html5lib-tests/tree-construction/*.dat` — runner `crates/patina-html/tests/tree_construction.rs` (§11.2) · เป้า M1.3: ≥ 99% ของกรณีที่ไม่อยู่ใน `scripted/` โดยนับทั้ง `#script-on` และ `#script-off` (scripting flag เป็นโหมด parse ไม่ใช่การรัน script) · เป้าจริงของทีมคือ 100% — รายการยกเว้นมีไว้สำหรับกรณีที่ชุดทดสอบกับ spec ฉบับอ้างอิงขัดกัน
+- `tests/data/html5lib-tests/tree-construction/*.dat` — runner `crates/resincore-html/tests/tree_construction.rs` (§11.2) · เป้า M1.3: ≥ 99% ของกรณีที่ไม่อยู่ใน `scripted/` โดยนับทั้ง `#script-on` และ `#script-off` (scripting flag เป็นโหมด parse ไม่ใช่การรัน script) · เป้าจริงของทีมคือ 100% — รายการยกเว้นมีไว้สำหรับกรณีที่ชุดทดสอบกับ spec ฉบับอ้างอิงขัดกัน
 - กรณี `#document-fragment` รันผ่าน `parse_fragment`
 - Streaming: ทุกกรณีถูกป้อนผ่าน `Parser::feed` ทีละ code point → tree เท่ากับป้อนทั้งก้อน
 - Golden ของ static-10: `tests/data/static-10/expected/<name>.tree` (§11.5)
@@ -606,7 +606,7 @@ impl Parser {
 
 | เพดาน | ค่า | เมื่อเกิน |
 |---|---|---|
-| `ParseLimits::max_input_bytes` | 64 MiB (เท่ากับ `Limits::max_body_bytes` ของ `patina-net`) | หยุดอ่าน, `truncated` |
+| `ParseLimits::max_input_bytes` | 64 MiB (เท่ากับ `Limits::max_body_bytes` ของ `resincore-net`) | หยุดอ่าน, `truncated` |
 | `ParseLimits::max_depth` (ความลึก stack of open elements) | 512 | element ที่ลึกกว่านี้ถูกแทรกเป็นพี่น้องที่ระดับเพดาน (แนวเดียวกับ browser หลัก); test ของ html5lib ที่ลึกกว่านี้ (ถ้ามี) รันด้วยเพดานที่ยกขึ้น |
 | `DomLimits::max_nodes` | 4,000,000 | `LimitExceeded` → parser หยุด, `truncated` |
 | `DomLimits::max_attrs_per_element` | 65,535 (ขนาด `u16`) | attribute ที่เกินถูกทิ้ง |
@@ -614,27 +614,27 @@ impl Parser {
 | `AtomTable` | 1,000,000 atom, 64 KiB/atom | `LimitExceeded` |
 | `ParseLimits::max_errors` (ที่เก็บ ไม่ใช่ที่นับ) | 1,000 | นับต่อ ไม่เก็บ |
 
-## 9. `patina-dump` และ CLI `patina dump`
+## 9. `resincore-dump` และ CLI `resincore dump`
 
 ### 9.1 เจ้าของและ API
 
-Text renderer อยู่ใน crate **`patina-dump`** (ไม่ใช่ใน shell): ทดสอบและ fuzz ได้เป็น library, shell บางเหมือนเดิม, และเฟสถัดไปใช้ต่อได้ (ข้อความสำหรับ find-in-page, reader mode, accessibility dump)
+Text renderer อยู่ใน crate **`resincore-dump`** (ไม่ใช่ใน shell): ทดสอบและ fuzz ได้เป็น library, shell บางเหมือนเดิม, และเฟสถัดไปใช้ต่อได้ (ข้อความสำหรับ find-in-page, reader mode, accessibility dump)
 
 ```rust
 pub struct TextOptions {
     pub width: u16,                       // 80; 0 = ไม่ตัดบรรทัด
     pub links: LinkMode,                  // Numbered (ค่าเริ่มต้น) | None
-    pub base_url: Option<patina_url::Url>,// URL ของเอกสาร; <base href> ถูกนำมาใช้ถ้ามี
+    pub base_url: Option<resincore_url::Url>,// URL ของเอกสาร; <base href> ถูกนำมาใช้ถ้ามี
     pub max_output_bytes: u64,            // 256 MiB
 }
 pub struct RenderStats { pub lines: u64, pub bytes: u64, pub links: u32, pub truncated: bool }
 
 pub fn render_text(doc: &Document, options: &TextOptions, out: &mut dyn std::io::Write) -> std::io::Result<RenderStats>;
-pub fn write_tree(doc: &Document, out: &mut dyn std::io::Write) -> std::io::Result<()>;   // ห่อ patina_dom::debug
+pub fn write_tree(doc: &Document, out: &mut dyn std::io::Write) -> std::io::Result<()>;   // ห่อ resincore_dom::debug
 pub fn display_width(s: &str) -> usize;   // จำนวนคอลัมน์ของ terminal
 ```
 
-### 9.2 กฎการแสดงผล (ไม่มี CSS — ตาราง tag → บทบาทตายตัวใน `patina-dump/src/roles.rs`)
+### 9.2 กฎการแสดงผล (ไม่มี CSS — ตาราง tag → บทบาทตายตัวใน `resincore-dump/src/roles.rs`)
 
 | บทบาท | Element | ผลลัพธ์ |
 |---|---|---|
@@ -655,37 +655,37 @@ Whitespace: นอก `pre` ยุบลำดับ ASCII whitespace เป็�
 
 ### 9.3 การตัดบรรทัดและความกว้าง
 
-- ตัดบรรทัดที่ ASCII space, หลัง U+200B (zero width space), และที่ `wbr` เท่านั้น · **ไม่เดาขอบคำไทย:** ช่วงที่ไม่มีจุดตัดและยาวกว่า `width` ถูกพิมพ์ทั้งช่วงบนบรรทัดของมันเอง (ล้นความกว้าง) — การตัดคำไทยที่ถูกต้องมากับ segmenter ใน M2.3 แล้ว `patina-dump` จะเรียกใช้ตัวเดียวกัน · เหตุผล: การตัดแบบเดาสร้างผลที่ผิดทางภาษาและทำให้ golden ต้องเปลี่ยนสองรอบ
-- `display_width`: นับคอลัมน์ต่อ code point = 0 สำหรับ General_Category `Mn`/`Me`/`Cf` (รวมสระบน/ล่างและวรรณยุกต์ไทย U+0E31, U+0E34–U+0E3A, U+0E47–U+0E4E), 2 สำหรับ East_Asian_Width `W`/`F`, 1 ที่เหลือ · ตารางช่วงสร้างด้วย `cargo xtask gen width` จาก `UnicodeData.txt` + `EastAsianWidth.txt` (เวอร์ชันเดียวกับ §10.4) เป็น `patina-dump/src/width_table.rs`
+- ตัดบรรทัดที่ ASCII space, หลัง U+200B (zero width space), และที่ `wbr` เท่านั้น · **ไม่เดาขอบคำไทย:** ช่วงที่ไม่มีจุดตัดและยาวกว่า `width` ถูกพิมพ์ทั้งช่วงบนบรรทัดของมันเอง (ล้นความกว้าง) — การตัดคำไทยที่ถูกต้องมากับ segmenter ใน M2.3 แล้ว `resincore-dump` จะเรียกใช้ตัวเดียวกัน · เหตุผล: การตัดแบบเดาสร้างผลที่ผิดทางภาษาและทำให้ golden ต้องเปลี่ยนสองรอบ
+- `display_width`: นับคอลัมน์ต่อ code point = 0 สำหรับ General_Category `Mn`/`Me`/`Cf` (รวมสระบน/ล่างและวรรณยุกต์ไทย U+0E31, U+0E34–U+0E3A, U+0E47–U+0E4E), 2 สำหรับ East_Asian_Width `W`/`F`, 1 ที่เหลือ · ตารางช่วงสร้างด้วย `cargo xtask gen width` จาก `UnicodeData.txt` + `EastAsianWidth.txt` (เวอร์ชันเดียวกับ §10.4) เป็น `resincore-dump/src/width_table.rs`
 - ผลลัพธ์เป็น UTF-8 เสมอ ตัวจบบรรทัด `\n`
 
 ### 9.4 CLI
 
 ```
-patina dump <url|path> [--tree] [--width <n>] [--no-links] [--charset <label>] [--locale <tag>]
+resincore dump <url|path> [--tree] [--width <n>] [--no-links] [--charset <label>] [--locale <tag>]
                        [-o <file>] [--stats] [--force-html]
 ```
 
-- `<url|path>`: มี scheme `http`/`https` → ดึงผ่าน `patina-net` · อย่างอื่นถือเป็น path ของไฟล์ในเครื่อง (อ่านโดย shell, เพดาน 64 MiB) — ใช้ทดสอบ offline และ benchmark · `file:` URL ยังไม่รองรับ (ข้อความ error แนะนำให้ใช้ path)
+- `<url|path>`: มี scheme `http`/`https` → ดึงผ่าน `resincore-net` · อย่างอื่นถือเป็น path ของไฟล์ในเครื่อง (อ่านโดย shell, เพดาน 64 MiB) — ใช้ทดสอบ offline และ benchmark · `file:` URL ยังไม่รองรับ (ข้อความ error แนะนำให้ใช้ path)
 - `Content-Type`: `text/html`, `application/xhtml+xml` (parse ด้วย HTML parser — ไม่มี XML parser ในเฟสนี้), ไม่มี header → HTML · `text/plain` → decode แล้วพิมพ์ตรง ๆ · ชนิดอื่น → exit code 8 เว้นแต่ `--force-html`
 - HTTP status ≥ 400: render body ตามปกติ + คำเตือนใน stderr, exit code 0 (แนวเดียวกับ `fetch`)
 - `--tree`: รูปแบบ `#document` ของ html5lib (§7.4)
 - `--stats`: JSON หนึ่งบรรทัดใน stderr: `bytes_in`, `encoding`, `encoding_source`, `restarted`, `nodes`, `dom_structural_bytes`, `text_bytes`, `parse_errors`, `truncated`, เวลาแต่ละขั้น (`fetch_us`, `parse_us`, `render_us`) — เขียนด้วยโค้ดจัดรูปแบบเอง ไม่ดึง `serde_json` เข้าเส้นทางนี้
 - Exit code เพิ่มจากตารางของเฟส 0: **8** = ชนิดเนื้อหาไม่รองรับ
-- คำเตือน (stderr, หนึ่งบรรทัด ขึ้นต้น `patina: warning:`): encoding ไม่มี decoder, `truncated`, redirect `https → http`
+- คำเตือน (stderr, หนึ่งบรรทัด ขึ้นต้น `resincore: warning:`): encoding ไม่มี decoder, `truncated`, redirect `https → http`
 - **Startup ไม่ถดถอย:** เส้นทาง `--version` ต้องไม่แตะ crate ใหม่ — ตารางทั้งหมดเป็น `static` ใน `.rodata` (ไม่มี lazy init, ไม่มี constructor) · gate ขนาด binary คงที่ 4 MiB (ประมาณการเฟส 1: +0.7–1.0 MiB จาก 2.6 MB) · **แก้ภายหลัง:** ยก gate เป็น 5 MiB เพราะ binary บน Linux โตเป็น 4,584,456 B หลังเพิ่ม `resincore dump` (Windows 3,002,880 B, macOS 3,370,448 B) ประมาณการเดิมวัดจาก Windows อย่างเดียว · **แก้ภายหลัง:** ยก gate เป็น 5 MiB เพราะ binary บน Linux โตเป็น 4,584,456 B หลังเพิ่ม `resincore dump` (Windows 3,002,880 B, macOS 3,370,448 B) ประมาณการเดิมวัดจาก Windows อย่างเดียว
 
 ### 9.5 ทดสอบ
 
-- Unit ต่อบทบาทในตาราง §9.2 (สร้าง `Document` ด้วย API ของ `patina-dom` ตรง ๆ — ไม่ต้องรอ parser)
-- Golden: `tests/data/static-10/expected/<name>.txt` ที่ `width = 80` (§11.5) · test ระดับ shell: `patina dump tests/data/static-10/<name>.html` เทียบ golden ทั้ง 10 หน้า รวมหน้า windows-874 สองหน้า
+- Unit ต่อบทบาทในตาราง §9.2 (สร้าง `Document` ด้วย API ของ `resincore-dom` ตรง ๆ — ไม่ต้องรอ parser)
+- Golden: `tests/data/static-10/expected/<name>.txt` ที่ `width = 80` (§11.5) · test ระดับ shell: `resincore dump tests/data/static-10/<name>.html` เทียบ golden ทั้ง 10 หน้า รวมหน้า windows-874 สองหน้า
 - Property: ผลของ `width = 0` เมื่อยุบ whitespace แล้วเท่ากับผลของ `width = 80` ที่ยุบ whitespace (การตัดบรรทัดไม่ทำข้อความหาย/ซ้ำ)
 
 ## 10. เครือข่ายรอบสอง (M1.4)
 
-### 10.1 gzip/deflate: `patina-inflate`
+### 10.1 gzip/deflate: `resincore-inflate`
 
-[ADR 0009](../decisions/0009-compression-codecs.md) ยัง Proposed (รอคำตัดสินว่า decompression เป็น "codec ที่ใช้ crate ได้" หรือไม่) เฟส 1 **ไม่รอ**: เขียน inflate เอง — ทางนี้ถูกต้องภายใต้การตีความ non-negotiable ข้อ 1 ทุกแบบ, ไม่เพิ่ม dependency, และงานมีขนาดเล็ก (RFC 1951 นิ่งมา 30 ปี) · ถ้าเจ้าของโปรเจกต์ตัดสินภายหลังว่าใช้ crate ได้ การสลับทำหลัง interface ของ `patina-net::content` โดยไม่กระทบผู้เรียก · brotli/zstd ยังอยู่ใต้ ADR 0009 (เฟส 5)
+[ADR 0009](../decisions/0009-compression-codecs.md) ยัง Proposed (รอคำตัดสินว่า decompression เป็น "codec ที่ใช้ crate ได้" หรือไม่) เฟส 1 **ไม่รอ**: เขียน inflate เอง — ทางนี้ถูกต้องภายใต้การตีความ non-negotiable ข้อ 1 ทุกแบบ, ไม่เพิ่ม dependency, และงานมีขนาดเล็ก (RFC 1951 นิ่งมา 30 ปี) · ถ้าเจ้าของโปรเจกต์ตัดสินภายหลังว่าใช้ crate ได้ การสลับทำหลัง interface ของ `resincore-net::content` โดยไม่กระทบผู้เรียก · brotli/zstd ยังอยู่ใต้ ADR 0009 (เฟส 5)
 
 ```rust
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -712,13 +712,13 @@ pub fn adler32(seed: u32, bytes: &[u8]) -> u32;
 - เข้มงวด: Huffman tree ที่ over-subscribed หรือ incomplete (ยกเว้นกรณีรหัสระยะตัวเดียวที่ RFC อนุญาต), distance ที่ชี้ก่อนต้น stream, block type 3 = error · stream ขาด = `UnexpectedEof` (ไม่คืน body ที่ขาดเป็นความสำเร็จ — หลักเดียวกับเฟส 0)
 - gzip: decode **member แรก** เท่านั้น; byte ที่ตามหลัง member ถูกทิ้ง (พฤติกรรมเดียวกับ browser หลัก)
 - ตัว decoder เองไม่มีเพดานขนาด (เป็นหน้าที่ของชั้นบน) และไม่ allocate ตามค่าที่ input บอก
-- ทดสอบ: fixture ใน `crates/patina-inflate/tests/data/` (สร้างด้วยเครื่องมืออ้างอิงตามสคริปต์ที่บันทึกใน `README.md` ข้างไฟล์: ระดับการบีบ 0/1/6/9, ไฟล์ว่าง, 1 byte, ข้อมูลสุ่ม, ข้อมูลซ้ำยาว, distance 32768, static-10 ทุกหน้า) เทียบ byte ต่อ byte + ตารางกรณีผิดรูปที่เขียนมือทีละ error · split-point ทุกตำแหน่งของ input และ output buffer ขนาด 1 byte · fuzz แบบ differential (§13)
+- ทดสอบ: fixture ใน `crates/resincore-inflate/tests/data/` (สร้างด้วยเครื่องมืออ้างอิงตามสคริปต์ที่บันทึกใน `README.md` ข้างไฟล์: ระดับการบีบ 0/1/6/9, ไฟล์ว่าง, 1 byte, ข้อมูลสุ่ม, ข้อมูลซ้ำยาว, distance 32768, static-10 ทุกหน้า) เทียบ byte ต่อ byte + ตารางกรณีผิดรูปที่เขียนมือทีละ error · split-point ทุกตำแหน่งของ input และ output buffer ขนาด 1 byte · fuzz แบบ differential (§13)
 
-### 10.2 Content decoding ใน `patina-net`
+### 10.2 Content decoding ใน `resincore-net`
 
-Module ใหม่ `patina_net::content` (private) ห่อ `Inflater`:
+Module ใหม่ `resincore_net::content` (private) ห่อ `Inflater`:
 
-- Request: `Accept-Encoding: gzip, deflate` (แทน `identity`) เมื่อ `Client::accept_compressed(true)` (ค่าเริ่มต้น) · `patina-update` ตั้งเป็น `false` (ลด attack surface ของเส้นทางอัปเดต; asset ถูกตรวจ hash อยู่แล้ว)
+- Request: `Accept-Encoding: gzip, deflate` (แทน `identity`) เมื่อ `Client::accept_compressed(true)` (ค่าเริ่มต้น) · `resincore-update` ตั้งเป็น `false` (ลด attack surface ของเส้นทางอัปเดต; asset ถูกตรวจ hash อยู่แล้ว)
 - Response: `Content-Encoding` ที่รองรับ = `gzip`, `x-gzip`, `deflate`, `identity`, หรือไม่มี · หลาย coding ซ้อนกัน หรือ coding อื่น (`br`, `zstd` — ซึ่งเราไม่ได้ขอ) → `Error::Protocol("unsupported content coding")` · response ของ `HEAD`, 204, 304 ไม่ decode
 - `deflate`: ดู 2 byte แรก — เป็น header ของ zlib ที่ถูกต้อง (`CM = 8`, `CINFO ≤ 7`, `(b0·256 + b1) mod 31 = 0`) → `Zlib` ไม่งั้น `RawDeflate` (server จำนวนหนึ่งส่ง raw)
 - **เพดานกัน decompression bomb** (เพิ่มใน `Limits`):
@@ -730,8 +730,8 @@ Module ใหม่ `patina_net::content` (private) ห่อ `Inflater`:
 | `decompression_ratio_floor` | 1 MiB | ข้อข้างบนเริ่มบังคับเมื่อ `produced` เกินค่านี้ (body เล็กที่บีบได้ดีมากไม่ถูกปฏิเสธ) |
 
   เกิน → `Error::DecompressionLimit` (variant ใหม่) · ตรวจระหว่าง decode ทุกรอบ ไม่ใช่ตอนจบ · output buffer โตทีละขั้นตามที่ผลิตจริง ไม่จองตาม `ISIZE`
-- `Response`: `body` คือ byte หลัง decode; `headers` คงเดิมตามที่ server ส่ง (รวม `Content-Encoding`/`Content-Length`) + ฟิลด์ใหม่ `pub content_decoded: bool` · `patina fetch` ได้ flag `--raw` (ไม่ขอและไม่ decode)
-- Helper ใหม่ `patina_net::mime`: `pub fn parse_content_type(value: &str) -> Option<ContentType>` โดย `ContentType { pub essence: String /* lowercase "type/subtype" */, pub charset: Option<String> }` ตาม "parse a MIME type" ของ MIME Sniffing Standard (ส่วนที่จำเป็น: essence + parameter `charset`, ค่าแบบ quoted) — shell ใช้ส่ง `transport_label` ให้ parser
+- `Response`: `body` คือ byte หลัง decode; `headers` คงเดิมตามที่ server ส่ง (รวม `Content-Encoding`/`Content-Length`) + ฟิลด์ใหม่ `pub content_decoded: bool` · `resincore fetch` ได้ flag `--raw` (ไม่ขอและไม่ decode)
+- Helper ใหม่ `resincore_net::mime`: `pub fn parse_content_type(value: &str) -> Option<ContentType>` โดย `ContentType { pub essence: String /* lowercase "type/subtype" */, pub charset: Option<String> }` ตาม "parse a MIME type" ของ MIME Sniffing Standard (ส่วนที่จำเป็น: essence + parameter `charset`, ค่าแบบ quoted) — shell ใช้ส่ง `transport_label` ให้ parser
 
 ### 10.3 Keep-alive และ connection pool (บน blocking client เดิม)
 
@@ -765,11 +765,11 @@ impl Client {
 
 ข้อจำกัดที่ยังอยู่หลังเฟส 1: DNS ไม่มี timeout/cache, body ไม่ streaming ใน API, ไม่มี request พร้อมกัน, ไม่มี proxy
 
-### 10.4 UTS #46 ครบใน `patina-url`
+### 10.4 UTS #46 ครบใน `resincore-url`
 
-ตาม [ADR 0007](../decisions/0007-idna-uts46-scope.md) ข้อ 2 · `patina-url` ยังไม่มี dependency · API ของ `Url` ไม่เปลี่ยน
+ตาม [ADR 0007](../decisions/0007-idna-uts46-scope.md) ข้อ 2 · `resincore-url` ยังไม่มี dependency · API ของ `Url` ไม่เปลี่ยน
 
-**โครง:** `crates/patina-url/src/idna/{mod.rs, mapping.rs, nfc.rs, bidi.rs, joiner.rs, tables.rs}` (แทน `idna.rs` เดิม; `punycode.rs` คงไว้) — `tables.rs` สร้างด้วย `cargo xtask gen idna`
+**โครง:** `crates/resincore-url/src/idna/{mod.rs, mapping.rs, nfc.rs, bidi.rs, joiner.rs, tables.rs}` (แทน `idna.rs` เดิม; `punycode.rs` คงไว้) — `tables.rs` สร้างด้วย `cargo xtask gen idna`
 
 **ขั้นตอน `domain_to_ascii`** (ค่าตาม URL Standard: non-transitional, `CheckHyphens = false`, `CheckBidi = true`, `CheckJoiners = true`, `UseSTD3ASCIIRules = false`, `VerifyDnsLength = false`):
 
@@ -790,15 +790,15 @@ impl Client {
 | Bidi_Class (L, R, AL, AN, EN, ES, CS, ET, ON, BN, NSM) | `extracted/DerivedBidiClass.txt` | ช่วง + class 4 bit |
 | Joining_Type (D, L, R, T) + ชุด Virama (ccc = 9) | `extracted/DerivedJoiningType.txt` | ช่วง |
 
-- **เวอร์ชัน Unicode:** ใช้เวอร์ชันเดียวกับที่ `IdnaTestV2.json` ของ WPT (ที่ vendor) ถูกสร้าง — ตรึงเป็น `pub const UNICODE_VERSION: (u8, u8, u8)` ใน `tables.rs` และใน `xtask/data-sources.lock` · ตาราง width ของ `patina-dump` ใช้เวอร์ชันเดียวกัน
+- **เวอร์ชัน Unicode:** ใช้เวอร์ชันเดียวกับที่ `IdnaTestV2.json` ของ WPT (ที่ vendor) ถูกสร้าง — ตรึงเป็น `pub const UNICODE_VERSION: (u8, u8, u8)` ใน `tables.rs` และใน `xtask/data-sources.lock` · ตาราง width ของ `resincore-dump` ใช้เวอร์ชันเดียวกัน
 - **ไฟล์ต้นทางไม่ถูก commit** (รวมกันหลาย MiB): ล็อกด้วย URL + SHA-256 ใน `xtask/data-sources.lock`, ดึงด้วย `cargo xtask fetch-data` ลง `target/data-cache/` (§11.4) · ตารางที่สร้างถูก commit พร้อม hash ของต้นทางใน header
 - NFC quick check: ข้อความที่เป็น ASCII หรือทุก code point มี `NFC_QC = Yes` และ ccc เรียงแล้ว ข้ามการ normalize
 
 **ทดสอบ:**
 
-- `crates/patina-url/tests/data/IdnaTestV2.json` (จาก WPT `url/resources/` — ไฟล์ที่ WPT แปลงจาก `IdnaTestV2.txt` ด้วย flag ของ URL Standard แล้ว; license เดียวกับไฟล์ WPT ที่มีอยู่) รันด้วย runner รูปแบบเดียวกับ `toascii.json` · เป้า: 100%, รายการยกเว้นว่าง
+- `crates/resincore-url/tests/data/IdnaTestV2.json` (จาก WPT `url/resources/` — ไฟล์ที่ WPT แปลงจาก `IdnaTestV2.txt` ด้วย flag ของ URL Standard แล้ว; license เดียวกับไฟล์ WPT ที่มีอยู่) รันด้วย runner รูปแบบเดียวกับ `toascii.json` · เป้า: 100%, รายการยกเว้นว่าง
 - `toascii.json`: `SKIP_TOASCII` ต้องว่าง (15 กรณีเดิมผ่านทั้งหมด) · `urltestdata.json` ยัง 915/915
-- NFC: `cargo xtask verify-unicode` รัน `NormalizationTest.txt` ทั้งไฟล์จาก cache (รันเมื่อสร้างตารางใหม่และก่อนปิด M1.4; ผลบันทึกใน `docs/benchmarks/`) · ใน repo มี `crates/patina-url/tests/data/NormalizationTest-sample.txt` (ทุกบรรทัดที่ 16 + กรณี Hangul/ไทย/เวียดนาม, สร้างโดย `xtask` พร้อม header ระบุที่มาและ hash) สำหรับ `cargo test`
+- NFC: `cargo xtask verify-unicode` รัน `NormalizationTest.txt` ทั้งไฟล์จาก cache (รันเมื่อสร้างตารางใหม่และก่อนปิด M1.4; ผลบันทึกใน `docs/benchmarks/`) · ใน repo มี `crates/resincore-url/tests/data/NormalizationTest-sample.txt` (ทุกบรรทัดที่ 16 + กรณี Hangul/ไทย/เวียดนาม, สร้างโดย `xtask` พร้อม header ระบุที่มาและ hash) สำหรับ `cargo test`
 - กรณีไทยที่เขียนมือ: `http://ทดสอบ.ไทย/` → `xn--…` ที่ตรวจกับ browser อ้างอิง, สระ/วรรณยุกต์ที่พิมพ์สลับลำดับ, ZWJ/ZWNJ ในข้อความไทย (ต้องถูกปฏิเสธตาม ContextJ)
 - Property/fuzz: `to_ascii(to_ascii(x)) == to_ascii(x)`; ผลเป็น ASCII เสมอ; ไม่ panic
 
@@ -814,13 +814,13 @@ tests/data/
     LICENSE  SOURCE.md  MANIFEST.sha256
   static-10/                       เขียนเอง/สาธารณสมบัติ — §11.5
     MANIFEST.toml  *.html  expected/*.txt  expected/*.tree  LICENSE.md
-crates/patina-common/data/atoms.txt                    (ของเราเอง)
-crates/patina-encoding/data/                           index-*.txt (28 ไฟล์), encodings.json  + LICENSE-WHATWG.md, SOURCE.md
-crates/patina-encoding/tests/data/                     utf8-malformed.txt, utf16-malformed.txt
-crates/patina-html/data/entities.json                  + LICENSE-WHATWG.md, SOURCE.md
-crates/patina-html/tests/expectations/                 tokenizer.skip, tree-construction.skip
-crates/patina-url/tests/data/                          IdnaTestV2.json (เพิ่ม), NormalizationTest-sample.txt (เพิ่ม)
-crates/patina-inflate/tests/data/                      fixture + README.md
+crates/resincore-common/data/atoms.txt                    (ของเราเอง)
+crates/resincore-encoding/data/                           index-*.txt (28 ไฟล์), encodings.json  + LICENSE-WHATWG.md, SOURCE.md
+crates/resincore-encoding/tests/data/                     utf8-malformed.txt, utf16-malformed.txt
+crates/resincore-html/data/entities.json                  + LICENSE-WHATWG.md, SOURCE.md
+crates/resincore-html/tests/expectations/                 tokenizer.skip, tree-construction.skip
+crates/resincore-url/tests/data/                          IdnaTestV2.json (เพิ่ม), NormalizationTest-sample.txt (เพิ่ม)
+crates/resincore-inflate/tests/data/                      fixture + README.md
 xtask/data-sources.lock                                URL, เวอร์ชัน, SHA-256, license ของทุกไฟล์ภายนอก (ทั้งที่ vendor และที่ไม่ vendor)
 benches/budgets.toml  benches/baselines/phase-1.json
 ```
@@ -836,31 +836,31 @@ benches/budgets.toml  benches/baselines/phase-1.json
 **Tokenizer** (`*.test` = JSON): หนึ่ง `#[test]` ต่อไฟล์ (ประกาศด้วย `macro_rules!` จากรายชื่อไฟล์; มี test แยกที่ยืนยันว่ารายชื่อตรงกับเนื้อหาโฟลเดอร์ — ไฟล์ใหม่ที่ยังไม่ลงทะเบียน = fail)
 
 - หนึ่ง **กรณี** = (ไฟล์, ลำดับใน array `tests`, initial state) · id: `<ไฟล์>#<ลำดับ>:<state>` เช่น `test3.test#412:RCDATA state` · ไม่มี `initialStates` → `Data state`
-- `lastStartTag` → `Tokenizer::set_last_start_tag` · `doubleEscaped: true` → ถอด `\uXXXX` อีกชั้นทั้งใน `input` และ `output` (รวม surrogate เดี่ยว: `patina_testutil::json` ต้องคืน string เป็นลำดับ UTF-16 code unit ได้ และ runner ข้ามกรณีที่ input มี surrogate เดี่ยวซึ่งแทนเป็น `&str` ไม่ได้ — กรณีเหล่านี้นับเป็น "ไม่เกี่ยวข้อง" ไม่ใช่ skip และจำนวนถูกพิมพ์)
+- `lastStartTag` → `Tokenizer::set_last_start_tag` · `doubleEscaped: true` → ถอด `\uXXXX` อีกชั้นทั้งใน `input` และ `output` (รวม surrogate เดี่ยว: `resincore_testutil::json` ต้องคืน string เป็นลำดับ UTF-16 code unit ได้ และ runner ข้ามกรณีที่ input มี surrogate เดี่ยวซึ่งแทนเป็น `&str` ไม่ได้ — กรณีเหล่านี้นับเป็น "ไม่เกี่ยวข้อง" ไม่ใช่ skip และจำนวนถูกพิมพ์)
 - เทียบ: ลำดับ token หลังรวม `Characters`/`NullCharacter` ที่ติดกันเป็น `["Character", …]` เดียว (รูปแบบ output ของ html5lib: `["DOCTYPE", name, public, system, correctness]`, `["StartTag", name, {attrs}, selfClosing?]`, `["EndTag", name]`, `["Comment", data]`, `["Character", data]`)
 - `errors`: เทียบ **รหัส** ตามลำดับ (gate); `line`/`col` ถูกเทียบและรายงานจำนวนที่ตรง แต่ **ไม่ gate** ใน M1.2
 - ไฟล์ที่ไม่ใช้: `xmlViolation.test` (key `xmlViolationTests` — พฤติกรรมของ XML ไม่ใช่ของ HTML parser) ระบุใน runner พร้อมเหตุผล
 
-**Tree construction** (`*.dat`): หนึ่ง `#[test]` ต่อไฟล์ เช่นเดียวกัน · parser ของรูปแบบอยู่ใน `patina_testutil::dat`
+**Tree construction** (`*.dat`): หนึ่ง `#[test]` ต่อไฟล์ เช่นเดียวกัน · parser ของรูปแบบอยู่ใน `resincore_testutil::dat`
 
 - หนึ่ง **กรณี** = (ไฟล์, ลำดับของบล็อก `#data`, โหมด scripting) · id: `<ไฟล์>#<ลำดับ>:<on|off>`
 - `#script-on` → รันเฉพาะ `scripting = true`; `#script-off` → เฉพาะ `false`; ไม่มีทั้งคู่ → รัน **ทั้งสองโหมด** (สองกรณี)
 - `#document-fragment <context>` → `parse_fragment` (context `svg x`/`math x` = namespace นั้น)
-- เทียบ: ผลของ `patina_dom::debug::write_html5lib_tree` กับบล็อก `#document` แบบ string ตรงตัว
+- เทียบ: ผลของ `resincore_dom::debug::write_html5lib_tree` กับบล็อก `#document` แบบ string ตรงตัว
 - `#errors`/`#new-errors`: ไม่เทียบในเฟส 1 (จำนวน error ของ tree builder ถูกบันทึกเพื่อดูแนวโน้ม)
 - โฟลเดอร์ `scripted/`: ไม่อ่าน (ต้องรัน script)
 
-**รายการยกเว้น** (`tests/expectations/*.skip`, กลไกใน `patina_testutil::expect`): หนึ่งบรรทัด = `<case-id><TAB><เหตุผล>`; `#` = comment
+**รายการยกเว้น** (`tests/expectations/*.skip`, กลไกใน `resincore_testutil::expect`): หนึ่งบรรทัด = `<case-id><TAB><เหตุผล>`; `#` = comment
 
 - กรณีในรายการที่ **ผ่าน** → test fail ("stale expectation") — รายการไม่มีวันค้าง
 - กรณีนอกรายการที่ fail → test fail พร้อม diff
 - เหตุผลว่าง → test fail
 - Runner พิมพ์สรุป `passed / skipped / not-applicable / total` ทุกครั้ง และ test `budget` ตรวจเพดาน: tokenizer = 0 รายการเมื่อปิด M1.2; tree construction ≤ 1% ของจำนวนกรณีเมื่อปิด M1.3; encoding prescan ไม่มีเพดานตายตัวแต่ทุกรายการต้องอ้างข้อของ spec ที่ทำให้ผลต่าง
-- ระหว่างพัฒนา (ก่อนปิด milestone) รายการยาวได้ — สร้างครั้งแรกด้วย `PATINA_WRITE_EXPECTATIONS=1 cargo test` (เหตุผลเริ่มต้น `TODO`, ซึ่ง test `budget` ของ milestone จะไม่ยอมรับ)
+- ระหว่างพัฒนา (ก่อนปิด milestone) รายการยาวได้ — สร้างครั้งแรกด้วย `RESINCORE_WRITE_EXPECTATIONS=1 cargo test` (เหตุผลเริ่มต้น `TODO`, ซึ่ง test `budget` ของ milestone จะไม่ยอมรับ)
 
 ### 11.3 Encoding
 
-ตาม §5.4: index และ `encodings.json` ถูก vendor ใน `crates/patina-encoding/data/` (ทั้งใช้สร้างตารางและให้ test อ่านตรง) · `cargo xtask gen encoding` → `crates/patina-encoding/src/generated.rs`: ตาราง `[u16; 128]` ต่อ encoding (0xFFFF = ไม่มี → U+FFFD; ทุก code point ของ single-byte index อยู่ใน BMP — generator ยืนยัน), ตาราง label เรียงตามตัวอักษรสำหรับ binary search
+ตาม §5.4: index และ `encodings.json` ถูก vendor ใน `crates/resincore-encoding/data/` (ทั้งใช้สร้างตารางและให้ test อ่านตรง) · `cargo xtask gen encoding` → `crates/resincore-encoding/src/generated.rs`: ตาราง `[u16; 128]` ต่อ encoding (0xFFFF = ไม่มี → U+FFFD; ทุก code point ของ single-byte index อยู่ใน BMP — generator ยืนยัน), ตาราง label เรียงตามตัวอักษรสำหรับ binary search
 
 ### 11.4 `xtask`: generator และข้อมูลภายนอก
 
@@ -875,9 +875,9 @@ cargo xtask bench-phase1 [--check benches/budgets.toml] [--json <out>] [--update
 - โครงไฟล์: `xtask/src/gen/{mod,atoms,entities,encoding,idna,width}.rs` — หนึ่งไฟล์ต่อ generator เพื่อให้แต่ละ work package แก้ไฟล์ของตัวเอง ไม่ชนกันใน `main.rs`
 - ไฟล์ที่สร้างขึ้นต้นด้วย: `// @generated by: cargo xtask gen <name>` + `// source: <ไฟล์> sha256=<hash>` ต่อไฟล์ต้นทาง + (ถ้ามี) เวอร์ชัน · ผลต้อง deterministic (ไม่มีวันที่, ลำดับคงที่) และผ่าน `rustfmt` (generator เรียก `rustfmt` หรือเขียนในรูปที่ `fmt --check` ยอมรับ)
 - `gen --check`: สร้างในหน่วยความจำแล้วเทียบกับไฟล์ใน repo · ต้นทางที่ vendor (`atoms`, `entities`, `encoding`) ตรวจได้เสมอ · ต้นทางที่ไม่ vendor (`idna`, `width`): ถ้ามี cache → ตรวจเต็ม; ถ้าไม่มี → ตรวจว่า hash ใน header ของไฟล์ที่สร้างตรงกับ `data-sources.lock` แล้วพิมพ์ `SKIPPED (run cargo xtask fetch-data)` — `cargo xtask ci` จึงยังทำงาน offline ได้
-- `fetch-data` ใช้ `patina-net` ของเราเอง (xtask พึ่งอยู่แล้วผ่าน `patina-update`) — ใช้ของตัวเองเป็นการทดสอบอีกชั้น · เป็นคำสั่งเดียวใน repo ที่ออกเครือข่าย และไม่ถูกเรียกจาก `ci`
+- `fetch-data` ใช้ `resincore-net` ของเราเอง (xtask พึ่งอยู่แล้วผ่าน `resincore-update`) — ใช้ของตัวเองเป็นการทดสอบอีกชั้น · เป็นคำสั่งเดียวใน repo ที่ออกเครือข่าย และไม่ถูกเรียกจาก `ci`
 - `entities.json` อ่านด้วย `serde_json` ใน `xtask` (อนุญาตตาม ADR 0005 — เป็น input ของเครื่องมือ)
-- `cargo xtask ci` เพิ่มขั้น: `gen all --check`, `vendor-check`, ตรวจ dependency ของ `patina-shell` (§2), `bench-phase1 --check` (§12)
+- `cargo xtask ci` เพิ่มขั้น: `gen all --check`, `vendor-check`, ตรวจ dependency ของ `resincore-shell` (§2), `bench-phase1 --check` (§12)
 
 ### 11.5 ชุด static-10
 
@@ -898,9 +898,9 @@ cargo xtask bench-phase1 [--check benches/budgets.toml] [--json <out>] [--update
 
 - ขนาด: หน้าละ 30–150 KiB, รวม ≤ 1 MiB · `MANIFEST.toml` ต่อหน้า: `file`, `sha256`, `encoding`, `content_type` (header จำลองที่ test ส่งเป็น `transport_label`; ว่างได้), `host` (จำลอง เช่น `example.co.th`), `expected_encoding`, `expected_source`, `text_source`, `license`
 - `LICENSE.md`: markup และข้อความที่เขียนเองอยู่ใต้ license ของ repo; ข้อความสาธารณสมบัติระบุผู้แต่ง/ปี/เหตุที่ไม่มีลิขสิทธิ์รายหน้า
-- **Golden:** `expected/<name>.tree` และ `expected/<name>.txt` — สร้างครั้งแรกด้วย `PATINA_BLESS=1 cargo test -p patina-shell --test static10` หลัง parser/renderer ผ่านชุดทดสอบหลัก แล้ว **ตรวจด้วยคน**: `.tree` เทียบกับ DOM ที่ browser อ้างอิงสร้างจากไฟล์เดียวกัน (ขั้นตอนบันทึกใน `tests/data/static-10/README.md`), `.txt` อ่านทั้งหน้าว่าครบและเรียงถูก · การ bless ครั้งถัดไปต้องมี diff ที่ review ได้ใน PR
+- **Golden:** `expected/<name>.tree` และ `expected/<name>.txt` — สร้างครั้งแรกด้วย `RESINCORE_BLESS=1 cargo test -p resincore-shell --test static10` หลัง parser/renderer ผ่านชุดทดสอบหลัก แล้ว **ตรวจด้วยคน**: `.tree` เทียบกับ DOM ที่ browser อ้างอิงสร้างจากไฟล์เดียวกัน (ขั้นตอนบันทึกใน `tests/data/static-10/README.md`), `.txt` อ่านทั้งหน้าว่าครบและเรียงถูก · การ bless ครั้งถัดไปต้องมี diff ที่ review ได้ใน PR
 - ไฟล์ทดสอบเสริม (ไม่นับใน static-10): `tests/data/static-10/extra/` สำหรับกรณีขอบของ sniffing (เช่น `<meta>` ที่ byte 2000 → ต้อง restart)
-- **Corpus 1 MiB สำหรับ benchmark:** ไม่ commit — `patina_testutil::corpus::bench_1m()` สร้างแบบ deterministic โดยวนต่อ `<body>` ของหน้า static-10 ที่เป็น UTF-8 เข้าด้วยกันภายใน `<html>` เดียวจนถึง 1,048,576 byte (ตัดที่ขอบ element) · SHA-256 ของผลถูกตรึงใน `benches/baselines/phase-1.json` (หน้า static-10 เปลี่ยน = baseline ต้องอัปเดตใน PR เดียวกัน)
+- **Corpus 1 MiB สำหรับ benchmark:** ไม่ commit — `resincore_testutil::corpus::bench_1m()` สร้างแบบ deterministic โดยวนต่อ `<body>` ของหน้า static-10 ที่เป็น UTF-8 เข้าด้วยกันภายใน `<html>` เดียวจนถึง 1,048,576 byte (ตัดที่ขอบ element) · SHA-256 ของผลถูกตรึงใน `benches/baselines/phase-1.json` (หน้า static-10 เปลี่ยน = baseline ต้องอัปเดตใน PR เดียวกัน)
 
 ## 12. การวัดความเร็วและหน่วยความจำ
 
@@ -908,9 +908,9 @@ cargo xtask bench-phase1 [--check benches/budgets.toml] [--json <out>] [--update
 
 ### 12.1 เครื่องมือ
 
-- **`patina_testutil::alloc::AllocCounter`**: `GlobalAlloc` ที่ห่อ `System` นับ `allocs`, `bytes_allocated`, `live_bytes`, `peak_live_bytes` (atomic) + `reset()`/`snapshot()` · เป็นที่เดียวในเฟส 1 ที่มี `unsafe` (ข้อยกเว้นใน [ADR 0011](../decisions/0011-dependency-and-unsafe-policy.md) ข้อ C.2 ฉบับแก้, เหตุผลใน ADR 0015) และไม่มีทางเข้า binary ที่แจก
-- **`patina-bench`** (binary, build แบบ release ด้วย profile เดียวกับผลิตภัณฑ์, ติดตั้ง `AllocCounter` เป็น `#[global_allocator]`): `patina-bench <scenario|all> [--runs N]` พิมพ์ JSON หนึ่ง object · scenario แต่ละตัวรันใน process เดียว: warm-up 2 รอบ → วัด N รอบ (ค่าเริ่มต้น 9) → รายงาน median/min ของเวลา และค่า deterministic จากรอบสุดท้าย
-- **`cargo xtask bench-phase1`**: build `patina-bench` + `patina` แบบ release → รันทุก scenario → เทียบ `benches/budgets.toml` (ค่าสัมบูรณ์) และ `benches/baselines/phase-1.json` (ค่า deterministic ±) → ตาราง + exit code · `--update-baseline` เขียน baseline ใหม่ (PR ต้องให้เหตุผล) · ใช้เวลารวมไม่เกิน ~20 วินาที
+- **`resincore_testutil::alloc::AllocCounter`**: `GlobalAlloc` ที่ห่อ `System` นับ `allocs`, `bytes_allocated`, `live_bytes`, `peak_live_bytes` (atomic) + `reset()`/`snapshot()` · เป็นที่เดียวในเฟส 1 ที่มี `unsafe` (ข้อยกเว้นใน [ADR 0011](../decisions/0011-dependency-and-unsafe-policy.md) ข้อ C.2 ฉบับแก้, เหตุผลใน ADR 0015) และไม่มีทางเข้า binary ที่แจก
+- **`resincore-bench`** (binary, build แบบ release ด้วย profile เดียวกับผลิตภัณฑ์, ติดตั้ง `AllocCounter` เป็น `#[global_allocator]`): `resincore-bench <scenario|all> [--runs N]` พิมพ์ JSON หนึ่ง object · scenario แต่ละตัวรันใน process เดียว: warm-up 2 รอบ → วัด N รอบ (ค่าเริ่มต้น 9) → รายงาน median/min ของเวลา และค่า deterministic จากรอบสุดท้าย
+- **`cargo xtask bench-phase1`**: build `resincore-bench` + `resincore` แบบ release → รันทุก scenario → เทียบ `benches/budgets.toml` (ค่าสัมบูรณ์) และ `benches/baselines/phase-1.json` (ค่า deterministic ±) → ตาราง + exit code · `--update-baseline` เขียน baseline ใหม่ (PR ต้องให้เหตุผล) · ใช้เวลารวมไม่เกิน ~20 วินาที
 - `benches/budgets.toml`: รูป `key = number` ต่อบรรทัด (parser ง่าย ๆ ใน xtask; ย้ายค่าคงที่ `MAX_BINARY_BYTES` และ budget ของ startup จากโค้ดมาไว้ที่นี่)
 - Baseline แยกตาม `target_pointer_width` และบันทึกเวอร์ชัน `rustc` — จำนวน allocation ขึ้นกับนโยบายโตของ `Vec` ใน `std`; เมื่ออัปเดต toolchain แล้ว baseline ขยับ ให้อัปเดตใน PR ของ toolchain นั้น
 
@@ -931,14 +931,14 @@ cargo xtask bench-phase1 [--check benches/budgets.toml] [--json <out>] [--update
 | M1.4 | `idna.ascii_fast_path_allocs` (host ASCII) | det. | ≤ baseline (ไม่เพิ่มจากเฟส 0) | — |
 | M1.5 | `dump.total_1m_ms` — parse + render corpus 1 MiB ลง sink | wall | < 160 | < 80 ms |
 | M1.5 | `dump.peak_live_bytes` (heap สูงสุดของทั้ง pipeline รวม buffer ของ input) | det. | ≤ 10 MiB และ ≤ baseline + 5% | peak RSS < 20 MB |
-| M1.5 | `dump.rss_peak_bytes` — RSS จริงของ `patina dump <corpus>` | OS | Linux: < 20 MB (gate) · Windows/macOS: รายงาน | < 20 MB |
+| M1.5 | `dump.rss_peak_bytes` — RSS จริงของ `resincore dump <corpus>` | OS | Linux: < 20 MB (gate) · Windows/macOS: รายงาน | < 20 MB |
 | M1.5 | `startup.version_ms`, `binary.size` (เดิม) | wall / det. | ≤ 5 MiB (เดิม 4 MiB) | ไม่ถดถอย |
 
 นิยาม:
 
 - **`dom.bytes_per_node`** = `MemoryUsage::structural() / node_count` หลัง `Document::compact()` โดย `structural` = arena ของ node + `ElementData` + pool ของ attribute + ค่า attribute + record ของ text/doctype/rare + `AtomTable` (นับตาม capacity ที่จองจริง) · **ไม่รวม** byte ของเนื้อหา Text/Comment (`text_bytes`) ซึ่งเป็นเนื้อหาของหน้า ไม่ใช่ต้นทุนของโครงสร้าง — รายงานแยกเป็น `dom.text_bytes` · การตีความนี้คือความหมายของ "≤ 120 byte/node รวม attribute" ใน M1.3 (แก้ถ้อยคำใน ROADMAP แล้ว)
 - **Budget หน่วยความจำของ `dump` 1 MiB (เป้าออกแบบ):** input 1 MiB + DOM โครงสร้าง ~25,000 node × ≤ 120 B ≈ 3 MiB + ข้อความ ≈ 0.8 MiB + buffer decode 64 KiB×3 + output buffer 64 KiB ≈ 5–6 MiB heap · ไม่มี `String` ของทั้งเอกสารที่ decode แล้ว (§8.2), render เขียนออกเป็น stream
-- **RSS จริง:** Linux — `patina` อ่าน `VmHWM` จาก `/proc/self/status` ตอนจบเมื่อมีตัวแปร `PATINA_BENCH_REPORT=<path>` (โค้ดอ่านไฟล์ธรรมดา ไม่มี FFI) · Windows — `xtask` เรียก PowerShell อ่าน `PeakWorkingSet64` ของ process ลูก; ถ้าเรียกไม่ได้ให้ข้ามพร้อมข้อความ · ตัวเลขทางการของ M1.5 คือค่าที่วัดบน R1 ด้วยวิธีนี้และบันทึกใน `docs/benchmarks/phase-1.md`
+- **RSS จริง:** Linux — `resincore` อ่าน `VmHWM` จาก `/proc/self/status` ตอนจบเมื่อมีตัวแปร `RESINCORE_BENCH_REPORT=<path>` (โค้ดอ่านไฟล์ธรรมดา ไม่มี FFI) · Windows — `xtask` เรียก PowerShell อ่าน `PeakWorkingSet64` ของ process ลูก; ถ้าเรียกไม่ได้ให้ข้ามพร้อมข้อความ · ตัวเลขทางการของ M1.5 คือค่าที่วัดบน R1 ด้วยวิธีนี้และบันทึกใน `docs/benchmarks/phase-1.md`
 - จำนวน instruction (`perf`) ยังเป็นตัวชี้วัด deterministic บน Linux ตามเฟส 0 — รายงานเมื่อรันบน Linux, ไม่เป็น gate ในเครื่อง Windows
 - wall-clock ทุกตัว: median ของ 9 รอบใน process เดียวหลัง warm-up; gate ใช้ค่า **min** เทียบ budget (ทน noise ได้ดีกว่า median บนเครื่องที่มีงานอื่นรัน) และรายงานทั้งคู่
 
@@ -952,19 +952,19 @@ cargo xtask bench-phase1 [--check benches/budgets.toml] [--json <out>] [--update
 
 | Target | Crate | Input → invariant | เจ้าของ |
 |---|---|---|---|
-| `encoding_decode` | `patina-encoding` | byte แรกเลือก encoding, byte ที่สองเลือกจุดแบ่ง → ผลของการป้อนแบ่ง = ป้อนทั้งก้อน; ความยาวผล ≤ `max_utf8_len` | WP-B |
-| `encoding_sniff` | `patina-encoding` | byte ใด ๆ → `sniff`/`prescan_meta` จบและคืน encoding ที่มีชื่อ; ผลไม่ขึ้นกับ byte หลังตำแหน่ง 1024 (ยกเว้นข้อ UTF-8 heuristic) | WP-B |
-| `html_tokenizer` | `patina-html` | byte → `str` (lossy) + จุดแบ่ง + initial state → จบ; ลำดับ token ของการป้อนแบ่ง = ทั้งก้อน; ผลรวมความยาว token ≤ c × input | WP-C |
-| `html_tree` | `patina-html` | byte → `parse_bytes` (scripting จาก bit แรก) → `check_invariants()`; `node_count` ≤ เพดาน; `write_html5lib_tree` ไม่ล้ม; parse ซ้ำได้ tree เท่าเดิม (deterministic) | WP-E |
-| `html_fragment` | `patina-html` | byte แรกเลือก context จากรายการ (`div`, `table`, `tr`, `select`, `template`, `svg`, `math`, `title`, `script`, …) → เหมือน `html_tree` | WP-E |
-| `dom_mutation` | `patina-dom` | byte เป็นลำดับคำสั่ง (create/append/insert/detach/destroy/set_attribute/…) บน id จากตารางที่ fuzz เลือก (รวม id ที่ตายแล้ว) → ไม่ panic; `check_invariants()`; id ตายถูกปฏิเสธเสมอ | WP-D |
-| `dump_render` | `patina-dump` | byte → parse → `render_text` (ความกว้างจาก byte แรก) → จบ; ขนาดผล ≤ เพดาน; ผลเป็น UTF-8 | WP-J |
-| `inflate` | `patina-inflate` | byte แรกเลือก format + ขนาด output buffer → ไม่ panic; `consumed ≤ input`; การป้อนแบ่ง = ทั้งก้อน | WP-G |
-| `inflate_diff` | `patina-inflate` | เทียบผล (สำเร็จ/ล้มเหลว และ byte ที่ได้) กับ decoder อ้างอิง (`miniz_oxide` — dependency ของ `fuzz/` เท่านั้น ซึ่งเป็น "เครื่องมือ build/test" ตาม ADR 0011) · ความต่างที่ตั้งใจ (ความเข้มงวดต่อ stream ผิดรูป) ถูก normalize ใน harness และบันทึกเป็น comment | WP-G |
-| `http_response_seq` | `patina-net` | byte = หลาย response ต่อกันบน `BufRead` เดียว → parser ไม่อ่านเกินขอบ response; การตัดสิน "reusable" คงเส้นคงวากับ framing | WP-H |
-| `content_decode` | `patina-net` | header `Content-Encoding` จาก byte แรก + body → ผล ≤ `max_body_bytes`; ratio cap ถูกบังคับ | WP-H |
-| `url_idna` | `patina-url` | `str` → `domain_to_ascii` → ผลเป็น ASCII; idempotent; `Url::parse("https://<x>/")` ไม่ panic | WP-I |
-| `mime_content_type` | `patina-net` | `str` → `parse_content_type` ไม่ panic; essence เป็น lowercase token | WP-H |
+| `encoding_decode` | `resincore-encoding` | byte แรกเลือก encoding, byte ที่สองเลือกจุดแบ่ง → ผลของการป้อนแบ่ง = ป้อนทั้งก้อน; ความยาวผล ≤ `max_utf8_len` | WP-B |
+| `encoding_sniff` | `resincore-encoding` | byte ใด ๆ → `sniff`/`prescan_meta` จบและคืน encoding ที่มีชื่อ; ผลไม่ขึ้นกับ byte หลังตำแหน่ง 1024 (ยกเว้นข้อ UTF-8 heuristic) | WP-B |
+| `html_tokenizer` | `resincore-html` | byte → `str` (lossy) + จุดแบ่ง + initial state → จบ; ลำดับ token ของการป้อนแบ่ง = ทั้งก้อน; ผลรวมความยาว token ≤ c × input | WP-C |
+| `html_tree` | `resincore-html` | byte → `parse_bytes` (scripting จาก bit แรก) → `check_invariants()`; `node_count` ≤ เพดาน; `write_html5lib_tree` ไม่ล้ม; parse ซ้ำได้ tree เท่าเดิม (deterministic) | WP-E |
+| `html_fragment` | `resincore-html` | byte แรกเลือก context จากรายการ (`div`, `table`, `tr`, `select`, `template`, `svg`, `math`, `title`, `script`, …) → เหมือน `html_tree` | WP-E |
+| `dom_mutation` | `resincore-dom` | byte เป็นลำดับคำสั่ง (create/append/insert/detach/destroy/set_attribute/…) บน id จากตารางที่ fuzz เลือก (รวม id ที่ตายแล้ว) → ไม่ panic; `check_invariants()`; id ตายถูกปฏิเสธเสมอ | WP-D |
+| `dump_render` | `resincore-dump` | byte → parse → `render_text` (ความกว้างจาก byte แรก) → จบ; ขนาดผล ≤ เพดาน; ผลเป็น UTF-8 | WP-J |
+| `inflate` | `resincore-inflate` | byte แรกเลือก format + ขนาด output buffer → ไม่ panic; `consumed ≤ input`; การป้อนแบ่ง = ทั้งก้อน | WP-G |
+| `inflate_diff` | `resincore-inflate` | เทียบผล (สำเร็จ/ล้มเหลว และ byte ที่ได้) กับ decoder อ้างอิง (`miniz_oxide` — dependency ของ `fuzz/` เท่านั้น ซึ่งเป็น "เครื่องมือ build/test" ตาม ADR 0011) · ความต่างที่ตั้งใจ (ความเข้มงวดต่อ stream ผิดรูป) ถูก normalize ใน harness และบันทึกเป็น comment | WP-G |
+| `http_response_seq` | `resincore-net` | byte = หลาย response ต่อกันบน `BufRead` เดียว → parser ไม่อ่านเกินขอบ response; การตัดสิน "reusable" คงเส้นคงวากับ framing | WP-H |
+| `content_decode` | `resincore-net` | header `Content-Encoding` จาก byte แรก + body → ผล ≤ `max_body_bytes`; ratio cap ถูกบังคับ | WP-H |
+| `url_idna` | `resincore-url` | `str` → `domain_to_ascii` → ผลเป็น ASCII; idempotent; `Url::parse("https://<x>/")` ไม่ panic | WP-I |
+| `mime_content_type` | `resincore-net` | `str` → `parse_content_type` ไม่ panic; essence เป็น lowercase token | WP-H |
 
 Target เดิม (`url_parse`, `http_response`, `update_manifest`, `github_release`) คงไว้ · crash ที่เจอ → เพิ่มเป็น regression test ใน crate นั้นก่อนแก้ (กติกาเดิม)
 
@@ -986,46 +986,46 @@ Target เดิม (`url_parse`, `http_response`, `update_manifest`, `github_re
   WP-H (ส่วน content decoding) ◄── I-PR ของ G (Inflater)
   WP-K (scenario)    ◄── I-PR ของ crate ที่วัด (เพิ่ม scenario ทีละตัวเมื่อ crate พร้อม)
 
-ปิดท้าย:  WP-L รวม CLI `patina dump` + golden + ผล R1   ◄── B, E, H, J, F, K
+ปิดท้าย:  WP-L รวม CLI `resincore dump` + golden + ผล R1   ◄── B, E, H, J, F, K
 ```
 
 ### 14.2 รายการ
 
 | WP | ชื่อ | Crate / ไฟล์ที่เป็นเจ้าของ | รอ | ขนาด | Milestone |
 |---|---|---|---|---|---|
-| **P0** | โครงและข้อมูล | `Cargo.toml` (สมาชิกใหม่ทั้งหมด), โครง crate เปล่าที่ compile ได้, `.gitattributes`, `patina-testutil` (`json`, `dat`, `expect`), vendor html5lib-tests + `entities.json` + index, `xtask/src/gen/mod.rs` + `data-sources.lock` + `vendor-check`, `fuzz/Cargo.toml` (dependency ใหม่) | — | S (1–2 วัน) | ทุกตัว |
-| **A** | `patina-common` | `crates/patina-common`, `xtask/src/gen/atoms.rs`, `data/atoms.txt` | — | S | M1.1 |
-| **B** | `patina-encoding` | `crates/patina-encoding`, `xtask/src/gen/encoding.rs`, fuzz `encoding_*` | — | S–M | M1.1 |
-| **C** | Tokenizer | `crates/patina-html/src/tokenizer/`, `xtask/src/gen/entities.rs`, `tests/tokenizer.rs`, fuzz `html_tokenizer` | — | M | M1.2 |
-| **D** | `patina-dom` | `crates/patina-dom`, fuzz `dom_mutation` | A (I-PR) | M | M1.3 |
-| **E** | Tree builder | `crates/patina-html/src/tree/`, `src/lib.rs` (`parse_*`, `Parser`), `tests/tree_construction.rs`, fuzz `html_tree`, `html_fragment` | A, C, D (I-PR) | L (ชิ้นใหญ่สุดของเฟส — แบ่งได้ 2 คน: โหมดตาราง/foreign content/template แยกจาก in-body/formatting) | M1.3 |
+| **P0** | โครงและข้อมูล | `Cargo.toml` (สมาชิกใหม่ทั้งหมด), โครง crate เปล่าที่ compile ได้, `.gitattributes`, `resincore-testutil` (`json`, `dat`, `expect`), vendor html5lib-tests + `entities.json` + index, `xtask/src/gen/mod.rs` + `data-sources.lock` + `vendor-check`, `fuzz/Cargo.toml` (dependency ใหม่) | — | S (1–2 วัน) | ทุกตัว |
+| **A** | `resincore-common` | `crates/resincore-common`, `xtask/src/gen/atoms.rs`, `data/atoms.txt` | — | S | M1.1 |
+| **B** | `resincore-encoding` | `crates/resincore-encoding`, `xtask/src/gen/encoding.rs`, fuzz `encoding_*` | — | S–M | M1.1 |
+| **C** | Tokenizer | `crates/resincore-html/src/tokenizer/`, `xtask/src/gen/entities.rs`, `tests/tokenizer.rs`, fuzz `html_tokenizer` | — | M | M1.2 |
+| **D** | `resincore-dom` | `crates/resincore-dom`, fuzz `dom_mutation` | A (I-PR) | M | M1.3 |
+| **E** | Tree builder | `crates/resincore-html/src/tree/`, `src/lib.rs` (`parse_*`, `Parser`), `tests/tree_construction.rs`, fuzz `html_tree`, `html_fragment` | A, C, D (I-PR) | L (ชิ้นใหญ่สุดของเฟส — แบ่งได้ 2 คน: โหมดตาราง/foreign content/template แยกจาก in-body/formatting) | M1.3 |
 | **F** | static-10 | `tests/data/static-10/` (หน้า, manifest, license, README ขั้นตอนตรวจ golden) | — | S–M | M1.3, M1.5 |
-| **G** | `patina-inflate` | `crates/patina-inflate`, fuzz `inflate`, `inflate_diff` | — | S–M | M1.4 |
-| **H** | เครือข่ายรอบสอง | `crates/patina-net` (pool, `content`, `mime`, `Limits` ใหม่, error ใหม่), `patina fetch --raw`, `patina-update` (`accept_compressed(false)`), fuzz `http_response_seq`, `content_decode`, `mime_content_type` | G (I-PR) สำหรับ content | M | M1.4 |
-| **I** | UTS #46 | `crates/patina-url/src/idna/`, `xtask/src/gen/idna.rs`, `fetch-data`, `verify-unicode`, fuzz `url_idna` | — | M | M1.4 |
-| **J** | Text renderer | `crates/patina-dump`, `xtask/src/gen/width.rs`, fuzz `dump_render` | D (I-PR); `gen width` ใช้ `fetch-data` ของ I (ก่อนหน้านั้นใช้ตารางชั่วคราว: ทุก code point กว้าง 1) | M | M1.5 |
-| **K** | การวัด | `patina-testutil::{alloc, corpus}`, `crates/patina-bench`, `xtask` `bench-phase1`, `benches/budgets.toml`, `benches/baselines/` | — (scenario รอ crate) | S–M | M1.2–M1.5 |
-| **L** | รวมและปิดเฟส | `apps/patina-shell/src/dump.rs`, test `static10`, golden, `docs/benchmarks/phase-1.md`, อัปเดต ROADMAP/phase-1 §สถานะ | B, E, F, H, J, K | S | M1.5 |
+| **G** | `resincore-inflate` | `crates/resincore-inflate`, fuzz `inflate`, `inflate_diff` | — | S–M | M1.4 |
+| **H** | เครือข่ายรอบสอง | `crates/resincore-net` (pool, `content`, `mime`, `Limits` ใหม่, error ใหม่), `resincore fetch --raw`, `resincore-update` (`accept_compressed(false)`), fuzz `http_response_seq`, `content_decode`, `mime_content_type` | G (I-PR) สำหรับ content | M | M1.4 |
+| **I** | UTS #46 | `crates/resincore-url/src/idna/`, `xtask/src/gen/idna.rs`, `fetch-data`, `verify-unicode`, fuzz `url_idna` | — | M | M1.4 |
+| **J** | Text renderer | `crates/resincore-dump`, `xtask/src/gen/width.rs`, fuzz `dump_render` | D (I-PR); `gen width` ใช้ `fetch-data` ของ I (ก่อนหน้านั้นใช้ตารางชั่วคราว: ทุก code point กว้าง 1) | M | M1.5 |
+| **K** | การวัด | `resincore-testutil::{alloc, corpus}`, `crates/resincore-bench`, `xtask` `bench-phase1`, `benches/budgets.toml`, `benches/baselines/` | — (scenario รอ crate) | S–M | M1.2–M1.5 |
+| **L** | รวมและปิดเฟส | `apps/resincore-shell/src/dump.rs`, test `static10`, golden, `docs/benchmarks/phase-1.md`, อัปเดต ROADMAP/phase-1 §สถานะ | B, E, F, H, J, K | S | M1.5 |
 
-ไฟล์ที่หลาย WP แตะ (ลดการชน): `Cargo.toml` ราก และ `fuzz/Cargo.toml` — P0 ลงทะเบียนสมาชิก/target ทั้งหมดไว้ล่วงหน้า (target ที่ยังไม่มีเป็นไฟล์ `fuzz_target!(|_data: &[u8]| {})`) · `xtask/src/main.rs` — P0 ต่อ dispatch ไปยัง `gen/*.rs` ไว้ครบ WP อื่นแก้แค่ไฟล์ของตัวเอง · `apps/patina-shell/src/main.rs` — เฉพาะ H (`fetch --raw`) และ L (`dump`)
+ไฟล์ที่หลาย WP แตะ (ลดการชน): `Cargo.toml` ราก และ `fuzz/Cargo.toml` — P0 ลงทะเบียนสมาชิก/target ทั้งหมดไว้ล่วงหน้า (target ที่ยังไม่มีเป็นไฟล์ `fuzz_target!(|_data: &[u8]| {})`) · `xtask/src/main.rs` — P0 ต่อ dispatch ไปยัง `gen/*.rs` ไว้ครบ WP อื่นแก้แค่ไฟล์ของตัวเอง · `apps/resincore-shell/src/main.rs` — เฉพาะ H (`fetch --raw`) และ L (`dump`)
 
 ### 14.3 Acceptance test ต่อ WP
 
 | WP | ต้องผ่าน (ทั้งหมดรันใน `cargo xtask ci` เว้นแต่ระบุ) | ข้อมูล |
 |---|---|---|
-| P0 | workspace build + clippy ผ่านกับ crate เปล่า; `patina_testutil::json` อ่านไฟล์ `.test` ทุกไฟล์และ `urltestdata.json` ได้ (รวม `\uD800` เดี่ยว); `dat` parser อ่าน `.dat` ทุกไฟล์โดยจำนวนกรณีตรงกับจำนวน `#data`; `vendor-check` ผ่าน; ไฟล์ที่มี CR ใน html5lib-tests ยังมี CR หลัง checkout ใหม่ | html5lib-tests, `MANIFEST.sha256` |
+| P0 | workspace build + clippy ผ่านกับ crate เปล่า; `resincore_testutil::json` อ่านไฟล์ `.test` ทุกไฟล์และ `urltestdata.json` ได้ (รวม `\uD800` เดี่ยว); `dat` parser อ่าน `.dat` ทุกไฟล์โดยจำนวนกรณีตรงกับจำนวน `#data`; `vendor-check` ผ่าน; ไฟล์ที่มี CR ใน html5lib-tests ยังมี CR หลัง checkout ใหม่ | html5lib-tests, `MANIFEST.sha256` |
 | A | static atom: round-trip ทุกบรรทัดของ `atoms.txt`, 0 allocation; `gen atoms --check`; dynamic: intern/resolve/เพดาน; `SlotArena`: id เก่าถูกปฏิเสธหลัง remove + reuse, slot ที่ generation เต็มถูกปลดระวาง (test ด้วย generation เริ่มต้นใกล้ `MAX`), ลำดับ insert/remove สุ่ม 100k ขั้นเทียบกับ model (`HashMap`); `StrBuf::extend_last` ทั้งกรณีต่อในที่และ copy; `BoundedVec` | `data/atoms.txt` |
 | B | §5.4 ข้อ 1–6; ตาราง sniff 8 ข้อ + ลำดับความสำคัญ; `gen encoding --check`; label ของ CJK คืน `has_decoder() == false` | `index-*.txt`, `encodings.json`, `utf8-malformed.txt`, `utf16-malformed.txt`, html5lib `encoding/*.dat` |
 | C | html5lib tokenizer 100% (skip ว่าง); property แบ่ง chunk; `gen entities --check`; ทุกชื่อใน `entities.json` decode ถูกทั้งแบบมี/ไม่มี `;` ตามกฎ; `tok.mb_s` ≥ 50 ใน `bench-phase1` | html5lib `tokenizer/*.test`, `entities.json` |
 | D | `size_of::<Node>()` (assert ≤ 48, test = 36); id ตายถูกปฏิเสธทุก method; exhaustive `Op` → version + record; mutation สุ่ม 10k ขั้น + `check_invariants`; `HierarchyRequest` (cycle, แม่ซ้ำ); เพดาน `max_nodes`; `write_html5lib_tree` กับ tree ที่สร้างมือ (รวม namespace, template, doctype, attribute เรียง); `memory_usage` ตรงกับผลรวมที่ `AllocCounter` เห็น ±5% | (สร้างในโค้ด) |
 | E | html5lib tree-construction ≥ 99% (นับทั้ง script-on/off, รวม fragment), skip ทุกรายการมีเหตุผล; streaming ทีละ code point = ทั้งก้อน; `<meta>` ช้า → `restarted`; เพดานความลึก 512 และ `max_nodes` → `truncated` ไม่ panic; input ก่อกวน (`<b>` ×100,000, `<table>` ซ้อน 10,000, attribute 50,000 ตัว) จบใน < 1 วินาที (debug build); `tree.parse_1m_ms`, `dom.bytes_per_node` ผ่าน gate | html5lib `tree-construction/*.dat`, static-10 |
-| F | 10 หน้า + manifest ครบ field; hash ตรง; ทุกหน้า: byte บนดิสก์ decode ด้วย `expected_encoding` ได้โดยไม่มี U+FFFD (test เล็กใน `patina-encoding` เมื่อ B พร้อม); ขนาดรวม ≤ 1 MiB; ไม่มี `<script>` ที่รันได้; ที่มา/license ครบทุกหน้า; review โดยคนที่อ่านไทยได้ | `tests/data/static-10/` |
-| G | fixture ทุกไฟล์ byte ตรง; ตาราง error ทีละ variant; split-point ทุกตำแหน่ง + output 1 byte; `crc32`/`adler32` เทียบค่าที่รู้; bomb 1 KiB → 10 MiB ไม่ allocate เกิน window + buffer ของผู้เรียก | `crates/patina-inflate/tests/data/` |
+| F | 10 หน้า + manifest ครบ field; hash ตรง; ทุกหน้า: byte บนดิสก์ decode ด้วย `expected_encoding` ได้โดยไม่มี U+FFFD (test เล็กใน `resincore-encoding` เมื่อ B พร้อม); ขนาดรวม ≤ 1 MiB; ไม่มี `<script>` ที่รันได้; ที่มา/license ครบทุกหน้า; review โดยคนที่อ่านไทยได้ | `tests/data/static-10/` |
+| G | fixture ทุกไฟล์ byte ตรง; ตาราง error ทีละ variant; split-point ทุกตำแหน่ง + output 1 byte; `crc32`/`adler32` เทียบค่าที่รู้; bomb 1 KiB → 10 MiB ไม่ allocate เกิน window + buffer ของผู้เรียก | `crates/resincore-inflate/tests/data/` |
 | H | รายการทดสอบท้าย §10.3 ทุกข้อ; `Content-Encoding` ทุกค่าใน §10.2 (รวม coding ที่ไม่รองรับ → error); `deflate` ทั้ง zlib และ raw; `max_decompression_ratio`; `parse_content_type` ตารางกรณี (quoted charset, ตัวพิมพ์, parameter ซ้ำ, ค่าผิดรูป); test เดิมของเฟส 0 ผ่านทั้งหมด; updater ยังส่ง `Accept-Encoding: identity` | server ใน process, fixture ของ G |
 | I | `IdnaTestV2.json` 100%; `SKIP_TOASCII` ว่าง; `urltestdata.json` 915/915; `NormalizationTest-sample.txt` 100%; `verify-unicode` ผ่าน (รันมือ, บันทึกผล); `gen idna --check`; `http://ทดสอบ.ไทย/` + กรณีไทยที่เขียนมือ; `idna.ascii_fast_path_allocs` ไม่เพิ่ม; ขนาด binary ผ่าน gate | `IdnaTestV2.json`, `toascii.json`, `urltestdata.json`, `NormalizationTest-sample.txt` |
 | J | unit ทุกแถวของตาราง §9.2; link: หมายเลข, URL ซ้ำ, `<base href>`, relative → absolute; ตาราง: พอดี/ไม่พอดี/ซ้อน; `display_width` กับข้อความไทยที่มีสระบน-ล่างและวรรณยุกต์ (เช่น "ที่นี่" = 2 คอลัมน์, "ที่นั่น" = 3 คอลัมน์); property `width = 0` เทียบ `80`; tree ลึก 512 ไม่ stack overflow; `gen width --check` | (สร้างในโค้ด), `expected/*.txt` เมื่อ L |
-| K | `AllocCounter`: นับถูกกับลำดับ alloc/realloc/dealloc ที่รู้; `patina-bench all` พิมพ์ JSON ที่ `xtask` อ่านได้; `bench-phase1 --check` fail เมื่อแก้ baseline ให้ต่ำลง 6% (test ของตัว gate เอง); `bench_1m()` ให้ SHA-256 คงที่; `cargo tree -p patina-shell -e normal` ไม่มี `patina-testutil` | static-10, `benches/` |
-| L | `patina dump tests/data/static-10/<name>.html` = golden `.txt` ทั้ง 10 หน้า; `--tree` = golden `.tree`; หน้า windows-874 ทั้งสอง: ทาง meta, ทาง header จำลอง, ทาง `--locale th`, ทาง host `.th`; integration กับ server ใน process: gzip + keep-alive + redirect + `Content-Type; charset=tis-620` → ข้อความไทยถูก; exit code 8; `--stats` เป็น JSON ที่ parse ได้; gate ทุกแถวของ §12.2; ผล R1 ใน `docs/benchmarks/phase-1.md` | ทั้งหมด |
+| K | `AllocCounter`: นับถูกกับลำดับ alloc/realloc/dealloc ที่รู้; `resincore-bench all` พิมพ์ JSON ที่ `xtask` อ่านได้; `bench-phase1 --check` fail เมื่อแก้ baseline ให้ต่ำลง 6% (test ของตัว gate เอง); `bench_1m()` ให้ SHA-256 คงที่; `cargo tree -p resincore-shell -e normal` ไม่มี `resincore-testutil` | static-10, `benches/` |
+| L | `resincore dump tests/data/static-10/<name>.html` = golden `.txt` ทั้ง 10 หน้า; `--tree` = golden `.tree`; หน้า windows-874 ทั้งสอง: ทาง meta, ทาง header จำลอง, ทาง `--locale th`, ทาง host `.th`; integration กับ server ใน process: gzip + keep-alive + redirect + `Content-Type; charset=tis-620` → ข้อความไทยถูก; exit code 8; `--stats` เป็น JSON ที่ parse ได้; gate ทุกแถวของ §12.2; ผล R1 ใน `docs/benchmarks/phase-1.md` | ทั้งหมด |
 
 ### 14.4 ลำดับปิด milestone
 
@@ -1053,10 +1053,10 @@ M1.1 = A + B → M1.2 = C → M1.3 = D + E (+ F สำหรับ byte/node) �
 
 ไม่มีข้อใด block การเริ่มงาน — ทุกข้อมีค่าเริ่มต้นที่ทีมเดินต่อได้ และย้อนได้ด้วยต้นทุนที่ระบุ
 
-1. **gzip/deflate เขียนเอง** ([ADR 0013](../decisions/0013-inflate-in-house.md)) — ค่าเริ่มต้น: เขียนเองใน `patina-inflate` · ถ้าต้องการใช้ crate ภายนอกแทน (ADR 0009 ข้อ 2) สลับได้หลัง interface เดียวกัน · brotli/zstd ยังรอ ADR 0009
+1. **gzip/deflate เขียนเอง** ([ADR 0013](../decisions/0013-inflate-in-house.md)) — ค่าเริ่มต้น: เขียนเองใน `resincore-inflate` · ถ้าต้องการใช้ crate ภายนอกแทน (ADR 0009 ข้อ 2) สลับได้หลัง interface เดียวกัน · brotli/zstd ยังรอ ADR 0009
 2. **ข้อมูลทดสอบ ~4–6 MiB ถูก commit เข้า repo สาธารณะ** (html5lib-tests MIT, ไฟล์ของ WHATWG, `IdnaTestV2.json` ของ WPT) — ค่าเริ่มต้น: vendor ตาม [ADR 0015](../decisions/0015-external-data-and-test-crates.md) · ทางเลือก: ดึงตอนทดสอบ (ขัดกับ gate ที่ต้อง offline)
 3. **เนื้อหาของ static-10** — ค่าเริ่มต้น: เขียน markup เอง + ข้อความเขียนเอง/ตัวบทกฎหมาย/วรรณคดีหมดลิขสิทธิ์ (§11.5) · ถ้าต้องการให้เป็นสำเนาหน้าเว็บจริง ต้องมีการอนุญาตจากเจ้าของหน้าเป็นราย ๆ
-4. **`unsafe` หนึ่งจุดใน `patina-testutil`** (counting allocator, ไม่เข้า binary ที่แจก) — แก้รายการใน ADR 0011 ข้อ C.2 แล้ว · ถ้าไม่อนุญาต: เกณฑ์ "0 allocation" และ gate แบบ deterministic ของเฟส 1 ต้องเปลี่ยนเป็นการนับด้วยมือผ่าน `heap_bytes()` ซึ่งอ่อนกว่ามาก
+4. **`unsafe` หนึ่งจุดใน `resincore-testutil`** (counting allocator, ไม่เข้า binary ที่แจก) — แก้รายการใน ADR 0011 ข้อ C.2 แล้ว · ถ้าไม่อนุญาต: เกณฑ์ "0 allocation" และ gate แบบ deterministic ของเฟส 1 ต้องเปลี่ยนเป็นการนับด้วยมือผ่าน `heap_bytes()` ซึ่งอ่อนกว่ามาก
 5. **CJK encoding เลื่อนไป M6.5** — หน้า Shift_JIS/GBK/Big5/EUC-KR จะแสดงส่วน ASCII ได้และเตือน · ถ้าต้องการเร็วกว่านั้น เป็นงานขนาด M เพิ่ม (ตาราง ~600 KiB)
 6. **[ADR 0012](../decisions/0012-measurement-definitions.md) ยัง Proposed** — เฟส 1 ใช้นิยาม R1 และชุด static-10 จาก ADR นั้นไปก่อน; การตีความ "byte/node" (ไม่นับเนื้อหาข้อความ, §12.2) เป็นของเฟสนี้และแก้ถ้อยคำใน ROADMAP แล้ว
 
@@ -1066,18 +1066,18 @@ M1.1 = A + B → M1.2 = C → M1.3 = D + E (+ F สำหรับ byte/node) �
 
 | หัวข้อ | ข้อกำหนด | ที่ทำจริง |
 |---|---|---|
-| ชื่อคำสั่ง | `patina dump …` (§9.4) | `resincore dump …` เพราะ binary ของ shell ชื่อ `resincore` · flag, exit code และ `--stats` ตรงตาม §9.4 |
-| คำเตือนใน stderr | ขึ้นต้น `patina: warning:` | ขึ้นต้น `resincore: warning:` · เพิ่มคำเตือนกรณี HTTP status ≥ 400 และกรณี renderer ชนเพดาน (`truncated`) |
-| Exit code | ตารางเฟส 0 + 8 | ตรงตามข้อกำหนด และมี test ครบทุกรหัส (`apps/patina-shell/tests/dump_http.rs`) · URL ที่ scheme ไม่ใช่ http/https และมี `//` หรือเป็น `data:`/`about:`/`javascript:`/`mailto:`/`blob:` → 3 (นอกนั้นถือเป็น path) · `-` (stdin) → 2 · ไฟล์เกิน 64 MiB → 7 · คำสั่ง `fetch` ของเฟส 0 ยังคืน 1 ทุก error (ไม่ได้แตะใน WP-L) |
-| Golden ของ `th-blog-874-nometa` | `patina dump <page>` เทียบ golden ทั้ง 10 หน้า (§9.5) | หน้านี้ไม่มี BOM, meta, header หรือ host เมื่ออ่านจากไฟล์ จึงตกไปที่ windows-1252 ตามลำดับ sniff (§5.3) · golden ทำด้วย `--locale th` · test ยืนยันว่าทุกเส้นทาง (header, `.th`, locale, `PATINA_LOCALE`, `--charset`) ได้ข้อความเดียวกัน |
+| ชื่อคำสั่ง | `resincore dump …` (§9.4) | `resincore dump …` เพราะ binary ของ shell ชื่อ `resincore` · flag, exit code และ `--stats` ตรงตาม §9.4 |
+| คำเตือนใน stderr | ขึ้นต้น `resincore: warning:` | ขึ้นต้น `resincore: warning:` · เพิ่มคำเตือนกรณี HTTP status ≥ 400 และกรณี renderer ชนเพดาน (`truncated`) |
+| Exit code | ตารางเฟส 0 + 8 | ตรงตามข้อกำหนด และมี test ครบทุกรหัส (`apps/resincore-shell/tests/dump_http.rs`) · URL ที่ scheme ไม่ใช่ http/https และมี `//` หรือเป็น `data:`/`about:`/`javascript:`/`mailto:`/`blob:` → 3 (นอกนั้นถือเป็น path) · `-` (stdin) → 2 · ไฟล์เกิน 64 MiB → 7 · คำสั่ง `fetch` ของเฟส 0 ยังคืน 1 ทุก error (ไม่ได้แตะใน WP-L) |
+| Golden ของ `th-blog-874-nometa` | `resincore dump <page>` เทียบ golden ทั้ง 10 หน้า (§9.5) | หน้านี้ไม่มี BOM, meta, header หรือ host เมื่ออ่านจากไฟล์ จึงตกไปที่ windows-1252 ตามลำดับ sniff (§5.3) · golden ทำด้วย `--locale th` · test ยืนยันว่าทุกเส้นทาง (header, `.th`, locale, `RESINCORE_LOCALE`, `--charset`) ได้ข้อความเดียวกัน |
 | Golden ตรวจด้วยคน | ผู้ตรวจอ่าน `.txt` และ diff `.tree` กับ browser อ้างอิง (§11.5) | golden ทั้ง 20 ไฟล์สร้างด้วยเครื่อง ผู้ implement อ่าน `.txt` ครบทุกหน้า (ภาษาไทยครบ ไม่มี mojibake ไม่มี tag หลุด ลิงก์มีหมายเลข) · **ยังรอ** คนอ่านภาษาไทยตรวจ 6 หน้าไทย และ diff `.tree` กับ browser อ้างอิง |
-| ตารางที่มี `colspan`/`rowspan` | §9.2: นับทุก cell เป็นหนึ่ง cell | ตามข้อกำหนด แต่ผลจึงเหลื่อมคอลัมน์ในตารางพยัญชนะของ `th-wiki` และตารางแปลงหน่วย (ตารางที่ 5) ของ `en-reference` · ยังไม่ได้แก้ใน `patina-dump` |
+| ตารางที่มี `colspan`/`rowspan` | §9.2: นับทุก cell เป็นหนึ่ง cell | ตามข้อกำหนด แต่ผลจึงเหลื่อมคอลัมน์ในตารางพยัญชนะของ `th-wiki` และตารางแปลงหน่วย (ตารางที่ 5) ของ `en-reference` · ยังไม่ได้แก้ใน `resincore-dump` |
 | ความกว้างบรรทัด | ≤ 80 คอลัมน์ ยกเว้นคำยาวที่ตัดไม่ได้ (§9.3) | บรรทัด title ไม่ถูกตัด จึงยาวเกิน 80 ได้ (`th-news`) · ข้อความไทยยาวที่ไม่มีช่องว่างล้นตามที่ §9.3 อนุญาต (การตัดคำไทยมาใน M2.3) |
 | `<selectedcontent>` | แสดงค่าที่เลือกครั้งเดียว | `Role::Select` พิมพ์ `[label ▾]` และไม่ลงไปใน subtree จึงไม่ซ้ำ · มี test |
 | `dom.bytes_per_node.*` | `parse_bytes` บน static-10 หลัง `compact()` | ส่ง encoding จาก `MANIFEST.toml` เป็น override (การ sniff มี test แยก) · `tree.*` / `dump.*` ใช้ corpus 1 MiB แบบไม่มี hint |
-| `dump.rss_peak_bytes` | Linux: gate < 20 MB · Windows: รายงาน | Linux: shell อ่าน `VmHWM` เมื่อมี `PATINA_BENCH_REPORT` (ยังไม่ได้รันบน Linux) · Windows: `xtask` อ่าน `PeakWorkingSet64` ผ่าน PowerShell ขณะ process รอที่ stdin (`PATINA_BENCH_HOLD`) ได้ 10.9 MB · `--no-shell`/`--from` → unavailable |
+| `dump.rss_peak_bytes` | Linux: gate < 20 MB · Windows: รายงาน | Linux: shell อ่าน `VmHWM` เมื่อมี `RESINCORE_BENCH_REPORT` (ยังไม่ได้รันบน Linux) · Windows: `xtask` อ่าน `PeakWorkingSet64` ผ่าน PowerShell ขณะ process รอที่ stdin (`RESINCORE_BENCH_HOLD`) ได้ 10.9 MB · `--no-shell`/`--from` → unavailable |
 | ผลวัดปิด milestone | ค่าบน R1 (§12.3) | ยังไม่มี · ตัวเลขใน `docs/benchmarks/phase-1.md` มาจากเครื่องนักพัฒนา Windows ที่มีงาน build อื่นรันพร้อมกัน ใช้เป็นตัวบอกแนวโน้มเท่านั้น (deterministic ใช้ได้, wall-clock และ RSS มี noise) |
 | Fuzz 10 นาที | ทุก target รัน 10 นาทีไม่ crash | target `dump_render` ใช้ `parse_str` แล้ว · ทุก target compile ผ่าน แต่ยังไม่มีบันทึกการรัน 10 นาทีของเฟส 1 |
-| Encoding html5lib (prescan) | §5.4 ข้อ 4 | 75/82 · 7 กรณี late meta (`tests1.dat#47–53`) ยังข้ามใน runner ของ `patina-encoding` และผ่านทาง `parse_bytes` (82/82) |
+| Encoding html5lib (prescan) | §5.4 ข้อ 4 | 75/82 · 7 กรณี late meta (`tests1.dat#47–53`) ยังข้ามใน runner ของ `resincore-encoding` และผ่านทาง `parse_bytes` (82/82) |
 
 **เหลือก่อนปิดเฟส 1:** ผล R1 ของ `cargo xtask bench-phase1 --json` (M1.2 tokenizer, M1.3 parse 1 MB, M1.5 dump 1 MB + RSS บน Linux) · คนอ่านภาษาไทยตรวจ golden `.txt` และ diff `.tree` กับ browser อ้างอิง · บันทึก fuzz 10 นาทีของ target เฟส 1

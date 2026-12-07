@@ -1,7 +1,8 @@
 # Publishes a signed release when a version tag (v1.2.3 or v1.2.3-beta.1) is pushed.
 # Clients only install builds whose manifest is signed by a key listed in
-# crates/patina-update/src/keys.rs; the private key is the repository secret
-# PATINA_UPDATE_SIGNING_KEY (base64 PKCS#8, created with `cargo xtask keygen`).
+# crates/resincore-update/src/keys.rs; the private key is the repository secret
+# RESINCORE_UPDATE_SIGNING_KEY (base64 PKCS#8, created with `cargo xtask keygen`);
+# the secret's old name, PATINA_UPDATE_SIGNING_KEY, is still read when the new one is unset.
 name: Release
 
 on:
@@ -36,13 +37,13 @@ jobs:
         shell: bash
         run: |
           crate_version=$(cargo metadata --no-deps --format-version 1 \
-            | python3 -c "import json,sys; print(next(p['version'] for p in json.load(sys.stdin)['packages'] if p['name']=='patina-shell'))")
+            | python3 -c "import json,sys; print(next(p['version'] for p in json.load(sys.stdin)['packages'] if p['name']=='resincore-shell'))")
           if [ "v${crate_version}" != "${GITHUB_REF_NAME}" ]; then
             echo "::error::tag ${GITHUB_REF_NAME} does not match Cargo version ${crate_version}"
             exit 1
           fi
       # Tests are run locally with `cargo xtask ci` before tagging; CI only builds.
-      - run: cargo build --release -p patina-shell --target ${{ matrix.target }}
+      - run: cargo build --release -p resincore-shell --target ${{ matrix.target }}
       - name: Stage binary
         shell: bash
         run: |
@@ -72,10 +73,10 @@ jobs:
           merge-multiple: true
       - name: Make and sign the update manifest
         env:
-          PATINA_UPDATE_SIGNING_KEY: ${{ secrets.PATINA_UPDATE_SIGNING_KEY }}
+          RESINCORE_UPDATE_SIGNING_KEY: ${{ secrets.RESINCORE_UPDATE_SIGNING_KEY || secrets.PATINA_UPDATE_SIGNING_KEY }}
         run: |
-          if [ -z "$PATINA_UPDATE_SIGNING_KEY" ]; then
-            echo "::error::secret PATINA_UPDATE_SIGNING_KEY is not set"
+          if [ -z "$RESINCORE_UPDATE_SIGNING_KEY" ]; then
+            echo "::error::secret RESINCORE_UPDATE_SIGNING_KEY is not set"
             exit 1
           fi
           case "$GITHUB_REF_NAME" in *-*) channel=beta ;; *) channel=stable ;; esac

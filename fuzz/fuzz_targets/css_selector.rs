@@ -9,9 +9,9 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use patina_css::{CssLimits, Length, Origin, StyleEngine, Viewport, parse_stylesheet};
-use patina_dom::Document;
-use patina_html::{ParseOptions, parse_str};
+use resincore_css::{CssLimits, Length, Origin, StyleEngine, Viewport, parse_stylesheet};
+use resincore_dom::Document;
+use resincore_html::{ParseOptions, parse_str};
 
 const HTML: &str = r#"<!DOCTYPE html><html lang=th><head><title>t</title></head><body>
 <div id=a class="x y" title="hello world" data-v="abc-def"><p class=x>one</p><p>two<em>!</em></p>

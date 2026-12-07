@@ -1,13 +1,13 @@
-//! `gen psl`: Public Suffix List table for `patina-url` (phase-3 design §11.1).
+//! `gen psl`: Public Suffix List table for `resincore-url` (phase-3 design §11.1).
 //!
 //! Input: `publicsuffix-52b56c3b/public_suffix_list.dat` from `xtask/data-sources.lock`
 //! (MPL-2.0 data), fetched by `cargo xtask fetch-data`.
 //!
-//! Output: `crates/patina-url/src/psl_table.rs` with
+//! Output: `crates/resincore-url/src/psl_table.rs` with
 //!
 //! - `RULES`: every distinct rule name, sorted by bytes, one per line (`\n` after each). The
 //!   name is the rule without its `*.` or `!` prefix, in ASCII: non-ASCII rules go through
-//!   the URL parser of `patina-url` so they are stored as the A-labels `Host::Domain` holds.
+//!   the URL parser of `resincore-url` so they are stored as the A-labels `Host::Domain` holds.
 //! - `STARTS`: byte offset of each name in `RULES`, plus one past the end.
 //! - `FLAGS`: per name, 1 = normal rule, 2 = wildcard (`*.name`), 4 = exception (`!name`),
 //!   8 = from the private section.
@@ -27,7 +27,7 @@ use crate::Result;
 use crate::data;
 
 const PSL: &str = "publicsuffix-52b56c3b/public_suffix_list.dat";
-const TABLE_PATH: &str = "crates/patina-url/src/psl_table.rs";
+const TABLE_PATH: &str = "crates/resincore-url/src/psl_table.rs";
 
 /// SHA-256 (hex) of the ASCII rule names left out of the table (see the module docs).
 const EXCLUDED_SHA256: [&str; 3] = [
@@ -167,7 +167,7 @@ fn parse(text: &str) -> Result<BTreeMap<String, u8>> {
     Ok(rules)
 }
 
-/// The rule name as `patina-url` stores a domain (lower case, A-labels).
+/// The rule name as `resincore-url` stores a domain (lower case, A-labels).
 fn to_ascii(name: &str) -> Option<String> {
     if name.is_ascii() {
         let lower = name.to_ascii_lowercase();
@@ -179,9 +179,9 @@ fn to_ascii(name: &str) -> Option<String> {
             });
         return ok.then_some(lower);
     }
-    let url = patina_url::Url::parse(&format!("http://{name}/")).ok()?;
+    let url = resincore_url::Url::parse(&format!("http://{name}/")).ok()?;
     match url.host()? {
-        patina_url::Host::Domain(d) => Some(d.clone()),
+        resincore_url::Host::Domain(d) => Some(d.clone()),
         _ => None,
     }
 }

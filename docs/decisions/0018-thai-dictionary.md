@@ -13,7 +13,7 @@ Segmenter ไทย ([ARCHITECTURE §10.1](../ARCHITECTURE.md#101-ตัดค�
 1. **รายการคำ (ค่าเริ่มต้น):** รายการคำไทยของ ICU (Unicode License) — **ต้องตรวจ** header/license ของไฟล์ที่ใช้จริงก่อนเพิ่มลง `xtask/data-sources.lock` · ทางเลือกถัดไป: รายการคำ CC0 ของชุมชน NLP ไทย (ตรวจ license เช่นกัน)
 2. ระหว่างที่ยังไม่ได้ตรวจ ใช้รายการคำเล็กที่ทีมเขียนเอง (commit ใน repo) เพื่อให้ trie generator, gate ขนาด/heap/ความเร็ว และ test โครงสร้างทำงานได้ — F1 gate วัดจริงเมื่อได้รายการคำที่ตรวจแล้ว
 3. รายการคำถูก fetch ผ่าน `cargo xtask fetch-data` (pin SHA-256) และแปลงเป็น trie ด้วย `cargo xtask gen thaidict`; ไฟล์ trie ที่สร้างถูก commit พร้อม hash ของต้นทาง
-4. **ชุดทอง:** ทีมเขียนและตัดคำเองทั้งหมด (`crates/patina-text/tests/data/thai-gold/`) — ไม่ใช้ corpus ที่มีเงื่อนไข non-commercial
+4. **ชุดทอง:** ทีมเขียนและตัดคำเองทั้งหมด (`crates/resincore-text/tests/data/thai-gold/`) — ไม่ใช้ corpus ที่มีเงื่อนไข non-commercial
 
 ## Consequences
 
@@ -47,10 +47,10 @@ Segmenter ไทย ([ARCHITECTURE §10.1](../ARCHITECTURE.md#101-ตัดค�
 
 - `LICENSE` ของ ICU ที่ tag เดียวกัน SHA-256 `e09827667e0bb3c808b2a463548ba814a5e6249b67353234d70c8dfc2bcc417d`: ส่วนแรกคือ Unicode License v3 (SPDX `Unicode-3.0`) ตามด้วยส่วน ICU 1.8.1–57.1 (ลิขสิทธิ์ IBM ตรงกับบรรทัด IBM 2006–2015 ใน header) — ทั้งสองเป็น license แบบ permissive ที่เข้ากับ AGPL-3.0 และแจกจ่ายใน binary ได้ โดยต้องแนบข้อความ copyright และ license
 - ส่วน third-party ใน `LICENSE` ของ ICU มีเฉพาะ cjdict, laodict, burmesedict, tz, double-conversion, nlohmann, aclocal, config.guess, install-sh และ sorttable — **ไม่มีส่วนเฉพาะของ thaidict** จึงอยู่ใต้ license ของ ICU เอง
-- ข้อความ license ทั้งสองส่วน (88 บรรทัดแรกของ `LICENSE`) เก็บที่ `crates/patina-text/data/thai-words/LICENSE-ICU` — **ต้องแจกพร้อม binary** ในหน้า notices เพราะ trie ที่สร้างจากรายการคำฝังอยู่ใน binary
+- ข้อความ license ทั้งสองส่วน (88 บรรทัดแรกของ `LICENSE`) เก็บที่ `crates/resincore-text/data/thai-words/LICENSE-ICU` — **ต้องแจกพร้อม binary** ในหน้า notices เพราะ trie ที่สร้างจากรายการคำฝังอยู่ใน binary
 
 **ผลที่ได้**
 
-- รายการเสริมที่ทีมเขียนเอง `crates/patina-text/data/thai-words/supplement.txt` (76 คำที่ ICU ไม่มี, license ของ repo) รวมกับ ICU ได้ 26,459 คำ
-- trie (`cargo xtask gen thaidict` → `crates/patina-text/src/segment/dict_table.rs`) ขนาด 290,684 byte (~284 KiB) จาก gate 600 KiB · ไม่ใช้ heap
+- รายการเสริมที่ทีมเขียนเอง `crates/resincore-text/data/thai-words/supplement.txt` (76 คำที่ ICU ไม่มี, license ของ repo) รวมกับ ICU ได้ 26,459 คำ
+- trie (`cargo xtask gen thaidict` → `crates/resincore-text/src/segment/dict_table.rs`) ขนาด 290,684 byte (~284 KiB) จาก gate 600 KiB · ไม่ใช้ heap
 - F1 บนชุดทอง 3,117 คำ: **0.9479** (ICU + รายการเสริม) และ **0.9445** (ICU อย่างเดียว) — ผ่าน gate 0.93 ทั้งสองแบบ · รายการเสริมมีบางคำที่อยู่ในชุดทองด้วย ตัวเลขของ ICU อย่างเดียวจึงเป็นตัวเลขที่ไม่เอนเอียง · ชุดทองตัดคำโดยผู้ตัดคนเดียว ควรให้ผู้อ่านไทยอีกคนตรวจ

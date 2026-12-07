@@ -5,7 +5,7 @@
 
 *ResinCore Browser is a from-scratch web browser written in Rust: its own HTML/CSS/layout/paint/DOM and JavaScript engine, with no third-party browser engine or webview.*
 
-> ชื่อรหัสของ engine และ codebase คือ **Patina** — crate ทั้งหมดขึ้นต้นด้วย `patina-` · *The engine's codename is Patina; crates are named `patina-*`.*
+> crate ทั้งหมดขึ้นต้นด้วย `resincore-` (ก่อนหน้านี้ชื่อรหัสของ engine คือ Patina และ crate ชื่อ `patina-*`) · *All crates are named `resincore-*` (the engine was code-named Patina, with `patina-*` crates, before).*
 
 ## เป้าหมายที่ห้ามละเมิด
 
@@ -20,9 +20,9 @@
 
 | ส่วน | สถานะ |
 |---|---|
-| `patina-url` | WHATWG URL parser เขียนเอง ไม่มี dependency · ผ่าน WPT `urltestdata.json` 915/915 · UTS #46 ครบ (Unicode 18.0.0, ผ่าน `IdnaTestV2.json` 2675/2675) รองรับ domain ไทย |
-| `patina-net` | HTTP/1.1 client บน rustls (TLS 1.3, post-quantum key exchange `X25519MLKEM768`) · chunked, redirect, เพดานขนาดทุกจุด |
-| `patina-update` | อัปเดตตัวเองจาก GitHub Releases · manifest ลงลายเซ็น ed25519 · ตรวจ SHA-256 · กันดาวน์เกรด · ทดสอบ binary ใหม่ก่อนสลับ |
+| `resincore-url` | WHATWG URL parser เขียนเอง ไม่มี dependency · ผ่าน WPT `urltestdata.json` 915/915 · UTS #46 ครบ (Unicode 18.0.0, ผ่าน `IdnaTestV2.json` 2675/2675) รองรับ domain ไทย |
+| `resincore-net` | HTTP/1.1 client บน rustls (TLS 1.3, post-quantum key exchange `X25519MLKEM768`) · chunked, redirect, เพดานขนาดทุกจุด |
+| `resincore-update` | อัปเดตตัวเองจาก GitHub Releases · manifest ลงลายเซ็น ed25519 · ตรวจ SHA-256 · กันดาวน์เกรด · ทดสอบ binary ใหม่ก่อนสลับ |
 | `resincore` CLI | `resincore fetch <url>`, `resincore update check/apply` |
 
 ผลวัดล่าสุด (Windows, release build): `resincore --version` median **16 ms**, binary **2.6 MB**

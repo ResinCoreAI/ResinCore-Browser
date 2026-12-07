@@ -7,12 +7,12 @@
 //!                   [--from <bench.json>] [--budgets <file>] [--baseline <file>]
 //! ```
 //!
-//! 1. Builds `patina-bench` (and `patina-shell`, unless `--no-shell`) with the release
-//!    profile, runs `patina-bench all`, and measures `startup.version_ms`, `binary.size`
+//! 1. Builds `resincore-bench` (and `resincore-shell`, unless `--no-shell`) with the release
+//!    profile, runs `resincore-bench all`, and measures `startup.version_ms`, `binary.size`
 //!    and `dump.rss_peak_bytes` (peak RSS of `resincore dump` on the 1 MiB corpus) of the
 //!    shipped binary, plus `mem.blank_rss` and `mem.static10_rss_mean` (peak RSS of
 //!    `resincore render` on an empty page and on each static-10 page at 1280 x 800: the
-//!    offscreen pipeline, without a window). `--from` reads a saved `patina-bench` JSON
+//!    offscreen pipeline, without a window). `--from` reads a saved `resincore-bench` JSON
 //!    instead. `startup.first_frame_cold_ms` / `_warm_ms` open a real window, so they are
 //!    never measured here: `cargo xtask bench-startup --first-frame` measures them by hand.
 //! 2. Compares with `benches/budgets.toml` (absolute limits) and
@@ -55,7 +55,7 @@ const FIRST_FRAME_KEYS: [&str; 2] = ["startup.first_frame_cold_ms", "startup.fir
 /// How long the RSS measurement waits for `resincore dump` to finish its work.
 const RSS_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// How a metric was measured (the `kind` field of `patina-bench`'s JSON).
+/// How a metric was measured (the `kind` field of `resincore-bench`'s JSON).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// Wall-clock: noisy.
@@ -79,7 +79,7 @@ pub struct Measurement {
     pub median: Option<f64>,
 }
 
-/// A parsed `patina-bench` report plus the metrics `xtask` measures itself.
+/// A parsed `resincore-bench` report plus the metrics `xtask` measures itself.
 #[derive(Clone, Debug, Default)]
 pub struct Bench {
     /// `target_pointer_width` of the measured build.
@@ -96,14 +96,14 @@ pub struct Bench {
     pub unstable: BTreeSet<String>,
 }
 
-/// Parse the JSON printed by `patina-bench`.
+/// Parse the JSON printed by `resincore-bench`.
 pub fn parse_bench(text: &str) -> Result<Bench> {
     let v: Value =
-        serde_json::from_str(text.trim()).map_err(|e| format!("patina-bench output: {e}"))?;
+        serde_json::from_str(text.trim()).map_err(|e| format!("resincore-bench output: {e}"))?;
     let schema = v.get("schema").and_then(Value::as_u64);
     if schema != Some(BENCH_SCHEMA) {
         return Err(format!(
-            "patina-bench output has schema {schema:?}, expected {BENCH_SCHEMA}"
+            "resincore-bench output has schema {schema:?}, expected {BENCH_SCHEMA}"
         ));
     }
     let strings = |field: &str| -> BTreeMap<String, String> {
@@ -120,7 +120,7 @@ pub fn parse_bench(text: &str) -> Result<Bench> {
     for (key, m) in v
         .get("metrics")
         .and_then(Value::as_object)
-        .ok_or("patina-bench output has no metrics object")?
+        .ok_or("resincore-bench output has no metrics object")?
     {
         let kind = match m.get("kind").and_then(Value::as_str) {
             Some("wall") => Kind::Wall,
@@ -655,13 +655,13 @@ fn startup_ms(bin: &Path) -> Result<(f64, f64)> {
 /// error means the run itself failed; the inner one that this OS gives no reading (the
 /// metric is then reported unavailable with that reason).
 ///
-/// The shell writes its own `VmHWM` on Linux when `PATINA_BENCH_REPORT` is set. With
-/// `PATINA_BENCH_HOLD` it then waits for stdin to close, so on Windows the peak working
+/// The shell writes its own `VmHWM` on Linux when `RESINCORE_BENCH_REPORT` is set. With
+/// `RESINCORE_BENCH_HOLD` it then waits for stdin to close, so on Windows the peak working
 /// set of the still-running process can be read through PowerShell.
 fn dump_rss(root: &Path, shell: &Path) -> Result<std::result::Result<f64, String>> {
-    let corpus = patina_testutil::corpus::try_build(
+    let corpus = resincore_testutil::corpus::try_build(
         &root.join("tests/data/static-10"),
-        patina_testutil::corpus::CORPUS_BYTES,
+        resincore_testutil::corpus::CORPUS_BYTES,
     )?;
     let dir = target_dir(root).join("bench");
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -684,7 +684,7 @@ fn dump_rss(root: &Path, shell: &Path) -> Result<std::result::Result<f64, String
 }
 
 /// Peak RSS in bytes of one run of `shell <args>`, which must call the shell's benchmark
-/// hook (`PATINA_BENCH_REPORT`, `PATINA_BENCH_HOLD`). Errors as for [`dump_rss`].
+/// hook (`RESINCORE_BENCH_REPORT`, `RESINCORE_BENCH_HOLD`). Errors as for [`dump_rss`].
 fn process_rss(
     shell: &Path,
     args: &[&std::ffi::OsStr],
@@ -698,9 +698,9 @@ fn process_rss(
         .join(" ");
     let mut child = Command::new(shell)
         .args(args)
-        .env("PATINA_BENCH_REPORT", report)
-        .env("PATINA_BENCH_HOLD", "1")
-        .env_remove("PATINA_LOCALE")
+        .env("RESINCORE_BENCH_REPORT", report)
+        .env("RESINCORE_BENCH_HOLD", "1")
+        .env_remove("RESINCORE_LOCALE")
         .env_remove("LC_ALL")
         .env_remove("LC_CTYPE")
         .env_remove("LANG")
@@ -818,9 +818,9 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     let raw = match &o.from {
         Some(path) => fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?,
         None => {
-            let mut build = vec!["build", "--release", "-p", "patina-bench"];
+            let mut build = vec!["build", "--release", "-p", "resincore-bench"];
             if !o.no_shell {
-                build.extend(["-p", "patina-shell"]);
+                build.extend(["-p", "resincore-shell"]);
             }
             eprintln!("bench: cargo {}", build.join(" "));
             let status = Command::new(&cargo)
@@ -831,7 +831,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
             if !status.success() {
                 return Err(format!("cargo build failed ({status})"));
             }
-            let bench = exe(&release, "patina-bench");
+            let bench = exe(&release, "resincore-bench");
             let root_str = root.to_str().ok_or("non-UTF-8 workspace path")?;
             let mut bench_args = vec!["all", "--root", root_str];
             if let Some(runs) = &o.runs {
@@ -845,12 +845,12 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 .output()
                 .map_err(|e| format!("{}: {e}", bench.display()))?;
             eprintln!(
-                "bench: patina-bench all took {:.1} s",
+                "bench: resincore-bench all took {:.1} s",
                 started.elapsed().as_secs_f64()
             );
             let text = String::from_utf8_lossy(&out.stdout).into_owned();
             if text.trim().is_empty() {
-                return Err(format!("patina-bench printed nothing ({})", out.status));
+                return Err(format!("resincore-bench printed nothing ({})", out.status));
             }
             text
         }
@@ -1068,7 +1068,7 @@ fn json_num(x: f64) -> Value {
     }
 }
 
-/// `--json`: the raw `patina-bench` object plus xtask's own metrics, the gate results and
+/// `--json`: the raw `resincore-bench` object plus xtask's own metrics, the gate results and
 /// the build identity (§12.3).
 fn result_json(
     root: &Path,
@@ -1150,10 +1150,10 @@ mod tests {
     }
 
     #[test]
-    fn reads_patina_bench_json() {
-        // Pinned by `crates/patina-bench/tests/report_format.rs` on the writer side.
+    fn reads_resincore_bench_json() {
+        // Pinned by `crates/resincore-bench/tests/report_format.rs` on the writer side.
         let text =
-            fs::read_to_string(root().join("crates/patina-bench/tests/data/report-sample.json"))
+            fs::read_to_string(root().join("crates/resincore-bench/tests/data/report-sample.json"))
                 .expect("sample");
         let b = parse_bench(&text).expect("parse");
         assert_eq!(b.pointer_width, 64);

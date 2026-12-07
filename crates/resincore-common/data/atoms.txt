@@ -1,0 +1,732 @@
+# Static atoms for resincore-common (phase-1 design section 4.1).
+#
+# One atom per line: `string [CONST_NAME]`. Lines starting with `#` and blank lines are ignored.
+# The default constant name is the string uppercased with every other character replaced by `_`.
+# Names that differ from another entry only by case get an explicit constant: camelCase strings
+# use SCREAMING_SNAKE_CASE split at the case change (`foreignObject` -> FOREIGN_OBJECT), while the
+# all-lowercase form keeps the default (`foreignobject` -> FOREIGNOBJECT).
+# Regenerate the table with `cargo xtask gen atoms` after editing.
+# `""` (Atom::EMPTY) is always static atom 0 and is not listed here.
+
+# HTML elements (HTML Standard, including obsolete and non-conforming)
+a
+abbr
+acronym
+address
+applet
+area
+article
+aside
+audio
+b
+base
+basefont
+bdi
+bdo
+bgsound
+big
+blink
+blockquote
+body
+br
+button
+canvas
+caption
+center
+cite
+code
+col
+colgroup
+command
+data
+datalist
+dd
+del
+details
+dfn
+dialog
+dir
+div
+dl
+dt
+em
+embed
+fieldset
+figcaption
+figure
+font
+footer
+form
+frame
+frameset
+h1
+h2
+h3
+h4
+h5
+h6
+head
+header
+hgroup
+hr
+html
+i
+iframe
+image
+img
+input
+ins
+isindex
+kbd
+keygen
+label
+legend
+li
+link
+listing
+main
+map
+mark
+marquee
+menu
+menuitem
+meta
+meter
+multicol
+nav
+nextid
+nobr
+noembed
+noframes
+noscript
+object
+ol
+optgroup
+option
+output
+p
+param
+picture
+plaintext
+pre
+progress
+q
+rb
+rp
+rt
+rtc
+ruby
+s
+samp
+script
+search
+section
+select
+selectedcontent
+slot
+small
+source
+spacer
+span
+strike
+strong
+style
+sub
+summary
+sup
+table
+tbody
+td
+template
+textarea
+tfoot
+th
+thead
+time
+title
+tr
+track
+tt
+u
+ul
+var
+video
+wbr
+xmp
+
+# SVG elements compared by the tree builder or commonly used
+svg
+animate
+circle
+defs
+desc
+ellipse
+filter
+g
+line
+marker
+mask
+metadata
+mpath
+path
+pattern
+polygon
+polyline
+rect
+set
+stop
+switch
+symbol
+text
+tspan
+use
+view
+cursor
+font-face
+font-face-format
+font-face-name
+font-face-src
+font-face-uri
+glyph
+hkern
+missing-glyph
+tref
+vkern
+
+# SVG tag-name adjustments (HTML Standard 13.2.6.5): lowercase token name, then adjusted name
+altglyph
+altGlyph ALT_GLYPH
+altglyphdef
+altGlyphDef ALT_GLYPH_DEF
+altglyphitem
+altGlyphItem ALT_GLYPH_ITEM
+animatecolor
+animateColor ANIMATE_COLOR
+animatemotion
+animateMotion ANIMATE_MOTION
+animatetransform
+animateTransform ANIMATE_TRANSFORM
+clippath
+clipPath CLIP_PATH
+feblend
+feBlend FE_BLEND
+fecolormatrix
+feColorMatrix FE_COLOR_MATRIX
+fecomponenttransfer
+feComponentTransfer FE_COMPONENT_TRANSFER
+fecomposite
+feComposite FE_COMPOSITE
+feconvolvematrix
+feConvolveMatrix FE_CONVOLVE_MATRIX
+fediffuselighting
+feDiffuseLighting FE_DIFFUSE_LIGHTING
+fedisplacementmap
+feDisplacementMap FE_DISPLACEMENT_MAP
+fedistantlight
+feDistantLight FE_DISTANT_LIGHT
+fedropshadow
+feDropShadow FE_DROP_SHADOW
+feflood
+feFlood FE_FLOOD
+fefunca
+feFuncA FE_FUNC_A
+fefuncb
+feFuncB FE_FUNC_B
+fefuncg
+feFuncG FE_FUNC_G
+fefuncr
+feFuncR FE_FUNC_R
+fegaussianblur
+feGaussianBlur FE_GAUSSIAN_BLUR
+feimage
+feImage FE_IMAGE
+femerge
+feMerge FE_MERGE
+femergenode
+feMergeNode FE_MERGE_NODE
+femorphology
+feMorphology FE_MORPHOLOGY
+feoffset
+feOffset FE_OFFSET
+fepointlight
+fePointLight FE_POINT_LIGHT
+fespecularlighting
+feSpecularLighting FE_SPECULAR_LIGHTING
+fespotlight
+feSpotLight FE_SPOT_LIGHT
+fetile
+feTile FE_TILE
+feturbulence
+feTurbulence FE_TURBULENCE
+foreignobject
+foreignObject FOREIGN_OBJECT
+glyphref
+glyphRef GLYPH_REF
+lineargradient
+linearGradient LINEAR_GRADIENT
+radialgradient
+radialGradient RADIAL_GRADIENT
+textpath
+textPath TEXT_PATH
+
+# MathML elements
+math
+mi
+mo
+mn
+ms
+mtext
+mglyph
+malignmark
+annotation
+annotation-xml
+semantics
+mrow
+mfrac
+msqrt
+mroot
+mstyle
+merror
+mpadded
+mphantom
+mfenced
+menclose
+msub
+msup
+msubsup
+munder
+mover
+munderover
+mmultiscripts
+mprescripts
+none
+mtable
+mtr
+mtd
+mlabeledtr
+maction
+mspace
+
+# HTML attributes
+accept
+accept-charset
+accesskey
+action
+align
+alink
+allow
+allowfullscreen
+alt
+archive
+async
+autocapitalize
+autocomplete
+autocorrect
+autofocus
+autoplay
+axis
+background
+bgcolor
+blocking
+border
+cellpadding
+cellspacing
+char
+charoff
+charset
+checked
+class
+classid
+clear
+codebase
+codetype
+color
+cols
+colspan
+compact
+content
+contenteditable
+controls
+coords
+crossorigin
+datetime
+declare
+decoding
+default
+defer
+dirname
+disabled
+download
+draggable
+enctype
+enterkeyhint
+face
+fetchpriority
+for
+formaction
+formenctype
+formmethod
+formnovalidate
+formtarget
+frameborder
+headers
+height
+hidden
+high
+href
+hreflang
+hspace
+http-equiv
+id
+imagesizes
+imagesrcset
+inert
+inputmode
+integrity
+is
+ismap
+itemid
+itemprop
+itemref
+itemscope
+itemtype
+kind
+lang
+language
+list
+loading
+longdesc
+loop
+low
+manifest
+marginheight
+marginwidth
+max
+maxlength
+media
+method
+min
+minlength
+multiple
+muted
+name
+nohref
+nomodule
+nonce
+noresize
+noshade
+novalidate
+nowrap
+open
+optimum
+ping
+placeholder
+playsinline
+popover
+popovertarget
+popovertargetaction
+poster
+preload
+profile
+prompt
+property
+readonly
+referrerpolicy
+rel
+required
+rev
+reversed
+role
+rows
+rowspan
+rules
+sandbox
+scheme
+scope
+scrolling
+selected
+shadowrootmode
+shape
+size
+sizes
+spellcheck
+src
+srcdoc
+srclang
+srcset
+standby
+start
+step
+tabindex
+target
+translate
+type
+usemap
+valign
+value
+valuetype
+version
+vlink
+vspace
+width
+wrap
+writingsuggestions
+onabort
+onafterprint
+onauxclick
+onbeforeprint
+onbeforeunload
+onblur
+oncancel
+oncanplay
+onchange
+onclick
+onclose
+oncontextmenu
+oncopy
+oncut
+ondblclick
+ondrag
+ondragend
+ondragenter
+ondragleave
+ondragover
+ondragstart
+ondrop
+onerror
+onfocus
+onhashchange
+oninput
+oninvalid
+onkeydown
+onkeypress
+onkeyup
+onload
+onmessage
+onmousedown
+onmouseenter
+onmouseleave
+onmousemove
+onmouseout
+onmouseover
+onmouseup
+onpaste
+onpopstate
+onreset
+onresize
+onscroll
+onselect
+onstorage
+onsubmit
+ontoggle
+onunload
+onwheel
+aria-label
+aria-labelledby
+aria-describedby
+aria-hidden
+aria-expanded
+aria-controls
+aria-current
+aria-live
+aria-haspopup
+aria-selected
+aria-checked
+aria-disabled
+encoding
+definitionurl
+definitionURL DEFINITION_URL
+
+# SVG attribute adjustments (HTML Standard 13.2.6.5 "adjust SVG attributes")
+attributename
+attributeName ATTRIBUTE_NAME
+attributetype
+attributeType ATTRIBUTE_TYPE
+basefrequency
+baseFrequency BASE_FREQUENCY
+baseprofile
+baseProfile BASE_PROFILE
+calcmode
+calcMode CALC_MODE
+clippathunits
+clipPathUnits CLIP_PATH_UNITS
+diffuseconstant
+diffuseConstant DIFFUSE_CONSTANT
+edgemode
+edgeMode EDGE_MODE
+filterunits
+filterUnits FILTER_UNITS
+gradienttransform
+gradientTransform GRADIENT_TRANSFORM
+gradientunits
+gradientUnits GRADIENT_UNITS
+kernelmatrix
+kernelMatrix KERNEL_MATRIX
+kernelunitlength
+kernelUnitLength KERNEL_UNIT_LENGTH
+keypoints
+keyPoints KEY_POINTS
+keysplines
+keySplines KEY_SPLINES
+keytimes
+keyTimes KEY_TIMES
+lengthadjust
+lengthAdjust LENGTH_ADJUST
+limitingconeangle
+limitingConeAngle LIMITING_CONE_ANGLE
+markerheight
+markerHeight MARKER_HEIGHT
+markerunits
+markerUnits MARKER_UNITS
+markerwidth
+markerWidth MARKER_WIDTH
+maskcontentunits
+maskContentUnits MASK_CONTENT_UNITS
+maskunits
+maskUnits MASK_UNITS
+numoctaves
+numOctaves NUM_OCTAVES
+pathlength
+pathLength PATH_LENGTH
+patterncontentunits
+patternContentUnits PATTERN_CONTENT_UNITS
+patterntransform
+patternTransform PATTERN_TRANSFORM
+patternunits
+patternUnits PATTERN_UNITS
+pointsatx
+pointsAtX POINTS_AT_X
+pointsaty
+pointsAtY POINTS_AT_Y
+pointsatz
+pointsAtZ POINTS_AT_Z
+preservealpha
+preserveAlpha PRESERVE_ALPHA
+preserveaspectratio
+preserveAspectRatio PRESERVE_ASPECT_RATIO
+primitiveunits
+primitiveUnits PRIMITIVE_UNITS
+refx
+refX REF_X
+refy
+refY REF_Y
+repeatcount
+repeatCount REPEAT_COUNT
+repeatdur
+repeatDur REPEAT_DUR
+requiredextensions
+requiredExtensions REQUIRED_EXTENSIONS
+requiredfeatures
+requiredFeatures REQUIRED_FEATURES
+specularconstant
+specularConstant SPECULAR_CONSTANT
+specularexponent
+specularExponent SPECULAR_EXPONENT
+spreadmethod
+spreadMethod SPREAD_METHOD
+startoffset
+startOffset START_OFFSET
+stddeviation
+stdDeviation STD_DEVIATION
+stitchtiles
+stitchTiles STITCH_TILES
+surfacescale
+surfaceScale SURFACE_SCALE
+systemlanguage
+systemLanguage SYSTEM_LANGUAGE
+tablevalues
+tableValues TABLE_VALUES
+targetx
+targetX TARGET_X
+targety
+targetY TARGET_Y
+textlength
+textLength TEXT_LENGTH
+viewbox
+viewBox VIEW_BOX
+viewtarget
+viewTarget VIEW_TARGET
+xchannelselector
+xChannelSelector X_CHANNEL_SELECTOR
+ychannelselector
+yChannelSelector Y_CHANNEL_SELECTOR
+zoomandpan
+zoomAndPan ZOOM_AND_PAN
+
+# SVG and MathML presentation attributes
+x
+y
+x1
+x2
+y1
+y2
+cx
+cy
+r
+rx
+ry
+d
+dx
+dy
+fill
+stroke
+stroke-width
+transform
+points
+opacity
+fill-opacity
+stroke-opacity
+fill-rule
+clip-rule
+clip-path CLIP_PATH_ATTR
+offset
+rotate
+scale
+in
+in2
+result
+values
+operator
+mode
+k1
+k2
+k3
+k4
+font-family
+font-size
+font-weight
+visibility
+display
+mathvariant
+mathcolor
+mathbackground
+mathsize
+displaystyle
+scriptlevel
+stretchy
+fence
+separator
+accent
+accentunder
+columnalign
+rowalign
+
+# Foreign attributes and namespace prefixes ("adjust foreign attributes")
+xlink:actuate
+xlink:arcrole
+xlink:href
+xlink:role
+xlink:show
+xlink:title
+xlink:type
+xml:lang
+xml:space
+xml:base
+xmlns
+xmlns:xlink
+xlink
+xml
+actuate
+arcrole
+show
+space

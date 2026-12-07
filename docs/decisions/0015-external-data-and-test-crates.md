@@ -3,7 +3,7 @@
 - **Status:** Accepted (ข้อ 1–2 มีผลต่อขนาด repo สาธารณะ — แจ้งเจ้าของโปรเจกต์ใน [design/phase-1.md §16](../design/phase-1.md#16-สิ่งที่ต้องให้เจ้าของโปรเจกต์ตัดสิน))
 - **Date:** 2026-12-06
 - **Deciders:** ResinCore core team
-- **แก้:** [ADR 0011](0011-dependency-and-unsafe-policy.md) ข้อ C.2 (เพิ่ม `patina-testutil`)
+- **แก้:** [ADR 0011](0011-dependency-and-unsafe-policy.md) ข้อ C.2 (เพิ่ม `resincore-testutil`)
 
 ## Context
 
@@ -27,10 +27,10 @@
 
 ### Crate สำหรับ test และการวัด
 
-8. `crates/patina-testutil`: เครื่องมือร่วมของ test (JSON reader, parser ของรูปแบบ html5lib, กลไกรายการยกเว้น, ตัวสร้าง corpus, counting allocator) · ใช้ได้เฉพาะเป็น `dev-dependency` และเป็น dependency ของ `crates/patina-bench`/`xtask` · **ห้ามอยู่ใน dependency ปกติของ `patina-shell`** — ตรวจด้วยเครื่องใน `cargo xtask ci`
-9. `patina-testutil` ได้รับยกเว้น `unsafe_code = "forbid"` สำหรับ **module เดียว** (`alloc`: `unsafe impl GlobalAlloc` ที่ส่งต่อไป `std::alloc::System` และนับด้วย atomic) ภายใต้เงื่อนไขของ ADR 0011 ข้อ C.3 (`// SAFETY:` ทุก block, review แยก) — รายการใน ADR 0011 ข้อ C.2 ถูกแก้ตามนี้
-10. `crates/patina-bench`: binary สำหรับวัดเท่านั้น, ไม่อยู่ใน `default-members`, ไม่ถูกแจก
-11. Crate engine ยังห้ามมี `serde`/`serde_json` แม้เป็น dev-dependency ([ADR 0005](0005-serde-json-scope.md)) — test ใช้ `patina_testutil::json`
+8. `crates/resincore-testutil`: เครื่องมือร่วมของ test (JSON reader, parser ของรูปแบบ html5lib, กลไกรายการยกเว้น, ตัวสร้าง corpus, counting allocator) · ใช้ได้เฉพาะเป็น `dev-dependency` และเป็น dependency ของ `crates/resincore-bench`/`xtask` · **ห้ามอยู่ใน dependency ปกติของ `resincore-shell`** — ตรวจด้วยเครื่องใน `cargo xtask ci`
+9. `resincore-testutil` ได้รับยกเว้น `unsafe_code = "forbid"` สำหรับ **module เดียว** (`alloc`: `unsafe impl GlobalAlloc` ที่ส่งต่อไป `std::alloc::System` และนับด้วย atomic) ภายใต้เงื่อนไขของ ADR 0011 ข้อ C.3 (`// SAFETY:` ทุก block, review แยก) — รายการใน ADR 0011 ข้อ C.2 ถูกแก้ตามนี้
+10. `crates/resincore-bench`: binary สำหรับวัดเท่านั้น, ไม่อยู่ใน `default-members`, ไม่ถูกแจก
+11. Crate engine ยังห้ามมี `serde`/`serde_json` แม้เป็น dev-dependency ([ADR 0005](0005-serde-json-scope.md)) — test ใช้ `resincore_testutil::json`
 
 ## Consequences
 

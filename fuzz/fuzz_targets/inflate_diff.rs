@@ -6,10 +6,10 @@
 //! decoders must agree on success/failure, and on the output when both succeed.
 //!
 //! Intended differences, normalized below:
-//! - patina-inflate rejects incomplete Huffman codes (except the single 1-bit distance code
+//! - resincore-inflate rejects incomplete Huffman codes (except the single 1-bit distance code
 //!   and the empty distance code of RFC 1951 §3.2.7) and HLIT > 286 / HDIST > 30 with
 //!   `BadCodeLengths`; miniz_oxide accepts any code with at most one used symbol. So
-//!   "patina `BadCodeLengths`, miniz success" is allowed.
+//!   "resincore `BadCodeLengths`, miniz success" is allowed.
 //! - Either side hitting the output cap skips the comparison of outcomes (outputs must
 //!   still agree on their common prefix).
 
@@ -17,7 +17,7 @@ use libfuzzer_sys::fuzz_target;
 use miniz_oxide::inflate::{
     TINFLStatus, decompress_to_vec_with_limit, decompress_to_vec_zlib_with_limit,
 };
-use patina_inflate::{Format, InflateError, Inflater, Status};
+use resincore_inflate::{Format, InflateError, Inflater, Status};
 
 /// Output cap for both decoders.
 const LIMIT: usize = 1 << 21;
@@ -34,7 +34,7 @@ enum Reference {
     Capped(Vec<u8>),
 }
 
-fn patina(format: Format, data: &[u8]) -> Outcome {
+fn resincore(format: Format, data: &[u8]) -> Outcome {
     let mut inf = Inflater::new(format);
     let mut out = Vec::new();
     let mut buf = vec![0u8; 1 << 16];
@@ -62,7 +62,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let zlib = sel & 1 == 1;
     let format = if zlib { Format::Zlib } else { Format::RawDeflate };
-    let ours = patina(format, rest);
+    let ours = resincore(format, rest);
     let theirs = match if zlib {
         decompress_to_vec_zlib_with_limit(rest, LIMIT)
     } else {
@@ -81,10 +81,10 @@ fuzz_target!(|data: &[u8]| {
         // Intended: stricter on incomplete Huffman codes and symbol counts.
         (Outcome::Err(InflateError::BadCodeLengths), Reference::Ok(_)) => {}
         (Outcome::Ok(_), Reference::Err(s)) => {
-            panic!("patina accepted a stream miniz_oxide rejects ({s:?})")
+            panic!("resincore accepted a stream miniz_oxide rejects ({s:?})")
         }
         (Outcome::Err(e), Reference::Ok(_)) => {
-            panic!("patina rejected ({e:?}) a stream miniz_oxide accepts")
+            panic!("resincore rejected ({e:?}) a stream miniz_oxide accepts")
         }
         // At least one side stopped at the cap: only the common output prefix is comparable.
         (Outcome::Capped(a) | Outcome::Ok(a), Reference::Capped(b) | Reference::Ok(b)) => {

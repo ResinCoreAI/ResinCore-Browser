@@ -540,182 +540,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "patina-common"
-version = "0.1.0"
-
-[[package]]
-name = "patina-css"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-dom",
-]
-
-[[package]]
-name = "patina-dom"
-version = "0.1.0"
-dependencies = [
- "patina-common",
-]
-
-[[package]]
-name = "patina-dump"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-dom",
- "patina-url",
-]
-
-[[package]]
-name = "patina-encoding"
-version = "0.1.0"
-
-[[package]]
-name = "patina-fuzz"
-version = "0.0.0"
-dependencies = [
- "libfuzzer-sys",
- "miniz_oxide 0.8.9",
- "patina-common",
- "patina-css",
- "patina-dom",
- "patina-dump",
- "patina-encoding",
- "patina-gfx",
- "patina-html",
- "patina-image",
- "patina-inflate",
- "patina-ipc",
- "patina-layout",
- "patina-net",
- "patina-paint",
- "patina-render",
- "patina-script",
- "patina-store",
- "patina-text",
- "patina-update",
- "patina-url",
-]
-
-[[package]]
-name = "patina-gfx"
-version = "0.1.0"
-dependencies = [
- "patina-paint",
- "raw-window-handle",
- "softbuffer",
-]
-
-[[package]]
-name = "patina-html"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-dom",
- "patina-encoding",
-]
-
-[[package]]
-name = "patina-image"
-version = "0.1.0"
-dependencies = [
- "image-webp",
- "png",
- "zune-jpeg",
-]
-
-[[package]]
-name = "patina-inflate"
-version = "0.1.0"
-
-[[package]]
-name = "patina-ipc"
-version = "0.1.0"
-
-[[package]]
-name = "patina-layout"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-css",
- "patina-dom",
- "patina-text",
-]
-
-[[package]]
-name = "patina-net"
-version = "0.1.0"
-dependencies = [
- "patina-inflate",
- "patina-ipc",
- "patina-url",
- "rustls",
- "webpki-roots",
-]
-
-[[package]]
-name = "patina-paint"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-css",
- "patina-layout",
- "patina-text",
-]
-
-[[package]]
-name = "patina-render"
-version = "0.1.0"
-dependencies = [
- "patina-common",
- "patina-css",
- "patina-dom",
- "patina-encoding",
- "patina-gfx",
- "patina-html",
- "patina-image",
- "patina-ipc",
- "patina-layout",
- "patina-paint",
- "patina-text",
- "patina-url",
-]
-
-[[package]]
-name = "patina-script"
-version = "0.1.0"
-dependencies = [
- "patina-common",
-]
-
-[[package]]
-name = "patina-store"
-version = "0.1.0"
-
-[[package]]
-name = "patina-text"
-version = "0.1.0"
-dependencies = [
- "patina-common",
-]
-
-[[package]]
-name = "patina-update"
-version = "0.1.0"
-dependencies = [
- "aws-lc-rs",
- "patina-net",
- "patina-url",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "patina-url"
-version = "0.1.0"
-
-[[package]]
 name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -802,6 +626,193 @@ checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
 dependencies = [
  "bitflags",
 ]
+
+[[package]]
+name = "resincore-common"
+version = "0.1.0"
+
+[[package]]
+name = "resincore-css"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-dom",
+]
+
+[[package]]
+name = "resincore-dom"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+]
+
+[[package]]
+name = "resincore-dump"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-dom",
+ "resincore-url",
+]
+
+[[package]]
+name = "resincore-encoding"
+version = "0.1.0"
+
+[[package]]
+name = "resincore-fuzz"
+version = "0.0.0"
+dependencies = [
+ "libfuzzer-sys",
+ "miniz_oxide 0.8.9",
+ "resincore-common",
+ "resincore-css",
+ "resincore-dom",
+ "resincore-dump",
+ "resincore-encoding",
+ "resincore-gfx",
+ "resincore-html",
+ "resincore-image",
+ "resincore-inflate",
+ "resincore-ipc",
+ "resincore-layout",
+ "resincore-net",
+ "resincore-paint",
+ "resincore-render",
+ "resincore-script",
+ "resincore-store",
+ "resincore-text",
+ "resincore-update",
+ "resincore-url",
+]
+
+[[package]]
+name = "resincore-gfx"
+version = "0.1.0"
+dependencies = [
+ "raw-window-handle",
+ "resincore-paint",
+ "softbuffer",
+]
+
+[[package]]
+name = "resincore-html"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-dom",
+ "resincore-encoding",
+]
+
+[[package]]
+name = "resincore-image"
+version = "0.1.0"
+dependencies = [
+ "image-webp",
+ "png",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "resincore-inflate"
+version = "0.1.0"
+
+[[package]]
+name = "resincore-ipc"
+version = "0.1.0"
+dependencies = [
+ "resincore-platform",
+]
+
+[[package]]
+name = "resincore-layout"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-css",
+ "resincore-dom",
+ "resincore-text",
+]
+
+[[package]]
+name = "resincore-net"
+version = "0.1.0"
+dependencies = [
+ "resincore-inflate",
+ "resincore-ipc",
+ "resincore-url",
+ "rustls",
+ "webpki-roots",
+]
+
+[[package]]
+name = "resincore-paint"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-css",
+ "resincore-layout",
+ "resincore-text",
+]
+
+[[package]]
+name = "resincore-platform"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "resincore-render"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+ "resincore-css",
+ "resincore-dom",
+ "resincore-encoding",
+ "resincore-gfx",
+ "resincore-html",
+ "resincore-image",
+ "resincore-ipc",
+ "resincore-layout",
+ "resincore-paint",
+ "resincore-text",
+ "resincore-url",
+]
+
+[[package]]
+name = "resincore-script"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+]
+
+[[package]]
+name = "resincore-store"
+version = "0.1.0"
+
+[[package]]
+name = "resincore-text"
+version = "0.1.0"
+dependencies = [
+ "resincore-common",
+]
+
+[[package]]
+name = "resincore-update"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "resincore-net",
+ "resincore-url",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "resincore-url"
+version = "0.1.0"
 
 [[package]]
 name = "ring"

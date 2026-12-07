@@ -1,6 +1,6 @@
 # pixels-10: SHA-256 of each 1024-row band of the static-10 pages at 1280 px wide
-# (premultiplied 0xAARRGGBB, little-endian). Written by PATINA_BLESS=1; see
-# crates/patina-render/tests/pixels10.rs. Pins determinism, not correctness.
+# (premultiplied 0xAARRGGBB, little-endian). Written by RESINCORE_BLESS=1; see
+# crates/resincore-render/tests/pixels10.rs. Pins determinism, not correctness.
 th-news.html 0 1024 58c743aaad758f8c46818d0a1a8684240eea5fc5ac1151239354d8e61b11aaab
 th-news.html 1024 1024 c23a2a0bcff98d0af8101dcbadb1910ad63d29ac8f57c67926cceb8564d2ab24
 th-news.html 2048 1024 bf84ee10b8fa23e63ab537500a2396afaa6f36de450fe48e3ef126732493ac7e

@@ -16,8 +16,8 @@
 
 ## Decision
 
-1. **Process เริ่มต้น 3 บทบาท:** browser (UI + compositor thread + policy), network, renderer · binary เดียว `patina --type=<role>`
-2. **Rasterize ด้วย CPU ใน renderer** (software rasterizer ของเราเองใน `patina-gfx`) ลง tile ที่เป็น shared memory · compositor ใน browser process รับเฉพาะ tile + คำสั่ง composite ที่ validate แล้ว
+1. **Process เริ่มต้น 3 บทบาท:** browser (UI + compositor thread + policy), network, renderer · binary เดียว `resincore --type=<role>`
+2. **Rasterize ด้วย CPU ใน renderer** (software rasterizer ของเราเองใน `resincore-gfx`) ลง tile ที่เป็น shared memory · compositor ใน browser process รับเฉพาะ tile + คำสั่ง composite ที่ validate แล้ว
 3. **เฟรมแรกของ shell วาดด้วย CPU และ present แบบ software เสมอ** — ไม่มี GPU init ในเส้นทาง startup
 4. **GPU เป็นโหมดเสริมแบบ lazy (เฟส 5):** `wgpu` compositor ถูก init หลังเฟรมแรกเมื่อเงื่อนไขคุ้ม (ความละเอียดสูง, animation ต่อเนื่อง, video) · จะอยู่เป็น thread ใน browser process หรือ process แยก ตัดสินด้วย ADR ใหม่จากผลวัด · display list เป็นรูปแบบ serialize ได้ตั้งแต่ต้น เพื่อให้ย้าย raster ไป GPU ได้โดยไม่แก้ layout/paint
 5. **Renderer สำรอง:** spawn หลังเฟรมแรก, lazy ทั้งหมด, budget 4 MB, นับใน 50 MB

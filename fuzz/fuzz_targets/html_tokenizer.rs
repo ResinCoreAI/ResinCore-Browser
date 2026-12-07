@@ -8,8 +8,8 @@
 //! errors as feeding the whole text; the total size of the tokens is bounded by the input.
 
 use libfuzzer_sys::fuzz_target;
-use patina_html::ParseError;
-use patina_html::tokenizer::{SinkResult, SourcePos, State, Token, TokenSink, Tokenizer};
+use resincore_html::ParseError;
+use resincore_html::tokenizer::{SinkResult, SourcePos, State, Token, TokenSink, Tokenizer};
 
 #[derive(Default)]
 struct Record {

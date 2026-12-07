@@ -4,7 +4,7 @@
 //! and re-parsing the essence alone gives the same essence.
 
 use libfuzzer_sys::fuzz_target;
-use patina_net::mime::parse_content_type;
+use resincore_net::mime::parse_content_type;
 
 fn is_token(s: &str) -> bool {
     !s.is_empty()

@@ -6,7 +6,7 @@
 //! whole input; every call appends at most `max_utf8_len` bytes; the malformed flag agrees.
 
 use libfuzzer_sys::fuzz_target;
-use patina_encoding::Encoding;
+use resincore_encoding::Encoding;
 
 fuzz_target!(|data: &[u8]| {
     let [sel, split, rest @ ..] = data else { return };

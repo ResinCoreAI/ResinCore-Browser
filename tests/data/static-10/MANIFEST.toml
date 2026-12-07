@@ -6,7 +6,7 @@
 #   encoding           canonical WHATWG name of the encoding the bytes on disk are written in
 #   content_type       simulated HTTP Content-Type that tests pass as the transport label ("" = no header)
 #   host               simulated URL host (the TLD feeds sniff step 6)
-#   expected_encoding  encoding that patina_encoding::sniff must choose
+#   expected_encoding  encoding that resincore_encoding::sniff must choose
 #   expected_source    sniff step that must decide it (Bom, Transport, MetaPrescan, Utf8Heuristic,
 #                      TldDefault, LocaleDefault, Fallback), given content_type and host above,
 #                      no --charset override and no locale
@@ -26,7 +26,7 @@ content_type = "text/html"
 host = "www.example.co.th"
 expected_encoding = "UTF-8"
 expected_source = "MetaPrescan"
-text_source = "original Thai text written for Patina; all people, places and events are fictional"
+text_source = "original Thai text written for ResinCore; all people, places and events are fictional"
 license = "AGPL-3.0-only"
 
 [[page]]
@@ -37,7 +37,7 @@ content_type = "text/html"
 host = "www.example.go.th"
 expected_encoding = "windows-874"
 expected_source = "MetaPrescan"
-text_source = "original Thai text written for Patina in the style of a municipal regulation and notice; the municipality and the regulation are fictional (no statute text is reproduced)"
+text_source = "original Thai text written for ResinCore in the style of a municipal regulation and notice; the municipality and the regulation are fictional (no statute text is reproduced)"
 license = "AGPL-3.0-only"
 
 [[page]]
@@ -48,7 +48,7 @@ content_type = "text/html; charset=tis-620"
 host = "th.example.co.th"
 expected_encoding = "UTF-8"
 expected_source = "Bom"
-text_source = "original Thai encyclopedia-style text written for Patina; the cited books, journals and authors are fictional"
+text_source = "original Thai encyclopedia-style text written for ResinCore; the cited books, journals and authors are fictional"
 license = "AGPL-3.0-only"
 
 [[page]]
@@ -59,7 +59,7 @@ content_type = "text/html"
 host = "library.example.co.th"
 expected_encoding = "UTF-8"
 expected_source = "Utf8Heuristic"
-text_source = "original Thai poetry (klon paet and kap yani 11) and prose written for Patina in the style of a classical nirat; no classical text is reproduced"
+text_source = "original Thai poetry (klon paet and kap yani 11) and prose written for ResinCore in the style of a classical nirat; no classical text is reproduced"
 license = "AGPL-3.0-only"
 
 [[page]]
@@ -70,7 +70,7 @@ content_type = "text/html; charset=windows-874"
 host = "blog.example.co.th"
 expected_encoding = "windows-874"
 expected_source = "Transport"
-text_source = "original Thai blog post, recipe and reader comments written for Patina; fictional"
+text_source = "original Thai blog post, recipe and reader comments written for ResinCore; fictional"
 license = "AGPL-3.0-only"
 
 [[page]]
@@ -81,7 +81,7 @@ content_type = "text/html; charset=utf-8"
 host = "developer.example.co.th"
 expected_encoding = "UTF-8"
 expected_source = "Transport"
-text_source = "original Thai/English technical documentation written for Patina for a fictional API; station coordinates and statistics are invented"
+text_source = "original Thai/English technical documentation written for ResinCore for a fictional API; station coordinates and statistics are invented"
 license = "AGPL-3.0-only"
 
 [[page]]
@@ -92,7 +92,7 @@ content_type = "text/html"
 host = "www.example.com"
 expected_encoding = "UTF-8"
 expected_source = "MetaPrescan"
-text_source = "original English essay written for Patina; the author and publication are fictional"
+text_source = "original English essay written for ResinCore; the author and publication are fictional"
 license = "AGPL-3.0-only"
 
 [[page]]
@@ -103,7 +103,7 @@ content_type = "text/html; charset=UTF-8"
 host = "handbook.example.com"
 expected_encoding = "UTF-8"
 expected_source = "Transport"
-text_source = "original English text written for Patina; tables 1, 2, 4 and 5 list facts from published standards (HTTP status codes, ASCII control names, Unicode Thai block names, exact unit definitions), tables 3 and 6 are invented"
+text_source = "original English text written for ResinCore; tables 1, 2, 4 and 5 list facts from published standards (HTTP status codes, ASCII control names, Unicode Thai block names, exact unit definitions), tables 3 and 6 are invented"
 license = "AGPL-3.0-only"
 
 [[page]]
@@ -114,7 +114,7 @@ content_type = "text/html"
 host = "www.example.com"
 expected_encoding = "windows-1252"
 expected_source = "Fallback"
-text_source = "original English text written for Patina (fictional club), plus one quoted sentence: the opening sentence of the United States Declaration of Independence (1776), public domain"
+text_source = "original English text written for ResinCore (fictional club), plus one quoted sentence: the opening sentence of the United States Declaration of Independence (1776), public domain"
 license = "AGPL-3.0-only; the quoted 1776 sentence is in the public domain"
 
 [[page]]
@@ -125,5 +125,5 @@ content_type = ""
 host = "accounts.example.com"
 expected_encoding = "UTF-8"
 expected_source = "MetaPrescan"
-text_source = "original English text written for Patina; country names are factual, everything else is fictional"
+text_source = "original English text written for ResinCore; country names are factual, everything else is fictional"
 license = "AGPL-3.0-only"
