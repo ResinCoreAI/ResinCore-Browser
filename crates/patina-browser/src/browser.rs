@@ -24,7 +24,7 @@ use crate::event::{
     Command, DamageRect, ImeEvent, Monotonic, ShellEffect, ShellEvent, Size, TabId, UiInput,
 };
 use crate::history::SessionHistory;
-use crate::memory::SharedMemory;
+use crate::memory::{SharedMemory, TilePools};
 
 /// Most tabs open at once.
 pub const MAX_TABS: usize = 500;
@@ -217,6 +217,8 @@ struct Channel {
     /// URL of the document the renderer shows or loads (the last `Navigate`): the base for
     /// checking what it asks for.
     doc_url: String,
+    /// Site the renderer is locked to (design §13.2; see `renderer_site`).
+    site: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,6 +273,8 @@ pub struct Browser {
     bad_messages: Vec<(RendererId, &'static str)>,
     fonts: Fonts,
     out: Vec<ShellEffect>,
+    /// Renderer processes and their tile sections, when renderers run in processes.
+    pools: Option<TilePools>,
 }
 
 impl std::fmt::Debug for Browser {
@@ -287,6 +291,19 @@ fn origin_of(url: &str) -> BoundedString<512> {
     match Url::parse(url) {
         Ok(u) => BoundedString::truncated(&u.origin().to_string()),
         Err(_) => BoundedString::default(),
+    }
+}
+
+/// The site a renderer showing `url` is locked to (design §13.2): `scheme://registrable
+/// domain` (`patina_url::site`), or `scheme:` for URLs without one (all `file:` pages are one
+/// site).
+fn renderer_site(url: &str) -> String {
+    match Url::parse(url) {
+        Ok(u) => match patina_url::site(&u) {
+            Some(s) => s.to_string(),
+            None => format!("{}:", u.scheme()),
+        },
+        Err(_) => String::from("invalid:"),
     }
 }
 
@@ -382,6 +399,7 @@ impl Browser {
             bad_messages: Vec::new(),
             fonts: Fonts::new(),
             out: Vec::new(),
+            pools: None,
         };
         b.open_tab(None, true);
         b.out.clear();
@@ -552,36 +570,66 @@ impl Browser {
 
     // ---- Renderers -------------------------------------------------------------------
 
-    fn spawn(&mut self, ti: usize) -> Option<RendererId> {
-        let tab = self.tabs.get(ti)?;
-        let tab_id = tab.id;
-        let id = RendererId(self.next_renderer);
-        self.next_renderer = self.next_renderer.wrapping_add(1).max(1);
-        let memory = SharedMemory::new();
-        let mut granted = BTreeMap::new();
+    /// Run renderers in processes (design §13): channels are grouped into one process per
+    /// site by `pools`, and their tiles live in that process's shared section. Without this
+    /// call (the harness, `--single-process`) tiles stay in process memory.
+    pub fn use_process_tiles(&mut self, pools: TilePools) {
+        self.pools = Some(pools);
+    }
+
+    /// Tiles a renderer needs to cover the window: the visible columns and rows of
+    /// [`TILE_SIDE`] tiles, one more of each for a scroll offset between tiles (design §4.4).
+    fn window_tiles(&self) -> usize {
+        let (w, h) = self.viewport();
+        let cols = w.div_ceil(TILE_SIDE) as usize + 1;
+        let rows = h.div_ceil(TILE_SIDE) as usize + 1;
+        cols.saturating_mul(rows).min(MAX_TILES)
+    }
+
+    /// Grant renderer `id` tiles up to what the window needs; tiles already granted stay.
+    fn grant_for_window(&mut self, id: RendererId) {
+        let want = self.window_tiles();
+        let Some(c) = self.channels.get_mut(&id) else {
+            return;
+        };
         let mut grant = BoundedVec::default();
-        for _ in 0..MAX_TILES {
-            let Some(shm) = memory.alloc_tile() else {
+        while c.granted.len() < want {
+            let Some(shm) = c.memory.alloc_tile() else {
                 break;
             };
             let tile = TileId(shm.0);
             if grant.push((tile, shm)).is_err() {
                 break;
             }
-            granted.insert(tile, shm);
+            c.granted.insert(tile, shm);
         }
+        if !grant.as_slice().is_empty() {
+            self.send_renderer(id, ToRenderer::GrantTiles(grant));
+        }
+    }
+
+    fn spawn(&mut self, ti: usize, site: &str) -> Option<RendererId> {
+        let tab = self.tabs.get(ti)?;
+        let tab_id = tab.id;
+        let id = RendererId(self.next_renderer);
+        self.next_renderer = self.next_renderer.wrapping_add(1).max(1);
+        let memory = match &self.pools {
+            None => SharedMemory::new(),
+            Some(p) => p.attach(id, site).ok()?,
+        };
         self.channels.insert(
             id,
             Channel {
                 tab: tab_id,
                 memory,
-                granted,
+                granted: BTreeMap::new(),
                 ready: false,
                 next_nav: 1,
                 next_body: 1,
                 outstanding: 0,
                 stale_navs: Vec::new(),
                 doc_url: String::new(),
+                site: site.to_owned(),
             },
         );
         let (w, h) = self.viewport();
@@ -592,7 +640,7 @@ impl Browser {
         };
         self.out.push(ShellEffect::SpawnRenderer {
             renderer: id,
-            site: None,
+            site: Some(site.to_owned()),
             build: self.build,
         });
         self.send_renderer(
@@ -600,10 +648,10 @@ impl Browser {
             ToRenderer::Hello {
                 build: self.build,
                 renderer: id,
-                site: None,
+                site: Some(BoundedString::truncated(site)),
             },
         );
-        self.send_renderer(id, ToRenderer::GrantTiles(grant));
+        self.grant_for_window(id);
         self.send_renderer(
             id,
             ToRenderer::Resize {
@@ -624,6 +672,9 @@ impl Browser {
     fn close_renderer(&mut self, id: RendererId) {
         if self.channels.remove(&id).is_none() {
             return;
+        }
+        if let Some(p) = &self.pools {
+            p.detach(id);
         }
         self.send_renderer(id, ToRenderer::Shutdown);
         self.out.push(ShellEffect::CloseRenderer(id));
@@ -1214,12 +1265,28 @@ impl Browser {
         if !current {
             return self.drop_net_request(req, true);
         }
-        let rid = match self.tabs[ti].renderer {
+        // One renderer per site (design §13.2): a document of another site gets a new one.
+        let site = renderer_site(meta.url.as_str());
+        let current = self.tabs[ti]
+            .renderer
+            .filter(|r| self.channels.get(r).is_some_and(|c| c.site == site));
+        let rid = match current {
             Some(r) => r,
-            None => match self.spawn(ti) {
-                Some(r) => r,
-                None => return,
-            },
+            None => {
+                if let Some(old) = self.tabs[ti].renderer {
+                    self.close_renderer(old);
+                    if ti == self.active {
+                        self.redraw_all();
+                    }
+                }
+                match self.spawn(ti, &site) {
+                    Some(r) => r,
+                    None => {
+                        self.drop_net_request(req, true);
+                        return self.fail_navigation(ti, "The page could not be shown.");
+                    }
+                }
+            }
         };
         let Some(c) = self.channels.get_mut(&rid) else {
             return;
@@ -1276,8 +1343,11 @@ impl Browser {
                 );
             }
         }
+        // A tab without a renderer gets one now, for the site asked for, so it starts while
+        // the request runs; `start_document` switches it if the response is of another site.
         if self.tabs[ti].renderer.is_none() {
-            self.spawn(ti);
+            let site = renderer_site(u.as_str());
+            self.spawn(ti, &site);
         }
         let req = self.new_net_request(NetPurpose::Document {
             tab: self.tabs[ti].id,
@@ -1622,6 +1692,8 @@ impl Browser {
         let (w, h) = self.viewport();
         let renderers: Vec<RendererId> = self.tabs.iter().filter_map(|t| t.renderer).collect();
         for r in renderers {
+            // A larger window needs more tiles; they are granted before the new size.
+            self.grant_for_window(r);
             self.send_renderer(
                 r,
                 ToRenderer::Resize {

@@ -11,17 +11,20 @@
 //!   frame path ([`encode_frame`], [`FrameRef`]), [`Loopback`] (both ends in one process through
 //!   real encoding) and [`Channel`] (typed messages over a transport).
 //! - [`handshake`]: `Hello`/`Ready` with build ids (§12.2).
+//! - [`pipe`]: frames between processes over `patina-platform`'s `OsPipe` (wave B).
 //! - [`state`]: the trusted side's per-channel state machines. A renderer is always treated as
 //!   hostile: every message passes [`RendererChannelState::accept`] before the browser acts.
 //!
 //! This crate has no `unsafe` and depends on no engine crate. OS handles live in
-//! `patina-platform`; here a shared-memory region is only a channel-local [`ShmId`].
+//! `patina-platform` (used only by [`pipe`]); here a shared-memory region is only a
+//! channel-local [`ShmId`].
 
 pub mod codec;
 #[doc(hidden)]
 pub mod fuzzing;
 pub mod handshake;
 pub mod net;
+pub mod pipe;
 pub mod renderer;
 pub mod state;
 pub mod transport;

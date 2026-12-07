@@ -11,8 +11,10 @@ use crate::types::{
 pub const MAX_URL: usize = 8 * 1024;
 /// Longest page title (bytes).
 pub const MAX_TITLE: usize = 1024;
-/// Most tiles granted to one renderer (design §4.4: 64 × 256 KiB = 16 MiB).
-pub const MAX_TILES: usize = 64;
+/// Most tiles granted to one renderer channel: 192 × 256 KiB = 48 MiB, enough for a
+/// 3840 × 2160 window whose edges do not fall on tile edges (design §13.2, provisional — §23
+/// item 12). The browser grants what its window needs, not this many.
+pub const MAX_TILES: usize = 192;
 /// Largest form body sent inline (bytes); larger bodies are refused in phase 3.
 pub const MAX_FORM_BODY: usize = 1 << 20;
 /// Largest copied selection (bytes; above [`crate::MAX_INLINE_BYTES`] it travels as shm).
