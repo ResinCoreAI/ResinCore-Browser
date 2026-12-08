@@ -160,6 +160,8 @@ pub struct Page {
     pub(crate) shapes: ShapeCache,
     /// Incremental layout is on (WP-L4; [`Page::set_incremental_layout`]).
     pub(crate) reuse: bool,
+    /// CSS animations and transitions (css-animations design).
+    pub(crate) anim: crate::anim::PageAnim,
 }
 
 impl std::fmt::Debug for Page {
@@ -253,6 +255,7 @@ impl Page {
             host: Default::default(),
             shapes,
             reuse: true,
+            anim: Default::default(),
         };
         page.update_stats(shape);
         page
@@ -283,9 +286,10 @@ impl Page {
                 viewport.height,
             ));
             // Keep hover / focus / checked state (WP-IX).
-            self.styles = self
+            let styles = self
                 .engine
                 .style_document_with_state(&self.doc, Some(&self.interact.css_state));
+            self.set_base_styles(styles);
             self.viewport = viewport;
             self.rebuild_layout();
         } else {

@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! resincore render <url|path> --png <file> [--width <n>] [--height <n> | --full]
+//!                  [--animation-time <ms>] [--reduced-motion]
 //! ```
 //!
 //! Pages go through `resincore-render`, the same pipeline as the window, the reftests and the
@@ -30,8 +31,11 @@ const MAX_SHEET_BYTES: u64 = 4 << 20;
 
 const USAGE: &str = "\
   resincore render <url|path> --png <file> [--width <n>] [--height <n> | --full]
+                   [--animation-time <ms>] [--reduced-motion]
       draw the page offscreen into a PNG (default 1280x800; --full: the whole page,
-      at most 16384 pixels high)
+      at most 16384 pixels high); --animation-time: run CSS animations and draw them
+      <ms> milliseconds after they started (default: animations off);
+      --reduced-motion: match prefers-reduced-motion: reduce
 ";
 
 /// A loaded page: where it came from and the laid-out page.
@@ -274,6 +278,10 @@ struct Args {
     width: u32,
     /// `None`: `--full`.
     height: Option<u32>,
+    /// `--animation-time`: run CSS animations and draw them this many ms in.
+    animation_ms: Option<u64>,
+    /// `--reduced-motion`.
+    reduced_motion: bool,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, Failure> {
@@ -290,6 +298,8 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
     let mut width = DEFAULT_WIDTH;
     let mut height = None;
     let mut full = false;
+    let mut animation_ms = None;
+    let mut reduced_motion = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -303,6 +313,15 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
             "--width" => width = size("--width", it.next())?,
             "--height" => height = Some(size("--height", it.next())?),
             "--full" => full = true,
+            "--animation-time" => {
+                let v = it
+                    .next()
+                    .ok_or_else(|| usage("--animation-time needs a value".into()))?;
+                animation_ms = Some(v.parse::<u64>().ok().filter(|n| *n <= 1 << 40).ok_or_else(
+                    || usage(format!("--animation-time needs milliseconds, not '{v}'")),
+                )?);
+            }
+            "--reduced-motion" => reduced_motion = true,
             flag if flag.starts_with('-') => return Err(usage(format!("unknown option '{flag}'"))),
             positional => {
                 if target.is_some() {
@@ -324,6 +343,8 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
         } else {
             Some(height.unwrap_or(DEFAULT_HEIGHT))
         },
+        animation_ms,
+        reduced_motion,
     })
 }
 
@@ -336,6 +357,15 @@ pub fn run(args: &[String]) -> Result<(), Failure> {
         .ok()
         .filter(|u| matches!(u.scheme(), "http" | "https"));
     load_images(&mut doc, &args.target, page_url.as_ref());
+    if args.reduced_motion {
+        doc.page.set_reduced_motion(true);
+    }
+    if let Some(ms) = args.animation_ms {
+        // Animations start at frame time 0 and are drawn at `ms` (css-animations design §6).
+        doc.page.set_animations_enabled(true);
+        doc.page.advance_animations(0);
+        doc.page.advance_animations(ms);
+    }
     let canvas = match args.height {
         None => doc.page.render_full(),
         Some(h) => doc.page.render_viewport(0, args.width, h),
@@ -367,9 +397,21 @@ mod tests {
                 target: "p.html".into(),
                 png: "o.png".into(),
                 width: 1280,
-                height: Some(800)
+                height: Some(800),
+                animation_ms: None,
+                reduced_motion: false,
             }
         );
+        let a = parse_args(&args(&[
+            "p.html",
+            "--png",
+            "o.png",
+            "--animation-time",
+            "1500",
+            "--reduced-motion",
+        ]))
+        .expect("valid");
+        assert_eq!((a.animation_ms, a.reduced_motion), (Some(1500), true));
         let a = parse_args(&args(&[
             "--full", "--width", "300", "--png", "o.png", "p.html",
         ]))
@@ -392,6 +434,9 @@ mod tests {
             &["p.html", "--png", "o.png", "--height", "9", "--full"][..],
             &["p.html", "q.html", "--png", "o.png"][..],
             &["p.html", "--png", "o.png", "--bogus"][..],
+            &["p.html", "--png", "o.png", "--animation-time"][..],
+            &["p.html", "--png", "o.png", "--animation-time", "-1"][..],
+            &["p.html", "--png", "o.png", "--animation-time", "1s"][..],
         ] {
             let e = parse_args(&args(bad)).expect_err("must fail");
             assert_eq!(e.code, EXIT_USAGE, "{bad:?}");

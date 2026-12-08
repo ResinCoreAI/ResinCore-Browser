@@ -367,6 +367,10 @@ struct Channel {
     /// The renderer process group it lives in (design §16.5): its own site, or the group of
     /// the cookie-less site whose process it shares.
     group: String,
+    /// The renderer said its page animates (`FromRenderer::Animating`; ADR 0027).
+    animating: bool,
+    /// A `BeginFrame` was sent and not answered yet: at most one is in flight.
+    frame_pending: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1214,6 +1218,8 @@ impl Browser {
                 doc_url: String::new(),
                 site: site.to_owned(),
                 group,
+                animating: false,
+                frame_pending: false,
             },
         );
         let (w, h) = self.viewport();
@@ -1366,6 +1372,12 @@ impl Browser {
                 }
                 if let Some(c) = self.channels.get_mut(&id) {
                     c.ready = true;
+                }
+            }
+            FromRenderer::Animating(on) => {
+                if let Some(c) = self.channels.get_mut(&id) {
+                    c.animating = on;
+                    c.frame_pending = false;
                 }
             }
             FromRenderer::DidCommitNavigation { nav, url, title } => {
@@ -3010,6 +3022,7 @@ impl Browser {
     fn tick(&mut self, t: Monotonic) {
         self.now = t;
         self.freeze_idle();
+        self.begin_frame(t);
         let frame = t.0 / 50;
         if self
             .tabs
@@ -3024,6 +3037,29 @@ impl Browser {
             let r = PxRect::new(0, 0, self.size.width, chrome::TAB_STRIP_H);
             self.out.push(ShellEffect::Redraw(r));
         }
+    }
+
+    /// Send the active page's renderer a frame time while it animates (css-animations
+    /// design §4): one `BeginFrame` in flight at most; background tabs get none.
+    fn begin_frame(&mut self, t: Monotonic) {
+        let Some(r) = self.active_page_renderer() else {
+            return;
+        };
+        let Some(c) = self.channels.get_mut(&r) else {
+            return;
+        };
+        if !c.ready || !c.animating || c.frame_pending {
+            return;
+        }
+        c.frame_pending = true;
+        self.send_renderer(r, ToRenderer::BeginFrame { time_ms: t.0 });
+    }
+
+    /// `true` while the active page animates: the shell should tick at the frame rate.
+    pub fn wants_frames(&self) -> bool {
+        self.active_page_renderer()
+            .and_then(|r| self.channels.get(&r))
+            .is_some_and(|c| c.ready && c.animating)
     }
 
     fn layout(&self) -> (Layout, Vec<bool>) {

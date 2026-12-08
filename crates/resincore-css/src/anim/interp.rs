@@ -272,13 +272,9 @@ pub(crate) fn lerp_transform(a: &Transform, b: &Transform, t: f64) -> Transform 
                 skew: lerp(da.skew, db.skew, t),
             })
         }
-        _ => {
-            let mut l = [0i64; 4];
-            for i in 0..4 {
-                l[i] = lerp_i64(a.linear[i], b.linear[i], t).clamp(-10_000 * ONE, 10_000 * ONE);
-            }
-            l
-        }
+        _ => std::array::from_fn(|i| {
+            lerp_i64(a.linear[i], b.linear[i], t).clamp(-10_000 * ONE, 10_000 * ONE)
+        }),
     };
     Transform { linear, tx, ty }
 }

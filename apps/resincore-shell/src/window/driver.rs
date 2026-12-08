@@ -558,6 +558,12 @@ impl Driver {
         self.browser.tabs().iter().any(|t| t.loading)
     }
 
+    /// Whether the active page's CSS animations run (they need clock ticks at the frame
+    /// rate).
+    pub(crate) fn animating(&self) -> bool {
+        self.browser.wants_frames()
+    }
+
     /// Composite the damaged regions into the kept frame. Returns the frame and the regions to
     /// present: those regions (none when nothing changed), or the whole frame for an `expose`
     /// (the window system asked for the pixels again).

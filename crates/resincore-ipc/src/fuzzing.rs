@@ -218,6 +218,8 @@ pub fn sample_to_renderer() -> Vec<ToRenderer> {
         },
         ToRenderer::ImeCommit(s("日本")),
         ToRenderer::Shutdown,
+        ToRenderer::BeginFrame { time_ms: 0 },
+        ToRenderer::BeginFrame { time_ms: u64::MAX },
     ];
     for error in [
         ResourceError::Network,
@@ -326,6 +328,8 @@ pub fn sample_from_renderer() -> Vec<FromRenderer> {
         FromRenderer::SandboxStatus(SandboxReport::Full),
         FromRenderer::SandboxStatus(SandboxReport::Reduced(s("win32k"))),
         FromRenderer::SandboxStatus(SandboxReport::None),
+        FromRenderer::Animating(true),
+        FromRenderer::Animating(false),
     ];
     for (i, kind) in [
         ResourceKind::Stylesheet,

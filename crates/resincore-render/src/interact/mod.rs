@@ -237,9 +237,11 @@ impl Page {
 
     /// Restyle with the current element state and lay out again (incremental, WP-L4).
     pub(crate) fn restyle(&mut self) {
-        self.styles = self
+        let styles = self
             .engine
             .style_document_with_state(&self.doc, Some(&self.interact.css_state));
+        // Transitions start here (css-animations design §4).
+        self.set_base_styles(styles);
         self.rebuild_layout();
     }
 }

@@ -25,6 +25,7 @@
 //! regular ones); `font-family` does not select faces; decoration lines take the text colour;
 //! `<img>` is a box (design §1).
 
+mod anim;
 mod fonts;
 pub mod host;
 pub mod images;

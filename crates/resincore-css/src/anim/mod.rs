@@ -950,10 +950,8 @@ pub(crate) fn keyframes_name(items: &[Item], s: usize, e: usize) -> Option<Box<s
     let [k] = c.as_slice() else {
         return None;
     };
-    match animation_name(&items[*k])? {
-        Some(n) => Some(n),
-        None => None,
-    }
+    // `none` names no keyframes.
+    animation_name(&items[*k]).flatten()
 }
 
 /// The timing function of a keyframe's `animation-timing-function` items.
