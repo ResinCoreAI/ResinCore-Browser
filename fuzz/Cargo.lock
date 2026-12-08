@@ -628,6 +628,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "resincore-brotli"
+version = "0.2.0-beta.1"
+
+[[package]]
 name = "resincore-common"
 version = "0.2.0-beta.1"
 
@@ -665,6 +669,7 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "miniz_oxide 0.8.9",
+ "resincore-brotli",
  "resincore-common",
  "resincore-css",
  "resincore-dom",
@@ -796,7 +801,9 @@ version = "0.2.0-beta.1"
 name = "resincore-text"
 version = "0.2.0-beta.1"
 dependencies = [
+ "resincore-brotli",
  "resincore-common",
+ "resincore-inflate",
 ]
 
 [[package]]

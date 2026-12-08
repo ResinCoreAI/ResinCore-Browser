@@ -1,3 +1,8 @@
+Two licenses apply in this directory: `Ahem.ttf` and its WOFF/WOFF2 conversions (`Ahem.woff`,
+`Ahem.woff2`, `Ahem-hmtx.woff2`) are public domain as described below; `LexendZetta-latin.woff2`
+is under the SIL Open Font License 1.1, whose text with the copyright notice is
+`OFL-LexendZetta.txt`.
+
 Ahem.ttf is in the public domain. Its `name` table (record ID 0, copyright notice) reads:
 
   The Ahem font belongs to the public domain. In jurisdictions that do not recognize public

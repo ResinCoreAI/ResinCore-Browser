@@ -11,6 +11,9 @@ publish.workspace = true
 
 [dependencies]
 resincore-common.workspace = true
+# WOFF 1.0 (zlib) and WOFF 2.0 (brotli) web fonts.
+resincore-inflate.workspace = true
+resincore-brotli.workspace = true
 
 [dev-dependencies]
 resincore-testutil.workspace = true

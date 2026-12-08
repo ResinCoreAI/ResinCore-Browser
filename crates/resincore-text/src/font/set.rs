@@ -14,7 +14,11 @@
 //! 2. the phase-2 per-character fallback ([`FontSet::font_for`]): the script's order, then the
 //!    last resort faces.
 //!
-//! The first face that maps the character wins. If the requested weight or style is not
+//! The first face that maps the character wins. A web font face ([`FontSet::add_web_face`]) is
+//! matched by its `@font-face` family name and descriptors instead of its own `name` table, and
+//! only "maps" the characters of its `unicode-range` ([`FontSet::covers`]); all faces of a
+//! family that tie on style and weight are tried (the unicode-range subsets Google Fonts
+//! serves), the last defined first (CSS Fonts 4 §5.1, composite faces). If the requested weight or style is not
 //! available, the returned [`FontId`] carries synthesis bits ([`FontId::SYNTHETIC_BOLD`],
 //! [`FontId::SYNTHETIC_ITALIC`]) above the face index; [`FontSet::get`] ignores them, and the
 //! rasterizer emboldens or shears the outline (`resincore-gfx` `glyph.rs`, through
@@ -103,12 +107,37 @@ pub enum Family {
     Generic(GenericFamily),
 }
 
+/// How an `@font-face` rule describes a web font face ([`FontSet::add_web_face`]).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct FaceDescriptor {
+    /// The `font-family` the face is registered under.
+    pub family: Box<str>,
+    /// `font-weight` range, `min <= max`.
+    pub weight: (u16, u16),
+    /// `font-style` is `italic` or `oblique`.
+    pub italic: bool,
+    /// `unicode-range` as inclusive ranges; empty means every code point.
+    pub unicode_range: Vec<(u32, u32)>,
+}
+
+/// What [`FaceDescriptor`] says about a face, plus whether the face is a variable font.
+#[derive(Clone, Debug)]
+struct WebFace {
+    weight: (u16, u16),
+    italic: bool,
+    ranges: Box<[(u32, u32)]>,
+    variable: bool,
+}
+
 /// Faces plus a fallback order per script. Embedded faces are always tried last.
 #[derive(Clone, Debug, Default)]
 pub struct FontSet {
     fonts: Vec<Font>,
-    /// Family name of each face, ASCII-lowercased (empty if the face has none).
+    /// Family name of each face, ASCII-lowercased (empty if the face has none). For a web
+    /// face, its `@font-face` family.
     names: Vec<Box<str>>,
+    /// `@font-face` descriptors of each face (`None` for local and embedded faces).
+    web: Vec<Option<WebFace>>,
     order: Vec<(Script, Vec<FontId>)>,
     generic: Vec<(GenericFamily, Vec<FontId>)>,
     last_resort: Vec<FontId>,
@@ -152,7 +181,52 @@ impl FontSet {
             .unwrap_or_default();
         self.fonts.push(font);
         self.names.push(name);
+        self.web.push(None);
         Some(FontId(self.fonts.len() as u32 - 1))
+    }
+
+    /// Adds a web font face under its `@font-face` descriptors (the face's own family name,
+    /// weight and style are not used for matching). Returns its id, `None` when the set is full.
+    pub fn add_web_face(&mut self, font: Font, desc: &FaceDescriptor) -> Option<FontId> {
+        if self.fonts.len() >= MAX_FONTS_IN_SET {
+            return None;
+        }
+        let variable = font.is_variable();
+        self.fonts.push(font);
+        self.names
+            .push(desc.family.trim().to_ascii_lowercase().into_boxed_str());
+        let (a, b) = desc.weight;
+        self.web.push(Some(WebFace {
+            weight: (a.min(b), a.max(b)),
+            italic: desc.italic,
+            ranges: desc.unicode_range.clone().into_boxed_slice(),
+            variable,
+        }));
+        Some(FontId(self.fonts.len() as u32 - 1))
+    }
+
+    /// Whether face `id` can draw `ch`: its `cmap` maps it and, for a web face, `ch` is in its
+    /// `unicode-range`.
+    pub fn covers(&self, id: FontId, ch: char) -> bool {
+        let i = id.face().0 as usize;
+        let in_range = match self.web.get(i) {
+            Some(Some(w)) if !w.ranges.is_empty() => {
+                let cp = ch as u32;
+                w.ranges.iter().any(|&(a, b)| a <= cp && cp <= b)
+            }
+            _ => true,
+        };
+        in_range && self.fonts.get(i).is_some_and(|f| f.has_glyph(ch))
+    }
+
+    /// Weight and italic of face `i` for matching a request of `want`: the descriptor of a web
+    /// face (the requested weight clamped into its range), else the face's own.
+    fn face_style(&self, i: usize, want: u16) -> (u16, bool) {
+        match (self.web.get(i), self.fonts.get(i)) {
+            (Some(Some(w)), _) => (want.clamp(w.weight.0, w.weight.1), w.italic),
+            (_, Some(f)) => (f.weight(), f.is_italic()),
+            _ => (400, false),
+        }
     }
 
     /// The face for `id` (synthesis bits are ignored).
@@ -250,8 +324,16 @@ impl FontSet {
         for fam in families.iter().take(MAX_FAMILIES_MATCHED) {
             match fam {
                 Family::Named(name) => {
-                    if let Some(id) = self.best_named(name, weight, italic) {
-                        push(id, out);
+                    let before = out.len();
+                    self.best_named(name, weight, italic, out);
+                    // `best_named` may add a face another family already added.
+                    let mut i = before;
+                    while i < out.len() {
+                        if out[..before].contains(&out[i]) || out[before..i].contains(&out[i]) {
+                            out.remove(i);
+                        } else {
+                            i += 1;
+                        }
                     }
                 }
                 Family::Generic(g) => {
@@ -263,24 +345,58 @@ impl FontSet {
         }
     }
 
-    /// The face of family `name` that best matches `weight`/`italic` (CSS Fonts 4 §5.2: style
-    /// first, then weight), or `None` if no face has that family name.
-    fn best_named(&self, name: &str, weight: u16, italic: bool) -> Option<FontId> {
+    /// Appends the faces of family `name` that best match `weight`/`italic` (CSS Fonts 4 §5.2:
+    /// style first, then weight): one face for local fonts; for web faces every face that ties
+    /// (unicode-range subsets of one weight), the last added first. Nothing if no face has that
+    /// family name.
+    fn best_named(&self, name: &str, weight: u16, italic: bool, out: &mut Vec<FontId>) {
         let name = name.trim();
         if name.is_empty() {
-            return None;
+            return;
         }
-        let mut best: Option<((bool, u32), FontId)> = None;
-        for (i, (n, f)) in self.names.iter().zip(&self.fonts).enumerate() {
+        let mut best: Option<(bool, u32)> = None;
+        for (i, n) in self.names.iter().enumerate() {
             if !n.eq_ignore_ascii_case(name) {
                 continue;
             }
-            let key = (f.is_italic() != italic, weight_rank(weight, f.weight()));
-            if best.as_ref().is_none_or(|(k, _)| key < *k) {
-                best = Some((key, FontId(i as u32)));
+            let (w, it) = self.face_style(i, weight);
+            let key = (it != italic, weight_rank(weight, w));
+            if best.is_none_or(|k| key < k) {
+                best = Some(key);
             }
         }
-        best.map(|(_, id)| id)
+        let Some(best) = best else {
+            return;
+        };
+        let mut local_done = false;
+        for i in (0..self.names.len()).rev() {
+            if !self.names[i].eq_ignore_ascii_case(name) {
+                continue;
+            }
+            let (w, it) = self.face_style(i, weight);
+            if (it != italic, weight_rank(weight, w)) != best {
+                continue;
+            }
+            let web = matches!(self.web.get(i), Some(Some(_)));
+            if !web {
+                // Local faces: the first one added wins, as before.
+                local_done = true;
+                continue;
+            }
+            out.push(FontId(i as u32));
+        }
+        if local_done {
+            if let Some(i) = (0..self.names.len()).find(|&i| {
+                self.names[i].eq_ignore_ascii_case(name)
+                    && !matches!(self.web.get(i), Some(Some(_)))
+                    && {
+                        let (w, it) = self.face_style(i, weight);
+                        (it != italic, weight_rank(weight, w)) == best
+                    }
+            }) {
+                out.push(FontId(i as u32));
+            }
+        }
     }
 
     /// `id` with the synthesis bits that drawing it at `weight`/`italic` needs: bold when
@@ -290,8 +406,16 @@ impl FontSet {
         let Some(f) = self.get(id) else {
             return id.face();
         };
-        let bold = weight >= SYNTHETIC_BOLD_THRESHOLD && f.weight() < SYNTHETIC_BOLD_THRESHOLD;
-        id.with_synthesis(bold, italic && !f.is_italic())
+        let i = id.face().0 as usize;
+        // A web face is drawn as its descriptors say, except a variable font, which is drawn as
+        // its default instance (variations are not applied): its own weight decides.
+        let (have_weight, have_italic) = match self.web.get(i) {
+            Some(Some(w)) if w.variable => (f.weight(), w.italic || f.is_italic()),
+            Some(Some(_)) => self.face_style(i, weight),
+            _ => (f.weight(), f.is_italic()),
+        };
+        let bold = weight >= SYNTHETIC_BOLD_THRESHOLD && have_weight < SYNTHETIC_BOLD_THRESHOLD;
+        id.with_synthesis(bold, italic && !have_italic)
     }
 
     /// Face for `ch` (script `script`) given the faces of the `font-family` list (`matched`,
@@ -308,7 +432,7 @@ impl FontSet {
         let base = matched
             .iter()
             .copied()
-            .find(|id| self.get(*id).is_some_and(|f| f.has_glyph(ch)))
+            .find(|id| self.covers(*id, ch))
             .or_else(|| self.font_for(script, ch))?;
         Some(self.synthesize(base, weight, italic))
     }
@@ -320,7 +444,7 @@ impl FontSet {
         let base = matched
             .iter()
             .copied()
-            .find(|id| self.get(*id).is_some_and(|f| f.has_glyph(' ')))
+            .find(|id| self.covers(*id, ' '))
             .or_else(|| matched.first().copied())
             .or_else(|| self.font_for(Script::Latin, 'x'))?;
         Some(self.synthesize(base, weight, italic))
@@ -493,5 +617,57 @@ mod tests {
             order(700),
             vec![700, 800, 900, 600, 500, 400, 300, 200, 100]
         );
+    }
+
+    fn web(family: &str, weight: (u16, u16), ranges: &[(u32, u32)]) -> FaceDescriptor {
+        FaceDescriptor {
+            family: family.into(),
+            weight,
+            italic: false,
+            unicode_range: ranges.to_vec(),
+        }
+    }
+
+    #[test]
+    fn web_faces_match_by_descriptor_and_unicode_range() {
+        let ahem = crate::font::test_fonts::ahem().expect("Ahem");
+        let mut set = FontSet::with_embedded();
+        let upper = set
+            .add_web_face(ahem.clone(), &web("Web Face", (400, 400), &[(0x41, 0x5A)]))
+            .unwrap();
+        let lower = set
+            .add_web_face(ahem.clone(), &web("web face", (400, 400), &[(0x61, 0x7A)]))
+            .unwrap();
+        let bold = set
+            .add_web_face(ahem.clone(), &web("Web Face", (600, 900), &[]))
+            .unwrap();
+        let mut m = Vec::new();
+        let fam = [Family::Named("WEB FACE".into())];
+        set.match_families(&fam, 400, false, &mut m);
+        // Both subsets of the 400 face, the last defined first; not the 600–900 face.
+        assert_eq!(m, vec![lower, upper]);
+        assert_eq!(set.select(&m, 400, false, Script::Latin, 'A'), Some(upper));
+        assert_eq!(set.select(&m, 400, false, Script::Latin, 'a'), Some(lower));
+        // Outside both ranges: the fallback, even though Ahem has the glyph.
+        assert!(set.get(upper).unwrap().has_glyph('1'));
+        assert_eq!(
+            set.select(&m, 400, false, Script::Latin, '1'),
+            Some(FontId(0))
+        );
+        assert!(!set.covers(upper, 'a') && set.covers(lower, 'a'));
+        // The name in the font itself ("Ahem") does not select a web face.
+        set.match_families(&[Family::Named("Ahem".into())], 400, false, &mut m);
+        assert!(m.is_empty());
+        // 700 is inside the bold face's range: no synthetic bold although Ahem's own weight is
+        // 400 (the descriptor decides for static fonts).
+        set.match_families(&fam, 700, false, &mut m);
+        assert_eq!(m, vec![bold]);
+        assert_eq!(set.select(&m, 700, false, Script::Latin, '1'), Some(bold));
+        // 500 is between the faces: CSS picks the heavier one up to 500 first, then lighter.
+        set.match_families(&fam, 500, false, &mut m);
+        assert_eq!(m, vec![lower, upper]);
+        // `primary` needs a face that covers U+0020: none of the subsets does.
+        set.match_families(&fam, 400, false, &mut m);
+        assert_eq!(set.primary(&m, 400, false), Some(lower));
     }
 }
