@@ -92,6 +92,11 @@ panic = "abort"
 strip = "symbols"
 debug = false
 
+# Size over speed for cold code (phase-4 design §21 item 8 keeps the 12 MiB gate): the
+# generated Web API glue runs once per binding call, not in the interpreter loop.
+[profile.release.package.resincore-webapi]
+opt-level = "s"
+
 # Fast-to-build profile for CI benchmarks and local iteration.
 [profile.dev.package."*"]
 opt-level = 2
