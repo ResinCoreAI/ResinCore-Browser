@@ -47,6 +47,11 @@ impl ImageKeys for FragmentImages<'_> {
         let node = self.tree.fragments.get(fragment as usize)?.node?;
         self.images.image_key(node)
     }
+
+    fn background(&self, fragment: u32, layer: usize) -> Option<(u32, (u32, u32))> {
+        let node = self.tree.fragments.get(fragment as usize)?.node?;
+        self.images.background(node, layer)
+    }
 }
 
 impl Page {

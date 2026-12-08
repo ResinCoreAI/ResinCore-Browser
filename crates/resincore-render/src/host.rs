@@ -1018,6 +1018,7 @@ impl RendererHost {
         let title = document_title(&doc);
         let opts = LoadOptions {
             loader: &Loaded(&l.sheets),
+            base_url: Some(l.meta.url.as_str()),
             ..LoadOptions::default()
         };
         let mut page = Page::from_document_with(doc, self.viewport, &opts);

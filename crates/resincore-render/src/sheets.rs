@@ -137,6 +137,92 @@ pub fn collect_sheets(doc: &Document, loader: &dyn ResourceLoader) -> Vec<Collec
     out
 }
 
+/// `css` with every `url()` resolved against `base` (the style sheet's own URL), so the
+/// values mean the same once the sheet's rules are applied to a document at another URL.
+/// Comments and strings are skipped; `url(#fragment)` and unresolvable URLs stay as written.
+/// Returns `css` unchanged if the result would be much larger.
+pub fn absolutize_urls(css: &str, base: &resincore_url::Url) -> String {
+    let b = css.as_bytes();
+    let mut out = String::with_capacity(css.len() + css.len() / 8);
+    let mut i = 0;
+    let mut copied = 0;
+    while i < b.len() {
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i = css[i + 2..].find("*/").map_or(b.len(), |e| i + 2 + e + 2);
+            }
+            q @ (b'"' | b'\'') => {
+                i += 1;
+                while i < b.len() && b[i] != q && b[i] != b'\n' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+            }
+            b'u' | b'U'
+                if b.len() >= i + 4
+                    && b[i..i + 4].eq_ignore_ascii_case(b"url(")
+                    && (i == 0 || !is_ident_byte(b[i - 1])) =>
+            {
+                let start = i;
+                let mut j = i + 4;
+                while j < b.len() && b[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                let (value, end) = match b.get(j) {
+                    Some(&q @ (b'"' | b'\'')) => {
+                        let Some(close) = css[j + 1..].find(q as char).map(|e| j + 1 + e) else {
+                            break;
+                        };
+                        let mut k = close + 1;
+                        while k < b.len() && b[k].is_ascii_whitespace() {
+                            k += 1;
+                        }
+                        if b.get(k) != Some(&b')') {
+                            i = j;
+                            continue;
+                        }
+                        (&css[j + 1..close], k + 1)
+                    }
+                    _ => {
+                        let Some(close) = css[j..].find(')').map(|e| j + e) else {
+                            break;
+                        };
+                        (css[j..close].trim_end(), close + 1)
+                    }
+                };
+                i = end;
+                if value.starts_with('#') || value.contains('\\') || value.is_empty() {
+                    continue;
+                }
+                let Ok(abs) = base.join(value) else {
+                    continue;
+                };
+                out.push_str(&css[copied..start]);
+                out.push_str("url(\"");
+                for c in abs.as_str().chars() {
+                    if matches!(c, '"' | '\\' | '\n' | '\r') {
+                        out.push_str(&format!("\\{:x} ", c as u32));
+                    } else {
+                        out.push(c);
+                    }
+                }
+                out.push_str("\")");
+                copied = end;
+                if out.len() > css.len().saturating_mul(2) + (64 << 10) {
+                    return css.to_owned();
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    out.push_str(&css[copied.min(css.len())..]);
+    out
+}
+
+fn is_ident_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'-' || c == b'_' || c >= 0x80
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +256,26 @@ mod tests {
         .document;
         assert_eq!(collect(&doc, &One), ["p{color:red}", "b{}"]);
         assert_eq!(collect(&doc, &NoResources), ["b{}"]);
+    }
+
+    #[test]
+    fn urls_resolve_against_the_sheet() {
+        let base = resincore_url::Url::parse("https://a.test/css/site.css").unwrap();
+        let css = "a{background:URL( ../img/x.svg )} /* url(c.png) */ b{content:'url(d.png)'}\
+                   c{background-image:url(\"e f.png\"), url(#g), url(data:image/png;base64,AA)}\
+                   @import url('/print.css');";
+        let out = absolutize_urls(css, &base);
+        assert!(out.contains("url(\"https://a.test/img/x.svg\")"), "{out}");
+        assert!(out.contains("/* url(c.png) */"));
+        assert!(out.contains("'url(d.png)'"));
+        assert!(
+            out.contains("url(\"https://a.test/css/e%20f.png\")"),
+            "{out}"
+        );
+        assert!(out.contains("url(#g)"));
+        assert!(out.contains("url(\"data:image/png;base64,AA\")"));
+        assert!(out.contains("url(\"https://a.test/print.css\")"));
+        assert_eq!(absolutize_urls("a{b:url(x", &base), "a{b:url(x");
+        assert_eq!(absolutize_urls("x{y:nourl(a)}", &base), "x{y:nourl(a)}");
     }
 }

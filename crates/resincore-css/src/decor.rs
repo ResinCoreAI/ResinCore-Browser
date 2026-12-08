@@ -8,9 +8,10 @@
 //!
 //! Supported: `linear-gradient()`, `radial-gradient()` and their `repeating-` forms with
 //! color stops (one or two positions each; transition hints are ignored), several layers
-//! (the `background` shorthand's layers too); `url()` layers are kept as nothing (no
-//! background images yet). `conic-gradient()` and interpolation color spaces (`in oklab`) are
-//! not supported: such a layer draws nothing.
+//! (the `background` shorthand's layers too); `url()` layers ([`Gradient::Image`]) with
+//! `background-position`, `background-size` and `background-repeat` (longhands, or the
+//! shorthand's components of the same layer). `conic-gradient()`, `image-set()` and
+//! interpolation color spaces (`in oklab`) are not supported: such a layer draws nothing.
 
 use std::sync::{Arc, OnceLock};
 
@@ -65,9 +66,54 @@ pub enum RadialSize {
     Radii(Length, Length),
 }
 
-/// One gradient image.
+/// `background-repeat` along one axis (`space` and `round` repeat like `repeat`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Repeat {
+    /// `repeat` (also `space` and `round`).
+    #[default]
+    Repeat,
+    /// `no-repeat`.
+    NoRepeat,
+}
+
+/// `background-size`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BgSize {
+    /// `cover`.
+    Cover,
+    /// `contain`.
+    Contain,
+    /// Width and height; `Length::Auto` is `auto`.
+    Explicit(Length, Length),
+}
+
+impl Default for BgSize {
+    fn default() -> Self {
+        BgSize::Explicit(Length::Auto, Length::Auto)
+    }
+}
+
+/// A `url()` background layer and how it is placed.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BgImage {
+    /// The URL as written (relative URLs resolve against the document).
+    pub url: Arc<str>,
+    /// `background-position` (x, y), percentages of the room left by the image.
+    pub position: [Length; 2],
+    /// `background-size`.
+    pub size: BgSize,
+    /// `background-repeat` (x, y).
+    pub repeat: [Repeat; 2],
+}
+
+/// Most bytes of a background URL kept (longer ones draw nothing).
+pub const MAX_URL: usize = 8192;
+
+/// One background image layer: a gradient or a `url()` image.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Gradient {
+    /// `url()`.
+    Image(Arc<BgImage>),
     /// `linear-gradient()`.
     Linear {
         /// Direction.
@@ -208,6 +254,8 @@ pub(crate) fn parse_images(
         }
         let mut image = None;
         let mut found = false;
+        // Shorthand components other than the image (position, size, repeat, ...).
+        let mut rest = Vec::new();
         for &k in &layer {
             let it = &items[k];
             match it {
@@ -221,8 +269,8 @@ pub(crate) fn parse_images(
                         "repeating-linear-gradient" => Some(linear(items, k, true, len, color)),
                         "radial-gradient" => Some(radial(items, k, false, len, color)),
                         "repeating-radial-gradient" => Some(radial(items, k, true, len, color)),
-                        "url"
-                        | "conic-gradient"
+                        "url" => Some(url_function(items, k).and_then(url_layer)),
+                        "conic-gradient"
                         | "repeating-conic-gradient"
                         | "image-set"
                         | "-webkit-image-set"
@@ -242,14 +290,26 @@ pub(crate) fn parse_images(
                             found = true;
                         }
                         Some(_) => return None,
-                        None if shorthand => {}
+                        None if shorthand => rest.push(k),
                         None => return None,
                     }
                 }
-                Item::Token(Token::Url(_)) if !found => found = true,
+                Item::Token(Token::Url(u)) if !found => {
+                    image = url_layer(u);
+                    found = true;
+                }
                 _ if is_ident(items, k, "none") && !found => found = true,
-                _ if shorthand => {}
+                _ if shorthand => rest.push(k),
                 _ => return None,
+            }
+        }
+        if shorthand {
+            if let Some(Gradient::Image(bg)) = &mut image {
+                let g = layer_geometry(items, &rest, len);
+                let bg = Arc::make_mut(bg);
+                bg.position = g.position;
+                bg.size = g.size;
+                bg.repeat = g.repeat;
             }
         }
         if !found && !shorthand {
@@ -314,6 +374,304 @@ fn stops(
         return None;
     }
     Some(Arc::from(out))
+}
+
+/// The URL of a `url("...")` function (its first string), if any.
+fn url_function(items: &[Item], k: usize) -> Option<&str> {
+    let (s, e) = crate::syntax::block_contents(items, k);
+    comps(items, s, e)
+        .into_iter()
+        .find_map(|j| match &items[j] {
+            Item::Token(Token::String(v)) => Some(&**v),
+            _ => None,
+        })
+}
+
+/// A `url()` layer with the initial position, size and repeat; `None` (draws nothing) for an
+/// empty or overlong URL.
+fn url_layer(url: &str) -> Option<Gradient> {
+    let url = url.trim();
+    (!url.is_empty() && url.len() <= MAX_URL).then(|| {
+        Gradient::Image(Arc::new(BgImage {
+            url: Arc::from(url),
+            position: [Length::Percent(0), Length::Percent(0)],
+            size: BgSize::default(),
+            repeat: [Repeat::Repeat; 2],
+        }))
+    })
+}
+
+/// Position, size and repeat of one layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LayerGeometry {
+    pub(crate) position: [Length; 2],
+    pub(crate) size: BgSize,
+    pub(crate) repeat: [Repeat; 2],
+}
+
+/// The position, size and repeat among the components `c` of a `background` shorthand
+/// layer (`<position> [ / <size> ]? || <repeat-style>`, other components ignored); what is
+/// missing or not understood keeps its initial value.
+fn layer_geometry(items: &[Item], c: &[usize], len: LenFn<'_>) -> LayerGeometry {
+    let slash = c
+        .iter()
+        .position(|&k| matches!(items[k], Item::Token(Token::Delim('/'))));
+    let (before, after) = match slash {
+        Some(p) => (&c[..p], &c[p + 1..]),
+        None => (c, &c[c.len()..]),
+    };
+    let mut pos = Vec::new();
+    let mut rep = Vec::new();
+    for &k in before {
+        if position_part(items, k, len).is_some() {
+            pos.push(k);
+        } else if repeat_word(items, k).is_some() {
+            rep.push(k);
+        }
+    }
+    let mut size_parts = Vec::new();
+    for &k in after {
+        if size_part(items, k, len).is_some() && size_parts.len() < 2 {
+            size_parts.push(k);
+        } else if repeat_word(items, k).is_some() {
+            rep.push(k);
+        }
+    }
+    LayerGeometry {
+        position: bg_position(items, &pos, len).unwrap_or([Length::Percent(0), Length::Percent(0)]),
+        size: size(items, &size_parts, len).unwrap_or_default(),
+        repeat: repeat(items, &rep).unwrap_or([Repeat::Repeat; 2]),
+    }
+}
+
+/// A `background-repeat` keyword: (x, y) for one word.
+fn repeat_word(items: &[Item], k: usize) -> Option<[Repeat; 2]> {
+    use Repeat::{NoRepeat, Repeat as R};
+    Some(match ident(items, k)?.to_ascii_lowercase().as_str() {
+        "repeat" | "space" | "round" => [R, R],
+        "no-repeat" => [NoRepeat, NoRepeat],
+        "repeat-x" => [R, NoRepeat],
+        "repeat-y" => [NoRepeat, R],
+        _ => return None,
+    })
+}
+
+/// `<repeat-style>` from one or two keywords.
+fn repeat(items: &[Item], c: &[usize]) -> Option<[Repeat; 2]> {
+    match c {
+        [k] => repeat_word(items, *k),
+        [a, b] => {
+            let one = |k: usize| match ident(items, k)?.to_ascii_lowercase().as_str() {
+                "repeat" | "space" | "round" => Some(Repeat::Repeat),
+                "no-repeat" => Some(Repeat::NoRepeat),
+                _ => None,
+            };
+            Some([one(*a)?, one(*b)?])
+        }
+        _ => None,
+    }
+}
+
+/// A position component: a keyword (with its axis: 0 x, 1 y, 2 either) or a length.
+fn position_part(items: &[Item], k: usize, len: LenFn<'_>) -> Option<(u8, Length)> {
+    if let Some(w) = ident(items, k) {
+        let pct = |p: i32| Length::Percent(p * 64);
+        return Some(match w.to_ascii_lowercase().as_str() {
+            "left" => (0, pct(0)),
+            "right" => (0, pct(100)),
+            "top" => (1, pct(0)),
+            "bottom" => (1, pct(100)),
+            "center" => (2, pct(50)),
+            _ => return None,
+        });
+    }
+    len(items, k).map(|l| (2, l))
+}
+
+/// `<bg-position>` from one to four components (x, y).
+fn bg_position(items: &[Item], c: &[usize], len: LenFn<'_>) -> Option<[Length; 2]> {
+    let parts: Vec<(u8, Length, bool)> = c
+        .iter()
+        .map(|&k| {
+            position_part(items, k, len).map(|(axis, l)| (axis, l, ident(items, k).is_some()))
+        })
+        .collect::<Option<_>>()?;
+    let center = Length::Percent(50 * 64);
+    match parts.as_slice() {
+        [] => None,
+        [(axis, l, _)] => Some(if *axis == 1 {
+            [center, *l]
+        } else {
+            [*l, center]
+        }),
+        [(a0, l0, _), (a1, l1, _)] => {
+            if *a0 == 1 || *a1 == 0 {
+                // `top left`, `center left`: y first. Two keywords of one axis are invalid.
+                (*a0 != 0 && *a1 != 1).then_some([*l1, *l0])
+            } else {
+                Some([*l0, *l1])
+            }
+        }
+        _ => {
+            // Edge offsets: `right 10px bottom 5px`, `left 4px top`, ...
+            let mut out = [center, center];
+            let mut i = 0;
+            while i < parts.len() {
+                let (axis, l, kw) = parts[i];
+                if !kw {
+                    return None;
+                }
+                let offset = match parts.get(i + 1) {
+                    Some(&(_, o, false)) => {
+                        i += 1;
+                        Some(o)
+                    }
+                    _ => None,
+                };
+                let far = l == Length::Percent(100 * 64);
+                let v = match offset {
+                    None => l,
+                    Some(o) if far => match o {
+                        Length::Px(p) => Length::Calc(-p, 100 * 64),
+                        Length::Percent(p) => Length::Percent(100 * 64 - p),
+                        Length::Calc(p, q) => Length::Calc(-p, 100 * 64 - q),
+                        Length::Auto => return None,
+                    },
+                    Some(o) => o,
+                };
+                let slot = if axis == 2 {
+                    usize::from(out[0] != center)
+                } else {
+                    usize::from(axis)
+                };
+                out[slot.min(1)] = v;
+                i += 1;
+            }
+            Some(out)
+        }
+    }
+}
+
+/// A size component: `auto`, `cover`, `contain` or a non-negative length.
+fn size_part(items: &[Item], k: usize, len: LenFn<'_>) -> Option<BgSize> {
+    if let Some(w) = ident(items, k) {
+        return match w.to_ascii_lowercase().as_str() {
+            "cover" => Some(BgSize::Cover),
+            "contain" => Some(BgSize::Contain),
+            "auto" => Some(BgSize::default()),
+            _ => None,
+        };
+    }
+    let l = len(items, k)?;
+    match l {
+        Length::Px(v) | Length::Percent(v) if v < 0 => None,
+        _ => Some(BgSize::Explicit(l, Length::Auto)),
+    }
+}
+
+/// `<bg-size>` from one or two components.
+fn size(items: &[Item], c: &[usize], len: LenFn<'_>) -> Option<BgSize> {
+    match c {
+        [k] => size_part(items, *k, len),
+        [a, b] => {
+            let w = match size_part(items, *a, len)? {
+                BgSize::Explicit(w, _) => w,
+                _ => return None,
+            };
+            let h = match size_part(items, *b, len)? {
+                BgSize::Explicit(h, _) => h,
+                _ => return None,
+            };
+            Some(BgSize::Explicit(w, h))
+        }
+        _ => None,
+    }
+}
+
+/// Which background longhand a comma list is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BgLonghand {
+    /// `background-position`.
+    Position,
+    /// `background-size`.
+    Size,
+    /// `background-repeat`.
+    Repeat,
+}
+
+/// One value per layer of `background-position`, `-size` or `-repeat` (`None` if invalid).
+pub(crate) fn parse_bg_longhand(
+    which: BgLonghand,
+    items: &[Item],
+    s: usize,
+    e: usize,
+    len: LenFn<'_>,
+) -> Option<Vec<LayerGeometry>> {
+    let c = comps(items, s, e);
+    if c.is_empty() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for layer in groups(items, &c) {
+        let mut g = LayerGeometry {
+            position: [Length::Percent(0), Length::Percent(0)],
+            size: BgSize::default(),
+            repeat: [Repeat::Repeat; 2],
+        };
+        match which {
+            BgLonghand::Position => g.position = bg_position(items, &layer, len)?,
+            BgLonghand::Size => g.size = size(items, &layer, len)?,
+            BgLonghand::Repeat => g.repeat = repeat(items, &layer)?,
+        }
+        if out.len() < MAX_LAYERS {
+            out.push(g);
+        }
+    }
+    Some(out)
+}
+
+/// Applies longhand values to the `url()` layers of `layers` (value `i % n` to layer `i`).
+pub(crate) fn apply_bg_longhand(
+    layers: &[Option<Gradient>],
+    which: BgLonghand,
+    values: &[LayerGeometry],
+) -> Option<Arc<[Option<Gradient>]>> {
+    if values.is_empty() || !layers.iter().any(|l| matches!(l, Some(Gradient::Image(_)))) {
+        return None;
+    }
+    let out: Vec<Option<Gradient>> = layers
+        .iter()
+        .enumerate()
+        .map(|(i, l)| match l {
+            Some(Gradient::Image(bg)) => {
+                let v = values[i % values.len()];
+                let mut bg = (**bg).clone();
+                match which {
+                    BgLonghand::Position => bg.position = v.position,
+                    BgLonghand::Size => bg.size = v.size,
+                    BgLonghand::Repeat => bg.repeat = v.repeat,
+                }
+                Some(Gradient::Image(Arc::new(bg)))
+            }
+            other => other.clone(),
+        })
+        .collect();
+    Some(Arc::from(out))
+}
+
+/// The position, size and repeat of each `url()` layer in `layers` (for `inherit`).
+pub(crate) fn url_layer_geometry(layers: &[Option<Gradient>]) -> Vec<LayerGeometry> {
+    layers
+        .iter()
+        .filter_map(|l| match l {
+            Some(Gradient::Image(bg)) => Some(LayerGeometry {
+                position: bg.position,
+                size: bg.size,
+                repeat: bg.repeat,
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// `linear-gradient([<angle> | to <side-or-corner>]? , <color-stop-list>)`.
@@ -751,13 +1109,79 @@ mod tests {
                 ..
             })
         ));
-        assert!(
-            images("url(a.png), none", false)
-                .unwrap()
-                .iter()
-                .all(Option::is_none)
-        );
+        let g = images("url(a.png), none", false).unwrap();
+        assert!(matches!(&g[0], Some(Gradient::Image(bg)) if &*bg.url == "a.png"));
+        assert!(g[1].is_none());
         assert!(images("red", false).is_none());
+    }
+
+    fn bg(src: &str) -> BgImage {
+        match images(src, true).unwrap().into_iter().next() {
+            Some(Some(Gradient::Image(b))) => (*b).clone(),
+            other => panic!("{src}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn url_layers_in_the_shorthand() {
+        let pct = |p: i32| Length::Percent(p * 64);
+        let b = bg("url('i.svg') no-repeat right 2px bottom / 10px auto #fff");
+        assert_eq!(&*b.url, "i.svg");
+        assert_eq!(b.repeat, [Repeat::NoRepeat; 2]);
+        assert_eq!(b.position, [Length::Calc(-2 * 64, 100 * 64), pct(100)]);
+        assert_eq!(b.size, BgSize::Explicit(Length::Px(10 * 64), Length::Auto));
+        let b = bg("center / cover url(x.png) repeat-x");
+        assert_eq!(b.position, [pct(50), pct(50)]);
+        assert_eq!(b.size, BgSize::Cover);
+        assert_eq!(b.repeat, [Repeat::Repeat, Repeat::NoRepeat]);
+        let b = bg("url(x.png) top left");
+        assert_eq!(b.position, [pct(0), pct(0)]);
+        let b = bg("url(x.png) bottom");
+        assert_eq!(b.position, [pct(50), pct(100)]);
+        let b = bg("url(x.png)");
+        assert_eq!(b.position, [pct(0), pct(0)]);
+        assert_eq!(b.size, BgSize::default());
+        assert_eq!(b.repeat, [Repeat::Repeat; 2]);
+        // An empty URL draws nothing.
+        assert_eq!(images("url('')", true).unwrap(), vec![None]);
+    }
+
+    #[test]
+    fn placement_longhands() {
+        let (items, _) = tokenize_items("10px 20%, left top", 4096, 16);
+        let v = parse_bg_longhand(BgLonghand::Position, &items, 0, items.len(), &len).unwrap();
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0].position, [Length::Px(640), Length::Percent(20 * 64)]);
+        let (items, _) = tokenize_items("contain, 5px 6px", 4096, 16);
+        let v = parse_bg_longhand(BgLonghand::Size, &items, 0, items.len(), &len).unwrap();
+        assert_eq!(v[0].size, BgSize::Contain);
+        assert_eq!(
+            v[1].size,
+            BgSize::Explicit(Length::Px(320), Length::Px(384))
+        );
+        let (items, _) = tokenize_items("-1px", 4096, 16);
+        assert!(parse_bg_longhand(BgLonghand::Size, &items, 0, items.len(), &len).is_none());
+        for bad in ["cover cover", "top bottom", "repeat no-repeat repeat", ""] {
+            let (items, _) = tokenize_items(bad, 4096, 16);
+            let all = [BgLonghand::Position, BgLonghand::Size, BgLonghand::Repeat];
+            assert!(
+                all.iter()
+                    .all(|w| parse_bg_longhand(*w, &items, 0, items.len(), &len).is_none()),
+                "{bad}"
+            );
+        }
+        let layers = images("url(a.png), linear-gradient(red, blue), url(b.png)", false).unwrap();
+        let (items, _) = tokenize_items("no-repeat", 4096, 16);
+        let v = parse_bg_longhand(BgLonghand::Repeat, &items, 0, items.len(), &len).unwrap();
+        let out = apply_bg_longhand(&layers, BgLonghand::Repeat, &v).unwrap();
+        for i in [0, 2] {
+            let Some(Gradient::Image(b)) = &out[i] else {
+                panic!()
+            };
+            assert_eq!(b.repeat, [Repeat::NoRepeat; 2]);
+        }
+        assert!(matches!(out[1], Some(Gradient::Linear { .. })));
+        assert!(apply_bg_longhand(&layers[1..2], BgLonghand::Repeat, &v).is_none());
     }
 
     #[test]

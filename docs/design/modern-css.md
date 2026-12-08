@@ -67,7 +67,7 @@ snapshot ของสองหน้า (HTML ที่ลบ `<script>` ออ�
 
 ## 5. Box decoration
 
-- `background-image` (และชั้นภาพใน shorthand `background`): `linear-gradient`, `radial-gradient` และแบบ `repeating-` · color stop หนึ่งหรือสองตำแหน่ง (transition hint ถูกข้าม) · `url()`, `conic-gradient` และ `in <space>` ไม่วาดอะไร
+- `background-image` (และชั้นภาพใน shorthand `background`): `linear-gradient`, `radial-gradient` และแบบ `repeating-` · color stop หนึ่งหรือสองตำแหน่ง (transition hint ถูกข้าม) · `url()` วาดเป็นภาพ (PNG/JPEG/GIF/WebP/SVG) พร้อม `background-position`, `background-size`, `background-repeat` (longhand หรือส่วนของ shorthand; `space`/`round` ทำงานเหมือน `repeat`, ตัดที่ border box มุมไม่โค้ง) · `conic-gradient` และ `in <space>` ไม่วาดอะไร
 - `box-shadow` ทั้ง outer และ `inset` (blur ด้วย box blur สามรอบ ≈ gaussian), `border-radius` และ longhand สี่มุม (ค่าแนวนอน/แนวตั้งแยกกัน)
 - ทางเดินข้อมูล: `ComputedStyle` → `BoxDecor::of` → side table `StyleSource::box_decor` → `FragmentTree.decor` → `BoxStyle.decor` (`Option<Arc<BoxDecor>>`) → display-list item ใหม่ `FillRounded`, `Gradient`, `RoundedBorder`, `Shadow` (tag 13–16, validate แล้ว)
 - ลำดับวาดใน box: shadow ภายนอก → พื้นหลัง (โค้งถ้ามี radius) → gradient (ชั้นล่างก่อน, พื้นที่วางคือ padding box) → shadow `inset` → เส้นขอบ

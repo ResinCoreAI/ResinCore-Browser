@@ -122,6 +122,14 @@ pub trait ImageKeys {
     /// The `Item::Image` key of fragment `fragment` (one with [`PaintView::image`]), or `None`
     /// to draw nothing.
     fn image_key(&self, fragment: u32) -> Option<u32>;
+
+    /// The `Item::Image` key and natural size (CSS px) of the `url()` image of background
+    /// layer `layer` (index into `BoxDecor::images`, top first) of fragment `fragment`, once
+    /// it can be drawn.
+    fn background(&self, fragment: u32, layer: usize) -> Option<(u32, (u32, u32))> {
+        let _ = (fragment, layer);
+        None
+    }
 }
 
 /// No images.

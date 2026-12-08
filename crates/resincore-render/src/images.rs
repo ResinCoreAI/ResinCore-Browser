@@ -21,6 +21,8 @@
 use std::collections::HashMap;
 
 use resincore_common::atoms;
+use resincore_css::Styles;
+use resincore_css::decor::Gradient;
 use resincore_dom::{Document, NodeId};
 use resincore_image::{Bitmap, Limits};
 use resincore_ipc::renderer::ResourceError;
@@ -41,6 +43,8 @@ pub const MAX_ENCODED_BYTES: usize = 64 << 20;
 /// Most decoded pixel bytes one page keeps. Until lazy decoding lands (design §7: 6 MB per
 /// tab with viewport-based eviction) this is the only page-level budget.
 pub const MAX_PAGE_DECODED_BYTES: usize = 256 << 20;
+/// Elements whose computed style is looked at for `url()` backgrounds.
+pub const MAX_STYLED_ELEMENTS: usize = 200_000;
 /// Longest URL requested (the IPC limit, `resincore_ipc::renderer::MAX_URL`).
 const MAX_URL: usize = resincore_ipc::renderer::MAX_URL;
 
@@ -78,6 +82,8 @@ pub struct ImageState {
     entries: Vec<Entry>,
     by_url: HashMap<String, u32>,
     by_node: HashMap<NodeId, u32>,
+    /// `url()` background layers: (element, layer index) → image key.
+    by_background: HashMap<(NodeId, usize), u32>,
     by_req: HashMap<ReqId, u32>,
     next_req: u32,
     decoded_bytes: usize,
@@ -90,6 +96,17 @@ impl ImageState {
         let key = *self.by_node.get(&node)?;
         match self.entries.get(key as usize)?.status {
             Status::Ready(_) => Some(key),
+            _ => None,
+        }
+    }
+
+    /// The image key and natural size of background layer `layer` of element `node`, once
+    /// it can be drawn.
+    pub fn background(&self, node: NodeId, layer: usize) -> Option<(u32, (u32, u32))> {
+        let key = *self.by_background.get(&(node, layer))?;
+        let e = self.entries.get(key as usize)?;
+        match e.status {
+            Status::Ready(_) => Some((key, e.natural?)),
             _ => None,
         }
     }
@@ -141,8 +158,9 @@ impl ImageState {
         }
     }
 
-    /// Walks `doc` for `<img src>` and creates entries for new URLs.
-    fn scan(&mut self, doc: &Document) {
+    /// Walks `doc` for `<img src>` and `url()` backgrounds (in `styles`) and creates entries
+    /// for new URLs.
+    fn scan(&mut self, doc: &Document, styles: &Styles) {
         if self.scanned {
             return;
         }
@@ -170,42 +188,72 @@ impl ImageState {
             if src.is_empty() {
                 continue;
             }
-            let url = match &base {
-                Some(b) => b.join(src),
-                None => Url::parse(src),
-            };
-            let Ok(url) = url else {
+            let Some(key) = self.entry_for(base.as_ref(), src) else {
                 continue;
-            };
-            if !matches!(url.scheme(), "http" | "https" | "file" | "data") {
-                continue;
-            }
-            let url = url.as_str_without_fragment().to_owned();
-            if url.len() > MAX_URL {
-                continue;
-            }
-            let key = match self.by_url.get(&url) {
-                Some(&k) => k,
-                None => {
-                    if self.entries.len() >= MAX_IMAGES {
-                        continue;
-                    }
-                    let k = self.entries.len() as u32;
-                    self.next_req = self.next_req.wrapping_add(1);
-                    let req = ReqId(self.next_req);
-                    self.entries.push(Entry {
-                        url: url.clone(),
-                        req,
-                        status: Status::Pending,
-                        natural: None,
-                    });
-                    self.by_url.insert(url, k);
-                    self.by_req.insert(req, k);
-                    k
-                }
             };
             self.by_node.insert(node.id(), key);
         }
+        // `url()` background layers of every element's computed style.
+        let mut elements = 0usize;
+        for node in root.descendants() {
+            if node.kind() != resincore_dom::NodeKind::Element {
+                continue;
+            }
+            elements += 1;
+            if elements > MAX_STYLED_ELEMENTS {
+                break;
+            }
+            let Some(cs) = styles.get(node.id()) else {
+                continue;
+            };
+            for (layer, g) in cs.background_image.iter().enumerate() {
+                let Some(Gradient::Image(bg)) = g else {
+                    continue;
+                };
+                if self.by_background.contains_key(&(node.id(), layer)) {
+                    continue;
+                }
+                if let Some(key) = self.entry_for(base.as_ref(), bg.url.trim_matches(is_html_space))
+                {
+                    self.by_background.insert((node.id(), layer), key);
+                }
+            }
+        }
+    }
+
+    /// The entry for `src` resolved against `base` (created, pending, when new); `None` for
+    /// an unusable URL or when [`MAX_IMAGES`] are already tracked.
+    fn entry_for(&mut self, base: Option<&Url>, src: &str) -> Option<u32> {
+        let url = match base {
+            Some(b) => b.join(src),
+            None => Url::parse(src),
+        }
+        .ok()?;
+        if !matches!(url.scheme(), "http" | "https" | "file" | "data") {
+            return None;
+        }
+        let url = url.as_str_without_fragment().to_owned();
+        if url.len() > MAX_URL {
+            return None;
+        }
+        if let Some(&k) = self.by_url.get(&url) {
+            return Some(k);
+        }
+        if self.entries.len() >= MAX_IMAGES {
+            return None;
+        }
+        let k = self.entries.len() as u32;
+        self.next_req = self.next_req.wrapping_add(1);
+        let req = ReqId(self.next_req);
+        self.entries.push(Entry {
+            url: url.clone(),
+            req,
+            status: Status::Pending,
+            natural: None,
+        });
+        self.by_url.insert(url, k);
+        self.by_req.insert(req, k);
+        Some(k)
     }
 
     /// Decodes `bytes` as the image at `url` without a request (the body of an image document,
@@ -268,6 +316,18 @@ impl ImageState {
                 return false;
             }
         };
+        if resincore_svg::sniff(bytes) {
+            let (natural, bitmap) = decode_svg(bytes);
+            entry.natural = natural;
+            match bitmap {
+                Some(b) if self.decoded_bytes + b.byte_len() <= MAX_PAGE_DECODED_BYTES => {
+                    self.decoded_bytes += b.byte_len();
+                    entry.status = Status::Ready(b);
+                }
+                _ => entry.status = Status::Failed,
+            }
+            return true;
+        }
         entry.natural = resincore_image::probe(bytes)
             .ok()
             .map(|info| (info.width, info.height));
@@ -320,6 +380,25 @@ impl ImageState {
         }
         out
     }
+}
+
+/// An SVG image: its size in CSS pixels (rounded) and its pixels at that size, scaled down to
+/// the SVG limits when larger (layout keeps the CSS size; the bitmap is stretched to it).
+fn decode_svg(bytes: &[u8]) -> (Option<(u32, u32)>, Option<Bitmap>) {
+    let limits = resincore_svg::Limits::default();
+    let Ok(svg) = resincore_svg::Svg::parse(bytes, &limits) else {
+        return (None, None);
+    };
+    let (w, h) = svg.size();
+    let round = |v: f64| v.round().clamp(1.0, f64::from(i32::MAX / PX)) as u32;
+    let natural = (round(w), round(h));
+    let (pw, ph) = svg.pixel_size(&limits);
+    let bitmap = svg.render(pw, ph, &limits).ok().map(|img| Bitmap {
+        width: img.width,
+        height: img.height,
+        rgba: img.rgba,
+    });
+    (Some(natural), bitmap)
 }
 
 /// HTML's ASCII whitespace.
@@ -379,7 +458,7 @@ impl Page {
     /// fonts, see [`crate::webfonts`]; style sheets move here when the shell's loader moves behind the browser). Each request is returned
     /// once.
     pub fn pending_resources(&mut self) -> Vec<PageOutput> {
-        self.images.scan(&self.doc);
+        self.images.scan(&self.doc, &self.styles);
         let mut out = self.images.take_requests();
         out.extend(self.web_font_requests());
         out
@@ -494,6 +573,68 @@ mod tests {
         assert_ne!(reqs[0].0, reqs[1].0);
         assert!(page.pending_resources().is_empty());
         assert_eq!(page.images().outstanding(), 3);
+    }
+
+    #[test]
+    fn svg_images_render_at_their_css_size() {
+        let mut page = Page::load(
+            r#"<img src="a.svg"><img src="big.svg"><img src="bad.svg">"#,
+            Viewport::new(100, 100),
+        );
+        page.set_image_base_url("http://x.test/");
+        let reqs = requests(&page.pending_resources());
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 1" width="4">
+            <rect width="1" height="1" fill="red"/></svg>"#;
+        page.resource_arrived(reqs[0].0, Ok(svg));
+        page.resource_arrived(reqs[1].0, Ok(b"<svg width='100000' height='10'/>"));
+        page.resource_arrived(reqs[2].0, Ok(b"<svg><rect"));
+        let (n0, n1) = (img_node(&page, 0), img_node(&page, 1));
+        assert_eq!(page.images().intrinsic_size(n0), Some((4, 2)));
+        let key = page.images().image_key(n0).expect("drawn");
+        let px = resincore_gfx::ImageSource::image(page.images(), key).expect("pixels");
+        assert_eq!((px.width, px.height), (4, 2));
+        assert_eq!(&px.rgba[..4], &[255, 0, 0, 255]);
+        assert_eq!(&px.rgba[8..12], &[0, 0, 0, 0]);
+        // Over the side limit: the CSS size stays, the bitmap is smaller.
+        assert_eq!(page.images().intrinsic_size(n1), Some((100_000, 10)));
+        let key = page.images().image_key(n1).expect("drawn");
+        let px = resincore_gfx::ImageSource::image(page.images(), key).expect("pixels");
+        assert_eq!(px.width, 8192);
+        // An unclosed document still has a root: it draws (nothing).
+        assert!(page.images().image_key(img_node(&page, 2)).is_some());
+    }
+
+    #[test]
+    fn css_background_images_are_placed_sized_and_tiled() {
+        let html = r#"<body style="margin:0">
+            <div style="width:30px;height:20px;background:url(a.svg) no-repeat right 2px bottom / 10px 10px"></div>
+            <div style="width:12px;height:5px;background-image:url('a.svg');background-size:5px"></div>
+            <div style="width:12px;height:5px;background-image:url(a.svg);background-size:5px;background-repeat:no-repeat;background-position:center"></div>"#;
+        let mut page = Page::load(html, Viewport::new(40, 40));
+        page.set_image_base_url("http://x.test/");
+        let reqs = requests(&page.pending_resources());
+        assert_eq!(reqs.len(), 1, "one URL, shared by the layers");
+        assert_eq!(reqs[0].1, "http://x.test/a.svg");
+        let svg = br#"<svg viewBox="0 0 1 1" width="4" height="4"><rect width="1" height="1" fill="red"/></svg>"#;
+        page.resource_arrived(reqs[0].0, Ok(svg));
+        let mut canvas = Canvas::new(40, 40).unwrap();
+        canvas.fill(resincore_gfx::Rgba::WHITE);
+        page.paint(0, PxRect::new(0, 0, 40, 40), &mut canvas);
+        let red = Some(0xFFFF_0000);
+        // First box: one 10×10 tile at x 18..28, y 10..20.
+        assert_eq!(canvas.pixel(20, 15), red);
+        assert_eq!(canvas.pixel(27, 19), red);
+        assert_ne!(canvas.pixel(17, 15), red);
+        assert_ne!(canvas.pixel(29, 15), red);
+        assert_ne!(canvas.pixel(20, 9), red);
+        // Second box (y 20..25): tiles at 0, 5, 10, clipped at 12.
+        assert_eq!(canvas.pixel(0, 22), red);
+        assert_eq!(canvas.pixel(11, 22), red);
+        assert_ne!(canvas.pixel(12, 22), red);
+        // Third box (y 25..30): one 5×5 tile centred at x 3.5..8.5.
+        assert_ne!(canvas.pixel(1, 27), red);
+        assert_eq!(canvas.pixel(5, 27), red);
+        assert_ne!(canvas.pixel(10, 27), red);
     }
 
     #[test]
