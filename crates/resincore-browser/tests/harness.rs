@@ -739,3 +739,38 @@ fn two_copies_before_an_answer_are_not_a_bad_message() {
     b.handle(resincore_browser::ShellEvent::Renderer(rid, text("three")));
     assert_eq!(b.bad_messages().len(), 1);
 }
+
+#[test]
+fn css_animations_run_on_clock_ticks_and_stop() {
+    let (mut h, n) = harness();
+    n.add_html(
+        "https://anim.test/",
+        "<style>@keyframes c{from{background:#ff0000}to{background:#0000ff}}\
+         body{margin:0;animation:c 1s linear}</style>",
+    );
+    go(&mut h, "https://anim.test/");
+    h.pump();
+    assert!(h.browser().wants_frames(), "the page animates");
+    let y = CHROME_H + 50;
+    let count = |h: &BrowserHarness| {
+        h.sent()
+            .iter()
+            .filter(|(_, m)| matches!(m, ToRenderer::BeginFrame { .. }))
+            .count()
+    };
+    h.clear_log();
+    h.tick(16);
+    let first = h.frame();
+    assert_eq!(count(&h), 1, "one frame time per tick");
+    h.tick(500);
+    let mid = h.frame();
+    assert_ne!(pixel(&first, 100, y), pixel(&mid, 100, y), "colour moved");
+    h.tick(600);
+    h.tick(16);
+    assert!(!h.browser().wants_frames(), "finished: no more frames");
+    let sent = count(&h);
+    h.tick(16);
+    assert_eq!(count(&h), sent, "no BeginFrame while nothing animates");
+    // No fill mode: back to the base style.
+    assert_eq!(pixel(&h.frame(), 100, y) & 0xFF_FFFF, 0xFF_FFFF);
+}

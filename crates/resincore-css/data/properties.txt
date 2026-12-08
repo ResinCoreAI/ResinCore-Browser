@@ -128,6 +128,19 @@ longhand transform             no  tokens
 longhand translate             no  tokens
 longhand rotate                no  tokens
 longhand scale                 no  tokens
+# CSS animations and transitions (css-animations design §2)
+longhand animation-name             no  tokens
+longhand animation-duration         no  tokens
+longhand animation-timing-function  no  tokens
+longhand animation-delay            no  tokens
+longhand animation-iteration-count  no  tokens
+longhand animation-direction        no  tokens
+longhand animation-fill-mode        no  tokens
+longhand animation-play-state       no  tokens
+longhand transition-property        no  tokens
+longhand transition-duration        no  tokens
+longhand transition-timing-function no  tokens
+longhand transition-delay           no  tokens
 
 shorthand margin        margin-top margin-right margin-bottom margin-left
 shorthand padding       padding-top padding-right padding-bottom padding-left
@@ -164,6 +177,8 @@ shorthand inset-block   top bottom
 shorthand border-inline border-left-width border-right-width border-left-style border-right-style border-left-color border-right-color
 shorthand border-block  border-top-width border-bottom-width border-top-style border-bottom-style border-top-color border-bottom-color
 shorthand border-radius border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius
+shorthand animation     animation-name animation-duration animation-timing-function animation-delay animation-iteration-count animation-direction animation-fill-mode animation-play-state
+shorthand transition    transition-property transition-duration transition-timing-function transition-delay
 
 alias word-wrap overflow-wrap
 alias grid-row-gap row-gap

@@ -226,6 +226,8 @@ pub struct RendererHost {
     lifecycle: Lifecycle,
     /// A frame is owed (scroll moved, tiles missing for lack of free buffers).
     frame_owed: bool,
+    /// The last `Animating` value sent (css-animations design §4; ADR 0027).
+    animating: bool,
     next_req: u32,
     requests: BTreeMap<ReqId, Pending>,
     stats: HostStats,
@@ -261,6 +263,7 @@ impl RendererHost {
             full_damage: true,
             lifecycle: Lifecycle::Active,
             frame_owed: false,
+            animating: false,
             next_req: 1,
             requests: BTreeMap::new(),
             stats: HostStats::default(),
@@ -294,6 +297,7 @@ impl RendererHost {
             return out;
         }
         self.stats.messages += 1;
+        let mut begin_frame = false;
         match msg {
             ToRenderer::Hello { .. } => out.push(FromRenderer::Ready { build: self.build }),
             ToRenderer::GrantTiles(list) => {
@@ -400,6 +404,14 @@ impl RendererHost {
                     self.outputs(outputs, &mut out);
                 }
             }
+            ToRenderer::BeginFrame { time_ms } => {
+                begin_frame = true;
+                if let Some(p) = self.page.as_mut() {
+                    if p.advance_animations(time_ms) {
+                        self.invalidate();
+                    }
+                }
+            }
             ToRenderer::Shutdown => {
                 self.shut_down = true;
                 self.page = None;
@@ -409,6 +421,13 @@ impl RendererHost {
             }
         }
         self.maybe_frame(mem, &mut out);
+        // Every `BeginFrame` is answered, so the browser knows when to send the next one.
+        let animating =
+            self.page.as_ref().is_some_and(Page::animating) && self.lifecycle == Lifecycle::Active;
+        if begin_frame || animating != self.animating {
+            self.animating = animating;
+            out.push(FromRenderer::Animating(animating));
+        }
         out
     }
 
@@ -518,6 +537,12 @@ impl RendererHost {
         };
         let mut page = Page::from_document_with(doc, self.viewport, &opts);
         page.set_lifecycle(self.lifecycle);
+        // `RESINCORE_REDUCED_MOTION=1`: match `prefers-reduced-motion: reduce` (reading the
+        // OS setting is follow-up work; css-animations design §7).
+        if std::env::var_os("RESINCORE_REDUCED_MOTION").is_some_and(|v| v == "1") {
+            page.set_reduced_motion(true);
+        }
+        page.set_animations_enabled(true);
         // Relative `<img src>` resolves against the document's final URL.
         page.set_image_base_url(l.meta.url.as_str());
         self.page = Some(page);
@@ -1256,6 +1281,63 @@ mod tests {
         assert_eq!(
             host.page().and_then(Page::lifecycle),
             Some(Lifecycle::Background)
+        );
+    }
+
+    #[test]
+    fn begin_frame_advances_animations_and_reports_animating() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let html = "<style>@keyframes c{from{background:#f00}to{background:#00f}}                    body{margin:0;animation:c 100ms linear}</style>";
+        let out = navigate(&mut host, &mem, "https://a.test/", html);
+        assert!(
+            matches!(out.last(), Some(FromRenderer::Animating(true))),
+            "{out:?}"
+        );
+        // Every BeginFrame is answered; a changed style draws a frame.
+        let out = host.handle(ToRenderer::BeginFrame { time_ms: 1000 }, &mem);
+        assert!(
+            matches!(out.as_slice(), [FromRenderer::Animating(true)]),
+            "{out:?}"
+        );
+        let out = host.handle(ToRenderer::BeginFrame { time_ms: 1050 }, &mem);
+        assert!(
+            matches!(
+                out.as_slice(),
+                [FromRenderer::Frame { .. }, FromRenderer::Animating(true)]
+            ),
+            "{out:?}"
+        );
+        let out = host.handle(ToRenderer::BeginFrame { time_ms: 1200 }, &mem);
+        assert!(
+            matches!(
+                out.as_slice(),
+                [FromRenderer::Frame { .. }, FromRenderer::Animating(false)]
+            ),
+            "{out:?}"
+        );
+        // Not animating: other messages say nothing more about it.
+        let out = host.handle(ToRenderer::ScrollTo(IpcPoint { x: 0, y: 0 }), &mem);
+        assert!(!out.iter().any(|m| matches!(m, FromRenderer::Animating(_))));
+    }
+
+    #[test]
+    fn hidden_pages_do_not_animate() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let html = "<style>@keyframes c{to{background:#00f}}body{animation:c 1s infinite}</style>";
+        navigate(&mut host, &mem, "https://a.test/", html);
+        let out = host.handle(ToRenderer::SetLifecycle(Lifecycle::Background), &mem);
+        assert!(
+            matches!(out.as_slice(), [FromRenderer::Animating(false)]),
+            "{out:?}"
+        );
+        let out = host.handle(ToRenderer::SetLifecycle(Lifecycle::Active), &mem);
+        assert!(
+            matches!(out.last(), Some(FromRenderer::Animating(true))),
+            "{out:?}"
         );
     }
 

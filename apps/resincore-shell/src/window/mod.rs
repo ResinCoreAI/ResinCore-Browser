@@ -52,6 +52,9 @@ use crate::render::{DEFAULT_HEIGHT, DEFAULT_WIDTH};
 
 /// How often the loading animation advances while a tab loads.
 const TICK: Duration = Duration::from_millis(50);
+/// How often the active page's CSS animations advance while they run (60 frames a second;
+/// css-animations design §4).
+const FRAME_TICK: Duration = Duration::from_millis(16);
 /// How often an idle window wakes, so memory is measured and hidden tabs are frozen (design
 /// §16.3).
 const IDLE_TICK: Duration = resincore_browser::MEMORY_SAMPLE_INTERVAL;
@@ -460,9 +463,10 @@ impl ApplicationHandler<Wake> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.driver.loading() {
+        let animating = self.driver.animating();
+        if animating || self.driver.loading() {
             // An idle timer further off than one animation step is brought forward.
-            let soon = Instant::now() + TICK;
+            let soon = Instant::now() + if animating { FRAME_TICK } else { TICK };
             let next = match self.next_tick {
                 Some(t) if t <= soon => t,
                 _ => soon,
