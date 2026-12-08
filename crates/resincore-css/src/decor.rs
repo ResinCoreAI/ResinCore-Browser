@@ -659,6 +659,21 @@ pub(crate) fn apply_bg_longhand(
     Some(Arc::from(out))
 }
 
+/// The position, size and repeat of each `url()` layer in `layers` (for `inherit`).
+pub(crate) fn url_layer_geometry(layers: &[Option<Gradient>]) -> Vec<LayerGeometry> {
+    layers
+        .iter()
+        .filter_map(|l| match l {
+            Some(Gradient::Image(bg)) => Some(LayerGeometry {
+                position: bg.position,
+                size: bg.size,
+                repeat: bg.repeat,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
 /// `linear-gradient([<angle> | to <side-or-corner>]? , <color-stop-list>)`.
 fn linear(
     items: &[Item],

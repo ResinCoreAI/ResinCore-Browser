@@ -1175,8 +1175,16 @@ pub(crate) fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId)
         P::JustifyItems => dst.justify_items = src.justify_items,
         P::JustifySelf => dst.justify_self = src.justify_self,
         P::BackgroundImage => dst.background_image = src.background_image.clone(),
-        // Kept inside the `url()` layers of `background-image`.
-        P::BackgroundPosition | P::BackgroundSize | P::BackgroundRepeat => {}
+        // Kept inside the `url()` layers of `background-image`: copied layer by layer.
+        P::BackgroundPosition | P::BackgroundSize | P::BackgroundRepeat => {
+            let geometry = crate::decor::url_layer_geometry(&src.background_image);
+            let which = crate::props::bg_longhand(p);
+            if let Some(layers) =
+                crate::decor::apply_bg_longhand(&dst.background_image, which, &geometry)
+            {
+                dst.background_image = layers;
+            }
+        }
         P::BoxShadow => dst.box_shadow = src.box_shadow.clone(),
         P::Transform => dst.transforms[0] = src.transforms[0],
         P::Translate => dst.transforms[1] = src.transforms[1],
@@ -2403,6 +2411,14 @@ mod tests {
         child.inherit_from(&parent);
         let init = ComputedStyle::initial();
         for p in ALL_PROPS {
+            // Not fields of their own: they live in the `url()` layers of
+            // `background-image` (checked by `background_placement_inherits` instead).
+            if matches!(
+                p,
+                PropId::BackgroundPosition | PropId::BackgroundSize | PropId::BackgroundRepeat
+            ) {
+                continue;
+            }
             let mut a = init.clone();
             copy_prop(&mut a, &child, p);
             let mut b = init.clone();
@@ -2410,6 +2426,29 @@ mod tests {
             let inherited = a == b;
             assert_eq!(inherited, PROP_INHERITED[p as usize], "{p:?}");
         }
+    }
+
+    #[test]
+    fn background_placement_inherits() {
+        use crate::decor::{BgImage, BgSize, Gradient, Repeat};
+        let layer = |size| {
+            Some(Gradient::Image(Arc::new(BgImage {
+                url: "a.png".into(),
+                position: [Length::Px(0); 2],
+                size,
+                repeat: [Repeat::Repeat; 2],
+            })))
+        };
+        let mut src = ComputedStyle::initial();
+        src.background_image = Arc::from(vec![layer(BgSize::Cover)]);
+        let mut dst = ComputedStyle::initial();
+        dst.background_image = Arc::from(vec![layer(BgSize::Contain)]);
+        copy_prop(&mut dst, &src, PropId::BackgroundSize);
+        assert_eq!(dst.background_image, src.background_image);
+        // Nothing to place: unchanged.
+        let mut none = ComputedStyle::initial();
+        copy_prop(&mut none, &src, PropId::BackgroundSize);
+        assert_eq!(none, ComputedStyle::initial());
     }
 
     #[test]
