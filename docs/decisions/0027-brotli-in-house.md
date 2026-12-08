@@ -30,7 +30,7 @@ ADR 0009 เสนอ `brotli-decompressor` (crate) และยังเป็�
 
 - (+) WOFF2 และ `br` ใช้ได้โดยไม่เพิ่ม dependency ในเส้นทางที่รับ input ไม่น่าเชื่อถือ และไม่มี `unsafe`
 - (+) แทนด้วย crate ภายหลังได้โดยผู้เรียกไม่เปลี่ยน: interface คือ `decompress(input, max_output) -> Result<Vec<u8>, BrotliError>`
-- (−) binary ใหญ่ขึ้นประมาณขนาด dictionary (120 KiB) บวกโค้ด decoder (ผลวัดใน PR ที่เพิ่ม crate นี้)
+- (−) binary ใหญ่ขึ้น: dictionary 120 KiB บวกโค้ด decoder · วัดรวมกับ WOFF2/`@font-face` ใน PR เดียวกัน: release `resincore` (Windows x64) 7,778,304 → 8,024,576 byte (+246,272)
 - (−) decode แบบ one-shot: body ที่เป็น `br` ต้องรับครบก่อน decode (เหมือน gzip ใน `content` ตอนนี้) · streaming decode ทำเพิ่มได้เมื่อ HTTP/2 (M5.2) ต้องการ
 - (−) ยังไม่ได้ปรับความเร็ว (ไม่มี SIMD/unsafe) — ไม่ใช่คอขวด: ฟอนต์ WOFF2 ทั่วไป 20–100 KiB
 
