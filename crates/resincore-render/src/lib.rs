@@ -30,6 +30,7 @@ mod fonts;
 pub mod host;
 pub mod images;
 pub mod interact;
+pub mod media;
 mod output;
 mod page;
 mod replaced;
