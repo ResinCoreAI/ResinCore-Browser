@@ -1,4 +1,4 @@
-# test262 (vendored, parse-only subset)
+# test262 (vendored subset: parse-only and runtime runners)
 
 Upstream: https://github.com/tc39/test262 (BSD licence, see `LICENSE`, copied unmodified from the
 upstream root). Test files are copied unmodified, frontmatter included; `test/` mirrors the
@@ -53,3 +53,30 @@ Result: 3,071 negative files (3,181,734 bytes) and 2,416 positive files (3,950,7
 
 Integrity: `MANIFEST.sha256` (written by `cargo xtask vendor-check --write`, checked by
 `cargo xtask ci`).
+
+## Runtime additions (phase 4, WP-VM1; ADR 0023)
+
+Same upstream commit. Files were taken byte-exact from `git archive` of that commit (a Windows
+checkout with `core.autocrlf` would turn LF into CRLF). Run by
+`crates/resincore-script/tests/test262_run.rs`, together with the `test/language/**` and
+`test/annexB/language/**` files above.
+
+- `harness/`: the 17 harness files named by `includes:` of any vendored test, plus `assert.js`,
+  `sta.js` and `doneprintHandle.js` (84,376 bytes).
+- `test/built-ins/**` and `test/annexB/built-ins/**`: 4,226 files, 3,458,564 bytes, chosen as:
+  1. Directories of the builtins WP-VM1 implements: `Object`, `Function`, `Array`, `String`,
+     `Number`, `Boolean`, `Symbol`, `Math`, `JSON`, `Error`, `NativeErrors`, `parseInt`,
+     `parseFloat`, `isNaN`, `isFinite`, `decodeURI`, `decodeURIComponent`, `encodeURI`,
+     `encodeURIComponent`, `eval`, `global`, `undefined`, `NaN`, `Infinity`,
+     `ArrayIteratorPrototype`, `StringIteratorPrototype`, `ThrowTypeError`; and
+     `annexB/built-ins/{escape,unescape,String,Object,Function}`.
+  2. Drop files whose `features:` name a feature newer than ES2020 (the runners' shared
+     `tests/common/post_es2020.rs`).
+  3. `Object`, `Array`, `String`, `Function` (9,339 candidates): per directory, sorted by file name,
+     keep a file when its index is a multiple of 3, or when the directory has at most 3 files.
+     Every other directory: keep all files.
+  4. Exclude files larger than 32 KiB (2), files whose upstream path is longer than 140 characters
+     (none), and files matching `claude|anthropic` case-insensitively (2).
+
+The whole directory is now 10,677,670 bytes (10.2 MiB) without `MANIFEST.sha256`, over the phase-2 ~8 MiB figure: ADR 0023 allows ~4 MiB per
+builtin work package and asks for a review past ~20 MiB.

@@ -214,7 +214,34 @@ pub(crate) struct Parser<'s> {
     unary_stack: Vec<(expr::Prefix, u32)>,
 }
 
+/// Parse direct-eval code: strictness and `new.target`/`super` come from the calling code.
+pub(crate) fn parse_eval(
+    src: &str,
+    limits: &ParseLimits,
+    strict: bool,
+    new_target: bool,
+    super_prop: bool,
+    super_call: bool,
+) -> Result<Ast, SyntaxError> {
+    let ctx = Ctx {
+        strict,
+        new_target,
+        super_prop,
+        super_call,
+        ..Ctx::default()
+    };
+    parse_with(src, limits, false, ctx)
+}
+
 pub(crate) fn parse(src: &str, limits: &ParseLimits, module: bool) -> Result<Ast, SyntaxError> {
+    let ctx = Ctx {
+        strict: module,
+        ..Ctx::default()
+    };
+    parse_with(src, limits, module, ctx)
+}
+
+fn parse_with(src: &str, limits: &ParseLimits, module: bool, ctx: Ctx) -> Result<Ast, SyntaxError> {
     if src.len() > limits.max_source_len {
         return Err(SyntaxError::new(
             src,
@@ -253,10 +280,7 @@ pub(crate) fn parse(src: &str, limits: &ParseLimits, module: bool) -> Result<Ast
         prev_end: 0,
         ast: Ast::new(module),
         scratch: Vec::new(),
-        ctx: Ctx {
-            strict: module,
-            ..Ctx::default()
-        },
+        ctx,
         depth: 0,
         max_depth: limits.max_nesting,
         module,

@@ -322,3 +322,24 @@ path = "fuzz_targets/css_modern_values.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "js_compile"
+path = "fuzz_targets/js_compile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "js_eval"
+path = "fuzz_targets/js_eval.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "js_json"
+path = "fuzz_targets/js_json.rs"
+test = false
+doc = false
+bench = false
