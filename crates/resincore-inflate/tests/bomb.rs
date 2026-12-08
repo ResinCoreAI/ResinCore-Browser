@@ -20,6 +20,9 @@ fn bomb_peak_heap_is_bounded() {
     assert!(BOMB.len() < 12 * 1024, "bomb is {} bytes", BOMB.len());
     let mut out = [0u8; 4096]; // caller buffer on the stack
 
+    // The harness's main thread and output capture allocate on their own schedule; count
+    // only this test's thread so the exact allocation counts below are stable.
+    ALLOC.count_only_this_thread();
     ALLOC.reset();
     let before = ALLOC.snapshot();
     let mut inf = Inflater::new(Format::Gzip);

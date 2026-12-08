@@ -34,6 +34,7 @@ fn sample() -> String {
 
 #[test]
 fn no_heap_allocation() {
+    ALLOC.count_only_this_thread(); // the harness allocates on other threads
     let text = sample();
     let mut breaks = Vec::with_capacity(text.len() + 1);
     let mut offsets = Vec::with_capacity(text.len() + 1);

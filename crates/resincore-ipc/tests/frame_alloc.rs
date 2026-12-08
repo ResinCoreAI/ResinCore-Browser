@@ -11,6 +11,7 @@ static ALLOC: AllocCounter = AllocCounter::new();
 
 #[test]
 fn fixed_size_frames_do_not_allocate() {
+    ALLOC.count_only_this_thread(); // the harness allocates on other threads
     let set = FixedSizeSet::new();
     assert!(set.len() >= 25);
     let mut wire = Vec::with_capacity(256);

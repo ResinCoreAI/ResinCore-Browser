@@ -12,7 +12,15 @@
 //! It never reaches the shipped `resincore` binary.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+
+thread_local! {
+    /// Whether this thread's heap activity is counted while a counter is in
+    /// [`AllocCounter::count_only_this_thread`] mode. A `const` initialiser with no destructor:
+    /// reading it never allocates, so the allocator may use it.
+    static TRACKED: Cell<bool> = const { Cell::new(false) };
+}
 
 /// Allocator wrapper that counts allocations and tracks live/peak heap bytes.
 pub struct AllocCounter {
@@ -20,6 +28,8 @@ pub struct AllocCounter {
     bytes_allocated: AtomicU64,
     live_bytes: AtomicU64,
     peak_live_bytes: AtomicU64,
+    /// Count only threads marked by [`AllocCounter::count_only_this_thread`].
+    only_tracked: AtomicBool,
 }
 
 /// A point-in-time copy of the counters.
@@ -43,7 +53,25 @@ impl AllocCounter {
             bytes_allocated: AtomicU64::new(0),
             live_bytes: AtomicU64::new(0),
             peak_live_bytes: AtomicU64::new(0),
+            only_tracked: AtomicBool::new(false),
         }
+    }
+
+    /// From now on count only the calling thread (and other threads that call this too).
+    ///
+    /// The test harness runs each test on its own thread while the main thread and the
+    /// output capture may allocate at any moment; a test that asserts exact allocation
+    /// counts calls this first so those allocations do not leak into its numbers.
+    /// Call [`AllocCounter::reset`] afterwards: live bytes counted before the switch include
+    /// other threads.
+    pub fn count_only_this_thread(&self) {
+        TRACKED.with(|t| t.set(true));
+        self.only_tracked.store(true, Relaxed);
+    }
+
+    /// Whether the calling thread's activity is counted.
+    fn counts(&self) -> bool {
+        !self.only_tracked.load(Relaxed) || TRACKED.try_with(Cell::get).unwrap_or(false)
     }
 
     /// Reset counts; the peak restarts from the current live size.
@@ -72,7 +100,15 @@ impl AllocCounter {
     }
 
     fn shrank(&self, size: u64) {
-        self.live_bytes.fetch_sub(size, Relaxed);
+        // Saturating: in thread-only mode a counted thread may free a block another thread
+        // allocated (uncounted), which must not wrap the live size below zero.
+        let mut cur = self.live_bytes.load(Relaxed);
+        while let Err(seen) =
+            self.live_bytes
+                .compare_exchange_weak(cur, cur.saturating_sub(size), Relaxed, Relaxed)
+        {
+            cur = seen;
+        }
     }
 
     /// Bookkeeping of a successful `realloc` from `old` to `new` bytes: counted as one
@@ -131,12 +167,13 @@ impl Default for AllocCounter {
 
 #[allow(unsafe_code)]
 // SAFETY: every method forwards to `System` with the caller's arguments unchanged, so all
-// `GlobalAlloc` contracts are upheld by `System`. Counters are atomics and never allocate.
+// `GlobalAlloc` contracts are upheld by `System`. Counters are atomics and never allocate;
+// the thread filter reads a `const` thread-local `Cell` (no lazy init, no allocation).
 unsafe impl GlobalAlloc for AllocCounter {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: forwarded contract (see impl comment).
         let p = unsafe { System.alloc(layout) };
-        if !p.is_null() {
+        if !p.is_null() && self.counts() {
             self.grew(layout.size() as u64);
         }
         p
@@ -145,7 +182,7 @@ unsafe impl GlobalAlloc for AllocCounter {
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         // SAFETY: forwarded contract.
         let p = unsafe { System.alloc_zeroed(layout) };
-        if !p.is_null() {
+        if !p.is_null() && self.counts() {
             self.grew(layout.size() as u64);
         }
         p
@@ -154,13 +191,15 @@ unsafe impl GlobalAlloc for AllocCounter {
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         // SAFETY: forwarded contract.
         unsafe { System.dealloc(ptr, layout) };
-        self.shrank(layout.size() as u64);
+        if self.counts() {
+            self.shrank(layout.size() as u64);
+        }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         // SAFETY: forwarded contract.
         let p = unsafe { System.realloc(ptr, layout, new_size) };
-        if !p.is_null() {
+        if !p.is_null() && self.counts() {
             self.moved(layout.size() as u64, new_size as u64);
         }
         p
