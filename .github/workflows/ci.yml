@@ -214,11 +214,11 @@ jobs:
       - name: First frame of the browser window (report only, Xvfb)
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1920x1080x24" cargo xtask bench-startup --first-frame --bin target/release/resincore --runs 10
-      - name: Binary size budget (12 MiB, phase 3)
+      - name: Binary size budget (14 MiB, phase 4)
         shell: bash
         run: |
           bin=target/release/resincore
           [ -f "$bin" ] || bin=target/release/resincore.exe
           size=$(wc -c < "$bin")
           echo "release binary: $size bytes"
-          [ "$size" -le 12582912 ] || { echo "::error::binary is $size bytes (budget 12 MiB)"; exit 1; }
+          [ "$size" -le 14680064 ] || { echo "::error::binary is $size bytes (budget 14 MiB)"; exit 1; }

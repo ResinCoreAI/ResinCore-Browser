@@ -27,7 +27,7 @@
 # Phase 0 budgets, measured on the release `resincore` binary (not with --no-shell).
 # `cargo xtask ci` still checks the same two values itself (MAX_BINARY_BYTES, --max-ms 300).
 "startup.version_ms" = 300
-"binary.size" = 12_582_912  # phase 3 (ROADMAP M3.6: < 12 MB; Linux is the largest build)
+"binary.size" = 14_680_064  # phase 4: 14 MiB with the JS engine (phase-4 design §21 item 8; phase 3 was 12 MiB)
 # Phase 2 (§12). Deterministic gates fail in `cargo xtask ci`; wall-clock gates there only
 # warn and are set at 2x the R1 target like phase 1's (the R1 target is in the comment).
 # M2.1: style groups over all static-10 elements; no CSS parsing for the UA sheet.
