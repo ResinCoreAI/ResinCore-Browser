@@ -450,7 +450,7 @@ const MAX_LINE_NAMES: usize = 1 << 16;
 
 /// The `repeat()` of a track list entry: count, sizes and (when named) the names of the
 /// lines of one repetition.
-fn repeat_of(e: &TrackEntry) -> Option<(RepeatCount, &[TrackSize], &[Vec<Arc<str>>])> {
+fn repeat_of(e: &TrackEntry) -> Option<Repeat<'_>> {
     match e {
         TrackEntry::Repeat(n, ts) => Some((*n, ts, &[])),
         TrackEntry::NamedRepeat(n, ts, names) => Some((*n, ts, names)),
@@ -567,6 +567,9 @@ fn expand(list: &[TrackEntry], avail: Option<i32>, gap: i32) -> Expanded {
     }
     (out, fit, names)
 }
+
+/// A `repeat()`: count, sizes, names of the lines of one repetition (empty when unnamed).
+type Repeat<'a> = (RepeatCount, &'a [TrackSize], &'a [Vec<Arc<str>>]);
 
 /// Expanded explicit tracks: sizes, `auto-fit` flags, line names.
 type Expanded = (Vec<TrackSize>, Vec<bool>, Vec<Vec<Arc<str>>>);

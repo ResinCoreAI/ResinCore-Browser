@@ -254,7 +254,8 @@ pub fn convert_style(cs: &ComputedStyle, family: u32) -> LayoutStyle {
         css::Clear::Both => Clear::Both,
     };
     let border_style = sides(cs.border_style, |b| match b {
-        css::BorderStyle::None | css::BorderStyle::Hidden => BorderStyle::None,
+        css::BorderStyle::None => BorderStyle::None,
+        css::BorderStyle::Hidden => BorderStyle::Hidden,
         css::BorderStyle::Solid => BorderStyle::Solid,
         _ => BorderStyle::Other,
     });

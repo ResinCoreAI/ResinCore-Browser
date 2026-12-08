@@ -2332,6 +2332,9 @@ mod tests {
         parent.order = 2;
         parent.row_gap = Length::Px(1);
         parent.column_gap = Length::Px(1);
+        parent.column_count = Some(3);
+        parent.column_width = Length::Px(1);
+        parent.column_fill = ColumnFill::Auto;
         parent.border_collapse = BorderCollapse::Collapse;
         parent.border_spacing = (1, 2);
         parent.table_layout = TableLayout::Fixed;

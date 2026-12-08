@@ -80,6 +80,7 @@
 | DOM/CSSOM API, `fetch`, XHR, timer, `localStorage` | 4 | P0 | |
 | SVG แบบ static (inline + `<img>`) | 4 | P1 | |
 | Grid, transform/transition/animation, web font | 5 | P0 | |
+| ตารางเต็มรูปแบบ, multi-column | 5 | P0 | [design/layout-m5.md](design/layout-m5.md) |
 | Canvas 2D | 5 | P1 | ใช้ software rasterizer เดิม |
 | WebSocket | 5 | P1 | |
 | IndexedDB, Cache API | 6 | P1 | |

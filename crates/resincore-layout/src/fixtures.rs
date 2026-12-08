@@ -426,7 +426,8 @@ fn color(v: &str) -> Option<Rgba> {
 
 fn border_style(v: &str) -> Option<BorderStyle> {
     Some(match v {
-        "none" | "hidden" => BorderStyle::None,
+        "none" => BorderStyle::None,
+        "hidden" => BorderStyle::Hidden,
         "solid" => BorderStyle::Solid,
         "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset" => {
             BorderStyle::Other

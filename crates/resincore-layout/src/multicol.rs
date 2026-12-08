@@ -291,8 +291,9 @@ fn fill(ct: i32, end: i32, c: i32, breaks: &[i32], limit: usize) -> Vec<i32> {
                 // Nothing fits: break at the first opportunity after the column start.
                 let j = breaks.partition_point(|&b| b <= s);
                 match breaks.get(j) {
-                    Some(&b) => b,
-                    None => break,
+                    // A break at or past the end would open an empty column.
+                    Some(&b) if b < end => b,
+                    _ => break,
                 }
             }
         };
@@ -534,7 +535,7 @@ fn split(e: &mut Engine<'_>, fi: usize, run: &Run, content_h: i32) -> i32 {
                 let sl = &slices[si];
                 let c0 = col_of(sl.y);
                 let c1 = col_of(sub(sl.bottom, 1).max(sl.y));
-                for j in c0..=c1.min(ncols - 1) {
+                for (j, &s0) in starts.iter().enumerate().take(c1 + 1).skip(c0) {
                     slice_in(
                         e,
                         &slices,
@@ -545,7 +546,7 @@ fn split(e: &mut Engine<'_>, fi: usize, run: &Run, content_h: i32) -> i32 {
                         container,
                         si,
                         j,
-                        (starts[j], col_end(j)),
+                        (s0, col_end(j)),
                         (dx(j), dy(j)),
                     );
                 }

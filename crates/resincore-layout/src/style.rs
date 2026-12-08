@@ -165,9 +165,12 @@ pub enum Visibility {
 /// `border-*-style` (only `solid` is drawn in phase 2; `none`/`hidden` make the width 0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum BorderStyle {
-    /// `none` or `hidden`.
+    /// `none`.
     #[default]
     None,
+    /// `hidden`: like `none`, except that in the collapsing border model it suppresses
+    /// every other border at its edge (CSS 2.1 §17.6.2.1).
+    Hidden,
     /// `solid`.
     Solid,
     /// Any other style (keeps its width; paint decides how to draw it).
@@ -972,11 +975,14 @@ impl LayoutStyle {
         }
     }
 
-    /// Used border widths: 0 where the style is `None`, never negative.
+    /// Used border widths: 0 where the style is `None` or `Hidden`, never negative.
     pub fn used_border(&self) -> [i32; 4] {
         let mut out = [0; 4];
         for (i, o) in out.iter_mut().enumerate() {
-            if self.border_style[i] != BorderStyle::None {
+            if !matches!(
+                self.border_style[i],
+                BorderStyle::None | BorderStyle::Hidden
+            ) {
                 *o = self.border_width[i].clamp(0, crate::geom::MAX_COORD);
             }
         }

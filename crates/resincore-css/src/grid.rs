@@ -693,9 +693,9 @@ mod tests {
             )]
         );
         let t = tracks("[a] 56px [b] 1fr auto fit-content(40%)").expect("valid");
-        assert_eq!(t.len(), 4);
+        assert_eq!(t.len(), 6);
         assert_eq!(
-            t[1],
+            t[3],
             TrackEntry::Single(TrackSize {
                 min: TrackBreadth::Auto,
                 max: TrackBreadth::Fr(1024)
