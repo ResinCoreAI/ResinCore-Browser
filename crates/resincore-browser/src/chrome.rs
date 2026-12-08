@@ -42,6 +42,8 @@ const BUTTON_Y: i32 = 8;
 const PILL_H: u32 = 32;
 const PILL_MAX_W: u32 = 680;
 const PILL_LEFT: i32 = MARGIN + 116;
+/// Width of one window button (minimise, maximise, close) at the right end of the toolbar.
+pub const WINDOW_BUTTON_W: u32 = 46;
 
 // Colours: amber resin, walnut text, warm paper, transit green and blue.
 const AMBER: Rgba = Rgba::rgb(0x8F, 0x4F, 0x0B);
@@ -68,6 +70,9 @@ const POUR: Rgba = Rgba::new(0x8F, 0x4F, 0x0B, 0x24);
 const PAGE_BG: Rgba = Rgba::rgb(0xFB, 0xF6, 0xEE);
 const BAR_BG: Rgba = Rgba::rgb(0xFB, 0xF6, 0xEE);
 const NAVY: Rgba = Rgba::rgb(0x10, 0x30, 0x5A);
+/// The window buttons' hover: white over amber, and the close button's red (Windows' own).
+const BUTTON_HOVER: Rgba = Rgba::rgb(0xA3, 0x66, 0x2B);
+const CLOSE_RED: Rgba = Rgba::rgb(0xC4, 0x2B, 0x1C);
 const FAVICONS: [Rgba; 6] = [
     AMBER,
     LINE_GREEN,
@@ -81,6 +86,43 @@ const FAVICONS: [Rgba; 6] = [
 pub const BAR_H: u32 = 40;
 /// Height of one row of the address-bar suggestions.
 pub const SUGGESTION_H: u32 = 32;
+
+/// Who draws the window's controls, and where the header row must leave room for them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CaptionStyle {
+    /// The OS draws a title bar above the chrome (no window controls in the chrome).
+    #[default]
+    Native,
+    /// No OS title bar: the chrome draws minimise, maximise/restore and close at the right
+    /// end of the toolbar, and its empty space moves the window (Windows, Linux).
+    Drawn,
+    /// No OS title bar, but the OS draws its own buttons over the left end of the toolbar
+    /// (macOS traffic lights): keep this many px free there.
+    LeftInset(u32),
+}
+
+/// The window's header as the OS hit tester needs it (window px): see
+/// `Browser::caption_regions`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CaptionRegions {
+    /// The header: the chrome rows at the top of the window.
+    pub header: PxRect,
+    /// Parts of the header (or hanging below it) that take clicks.
+    pub controls: Vec<PxRect>,
+    /// Minimise, maximise and close (empty unless the chrome draws them).
+    pub buttons: [PxRect; 3],
+}
+
+/// One of the window buttons drawn with [`CaptionStyle::Drawn`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowButton {
+    /// Minimise.
+    Minimize,
+    /// Maximise, or restore when maximised.
+    Maximize,
+    /// Close the window.
+    Close,
+}
 
 /// One tab as the strip shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,6 +164,12 @@ pub struct ChromeView<'a> {
     pub suggestion_selected: Option<usize>,
     /// Clock (ms), for the loading animation.
     pub now: u64,
+    /// Who draws the window controls.
+    pub caption: CaptionStyle,
+    /// The window is maximised (the maximise button shows "restore").
+    pub maximized: bool,
+    /// The window button under the pointer.
+    pub hover: Option<WindowButton>,
 }
 
 /// Where a point in the window is.
@@ -149,8 +197,14 @@ pub enum Hit {
     PromptCancel,
     /// Elsewhere on the question box.
     Prompt,
-    /// Elsewhere in the chrome.
-    Chrome,
+    /// Minimise the window.
+    Minimize,
+    /// Maximise or restore the window.
+    Maximize,
+    /// Close the window.
+    CloseWindow,
+    /// Empty space in the chrome: dragging it moves the window, a double click maximises.
+    Caption,
     /// The page area.
     Content,
 }
@@ -174,6 +228,11 @@ pub struct Layout {
     pub address: PxRect,
     /// Bookmark star (inside the right end of the address field).
     pub star: PxRect,
+    /// Who draws the window controls.
+    pub caption: CaptionStyle,
+    /// Minimise, maximise and close, at the right end of the toolbar (empty rectangles unless
+    /// the caption is [`CaptionStyle::Drawn`]).
+    pub window_buttons: [PxRect; 3],
 }
 
 fn sat(v: u32) -> i32 {
@@ -181,8 +240,14 @@ fn sat(v: u32) -> i32 {
 }
 
 impl Layout {
-    /// Lay out `pinned.len()` tabs (`pinned[i]`: tab `i` is pinned) in a window `width` wide.
+    /// Lay out `pinned.len()` tabs (`pinned[i]`: tab `i` is pinned) in a window `width` wide
+    /// that has an OS title bar ([`CaptionStyle::Native`]).
     pub fn new(width: u32, pinned: &[bool]) -> Layout {
+        Layout::with_caption(width, pinned, CaptionStyle::Native)
+    }
+
+    /// As [`Layout::new`], with the window controls of `caption` in the toolbar.
+    pub fn with_caption(width: u32, pinned: &[bool], caption: CaptionStyle) -> Layout {
         let n_pinned = pinned.iter().filter(|p| **p).count() as u32;
         let n_normal = pinned.len() as u32 - n_pinned;
         let avail = width
@@ -199,16 +264,29 @@ impl Layout {
             x = x.saturating_add(sat(w));
         }
         let new_tab = PxRect::new(x.saturating_add(6), TAB_Y + 2, NEW_TAB_W, TAB_H - 4);
-        let back = PxRect::new(MARGIN, BUTTON_Y, BUTTON, BUTTON);
-        let forward = PxRect::new(MARGIN + 36, BUTTON_Y, BUTTON, BUTTON);
-        let reload = PxRect::new(MARGIN + 72, BUTTON_Y, BUTTON, BUTTON);
-        // The pill is centred in the window when it fits, else it starts after the buttons.
-        let room = width
-            .saturating_sub(PILL_LEFT as u32 + MARGIN as u32)
-            .max(1);
-        let pill_w = room.min(PILL_MAX_W);
+        let left = match caption {
+            CaptionStyle::LeftInset(n) => sat(n.min(4096)),
+            _ => 0,
+        };
+        let back = PxRect::new(left + MARGIN, BUTTON_Y, BUTTON, BUTTON);
+        let forward = PxRect::new(left + MARGIN + 36, BUTTON_Y, BUTTON, BUTTON);
+        let reload = PxRect::new(left + MARGIN + 72, BUTTON_Y, BUTTON, BUTTON);
+        let mut window_buttons = [PxRect::default(); 3];
+        let mut right = sat(width);
+        if caption == CaptionStyle::Drawn {
+            right = right.saturating_sub(3 * WINDOW_BUTTON_W as i32);
+            for (i, b) in window_buttons.iter_mut().enumerate() {
+                let x = right + i as i32 * WINDOW_BUTTON_W as i32;
+                *b = PxRect::new(x, 0, WINDOW_BUTTON_W, TOOLBAR_H);
+            }
+        }
+        // The pill is centred in the window when it fits, else it fills the room between the
+        // navigation buttons and the window buttons.
+        let (lo, hi) = (left + PILL_LEFT, right - MARGIN);
+        let pill_w = ((hi - lo).max(1) as u32).min(PILL_MAX_W);
         let centred = sat(width.saturating_sub(pill_w) / 2);
-        let address = PxRect::new(centred.max(PILL_LEFT), BUTTON_Y, pill_w, PILL_H);
+        let x = centred.min(hi - sat(pill_w)).max(lo);
+        let address = PxRect::new(x, BUTTON_Y, pill_w, PILL_H);
         let star = PxRect::new(
             address.x + sat(address.width) - 30,
             BUTTON_Y + 2,
@@ -224,7 +302,35 @@ impl Layout {
             reload,
             address,
             star,
+            caption,
+            window_buttons,
         }
+    }
+
+    /// The window button at (`x`, `y`), if any.
+    pub fn window_button(&self, x: i32, y: i32) -> Option<WindowButton> {
+        const ALL: [WindowButton; 3] = [
+            WindowButton::Minimize,
+            WindowButton::Maximize,
+            WindowButton::Close,
+        ];
+        let i = self.window_buttons.iter().position(|b| b.contains(x, y))?;
+        Some(ALL[i])
+    }
+
+    /// The parts of the chrome that take clicks, without the window buttons: tabs, the
+    /// new-tab button, navigation, the address field. The rest of the top [`CHROME_H`] rows
+    /// moves the window.
+    pub fn controls(&self) -> Vec<PxRect> {
+        let mut v = self.tabs.clone();
+        v.extend([
+            self.new_tab,
+            self.back,
+            self.forward,
+            self.reload,
+            self.address,
+        ]);
+        v
     }
 
     /// Rows of `n` address-bar suggestions, in a panel hanging just below the pill.
@@ -274,6 +380,12 @@ impl Layout {
         if y >= CHROME_H as i32 {
             return Hit::Content;
         }
+        match self.window_button(x, y) {
+            Some(WindowButton::Minimize) => return Hit::Minimize,
+            Some(WindowButton::Maximize) => return Hit::Maximize,
+            Some(WindowButton::Close) => return Hit::CloseWindow,
+            None => {}
+        }
         for (i, t) in self.tabs.iter().enumerate() {
             let p = pinned.get(i).copied().unwrap_or(false);
             if self
@@ -297,7 +409,7 @@ impl Layout {
         checks
             .iter()
             .find(|(r, _)| r.contains(x, y))
-            .map_or(Hit::Chrome, |(_, h)| *h)
+            .map_or(Hit::Caption, |(_, h)| *h)
     }
 
     /// Index a dragged tab should move to when the pointer is at `x`.
@@ -598,7 +710,7 @@ fn security_chip(field: PxRect, secure: bool, font: &UiText) -> (PxRect, &'stati
 pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts, clip: PxRect) {
     let width = canvas.width;
     let pinned: Vec<bool> = view.tabs.iter().map(|t| t.pinned).collect();
-    let layout = Layout::new(width, &pinned);
+    let layout = Layout::with_caption(width, &pinned, view.caption);
     let units = clip.to_units();
     let a = view.address;
     let star = view.star.filter(|_| !a.focused);
@@ -629,6 +741,14 @@ pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts
                 GOLD,
             );
         }
+    }
+    if let Some(h) = view.hover {
+        let (i, color) = match h {
+            WindowButton::Minimize => (0, BUTTON_HOVER),
+            WindowButton::Maximize => (1, BUTTON_HOVER),
+            WindowButton::Close => (2, CLOSE_RED),
+        };
+        fill(&mut list, layout.window_buttons[i], color);
     }
     let stations: Vec<i32> = layout
         .tabs
@@ -746,6 +866,7 @@ pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts
     fonts.tab.draw(&mut list, label_box.x, top, "New tab", TEXT);
     list.items.push(Item::PopClip);
     draw_address(&mut list, &layout, a, parts, chip, fonts, star.is_some());
+    window_glyphs(&mut list, &layout, view.maximized);
     fonts.small.raster(&list, canvas, clip);
 
     // 4. Icons on top.
@@ -765,11 +886,40 @@ pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts
     if let Some(on) = star {
         star_icon(canvas, layout.star, on, units);
     }
+    let close = layout.window_buttons[2];
+    if close.width > 0 {
+        cross(canvas, close, 5 * 64, 40, ON_AMBER, units);
+    }
 
     if let Some(url) = view.prompt {
         draw_prompt(canvas, &layout, url, view.prompt_note, fonts, clip);
     } else if !view.suggestions.is_empty() && a.focused {
         draw_suggestions(canvas, &layout, view, fonts, clip);
+    }
+}
+
+/// Minimise (a dash) and maximise (a square) or restore (two squares), 10 px, 1 px lines.
+fn window_glyphs(list: &mut DisplayList, layout: &Layout, maximized: bool) {
+    let [min, max, _] = layout.window_buttons;
+    if min.width == 0 {
+        return;
+    }
+    let (cx, cy) = centre(min);
+    fill(list, PxRect::new(cx - 5, cy, 10, 1), ON_AMBER);
+    let (cx, cy) = centre(max);
+    let square = |list: &mut DisplayList, x: i32, y: i32, s: u32| {
+        fill(list, PxRect::new(x, y, s, 1), ON_AMBER);
+        fill(list, PxRect::new(x, y + sat(s) - 1, s, 1), ON_AMBER);
+        fill(list, PxRect::new(x, y, 1, s), ON_AMBER);
+        fill(list, PxRect::new(x + sat(s) - 1, y, 1, s), ON_AMBER);
+    };
+    if maximized {
+        // The back square shows only above and right of the front one.
+        fill(list, PxRect::new(cx - 3, cy - 5, 8, 1), ON_AMBER);
+        fill(list, PxRect::new(cx + 4, cy - 5, 1, 8), ON_AMBER);
+        square(list, cx - 5, cy - 3, 8);
+    } else {
+        square(list, cx - 5, cy - 5, 10);
     }
 }
 

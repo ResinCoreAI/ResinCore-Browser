@@ -34,7 +34,7 @@ Shared invariants:
 | `ShmMapping::read_at` copy | M1 + bounds `offset + len <= mapped len` (checked with `checked_add`). The peer may write concurrently: callers get some mix of bytes and treat them as untrusted (copy, then validate). Formally a cross-process race on non-atomic memory; this is the standard IPC pattern and nothing in this process holds a reference to the bytes. |
 | `ShmMapping::write_at` copy | As above, plus the view was mapped with write access (`writable` is set only then). |
 
-## `src/ffi/windows.rs` (54)
+## `src/ffi/windows.rs` (68: 67 blocks and one `unsafe extern` procedure)
 
 | Function | Calls | Invariant |
 |---|---|---|
@@ -65,6 +65,9 @@ Shared invariants:
 | `private_bytes_raw` | `K32GetProcessMemoryInfo` ×2 | H2 on the process handle (a borrowed child handle, or the current-process pseudo-handle); each out-buffer is a local `PROCESS_MEMORY_COUNTERS_EX2` / `_EX` whose `cb` is its exact `size_of`, passed as the base struct pointer the API takes; the OS writes at most `cb` bytes. Phase-3 design §16.3 (WP-LC). |
 | `current_private_bytes` | `GetCurrentProcess` | No preconditions; the pseudo-handle is not closed. |
 | `physical_memory` | `GlobalMemoryStatusEx` | Out-param is a local `MEMORYSTATUSEX` whose `dwLength` is its exact size. |
+| `caption_install` | `SetWindowSubclass`, `Box::from_raw` (failure path), `SetWindowPos` | `SetWindowSubclass` itself refuses a window of another thread or process and an invalid value, so the `HWND` integer from the caller is never used unchecked. The reference data is a `Box<Arc<CaptionShared>>` turned into a raw pointer; on failure nothing else holds it and it is freed once there. `SetWindowPos(SWP_FRAMECHANGED \| SWP_NOMOVE \| SWP_NOSIZE \| SWP_NOZORDER)` only recomputes the frame of that same window. UI rework, custom caption (`src/caption.rs`). |
+| `caption_hit` | `ScreenToClient`, `GetClientRect`, `IsZoomed`, `GetDpiForWindow`, `GetSystemMetricsForDpi` ×2 | Runs inside the window's own procedure, so the `HWND` is alive; out-params are locals; failures fall back to the next procedure's answer. |
+| `caption_proc` (the `unsafe extern "system"` procedure) | reference-data deref, `IsZoomed`, `NCCALCSIZE_PARAMS` read and write, `DefWindowProcW`, `TrackMouseEvent`, `RemoveWindowSubclass`, `DefSubclassProc` ×2, `Box::from_raw` | Called only by the system with the arguments of a message for the subclassed window. `data` is the pointer from `caption_install`, valid until `WM_NCDESTROY`, where the subclass is removed first, the message passed on, and the box freed once after the last use of the reference (no later message reaches this procedure). `lparam` is dereferenced as `NCCALCSIZE_PARAMS` only for `WM_NCCALCSIZE` with `wparam` TRUE, as documented. `TRACKMOUSEEVENT` is a local with its exact `cbSize`. Nothing in the procedure panics (no `unwrap`, locks are `try_lock`/checked), so no unwind crosses the FFI boundary. |
 
 ## `src/ffi/unix.rs` (42) — compiled for Linux and macOS, run by the `resincore-sandbox` tests in CI
 

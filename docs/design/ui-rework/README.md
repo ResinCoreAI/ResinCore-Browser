@@ -67,7 +67,7 @@ switch in the window (แท็บ: ด้านบน | ด้านข้า�
 | Phase | What | Where | State |
 |---|---|---|---|
 | 1 | Fusion *tabs on top* in the real chrome: amber toolbar first, centred address pill (host bright, path dim, *Secure* / *Not secure* chip, gold focus ring), warm tab strip under it with rounded cards, letter icons, the transit line (blue under pinned tabs, green after, a ring for the active station), resin pouring through loading tabs, labelled *New tab* button, rounded suggestion panel and question box, warm download bar, navy update bar, warm browser pages with amber buttons | `chrome.rs` only | **done** |
-| 2 | Custom caption (amber reaches the window top, Windows min/max/close, Snap Layouts) | window code | after wave C |
+| 2 | Custom caption: no OS title bar, one header row holds the chrome and minimise / maximise-restore / close (close hover red); drag from empty header, double-click maximises, Aero snap, resize borders, snap layouts over maximise; macOS keeps its traffic lights in the row | `chrome.rs`, `browser.rs`, `resincore-platform` (`caption.rs`, `ffi/windows.rs`), shell `window/frame.rs` | **done** |
 | 3 | Rail and side tabs, the *top / side* switch | `chrome.rs` plus a page x offset in `browser.rs` | after wave C |
 | 4 | Workspaces and tab groups (one line colour each) | new state in `browser.rs` | after wave C |
 | 5 | Speed-dial new tab, Sarabun embedded for Thai initials | browser pages, fonts (ADR) | later |
@@ -83,6 +83,30 @@ shadows, gradients or blur.
 |---|---|
 | ![tabs](built-phase1-tabs.png) | The golden test scene (800 × 500): pinned tab, two tabs, the active one a white card on the transit line. |
 | ![suggest](built-phase1-suggest.png) | 1280 × 720: the address being edited (gold ring), a suggestion, a Thai tab title, the new-tab page. |
+
+Phase 2, how it works per system:
+
+- **Windows**: the window is winit's undecorated window plus a subclass in
+  `resincore-platform` (`CaptionHook`). `WM_NCCALCSIZE` keeps the standard frame on the left,
+  right and bottom (the system's own invisible resize borders, so Aero snap and resizing are
+  native) and removes only the caption and top border; a maximised window is fitted to the work
+  area. `WM_NCHITTEST` answers from the chrome's layout (`Browser::caption_regions`): empty
+  header space is `HTCAPTION` (drag, double-click, system menu, snap), the maximise button is
+  `HTMAXBUTTON` (snap layouts flyout on hover), the top edge `HTTOP*`, all else client. The
+  resize border comes from `GetSystemMetricsForDpi` at the window's DPI. If the hook cannot be
+  installed the window falls back to the system title bar.
+- **Linux** (Wayland, X11): no decorations; the chrome draws the buttons, empty chrome starts
+  `drag_window`, a double click maximises, the window's edges (6 logical px) start
+  `drag_resize_window`. A compositor that forces server-side decorations keeps them.
+- **macOS**: transparent, hidden title bar over a full-size content view; the traffic lights
+  stay and the toolbar leaves 78 pt free for them; empty chrome drags the window.
+
+| Built (phase 2, real Windows window) | |
+|---|---|
+| ![header](built-phase2-header.png) | Normal size: one header row, the window buttons at the right end. |
+| ![header max](built-phase2-header-max.png) | Maximised: the client fills the work area, the middle button shows *restore*. |
+| ![golden](../../../crates/resincore-browser/tests/data/composite-caption.png) | Golden test image: the close button under the pointer turns red. |
+
 
 ## 1 · Resin
 

@@ -8,6 +8,8 @@
 //!   without winit; it collects what the window must do.
 //! - [`damage`]: `Redraw` rectangles → the regions composited and presented.
 //! - [`system`]: update checks and opening folders (`ShellEffect::System`).
+//! - [`frame`]: the window without an OS title bar: one header row holds the chrome and the
+//!   window buttons (the Windows caption hook, Linux edges, macOS traffic lights).
 //! - This file: the winit application. The runtime's threads wake the event loop through an
 //!   `EventLoopProxy`; the loading animation gets clock ticks only while a tab loads.
 //!
@@ -20,21 +22,26 @@
 
 mod damage;
 mod driver;
+mod frame;
 mod input;
 mod system;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use resincore_browser::{Command, Monotonic, PRODUCT, ShellEvent};
+use resincore_browser::{
+    Command, Monotonic, PRODUCT, ShellEvent, WindowButton, WindowOp, WindowState,
+};
 use resincore_gfx::present::Presenter;
+use resincore_platform::CaptionNotice;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, MouseButton};
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::ModifiersState;
-use winit::window::{Window, WindowId};
+use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
 
 pub(crate) use driver::{Backend, Setup};
 pub(crate) use system::RealSystem;
@@ -84,6 +91,7 @@ pub(crate) fn run(opts: Options, setup: impl FnOnce() -> Setup) -> Result<Closed
     })?;
     let mut driver = driver::Driver::new(setup(), driver::window_clipboard());
     let proxy = event_loop.create_proxy();
+    let frame_proxy = Mutex::new(proxy.clone());
     let wake_pending = Arc::new(AtomicBool::new(false));
     let pending = wake_pending.clone();
     driver.set_waker(Box::new(move || {
@@ -105,6 +113,13 @@ pub(crate) fn run(opts: Options, setup: impl FnOnce() -> Setup) -> Result<Closed
         redraw_asked: false,
         next_tick: None,
         failure: None,
+        frame: None,
+        frame_wake: Some(Box::new(move || {
+            if let Ok(p) = frame_proxy.lock() {
+                let _ = p.send_event(Wake);
+            }
+        })),
+        edge: None,
     };
     event_loop
         .run_app(&mut app)
@@ -132,6 +147,12 @@ struct App {
     redraw_asked: bool,
     next_tick: Option<Instant>,
     failure: Option<Failure>,
+    /// The window's frame (set when the window is made).
+    frame: Option<frame::Frame>,
+    /// Wakes the loop for the caption hook (taken when the window is made).
+    frame_wake: Option<Box<dyn Fn() + Send + Sync>>,
+    /// The window edge under the pointer, when the window resizes itself (Linux).
+    edge: Option<ResizeDirection>,
 }
 
 impl App {
@@ -160,6 +181,20 @@ impl App {
                     PhysicalPosition::new(a.x, a.y),
                     PhysicalSize::new(a.width.max(1), a.height.max(1)),
                 );
+            }
+            for op in &ops.window {
+                match op {
+                    WindowOp::Drag => {
+                        if let Err(e) = w.drag_window() {
+                            eprintln!("resincore: cannot move the window: {e}");
+                        }
+                    }
+                    WindowOp::Minimize => w.set_minimized(true),
+                    WindowOp::ToggleMaximize => w.set_maximized(!w.is_maximized()),
+                }
+            }
+            if let Some(f) = &self.frame {
+                f.set_regions(&self.driver.caption_regions());
             }
             if ops.redraw && !self.redraw_asked {
                 self.redraw_asked = true;
@@ -231,6 +266,59 @@ impl App {
     fn send(&mut self, ev: ShellEvent) {
         self.driver.event(ev);
     }
+
+    /// Tell the browser how the frame looks now (after a resize, maximise, DPI change).
+    fn send_window_state(&mut self) {
+        let (Some(w), Some(f)) = (&self.window, &self.frame) else {
+            return;
+        };
+        let state = WindowState {
+            caption: f.caption,
+            maximized: w.is_maximized(),
+        };
+        self.send(ShellEvent::WindowState(state));
+    }
+
+    /// What the caption hook saw of the maximise button (Windows).
+    fn caption_notices(&mut self) {
+        let notices = match self.frame.as_ref().and_then(|f| f.hook.as_ref()) {
+            Some(h) => h.take_notices(),
+            None => return,
+        };
+        for n in notices {
+            match n {
+                CaptionNotice::MaximizeHover(on) => {
+                    let h = on.then_some(WindowButton::Maximize);
+                    self.send(ShellEvent::CaptionHover(h));
+                }
+                CaptionNotice::MaximizeClick => {
+                    if let Some(w) = &self.window {
+                        w.set_maximized(!w.is_maximized());
+                    }
+                }
+            }
+        }
+    }
+
+    /// The pointer moved: over a window edge (when the window resizes itself), show a resize
+    /// cursor. Returns whether the point is on an edge.
+    fn track_edge(&mut self, x: f64, y: f64) -> bool {
+        let (Some(w), Some(f)) = (&self.window, &self.frame) else {
+            return false;
+        };
+        let edge = if f.own_edges() && !w.is_maximized() {
+            let size = w.inner_size();
+            let border = frame::edge_px(w.scale_factor());
+            frame::resize_direction(x, y, size.width, size.height, border)
+        } else {
+            None
+        };
+        if edge != self.edge {
+            w.set_cursor(edge.map_or(CursorIcon::Default, frame::resize_cursor));
+            self.edge = edge;
+        }
+        edge.is_some()
+    }
 }
 
 impl ApplicationHandler<Wake> for App {
@@ -247,9 +335,11 @@ impl ApplicationHandler<Wake> for App {
         if self.window.is_some() {
             return;
         }
-        let attributes = Window::default_attributes()
-            .with_title(self.driver.window_title(PRODUCT))
-            .with_inner_size(PhysicalSize::new(DEFAULT_WIDTH, DEFAULT_HEIGHT));
+        let attributes = frame::attributes(
+            Window::default_attributes()
+                .with_title(self.driver.window_title(PRODUCT))
+                .with_inner_size(PhysicalSize::new(DEFAULT_WIDTH, DEFAULT_HEIGHT)),
+        );
         let window = match event_loop.create_window(attributes) {
             Ok(w) => Arc::new(w),
             Err(e) => {
@@ -264,17 +354,21 @@ impl ApplicationHandler<Wake> for App {
                 return self.fail(event_loop, f);
             }
         }
+        let wake = self.frame_wake.take().unwrap_or_else(|| Box::new(|| {}));
+        self.frame = Some(frame::Frame::install(&window, wake));
         // Text input goes through the input method everywhere (address bar and pages).
         window.set_ime_allowed(true);
         self.send(input::resize(window.inner_size()));
         self.redraw_asked = true;
         window.request_redraw();
         self.window = Some(window);
+        self.send_window_state();
         self.apply_ops(event_loop);
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, _event: Wake) {
         self.wake_pending.store(false, Ordering::Release);
+        self.caption_notices();
         self.driver.poll();
         self.apply_ops(event_loop);
     }
@@ -284,12 +378,20 @@ impl ApplicationHandler<Wake> for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => self.redraw(event_loop),
-            WindowEvent::Resized(size) => self.send(input::resize(size)),
+            WindowEvent::Resized(size) => {
+                self.send(input::resize(size));
+                self.send_window_state();
+            }
             WindowEvent::ScaleFactorChanged { .. } => {
+                if let (Some(w), Some(f)) = (&self.window, &mut self.frame) {
+                    f.rescale(w);
+                }
                 if let Some(size) = self.window.as_ref().map(|w| w.inner_size()) {
                     self.send(input::resize(size));
                 }
+                self.send_window_state();
             }
+            WindowEvent::CursorLeft { .. } => self.send(ShellEvent::PointerLeft),
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::Focused(focused) => self.send(input::focus(focused)),
             WindowEvent::KeyboardInput {
@@ -317,10 +419,19 @@ impl ApplicationHandler<Wake> for App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
+                self.track_edge(position.x, position.y);
                 let ev = self.pointer.moved(position.x, position.y, mods);
                 self.send(ev);
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                if let (Some(d), Some(w)) = (self.edge, &self.window) {
+                    if state == ElementState::Pressed && button == MouseButton::Left {
+                        if let Err(e) = w.drag_resize_window(d) {
+                            eprintln!("resincore: cannot resize the window: {e}");
+                        }
+                        return;
+                    }
+                }
                 let now = self.now_ms();
                 if let Some(ev) = self.pointer.button(button, state, mods, now) {
                     self.send(ev);

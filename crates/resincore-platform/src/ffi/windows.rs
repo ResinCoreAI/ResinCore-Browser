@@ -9,7 +9,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::path::Path;
 use std::ptr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
@@ -70,6 +70,22 @@ use windows_sys::Win32::System::Threading::{
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
     STARTUPINFOEXW, STARTUPINFOW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
+
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent,
+};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    DefWindowProcW, GetClientRect, HTCAPTION, HTMAXBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed,
+    NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
+    WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+};
+
+use crate::caption::{CaptionNotice, CaptionShared, NcHit};
 
 /// `CF_UNICODETEXT` (`windows-sys` puts it behind the `Win32_System_Ole` feature, which pulls in
 /// much more than this one constant).
@@ -1250,6 +1266,165 @@ pub(crate) fn physical_memory() -> io::Result<u64> {
         return Err(last_error());
     }
     Ok(status.ullTotalPhys)
+}
+
+// --- Custom caption (crate::caption) -------------------------------------------------------
+
+/// Id of the caption subclass among the window's subclasses ("RCAP").
+const CAPTION_SUBCLASS: usize = 0x5243_4150;
+
+/// Install the caption subclass on `hwnd` (see `crate::caption`). The `Arc` is boxed and the
+/// box's address is the subclass's reference data; it is freed in `WM_NCDESTROY`, or here if
+/// the subclass could not be set.
+pub(crate) fn caption_install(hwnd: isize, shared: Arc<CaptionShared>) -> io::Result<()> {
+    let hwnd = hwnd as HWND;
+    if hwnd.is_null() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "null window"));
+    }
+    let data = Box::into_raw(Box::new(shared));
+    // SAFETY: `SetWindowSubclass` checks that `hwnd` is a window of the calling thread and
+    // fails otherwise (an invalid or foreign value is refused, not used). `caption_proc` has
+    // the `SUBCLASSPROC` signature; `data` is a live heap pointer that `caption_proc` only
+    // reads until it frees it once in `WM_NCDESTROY`.
+    if unsafe { SetWindowSubclass(hwnd, Some(caption_proc), CAPTION_SUBCLASS, data as usize) } == 0
+    {
+        let e = last_error();
+        // SAFETY: the subclass was not set, so nothing else holds `data`; freed once here.
+        drop(unsafe { Box::from_raw(data) });
+        return Err(e);
+    }
+    // Recompute the frame now that `WM_NCCALCSIZE` is ours (no move, size or z-order change).
+    // SAFETY: `hwnd` is a window of this thread (checked by `SetWindowSubclass` above); null
+    // insert-after with `SWP_NOZORDER` is ignored.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    };
+    Ok(())
+}
+
+/// Signed x and y of a point packed in an `LPARAM` (screen coordinates of mouse messages).
+fn lparam_point(lparam: LPARAM) -> POINT {
+    POINT {
+        x: i32::from((lparam & 0xFFFF) as u16 as i16),
+        y: i32::from(((lparam >> 16) & 0xFFFF) as u16 as i16),
+    }
+}
+
+/// `WM_NCHITTEST` for a point of the window.
+fn caption_hit(hwnd: HWND, lparam: LPARAM, shared: &CaptionShared) -> Option<LRESULT> {
+    let mut pt = lparam_point(lparam);
+    let mut rc = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `hwnd` is the window this message is for (alive while its procedure runs);
+    // `pt` and `rc` are locals the calls write.
+    let (maximized, dpi, ok) = unsafe {
+        let ok = ScreenToClient(hwnd, &mut pt) != 0 && GetClientRect(hwnd, &mut rc) != 0;
+        (IsZoomed(hwnd) != 0, GetDpiForWindow(hwnd), ok)
+    };
+    if !ok {
+        return None;
+    }
+    // SAFETY: integer arguments only; 0 for an unknown DPI gives 0 (no top resize border).
+    let border = unsafe {
+        GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+    };
+    let width = u32::try_from(rc.right - rc.left).unwrap_or(0);
+    let hit = shared.hit(pt.x, pt.y, width, border.max(0) as u32, maximized);
+    let code = match hit {
+        NcHit::Client => return None,
+        NcHit::Caption => HTCAPTION,
+        NcHit::Maximize => HTMAXBUTTON,
+        NcHit::Top => HTTOP,
+        NcHit::TopLeft => HTTOPLEFT,
+        NcHit::TopRight => HTTOPRIGHT,
+    };
+    Some(code as LRESULT)
+}
+
+/// The caption subclass procedure (see `crate::caption`).
+unsafe extern "system" fn caption_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    data: usize,
+) -> LRESULT {
+    // SAFETY: `data` is the `Box<Arc<CaptionShared>>` pointer given to `SetWindowSubclass` in
+    // `caption_install`; it stays valid until it is freed below in `WM_NCDESTROY`, after the
+    // last use of this reference.
+    let shared: &CaptionShared = unsafe { &*(data as *const Arc<CaptionShared>) };
+    let max_button = wparam == HTMAXBUTTON as WPARAM;
+    match msg {
+        WM_NCCALCSIZE if wparam != 0 => {
+            // SAFETY: `hwnd` is this window, alive while its procedure runs.
+            if unsafe { IsZoomed(hwnd) } == 0 {
+                // SAFETY: with `wparam` TRUE, `lparam` points to the `NCCALCSIZE_PARAMS` the
+                // system passed for this message; it is valid and writable for the call.
+                let top = unsafe { (*(lparam as *mut NCCALCSIZE_PARAMS)).rgrc[0].top };
+                // SAFETY: the system's own frame computation on the same arguments.
+                let r = unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+                if r == 0 {
+                    // SAFETY: as above; keep the frame's left, right and bottom, drop the
+                    // caption and the top border.
+                    unsafe { (*(lparam as *mut NCCALCSIZE_PARAMS)).rgrc[0].top = top };
+                }
+                return r;
+            }
+        }
+        WM_NCHITTEST => {
+            if let Some(r) = caption_hit(hwnd, lparam, shared) {
+                return r;
+            }
+        }
+        // The maximise button is drawn by the browser: the system must not track or draw it.
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if max_button => return 0,
+        WM_NCLBUTTONUP if max_button => {
+            shared.notify(CaptionNotice::MaximizeClick);
+            return 0;
+        }
+        WM_NCMOUSEMOVE => {
+            shared.notify(CaptionNotice::MaximizeHover(max_button));
+            if max_button {
+                let mut t = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE | TME_NONCLIENT,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                // SAFETY: `t` is a local of the size its `cbSize` says, naming this window.
+                unsafe { TrackMouseEvent(&mut t) };
+                return 0;
+            }
+        }
+        WM_NCMOUSELEAVE => shared.notify(CaptionNotice::MaximizeHover(false)),
+        WM_NCDESTROY => {
+            // SAFETY: removing this subclass from its own window, then the next procedure in
+            // the chain handles the message; `data` is freed once, after its last use, and
+            // the subclass that could see it again is gone.
+            unsafe {
+                RemoveWindowSubclass(hwnd, Some(caption_proc), CAPTION_SUBCLASS);
+                let r = DefSubclassProc(hwnd, msg, wparam, lparam);
+                drop(Box::from_raw(data as *mut Arc<CaptionShared>));
+                return r;
+            }
+        }
+        _ => {}
+    }
+    // SAFETY: the arguments of this message, passed on to the next procedure in the chain.
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
 #[cfg(test)]

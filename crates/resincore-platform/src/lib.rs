@@ -21,6 +21,7 @@ mod ffi;
 #[allow(unsafe_code)]
 mod shm;
 
+pub mod caption;
 pub mod clipboard;
 pub mod dirs;
 mod handle;
@@ -29,6 +30,7 @@ pub mod pipe;
 pub mod process;
 mod token;
 
+pub use caption::{CaptionHook, CaptionMap, CaptionNotice, CaptionRect};
 pub use clipboard::{Clipboard, MemoryClipboard, SystemClipboard};
 pub use handle::OsHandle;
 pub use pipe::{ChannelPair, OsPipe};
