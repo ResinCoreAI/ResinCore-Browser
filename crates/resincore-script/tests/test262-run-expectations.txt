@@ -154,9 +154,7 @@ language/expressions/subtraction/bigint-toprimitive.js	feature not implemented y
 language/expressions/tagged-template/tco-call.js	feature not implemented yet: tail-call-optimization
 language/expressions/tco-pos.js	feature not implemented yet: tail-call-optimization
 language/expressions/typeof/bigint.js	feature not implemented yet: BigInt
-language/expressions/typeof/native-call.js	threw Test262Error: Error: typeof Date === "function" Expected SameValue(«"undefined"», «"function"») to be true
 language/expressions/unsigned-right-shift/bigint-wrapped-values.js	feature not implemented yet: BigInt
-language/expressions/yield/rhs-regexp.js	threw TypeError: regular expression matching is not supported yet
 language/import/dup-bound-names.js	modules are not implemented
 language/import/escaped-as-import-specifier.js	modules are not implemented
 language/import/escaped-as-namespace-import.js	modules are not implemented
@@ -164,95 +162,6 @@ language/import/escaped-from.js	modules are not implemented
 language/literals/bigint/numeric-separators/numeric-separator-literal-bil-bd-nsl-bd.js	feature not implemented yet: BigInt
 language/literals/bigint/numeric-separators/numeric-separator-literal-hil-hd-nsl-hds.js	feature not implemented yet: BigInt
 language/literals/bigint/numeric-separators/numeric-separator-literal-oil-od-nsl-od-one-of.js	feature not implemented yet: BigInt
-language/literals/null/S7.8.1_A1_T2.js	threw TypeError: regular expression matching is not supported yet
-language/literals/regexp/early-err-pattern.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/invalid-braced-quantifier-exact.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/invalid-braced-quantifier-lower.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/invalid-braced-quantifier-range.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/invalid-optional-lookbehind.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/invalid-optional-negative-lookbehind.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/invalid-quantifier-out-of-order.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/invalid-range-lookbehind.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/invalid-range-negative-lookbehind.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/named-groups/forward-reference.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-dangling-groupname-2-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-dangling-groupname-2.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-dangling-groupname-3-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-dangling-groupname-3.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-dangling-groupname-4-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-dangling-groupname-4.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-dangling-groupname-5.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-dangling-groupname-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-dangling-groupname-without-group-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-dangling-groupname.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-duplicate-groupspecifier-2-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-duplicate-groupspecifier-2.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-duplicate-groupspecifier-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-duplicate-groupspecifier.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-empty-groupspecifier-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-empty-groupspecifier.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-identity-escape-in-capture-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-incomplete-groupname-2-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-incomplete-groupname-2.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-incomplete-groupname-3-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-incomplete-groupname-3.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-incomplete-groupname-4.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-incomplete-groupname-5.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-incomplete-groupname-6.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-incomplete-groupname-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-incomplete-groupname-without-group-2-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-incomplete-groupname-without-group-3-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-incomplete-groupname-without-group-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-incomplete-groupname.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-lone-surrogate-groupname.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-continue-groupspecifier-4-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-continue-groupspecifier-4.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-continue-groupspecifier.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-start-groupspecifier-2-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-start-groupspecifier-2.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-start-groupspecifier-3.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-start-groupspecifier-4-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-start-groupspecifier-4.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-start-groupspecifier-5-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-start-groupspecifier-5.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-start-groupspecifier-6.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-start-groupspecifier-7.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-start-groupspecifier-8-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-start-groupspecifier-8.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-start-groupspecifier-9-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-start-groupspecifier-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-non-id-start-groupspecifier.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-numeric-groupspecifier-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-numeric-groupspecifier.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-punctuator-starting-groupspecifier-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-punctuator-starting-groupspecifier.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-punctuator-within-groupspecifier-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-punctuator-within-groupspecifier.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-unterminated-groupspecifier-u.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/named-groups/invalid-unterminated-groupspecifier.js	feature not implemented yet: regexp-named-groups
-language/literals/regexp/u-invalid-class-escape.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-extended-pattern-char.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-identity-escape.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-legacy-octal-escape.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-non-empty-class-ranges-no-dash-a.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-non-empty-class-ranges-no-dash-ab.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-non-empty-class-ranges-no-dash-b.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-non-empty-class-ranges.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-oob-decimal-escape.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-optional-lookahead.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-optional-lookbehind.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-optional-negative-lookahead.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-optional-negative-lookbehind.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-quantifier-out-of-order.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-range-lookahead.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-range-lookbehind.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-range-negative-lookahead.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-invalid-range-negative-lookbehind.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-null-character-escape.js	threw TypeError: regular expression matching is not supported yet
-language/literals/regexp/u-unicode-esc-bounds.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/u-unicode-esc-non-hex.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/unicode-escape-nls-err.js	expected an early SyntaxError, threw Test262: This statement should not be evaluated.
-language/literals/regexp/y-assertion-start.js	threw TypeError: regular expression matching is not supported yet
 language/module-code/ambiguous-export-bindings/error-export-from-named-as.js	modules are not implemented
 language/module-code/ambiguous-export-bindings/namespace-unambiguous-if-import-star-as-and-export.js	modules are not implemented
 language/module-code/comment-multi-line-html-close.js	modules are not implemented
@@ -439,10 +348,6 @@ language/statements/class/subclass/builtin-objects/ArrayBuffer/regular-subclassi
 language/statements/class/subclass/builtin-objects/ArrayBuffer/super-must-be-called.js	threw ReferenceError: ArrayBuffer is not defined
 language/statements/class/subclass/builtin-objects/DataView/regular-subclassing.js	threw ReferenceError: DataView is not defined
 language/statements/class/subclass/builtin-objects/DataView/super-must-be-called.js	threw ReferenceError: DataView is not defined
-language/statements/class/subclass/builtin-objects/Date/regular-subclassing.js	threw ReferenceError: Date is not defined
-language/statements/class/subclass/builtin-objects/Date/super-must-be-called.js	threw ReferenceError: Date is not defined
-language/statements/class/subclass/builtin-objects/RegExp/lastIndex.js	threw TypeError: regular expression matching is not supported yet
-language/statements/class/subclass/builtin-objects/RegExp/regular-subclassing.js	threw TypeError: regular expression matching is not supported yet
 language/statements/class/subclass/builtin-objects/TypedArray/regular-subclassing.js	feature not implemented yet: TypedArray
 language/statements/class/subclass/builtin-objects/TypedArray/super-must-be-called.js	feature not implemented yet: TypedArray
 language/statements/class/subclass-builtins/subclass-Int8Array.js	feature not implemented yet: TypedArray
@@ -501,8 +406,6 @@ annexB/language/global-code/if-decl-else-decl-b-global-skip-early-err-block.js	t
 annexB/language/global-code/if-decl-else-stmt-global-existing-non-enumerable-global-init.js	threw Test262Error: Error: f descriptor should not be enumerable
 annexB/language/global-code/if-decl-no-else-global-existing-block-fn-no-init.js	threw Test262Error: Error: Expected SameValue(«function f() {  }», «undefined») to be true
 annexB/language/global-code/if-decl-no-else-global-skip-early-err-switch.js	threw Test262Error: Error: An initialized binding is not created prior to evaluation Expected a ReferenceError to be thrown but no exception was thrown at all
-annexB/language/literals/regexp/class-escape.js	threw TypeError: regular expression matching is not supported yet
-annexB/language/literals/regexp/quantifiable-assertion-not-followed-by.js	threw TypeError: regular expression matching is not supported yet
 annexB/language/statements/class/subclass/superclass-emulates-undefined.js	feature not implemented yet: IsHTMLDDA
 annexB/language/statements/class/subclass/superclass-prototype-emulates-undefined.js	feature not implemented yet: IsHTMLDDA
 annexB/language/statements/const/dstr/array-pattern-emulates-undefined.js	feature not implemented yet: IsHTMLDDA
@@ -515,14 +418,11 @@ built-ins/AggregateError/proto-from-ctor-realm.js	feature not implemented yet: c
 built-ins/Array/from/proto-from-ctor-realm.js	feature not implemented yet: cross-realm
 built-ins/Array/proto-from-ctor-realm-zero.js	feature not implemented yet: cross-realm
 built-ins/Array/prototype/concat/create-proto-from-ctor-realm-non-array.js	feature not implemented yet: cross-realm
-built-ins/Array/prototype/every/15.4.4.16-1-11.js	threw ReferenceError: Date is not defined
-built-ins/Array/prototype/every/15.4.4.16-5-15.js	threw ReferenceError: Date is not defined
 built-ins/Array/prototype/filter/create-proto-from-ctor-realm-non-array.js	feature not implemented yet: cross-realm
 built-ins/Array/prototype/flatMap/array-like-objects-nested.js	threw ReferenceError: Int32Array is not defined
 built-ins/Array/prototype/map/create-proto-from-ctor-realm-non-array.js	feature not implemented yet: cross-realm
 built-ins/Array/prototype/push/set-length-array-is-frozen.js	threw Test262Error: Error: Expected a TypeError to be thrown but no exception was thrown at all
 built-ins/Array/prototype/slice/create-proto-from-ctor-realm-non-array.js	feature not implemented yet: cross-realm
-built-ins/Array/prototype/some/15.4.4.17-7-c-iii-21.js	threw ReferenceError: Date is not defined
 built-ins/Array/prototype/sort/call-with-primitive.js	feature not implemented yet: BigInt
 built-ins/Array/prototype/splice/create-proxy.js	threw Test262Error: Error: Expected SameValue(«», «[object Object]») to be true
 built-ins/Array/prototype/splice/create-species-length-exceeding-integer-limit.js	threw Test262Error: Error: // deleteCount argument exceeding 2^53-1. Array.prototype.splice.call(source, 0, 2 ** 53 + 4) throws a StopSplice exception Expected …
@@ -548,10 +448,10 @@ built-ins/AsyncFunction/proto-from-ctor-realm.js	feature not implemented yet: cr
 built-ins/AsyncGeneratorFunction/proto-from-ctor-realm-prototype.js	feature not implemented yet: cross-realm
 built-ins/AsyncGeneratorFunction/proto-from-ctor-realm.js	feature not implemented yet: cross-realm
 built-ins/AsyncIteratorPrototype/Symbol.asyncIterator/return-val.js	threw SyntaxError: BigInt is not supported yet
-built-ins/Boolean/S9.2_A6_T1.js	threw ReferenceError: Date is not defined
 built-ins/Boolean/proto-from-ctor-realm.js	feature not implemented yet: cross-realm
-built-ins/Boolean/prototype/toString/S15.6.4.2_A2_T3.js	threw ReferenceError: Date is not defined
-built-ins/Boolean/prototype/valueOf/S15.6.4.3_A2_T3.js	threw Test262Error: Error: Expected a TypeError but got a ReferenceError
+built-ins/Date/proto-from-ctor-realm-one.js	feature not implemented yet: cross-realm
+built-ins/Date/proto-from-ctor-realm-two.js	feature not implemented yet: cross-realm
+built-ins/Date/proto-from-ctor-realm-zero.js	feature not implemented yet: cross-realm
 built-ins/Error/proto-from-ctor-realm.js	feature not implemented yet: cross-realm
 built-ins/FinalizationRegistry/proto-from-ctor-realm.js	feature not implemented yet: cross-realm
 built-ins/Function/15.3.5.4_2-76gs.js	feature not implemented yet: caller
@@ -569,7 +469,6 @@ built-ins/Function/prototype/bind/get-fn-realm-recursive.js	feature not implemen
 built-ins/Function/prototype/bind/proto-from-ctor-realm.js	feature not implemented yet: cross-realm
 built-ins/Function/prototype/toString/async-generator-method-class-statement-static.js	threw Test262Error: Error: Conforms to NativeFunction Syntax: "static /* before */async /* a */ * /* b */ f /* c */ ( /* d */ ) /* e */ { /* f */ }" (async /* a…
 built-ins/Function/prototype/toString/async-method-class-expression-static.js	threw Test262Error: Error: Conforms to NativeFunction Syntax: "static /* before */async f /* a */ ( /* b */ ) /* c */ { /* d */ }" (async f /* a */ ( /* b */ ) …
-built-ins/Function/prototype/toString/built-in-function-object.js	threw Test262Error: Error: Conforms to NativeFunction Syntax: "function AggregateError() { [native code] }" (%AggregateError%)
 built-ins/Function/prototype/toString/getter-class-expression-static.js	threw Test262Error: Error: Conforms to NativeFunction Syntax: "static /* before */get /* a */ f /* b */ ( /* c */ ) /* d */ { /* e */ }" (get /* a */ f /* b */ …
 built-ins/Function/prototype/toString/line-terminator-normalisation-CR.js	threw ReferenceError: assertToStringOrNativeFunction is not defined
 built-ins/Function/prototype/toString/private-static-method-class-expression.js	threw Test262Error: Error: Conforms to NativeFunction Syntax: "static #f /* a */ ( /* b */ ) /* c */ { /* d */ }" (#f /* a */ ( /* b */ ) /* c */ { /* d */ })
@@ -607,53 +506,7 @@ built-ins/NativeErrors/URIError/proto-from-ctor-realm.js	feature not implemented
 built-ins/Number/bigint-conversion.js	feature not implemented yet: BigInt
 built-ins/Number/proto-from-ctor-realm.js	feature not implemented yet: cross-realm
 built-ins/Number/prototype/toFixed/toFixed-tonumber-throws-typeerror-bigint.js	feature not implemented yet: BigInt
-built-ins/Number/prototype/toString/S15.7.4.2_A4_T03.js	threw ReferenceError: Date is not defined
-built-ins/Number/prototype/valueOf/S15.7.4.4_A2_T03.js	threw ReferenceError: Date is not defined
-built-ins/Object/S15.2.2.1_A2_T5.js	threw ReferenceError: Date is not defined
 built-ins/Object/bigint.js	feature not implemented yet: BigInt
-built-ins/Object/create/15.2.3.5-4-249.js	threw ReferenceError: Date is not defined
-built-ins/Object/defineProperties/15.2.3.7-5-a-13.js	threw ReferenceError: Date is not defined
-built-ins/Object/defineProperties/15.2.3.7-5-b-103.js	threw ReferenceError: Date is not defined
-built-ins/Object/defineProperties/15.2.3.7-5-b-131.js	threw ReferenceError: Date is not defined
-built-ins/Object/defineProperties/15.2.3.7-5-b-157.js	threw ReferenceError: Date is not defined
-built-ins/Object/defineProperties/15.2.3.7-5-b-182.js	threw ReferenceError: Date is not defined
-built-ins/Object/defineProperties/15.2.3.7-5-b-245.js	threw ReferenceError: Date is not defined
-built-ins/Object/defineProperties/15.2.3.7-5-b-78.js	threw ReferenceError: Date is not defined
-built-ins/Object/defineProperty/15.2.3.6-3-145-1.js	threw ReferenceError: Date is not defined
-built-ins/Object/defineProperty/15.2.3.6-3-171-1.js	threw ReferenceError: Date is not defined
-built-ins/Object/defineProperty/15.2.3.6-3-224.js	threw ReferenceError: Date is not defined
-built-ins/Object/defineProperty/15.2.3.6-3-64.js	threw ReferenceError: Date is not defined
-built-ins/Object/defineProperty/15.2.3.6-3-92-1.js	threw ReferenceError: Date is not defined
-built-ins/Object/defineProperty/15.2.3.6-4-408.js	threw ReferenceError: Date is not defined
-built-ins/Object/defineProperty/15.2.3.6-4-413.js	threw ReferenceError: Date is not defined
-built-ins/Object/defineProperty/15.2.3.6-4-584.js	threw ReferenceError: Date is not defined
-built-ins/Object/defineProperty/15.2.3.6-4-624.js	threw ReferenceError: Date is not defined
-built-ins/Object/freeze/15.2.3.9-2-d-6.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-115.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-118.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-122.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-125.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-128.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-131.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-134.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-138.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-140.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-143.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-146.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-149.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-151.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-154.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-158.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-160.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-210.js	threw ReferenceError: Date is not defined
-built-ins/Object/getOwnPropertyNames/15.2.3.4-4-1.js	threw Test262Error: Error: result1[expResult[p1]] !== true
-built-ins/Object/getPrototypeOf/15.2.3.2-2-25.js	threw ReferenceError: Date is not defined
-built-ins/Object/getPrototypeOf/15.2.3.2-2-9.js	threw ReferenceError: Date is not defined
-built-ins/Object/isExtensible/15.2.3.13-2-19.js	threw ReferenceError: Date is not defined
-built-ins/Object/isFrozen/15.2.3.12-3-15.js	threw ReferenceError: Date is not defined
-built-ins/Object/isSealed/15.2.3.11-4-15.js	threw ReferenceError: Date is not defined
-built-ins/Object/keys/15.2.3.14-6-5.js	threw ReferenceError: Date is not defined
-built-ins/Object/preventExtensions/15.2.3.10-3-18.js	threw ReferenceError: Date is not defined
 built-ins/Object/prototype/setPrototypeOf-with-non-circular-values-__proto__.js	threw Test262Error: Error: Object.setPrototypeOf(ObjProto, { __proto__: null }) throws a TypeError Expected a TypeError to be thrown but no exception was thrown…
 built-ins/Object/prototype/toString/symbol-tag-override-bigint.js	feature not implemented yet: BigInt
 built-ins/Object/seal/seal-bigint64array.js	threw ReferenceError: BigInt64Array is not defined
@@ -696,7 +549,6 @@ built-ins/Proxy/get-fn-realm.js	feature not implemented yet: cross-realm
 built-ins/Proxy/getOwnPropertyDescriptor/result-type-is-not-object-nor-undefined-realm.js	feature not implemented yet: cross-realm
 built-ins/Proxy/getOwnPropertyDescriptor/trap-is-not-callable-realm.js	feature not implemented yet: cross-realm
 built-ins/Proxy/getPrototypeOf/trap-is-not-callable-realm.js	feature not implemented yet: cross-realm
-built-ins/Proxy/has/trap-is-missing-target-is-proxy.js	feature not implemented yet: Symbol.replace
 built-ins/Proxy/has/trap-is-not-callable-realm.js	feature not implemented yet: cross-realm
 built-ins/Proxy/isExtensible/trap-is-not-callable-realm.js	feature not implemented yet: cross-realm
 built-ins/Proxy/ownKeys/return-not-list-object-throws-realm.js	feature not implemented yet: cross-realm
@@ -706,68 +558,125 @@ built-ins/Proxy/preventExtensions/trap-is-undefined-target-is-proxy.js	modules a
 built-ins/Proxy/revocable/tco-fn-realm.js	feature not implemented yet: tail-call-optimization
 built-ins/Proxy/set/trap-is-not-callable-realm.js	feature not implemented yet: cross-realm
 built-ins/Proxy/setPrototypeOf/trap-is-not-callable-realm.js	feature not implemented yet: cross-realm
-built-ins/Reflect/construct/newtarget-is-not-constructor-throws.js	threw Test262Error: Error: Expected a TypeError but got a ReferenceError
-built-ins/Reflect/construct/target-is-not-constructor-throws.js	threw Test262Error: Error: Expected a TypeError but got a ReferenceError
+built-ins/RegExp/CharacterClassEscapes/character-class-digit-class-escape-negative-cases.js	SyntaxError: invalid regular expression flag
+built-ins/RegExp/CharacterClassEscapes/character-class-digit-class-escape-positive-cases.js	SyntaxError: invalid regular expression flag
+built-ins/RegExp/CharacterClassEscapes/character-class-non-digit-class-escape-negative-cases.js	SyntaxError: invalid regular expression flag
+built-ins/RegExp/CharacterClassEscapes/character-class-non-digit-class-escape-positive-cases.js	SyntaxError: invalid regular expression flag
+built-ins/RegExp/CharacterClassEscapes/character-class-non-whitespace-class-escape-negative-cases.js	SyntaxError: invalid regular expression flag
+built-ins/RegExp/CharacterClassEscapes/character-class-non-whitespace-class-escape-positive-cases.js	SyntaxError: invalid regular expression flag
+built-ins/RegExp/CharacterClassEscapes/character-class-non-word-class-escape-negative-cases.js	SyntaxError: invalid regular expression flag
+built-ins/RegExp/CharacterClassEscapes/character-class-non-word-class-escape-positive-cases.js	SyntaxError: invalid regular expression flag
+built-ins/RegExp/CharacterClassEscapes/character-class-whitespace-class-escape-negative-cases.js	SyntaxError: invalid regular expression flag
+built-ins/RegExp/CharacterClassEscapes/character-class-whitespace-class-escape-positive-cases.js	SyntaxError: invalid regular expression flag
+built-ins/RegExp/CharacterClassEscapes/character-class-word-class-escape-negative-cases.js	SyntaxError: invalid regular expression flag
+built-ins/RegExp/CharacterClassEscapes/character-class-word-class-escape-positive-cases.js	SyntaxError: invalid regular expression flag
+built-ins/RegExp/property-escapes/generated/Bidi_Mirrored.js	threw Test262Error: Error: `\P{Bidi_Mirrored}` should match U+002E62 (`⹢`)
+built-ins/RegExp/property-escapes/generated/Case_Ignorable.js	threw Test262Error: Error: `\P{Case_Ignorable}` should match U+000558 (`՘`)
+built-ins/RegExp/property-escapes/generated/Cased.js	threw Test262Error: Error: `\P{Cased}` should match U+000558 (`՘`)
+built-ins/RegExp/property-escapes/generated/Changes_When_Casefolded.js	threw Test262Error: Error: `\P{Changes_When_Casefolded}` should match U+00A7DD (`꟝`)
+built-ins/RegExp/property-escapes/generated/Changes_When_Casemapped.js	threw Test262Error: Error: `\P{Changes_When_Casemapped}` should match U+000277 (`ɷ`)
+built-ins/RegExp/property-escapes/generated/Changes_When_Lowercased.js	threw Test262Error: Error: `\P{Changes_When_Lowercased}` should match U+00A7DD (`꟝`)
+built-ins/RegExp/property-escapes/generated/Changes_When_NFKC_Casefolded.js	threw Test262Error: Error: `\P{Changes_When_NFKC_Casefolded}` should match U+000558 (`՘`)
+built-ins/RegExp/property-escapes/generated/Changes_When_Titlecased.js	threw Test262Error: Error: `\P{Changes_When_Titlecased}` should match U+000277 (`ɷ`)
+built-ins/RegExp/property-escapes/generated/Changes_When_Uppercased.js	threw Test262Error: Error: `\P{Changes_When_Uppercased}` should match U+000277 (`ɷ`)
+built-ins/RegExp/property-escapes/generated/Diacritic.js	threw Test262Error: Error: `\P{Diacritic}` should match U+000558 (`՘`)
+built-ins/RegExp/property-escapes/generated/Emoji.js	threw Test262Error: Error: `\P{Emoji}` should match U+01F6D9 (`🛙`)
+built-ins/RegExp/property-escapes/generated/Emoji_Modifier_Base.js	threw Test262Error: Error: `\P{Emoji_Modifier_Base}` should match U+01FAF9 (`🫹`)
+built-ins/RegExp/property-escapes/generated/Emoji_Presentation.js	threw Test262Error: Error: `\P{Emoji_Presentation}` should match U+01F6D9 (`🛙`)
+built-ins/RegExp/property-escapes/generated/Extended_Pictographic.js	threw Test262Error: Error: `\p{Extended_Pictographic}` should match U+01F1AE (`🆮`)
+built-ins/RegExp/property-escapes/generated/Extender.js	threw Test262Error: Error: `\P{Extender}` should match U+000B54 (`୔`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Cased_Letter.js	threw Test262Error: Error: `\P{General_Category=Cased_Letter}` should match U+00A7DD (`꟝`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Close_Punctuation.js	threw Test262Error: Error: `\P{General_Category=Close_Punctuation}` should match U+002E63 (`⹣`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Currency_Symbol.js	threw Test262Error: Error: `\P{General_Category=Currency_Symbol}` should match U+0020C2 (`⃂`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Letter_Number.js	threw Test262Error: Error: `\P{General_Category=Letter_Number}` should match U+01246F (`𒑯`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Lowercase_Letter.js	threw Test262Error: Error: `\P{General_Category=Lowercase_Letter}` should match U+01D6A6 (`𝚦`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Mark.js	threw Test262Error: Error: `\P{General_Category=Mark}` should match U+0005C8 (`׈`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Math_Symbol.js	threw Test262Error: Error: `\P{General_Category=Math_Symbol}` should match U+01CEDD (`𜻝`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Modifier_Letter.js	threw Test262Error: Error: `\P{General_Category=Modifier_Letter}` should match U+000558 (`՘`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Modifier_Symbol.js	threw Test262Error: Error: `\P{General_Category=Modifier_Symbol}` should match U+010EC9 (`𐻉`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Nonspacing_Mark.js	threw Test262Error: Error: `\P{General_Category=Nonspacing_Mark}` should match U+0005C8 (`׈`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Number.js	threw Test262Error: Error: `\P{General_Category=Number}` should match U+01246F (`𒑯`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Open_Punctuation.js	threw Test262Error: Error: `\P{General_Category=Open_Punctuation}` should match U+002E62 (`⹢`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Other_Letter.js	threw Test262Error: Error: `\P{General_Category=Other_Letter}` should match U+010ED9 (`𐻙`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Other_Punctuation.js	threw Test262Error: Error: `\P{General_Category=Other_Punctuation}` should match U+002E60 (`⹠`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Other_Symbol.js	threw Test262Error: Error: `\P{General_Category=Other_Symbol}` should match U+01CED2 (`𜻒`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Punctuation.js	threw Test262Error: Error: `\P{General_Category=Punctuation}` should match U+002E60 (`⹠`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Spacing_Mark.js	threw Test262Error: Error: `\P{General_Category=Spacing_Mark}` should match U+01D250 (`𝉐`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Symbol.js	threw Test262Error: Error: `\P{General_Category=Symbol}` should match U+0020C2 (`⃂`)
+built-ins/RegExp/property-escapes/generated/General_Category_-_Uppercase_Letter.js	threw Test262Error: Error: `\P{General_Category=Uppercase_Letter}` should match U+00A7DD (`꟝`)
+built-ins/RegExp/property-escapes/generated/Grapheme_Extend.js	threw Test262Error: Error: `\P{Grapheme_Extend}` should match U+0005C8 (`׈`)
+built-ins/RegExp/property-escapes/generated/ID_Start.js	threw Test262Error: Error: `\P{ID_Start}` should match U+000558 (`՘`)
+built-ins/RegExp/property-escapes/generated/Ideographic.js	threw Test262Error: Error: `\P{Ideographic}` should match U+018CD6 (`𘳖`)
+built-ins/RegExp/property-escapes/generated/Lowercase.js	threw Test262Error: Error: `\P{Lowercase}` should match U+000558 (`՘`)
+built-ins/RegExp/property-escapes/generated/Math.js	threw Test262Error: Error: `\P{Math}` should match U+01CEDD (`𜻝`)
+built-ins/RegExp/property-escapes/generated/Script_-_Arabic.js	threw Test262Error: Error: `\P{Script=Arabic}` should match U+010EC9 (`𐻉`)
+built-ins/RegExp/property-escapes/generated/Script_-_Armenian.js	threw Test262Error: Error: `\P{Script=Armenian}` should match U+000558 (`՘`)
+built-ins/RegExp/property-escapes/generated/Script_-_Bengali.js	threw Test262Error: Error: `\P{Script=Bengali}` should match U+011DF0 (`𑷰`)
+built-ins/RegExp/property-escapes/generated/Script_-_Common.js	threw Test262Error: Error: `\P{Script=Common}` should match U+00208F (`₏`)
+built-ins/RegExp/property-escapes/generated/Script_-_Cuneiform.js	threw Test262Error: Error: `\P{Script=Cuneiform}` should match U+01246F (`𒑯`)
+built-ins/RegExp/property-escapes/generated/Script_-_Devanagari.js	threw Test262Error: Error: `\P{Script=Devanagari}` should match U+011B0A (`𑬊`)
+built-ins/RegExp/property-escapes/generated/Script_-_Greek.js	threw Test262Error: Error: `\P{Script=Greek}` should match U+01DFF3 (`𝿳`)
+built-ins/RegExp/property-escapes/generated/Script_-_Han.js	threw Test262Error: Error: `\P{Script=Han}` should match U+02B81E (`𫠞`)
+built-ins/RegExp/property-escapes/generated/Script_-_Hebrew.js	threw Test262Error: Error: `\P{Script=Hebrew}` should match U+0005C8 (`׈`)
+built-ins/RegExp/property-escapes/generated/Script_-_Hiragana.js	threw Test262Error: Error: `\P{Script=Hiragana}` should match U+01B123 (`𛄣`)
+built-ins/RegExp/property-escapes/generated/Script_-_Inherited.js	threw Test262Error: Error: `\P{Script=Inherited}` should match U+001ADE (`᫞`)
+built-ins/RegExp/property-escapes/generated/Script_-_Katakana.js	threw Test262Error: Error: `\P{Script=Katakana}` should match U+01B124 (`𛄤`)
+built-ins/RegExp/property-escapes/generated/Script_-_Khitan_Small_Script.js	threw Test262Error: Error: `\P{Script=Khitan_Small_Script}` should match U+018CD6 (`𘳖`)
+built-ins/RegExp/property-escapes/generated/Script_-_Latin.js	threw Test262Error: Error: `\P{Script=Latin}` should match U+00209D (`₝`)
+built-ins/RegExp/property-escapes/generated/Script_-_Oriya.js	threw Test262Error: Error: `\P{Script=Oriya}` should match U+000B53 (`୓`)
+built-ins/RegExp/property-escapes/generated/Script_-_Tangut.js	threw Test262Error: Error: `\P{Script=Tangut}` should match U+018D1F (`𘴟`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Arabic.js	threw Test262Error: Error: `\P{Script_Extensions=Arabic}` should match U+010EC9 (`𐻉`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Armenian.js	threw Test262Error: Error: `\P{Script_Extensions=Armenian}` should match U+000558 (`՘`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Bengali.js	threw Test262Error: Error: `\P{Script_Extensions=Bengali}` should match U+011DF0 (`𑷰`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Common.js	threw Test262Error: Error: `\P{Script_Extensions=Common}` should match U+00208F (`₏`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Cuneiform.js	threw Test262Error: Error: `\P{Script_Extensions=Cuneiform}` should match U+01246F (`𒑯`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Devanagari.js	threw Test262Error: Error: `\p{Script_Extensions=Devanagari}` should match U+001CF5 (`ᳵ`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Greek.js	threw Test262Error: Error: `\P{Script_Extensions=Greek}` should match U+01DFF3 (`𝿳`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Han.js	threw Test262Error: Error: `\P{Script_Extensions=Han}` should match U+02B81E (`𫠞`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Hebrew.js	threw Test262Error: Error: `\P{Script_Extensions=Hebrew}` should match U+0005C8 (`׈`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Hiragana.js	threw Test262Error: Error: `\P{Script_Extensions=Hiragana}` should match U+01B123 (`𛄣`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Inherited.js	threw Test262Error: Error: `\P{Script_Extensions=Inherited}` should match U+001ADE (`᫞`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Kannada.js	threw Test262Error: Error: `\P{Script_Extensions=Kannada}` should match U+000B83 (`ஃ`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Katakana.js	threw Test262Error: Error: `\P{Script_Extensions=Katakana}` should match U+01B124 (`𛄤`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Khitan_Small_Script.js	threw Test262Error: Error: `\P{Script_Extensions=Khitan_Small_Script}` should match U+018CD6 (`𘳖`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Latin.js	threw Test262Error: Error: `\P{Script_Extensions=Latin}` should match U+00209D (`₝`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Malayalam.js	threw Test262Error: Error: `\P{Script_Extensions=Malayalam}` should match U+000B83 (`ஃ`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Oriya.js	threw Test262Error: Error: `\P{Script_Extensions=Oriya}` should match U+000B53 (`୓`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Tangut.js	threw Test262Error: Error: `\P{Script_Extensions=Tangut}` should match U+018D1F (`𘴟`)
+built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Telugu.js	threw Test262Error: Error: `\P{Script_Extensions=Telugu}` should match U+000B83 (`ஃ`)
+built-ins/RegExp/property-escapes/generated/Sentence_Terminal.js	threw Test262Error: Error: `\P{Sentence_Terminal}` should match U+002E60 (`⹠`)
+built-ins/RegExp/property-escapes/generated/Soft_Dotted.js	threw Test262Error: Error: `\P{Soft_Dotted}` should match U+01DF6F (`𝽯`)
+built-ins/RegExp/property-escapes/generated/Terminal_Punctuation.js	threw Test262Error: Error: `\P{Terminal_Punctuation}` should match U+002E60 (`⹠`)
+built-ins/RegExp/property-escapes/generated/Unified_Ideograph.js	threw Test262Error: Error: `\P{Unified_Ideograph}` should match U+02B81E (`𫠞`)
+built-ins/RegExp/property-escapes/generated/Uppercase.js	threw Test262Error: Error: `\P{Uppercase}` should match U+00A7DD (`꟝`)
+built-ins/RegExp/property-escapes/generated/XID_Start.js	threw Test262Error: Error: `\P{XID_Start}` should match U+000558 (`՘`)
+built-ins/RegExp/proto-from-ctor-realm.js	feature not implemented yet: cross-realm
+built-ins/RegExp/prototype/Symbol.split/splitter-proto-from-ctor-realm.js	feature not implemented yet: cross-realm
+built-ins/RegExp/prototype/dotAll/cross-realm.js	feature not implemented yet: cross-realm
+built-ins/RegExp/prototype/dotAll/this-val-non-obj.js	threw Test262Error: Error: bigint Expected a TypeError but got a SyntaxError
+built-ins/RegExp/prototype/flags/this-val-non-obj.js	threw Test262Error: Error: bigint Expected a TypeError but got a SyntaxError
+built-ins/RegExp/prototype/global/cross-realm.js	feature not implemented yet: cross-realm
+built-ins/RegExp/prototype/global/this-val-non-obj.js	threw Test262Error: Error: bigint Expected a TypeError but got a SyntaxError
+built-ins/RegExp/prototype/hasIndices/cross-realm.js	feature not implemented yet: cross-realm
+built-ins/RegExp/prototype/hasIndices/this-val-non-obj.js	threw Test262Error: Error: bigint Expected a TypeError but got a SyntaxError
+built-ins/RegExp/prototype/ignoreCase/cross-realm.js	feature not implemented yet: cross-realm
+built-ins/RegExp/prototype/ignoreCase/this-val-non-obj.js	threw Test262Error: Error: bigint Expected a TypeError but got a SyntaxError
+built-ins/RegExp/prototype/multiline/cross-realm.js	feature not implemented yet: cross-realm
+built-ins/RegExp/prototype/multiline/this-val-non-obj.js	threw Test262Error: Error: bigint Expected a TypeError but got a SyntaxError
+built-ins/RegExp/prototype/source/cross-realm.js	feature not implemented yet: cross-realm
+built-ins/RegExp/prototype/source/this-val-non-obj.js	threw Test262Error: Error: bigint Expected a TypeError but got a SyntaxError
+built-ins/RegExp/prototype/sticky/cross-realm.js	feature not implemented yet: cross-realm
+built-ins/RegExp/prototype/sticky/this-val-non-obj.js	threw Test262Error: Error: bigint Expected a TypeError but got a SyntaxError
+built-ins/RegExp/prototype/unicode/cross-realm.js	feature not implemented yet: cross-realm
+built-ins/RegExp/prototype/unicode/this-val-non-obj.js	threw Test262Error: Error: bigint Expected a TypeError but got a SyntaxError
 built-ins/Set/bigint-number-same-value.js	feature not implemented yet: BigInt
 built-ins/Set/proto-from-ctor-realm.js	feature not implemented yet: cross-realm
 built-ins/Set/valid-values.js	feature not implemented yet: BigInt
 built-ins/String/fromCharCode/touint16-tonumber-throws-bigint.js	feature not implemented yet: BigInt
 built-ins/String/prototype/indexOf/position-tointeger-bigint.js	feature not implemented yet: BigInt
-built-ins/String/prototype/match/S15.5.4.10_A1_T10.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/match/S15.5.4.10_A1_T13.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/match/S15.5.4.10_A1_T4.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/match/S15.5.4.10_A1_T7.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/match/S15.5.4.10_A2_T1.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/match/S15.5.4.10_A2_T12.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/match/S15.5.4.10_A2_T15.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/match/S15.5.4.10_A2_T18.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/match/S15.5.4.10_A2_T4.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/match/S15.5.4.10_A2_T7.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/match/cstm-matcher-is-null.js	feature not implemented yet: Symbol.match
-built-ins/String/prototype/match/cstm-matcher-on-number-primitive.js	feature not implemented yet: Symbol.match
-built-ins/String/prototype/match/this-val-bool.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/matchAll/cstm-matchall-on-bigint-primitive.js	feature not implemented yet: Symbol.matchAll
-built-ins/String/prototype/matchAll/cstm-matchall-on-string-primitive.js	feature not implemented yet: Symbol.matchAll
-built-ins/String/prototype/matchAll/regexp-is-undefined-or-null-invokes-matchAll.js	feature not implemented yet: String.prototype.matchAll
-built-ins/String/prototype/matchAll/regexp-matchAll-is-undefined-or-null.js	feature not implemented yet: Symbol.matchAll
-built-ins/String/prototype/matchAll/regexp-prototype-get-matchAll-throws.js	feature not implemented yet: Symbol.matchAll
-built-ins/String/prototype/matchAll/regexp-prototype-matchAll-throws.js	feature not implemented yet: Symbol.matchAll
+built-ins/String/prototype/matchAll/cstm-matchall-on-bigint-primitive.js	threw ReferenceError: BigInt is not defined
 built-ins/String/prototype/normalize/return-normalized-string-from-coerced-form.js	threw Test262Error: Error: coerced array - NFC Expected SameValue(«"Å⫝̸क़Ω̈́"», «"Å⫝̸क़Ω̈́"») to be true
-built-ins/String/prototype/replace/15.5.4.11-1.js	threw Test262Error: Error: retVal Expected SameValue(«"x"», «"y"») to be true
-built-ins/String/prototype/replace/S15.5.4.11_A2_T1.js	threw Test262Error: Error: #1: var __str = 'She sells seashells by the seashore.'
-built-ins/String/prototype/replace/S15.5.4.11_A2_T3.js	threw Test262Error: Error: #1: var __str = 'She sells seashells by the seashore.'
-built-ins/String/prototype/replace/S15.5.4.11_A2_T6.js	threw Test262Error: Error: #1: var __str = 'She sells seashells by the seashore.'
-built-ins/String/prototype/replace/S15.5.4.11_A2_T9.js	threw Test262Error: Error: #1: var __str = 'She sells seashells by the seashore.'
-built-ins/String/prototype/replace/S15.5.4.11_A3_T3.js	threw Test262Error: Error: #1: var __str = 'uid=31'
-built-ins/String/prototype/replace/S15.5.4.11_A4_T3.js	threw Test262Error: Error: #1: var __str = "aBc12 def34"
-built-ins/String/prototype/replace/cstm-replace-on-boolean-primitive.js	feature not implemented yet: Symbol.replace
-built-ins/String/prototype/replace/regexp-capture-by-index.js	threw Test262Error: Error: `$0` is not a capture index in /x/ Expected SameValue(«"foo-x-bar"», «"foo-|$0|-bar"») to be true
-built-ins/String/prototype/replaceAll/cstm-replaceall-on-bigint-primitive.js	feature not implemented yet: Symbol.replace
-built-ins/String/prototype/replaceAll/cstm-replaceall-on-string-primitive.js	feature not implemented yet: Symbol.replace
-built-ins/String/prototype/replaceAll/searchValue-replacer-RegExp-call-fn.js	feature not implemented yet: Symbol.replace
-built-ins/String/prototype/replaceAll/searchValue-replacer-RegExp-call.js	feature not implemented yet: Symbol.replace
-built-ins/String/prototype/search/S15.5.4.12_A1.1_T1.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/search/S15.5.4.12_A1_T1.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/search/S15.5.4.12_A1_T12.js	threw Test262Error: Error: #1.1: Exception === "intostr". Actual: TypeError: regular expressions are not supported yet
-built-ins/String/prototype/search/S15.5.4.12_A1_T2.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/search/S15.5.4.12_A1_T6.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/search/S15.5.4.12_A1_T9.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/search/S15.5.4.12_A2_T3.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/search/S15.5.4.12_A2_T6.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/search/S15.5.4.12_A3_T2.js	threw TypeError: regular expressions are not supported yet
-built-ins/String/prototype/search/cstm-search-invocation.js	feature not implemented yet: Symbol.search
-built-ins/String/prototype/search/cstm-search-on-boolean-primitive.js	feature not implemented yet: Symbol.search
-built-ins/String/prototype/search/invoke-builtin-search-searcher-undef.js	feature not implemented yet: Symbol.search
-built-ins/String/prototype/split/argument-is-new-reg-exp-and-instance-is-string-hello.js	threw Test262Error: Error: The value of __split.length is expected to equal the value of __expected.length Expected SameValue(«1», «5») to be true
-built-ins/String/prototype/split/argument-is-regexp-a-z-and-instance-is-string-abc.js	threw Test262Error: Error: The value of __split.length is expected to equal the value of __expected.length Expected SameValue(«1», «4») to be true
-built-ins/String/prototype/split/argument-is-regexp-l-and-instance-is-string-hello.js	threw Test262Error: Error: The value of __split.length is 3 Expected SameValue(«1», «3») to be true
-built-ins/String/prototype/split/arguments-are-new-reg-exp-and-1-and-instance-is-string-hello.js	threw Test262Error: Error: The value of __split[0] is expected to equal the value of __expected[0] Expected SameValue(«"hello"», «"h"») to be true
-built-ins/String/prototype/split/arguments-are-new-reg-exp-and-4-and-instance-is-string-hello.js	threw Test262Error: Error: The value of __split.length is expected to equal the value of __expected.length Expected SameValue(«1», «4») to be true
-built-ins/String/prototype/split/arguments-are-new-reg-exp-and-void-0-and-instance-is-string-hello.js	threw Test262Error: Error: The value of __split.length is expected to equal the value of __expected.length Expected SameValue(«1», «5») to be true
-built-ins/String/prototype/split/arguments-are-regexp-l-and-2-and-instance-is-string-hello.js	threw Test262Error: Error: The value of __split.length is 2 Expected SameValue(«1», «2») to be true
-built-ins/String/prototype/split/arguments-are-regexp-s-and-3-and-instance-is-string-a-b-c-de-f.js	threw Test262Error: Error: The value of __split.length is expected to equal the value of __expected.length Expected SameValue(«1», «3») to be true
-built-ins/String/prototype/split/cstm-split-on-number-primitive.js	feature not implemented yet: Symbol.split
-built-ins/String/prototype/split/separator-regexp-limit-string-via-eval.js	threw Test262Error: Error: The value of __split[0] is "6776767677." Expected SameValue(«"6776767677.006771"», «"6776767677."») to be true
+built-ins/String/prototype/replaceAll/cstm-replaceall-on-bigint-primitive.js	threw ReferenceError: BigInt is not defined
 built-ins/Symbol/asyncIterator/cross-realm.js	feature not implemented yet: cross-realm
 built-ins/Symbol/for/cross-realm.js	feature not implemented yet: cross-realm
 built-ins/Symbol/hasInstance/cross-realm.js	feature not implemented yet: cross-realm
@@ -776,12 +685,9 @@ built-ins/Symbol/iterator/cross-realm.js	feature not implemented yet: cross-real
 built-ins/Symbol/keyFor/cross-realm.js	feature not implemented yet: cross-realm
 built-ins/Symbol/match/cross-realm.js	feature not implemented yet: cross-realm
 built-ins/Symbol/matchAll/cross-realm.js	feature not implemented yet: cross-realm
-built-ins/Symbol/prototype/Symbol.toPrimitive/removed-symbol-wrapper-ordinary-toprimitive.js	threw ReferenceError: Date is not defined
 built-ins/Symbol/replace/cross-realm.js	feature not implemented yet: cross-realm
 built-ins/Symbol/search/cross-realm.js	feature not implemented yet: cross-realm
-built-ins/Symbol/species/builtin-getter-name.js	threw TypeError: Cannot read properties of undefined (reading 'get')
 built-ins/Symbol/species/cross-realm.js	feature not implemented yet: cross-realm
-built-ins/Symbol/species/subclassing.js	threw Test262Error: Error: Expected SameValue(«undefined», «class MyRegExp extends RegExp {}») to be true
 built-ins/Symbol/split/cross-realm.js	feature not implemented yet: cross-realm
 built-ins/Symbol/toPrimitive/cross-realm.js	feature not implemented yet: cross-realm
 built-ins/Symbol/toStringTag/cross-realm.js	feature not implemented yet: cross-realm
@@ -855,7 +761,3 @@ built-ins/TypedArray/prototype/findLastIndex/this-is-not-typedarray-instance.js	
 built-ins/WeakMap/proto-from-ctor-realm.js	feature not implemented yet: cross-realm
 built-ins/WeakRef/proto-from-ctor-realm.js	feature not implemented yet: cross-realm
 built-ins/WeakSet/proto-from-ctor-realm.js	feature not implemented yet: cross-realm
-built-ins/global/S10.2.3_A1.1_T3.js	threw ReferenceError: Date is not defined
-built-ins/global/S10.2.3_A1.2_T3.js	threw ReferenceError: Date is not defined
-built-ins/global/S10.2.3_A1.3_T3.js	threw ReferenceError: Date is not defined
-built-ins/global/global-object.js	threw ReferenceError: Date is not defined

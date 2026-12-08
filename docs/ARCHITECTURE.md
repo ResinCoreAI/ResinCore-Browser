@@ -397,7 +397,7 @@ Crate: `resincore-net` · รายละเอียดเฟส 0 อยู่
 | 0 | HTTP/1.1 บน `rustls` (provider `aws-lc-rs`), blocking `std::net`, 1 thread ต่อ request, `Content-Length` + chunked + redirect, ไม่มี connection reuse ([ADR 0002](decisions/0002-tls-rustls-aws-lc-rs.md), [ADR 0003](decisions/0003-blocking-networking-phase-0.md)) |
 | 1 | Keep-alive + connection pool, gzip/deflate ด้วย `resincore-inflate` ที่เขียนเอง ([ADR 0013](decisions/0013-inflate-in-house.md)), Encoding Standard ([design/phase-1.md](design/phase-1.md)) |
 | 3 | Network process, cookie store, HTTP cache (RFC 9111), HSTS, ORB, proxy ของระบบ, download |
-| 5 | HTTP/2 (HPACK + stream multiplexing เขียนเอง) — จุดทบทวน I/O model: event loop ของเราเองบน readiness API ของ OS (ผ่าน `mio` หรือ FFI ตรง) ไม่ใช่ async runtime เต็มรูปแบบ, brotli, WebSocket |
+| 5 | HTTP/2 (HPACK + stream multiplexing เขียนเอง, ALPN `h2` + fallback HTTP/1.1), brotli, WebSocket — I/O model: แกน protocol sans-IO + blocking driver ที่มี thread อ่าน 1 ตัวต่อ connection ([ADR 0030](decisions/0030-network-io-model.md)); event loop บน readiness API ของ OS เลื่อนไปจนถึงจุดทบทวนใน ADR นั้น |
 | 6+ | HTTP/3/QUIC (ต้องมี ADR: เขียนเองหรือใช้ crate), DNS-over-HTTPS, Encrypted Client Hello |
 
 หลักการออกแบบที่ใช้ตั้งแต่เฟส 0:

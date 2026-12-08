@@ -26,6 +26,7 @@ mod realm;
 mod runtime;
 mod value;
 
+pub use builtins::date::{DateHost, SystemDateHost};
 pub use host::{
     ATTR_CONFIGURABLE, ATTR_ENUMERABLE, ATTR_WRITABLE, Exception, HostCall, HostFn, HostGroup,
     HostId, HostState, RootId,
