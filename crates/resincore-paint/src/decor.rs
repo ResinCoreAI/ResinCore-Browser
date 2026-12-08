@@ -238,8 +238,9 @@ pub(crate) fn shadow(s: &Shadow, bb: &Rect, r: &[i32; 8], pb: &Rect, pr: &[i32; 
     };
     if s.inset {
         Item::Shadow {
-            shape: grow(&mv(pb), -s.spread),
-            radii: grow_radii(pr, -s.spread),
+            // `saturating_neg`: a spread of `i32::MIN` has no `i32` negation.
+            shape: grow(&mv(pb), s.spread.saturating_neg()),
+            radii: grow_radii(pr, s.spread.saturating_neg()),
             blur: s.blur.max(0),
             color,
             border_box: *pb,
@@ -283,6 +284,33 @@ mod tests {
             radii: [[Length::Percent(i32::MAX), Length::Calc(i32::MAX, i32::MAX)]; 4],
         };
         assert!(radii(&d, i32::MAX, i32::MAX).iter().all(|&r| r >= 0));
+    }
+
+    #[test]
+    fn extreme_shadow_spread_does_not_overflow() {
+        let r = Rect {
+            x: 0,
+            y: 0,
+            width: 640,
+            height: 640,
+        };
+        for inset in [true, false] {
+            for spread in [i32::MIN, i32::MAX] {
+                let s = Shadow {
+                    offset: [i32::MIN, i32::MAX],
+                    blur: i32::MIN,
+                    spread,
+                    color: resincore_css::Rgba::new(0, 0, 0, 255),
+                    inset,
+                };
+                let Item::Shadow { shape, radii, .. } = shadow(&s, &r, &[64; 8], &r, &[64; 8])
+                else {
+                    panic!("not a shadow");
+                };
+                assert!(shape.width >= 0 && shape.height >= 0);
+                assert!(radii.iter().all(|&v| v >= 0));
+            }
+        }
     }
 
     #[test]
