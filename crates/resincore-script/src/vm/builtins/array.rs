@@ -18,7 +18,8 @@ pub(crate) fn init(rt: &mut Runtime) {
     rt.define_method(c, "from", 1, from);
     let species = rt.names.sym_species;
     rt.define_getter(c, PropKey::Sym(species), "[Symbol.species]", species_getter);
-    let methods: [(&str, u32, NativeFn); 30] = [
+    let methods: [(&str, u32, NativeFn); 33] = [
+        ("at", 1, at),
         ("concat", 1, concat),
         ("copyWithin", 2, copy_within),
         ("entries", 0, entries),
@@ -27,6 +28,8 @@ pub(crate) fn init(rt: &mut Runtime) {
         ("filter", 1, filter),
         ("find", 1, find),
         ("findIndex", 1, find_index),
+        ("findLast", 1, find_last),
+        ("findLastIndex", 1, find_last_index),
         ("flat", 0, flat),
         ("flatMap", 1, flat_map),
         ("forEach", 1, for_each),
@@ -61,11 +64,14 @@ pub(crate) fn init(rt: &mut Runtime) {
     // @@unscopables
     let u = rt.alloc_obj(None, ObjClass::Ordinary);
     for name in [
+        "at",
         "copyWithin",
         "entries",
         "fill",
         "find",
         "findIndex",
+        "findLast",
+        "findLastIndex",
         "flat",
         "flatMap",
         "includes",
@@ -452,6 +458,51 @@ fn find(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
 }
 fn find_index(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     iterate(rt, ci, Iter::FindIndex)
+}
+
+/// `findLast` (`index` false) / `findLastIndex`.
+fn find_last_impl(rt: &mut Runtime, ci: &CallInfo, index: bool) -> JsResult<Value> {
+    let o = rt.this_obj(ci)?;
+    let len = rt.length_of(o)?;
+    let f = rt.callable_arg(ci, 0)?;
+    let this_arg = rt.arg(ci, 1);
+    let mut k = len - 1.0;
+    while k >= 0.0 {
+        let key = rt.index_key(k);
+        let v = rt.get(o, key)?;
+        let r = rt.call(f, this_arg, &[v, Value::number(k), Value::object(o)])?;
+        if rt.to_boolean(r) {
+            return Ok(if index { Value::number(k) } else { v });
+        }
+        k -= 1.0;
+        rt.check_native_tick()?;
+    }
+    Ok(if index {
+        Value::number(-1.0)
+    } else {
+        Value::UNDEFINED
+    })
+}
+
+fn find_last(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    find_last_impl(rt, ci, false)
+}
+
+fn find_last_index(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    find_last_impl(rt, ci, true)
+}
+
+/// `Array.prototype.at`.
+fn at(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    let o = rt.this_obj(ci)?;
+    let len = rt.length_of(o)?;
+    let rel = rt.arg_int(ci, 0, 0.0)?;
+    let k = if rel >= 0.0 { rel } else { len + rel };
+    if k < 0.0 || k >= len {
+        return Ok(Value::UNDEFINED);
+    }
+    let key = rt.index_key(k);
+    rt.get(o, key)
 }
 
 fn fill(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {

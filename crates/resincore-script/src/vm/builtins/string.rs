@@ -50,10 +50,6 @@ pub(crate) fn init(rt: &mut Runtime) {
         ("at", 1, at),
     ];
     for (name, len, f) in methods {
-        if name == "replaceAll" || name == "at" {
-            // ES2021/ES2022: not part of the ES2020 surface.
-            continue;
-        }
         rt.define_method(sp, name, len, f);
     }
     // Annex B aliases.
@@ -455,6 +451,21 @@ fn replace_impl(rt: &mut Runtime, ci: &CallInfo, all: bool) -> JsResult<Value> {
     let sv = rt.arg(ci, 0);
     let rv = rt.arg(ci, 1);
     if !sv.is_nullish() {
+        if all && is_regexp(rt, sv)? {
+            let so = sv.as_object();
+            let fk = rt.key("flags");
+            let flags = match so {
+                Some(o) => rt.get(o, fk)?,
+                None => Value::UNDEFINED,
+            };
+            if flags.is_nullish() {
+                return Err(rt.type_error("RegExp flags is null or undefined"));
+            }
+            let f = rt.to_units(flags)?;
+            if !f.contains(&u16::from(b'g')) {
+                return Err(rt.type_error("replaceAll must be called with a global RegExp"));
+            }
+        }
         let rk = PropKey::Sym(rt.names.sym_replace);
         let replacer = rt.get_method(sv, rk)?;
         if !replacer.is_undefined() {

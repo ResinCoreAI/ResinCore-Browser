@@ -82,3 +82,4 @@ language/literals/regexp/u-invalid-range-negative-lookahead.js	RegExp pattern ea
 language/literals/regexp/u-invalid-range-negative-lookbehind.js	RegExp pattern early error; the front-end validates flags only, patterns are checked by the RegExp engine (ROADMAP M4.2, ADR 0010 item 6)
 language/literals/regexp/u-unicode-esc-bounds.js	RegExp pattern early error; the front-end validates flags only, patterns are checked by the RegExp engine (ROADMAP M4.2, ADR 0010 item 6)
 language/literals/regexp/u-unicode-esc-non-hex.js	RegExp pattern early error; the front-end validates flags only, patterns are checked by the RegExp engine (ROADMAP M4.2, ADR 0010 item 6)
+language/literals/regexp/unicode-escape-nls-err.js	TODO

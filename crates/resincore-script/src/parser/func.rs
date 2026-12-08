@@ -37,6 +37,7 @@ impl Parser<'_> {
             self.ctx.await_ = is_async;
             self.ctx.gen_params = false;
             self.ctx.async_params = false;
+            self.ctx.static_block = false;
             let r = self.parse_binding_ident();
             self.ctx = saved;
             Some(r?)
@@ -149,6 +150,8 @@ impl Parser<'_> {
         self.ctx.gen_params = is_gen;
         self.ctx.async_params = is_async;
         self.ctx.new_target = true;
+        self.ctx.no_arguments = false;
+        self.ctx.static_block = false;
         if !method {
             self.ctx.super_prop = false;
             self.ctx.super_call = false;
@@ -322,6 +325,7 @@ impl Parser<'_> {
         self.ctx.await_ = is_async;
         self.ctx.gen_params = false;
         self.ctx.async_params = false;
+        self.ctx.static_block = false;
         self.enter_scope(scope::FUNCTION);
         for &(n, at) in &names {
             self.declare(n, Bind::Var, at)?;
@@ -420,6 +424,7 @@ impl Parser<'_> {
         self.expect(Tok::LBrace)?;
         let mark = self.scratch.len();
         let mut has_ctor = false;
+        self.privates.push(super::PrivScope::default());
         loop {
             if self.eat(Tok::Semi)? {
                 continue;
@@ -431,6 +436,7 @@ impl Parser<'_> {
             self.scratch.push(m);
         }
         let body = self.list_from(mark);
+        self.close_private_scope()?;
         self.ctx.strict = saved_strict;
         self.expect(Tok::RBrace)?;
         Ok(self.node(
@@ -444,16 +450,119 @@ impl Parser<'_> {
         ))
     }
 
+    /// Run `f` as the body of a synthesized method (field initializer or static block):
+    /// a strict function scope without `arguments`, `yield`, `await` or `super()`.
+    fn in_synth_method<T>(
+        &mut self,
+        static_block: bool,
+        f: impl FnOnce(&mut Self) -> PResult<T>,
+    ) -> PResult<T> {
+        self.enter()?;
+        let saved_ctx = self.ctx;
+        let saved_labels = std::mem::take(&mut self.labels);
+        let saved_trackers = (
+            self.yield_pos.take(),
+            self.await_pos.take(),
+            self.await_ident_pos.take(),
+        );
+        let saved_pending = self.pending_cover.take();
+        let saved_in = self.no_in;
+        self.no_in = false;
+        // An outer generator / async context still reserves `yield` / `await` as names.
+        self.ctx.gen_params = saved_ctx.yield_ || saved_ctx.gen_params;
+        self.ctx.async_params = saved_ctx.await_ || saved_ctx.async_params;
+        self.ctx.in_function = !static_block;
+        self.ctx.yield_ = false;
+        self.ctx.await_ = false;
+        self.ctx.new_target = true;
+        self.ctx.super_prop = true;
+        self.ctx.super_call = false;
+        self.ctx.no_arguments = true;
+        self.ctx.static_block = static_block;
+        self.enter_scope(scope::FUNCTION);
+        let r = f(self);
+        self.exit_scope();
+        self.ctx = saved_ctx;
+        self.labels = saved_labels;
+        (self.yield_pos, self.await_pos, self.await_ident_pos) = saved_trackers;
+        self.pending_cover = saved_pending;
+        self.no_in = saved_in;
+        self.leave();
+        r
+    }
+
+    /// `= AssignmentExpression` of a field, after `=`: a method-like function whose
+    /// expression body is the initializer.
+    fn parse_field_initializer(&mut self, start: u32) -> PResult<NodeId> {
+        let e = self.in_synth_method(false, |p| p.parse_assign())?;
+        let body = self.ast.push_list(&[e]);
+        let params = self.ast.push_list(&[]);
+        Ok(self.node(
+            NodeKind::Function(Function {
+                id: None,
+                params,
+                body,
+                flags: FnFlags(
+                    FnFlags::METHOD
+                        | FnFlags::EXPRESSION_BODY
+                        | FnFlags::STRICT
+                        | FnFlags::SIMPLE_PARAMS,
+                ),
+            }),
+            start,
+        ))
+    }
+
+    /// `static { ... }`; the current token is `{`.
+    fn parse_static_block(&mut self, start: u32) -> PResult<NodeId> {
+        let body = self.in_synth_method(true, |p| {
+            p.expect(Tok::LBrace)?;
+            let mark = p.scratch.len();
+            while !p.at(Tok::RBrace) {
+                if p.at(Tok::Eof) {
+                    return p.unexpected();
+                }
+                let s = p.parse_statement_list_item()?;
+                p.scratch.push(s);
+            }
+            let body = p.list_from(mark);
+            p.next()?;
+            Ok(body)
+        })?;
+        let params = self.ast.push_list(&[]);
+        let f = self.node(
+            NodeKind::Function(Function {
+                id: None,
+                params,
+                body,
+                flags: FnFlags(FnFlags::METHOD | FnFlags::STRICT | FnFlags::SIMPLE_PARAMS),
+            }),
+            start,
+        );
+        Ok(self.node(NodeKind::StaticBlock { body: f }, start))
+    }
+
     fn parse_class_element(&mut self, derived: bool, has_ctor: &mut bool) -> PResult<NodeId> {
         let start = self.tok.start;
         let mut is_static = false;
-        if self.is_kw(kw::STATIC) && self.peek()?.kind != Tok::LParen {
+        if self.is_kw(kw::STATIC)
+            && !matches!(
+                self.peek()?.kind,
+                Tok::LParen | Tok::Eq | Tok::Semi | Tok::RBrace
+            )
+        {
             is_static = true;
             self.next()?;
+            if self.at(Tok::LBrace) {
+                return self.parse_static_block(start);
+            }
         }
         let mut flags = 0u16;
         let mut accessor = PLAIN;
-        if self.is_kw(kw::ASYNC) && self.modifier_applies()? && !self.peek()?.newline_before {
+        if self.is_kw(kw::ASYNC)
+            && (self.modifier_applies()? || self.peek()?.kind == Tok::PrivateName)
+            && !self.peek()?.newline_before
+        {
             flags |= FnFlags::ASYNC;
             self.next()?;
         }
@@ -465,19 +574,72 @@ impl Parser<'_> {
             let p = self.peek()?;
             if matches!(
                 p.kind,
-                Tok::Ident | Tok::String | Tok::Number | Tok::BigInt | Tok::LBracket
+                Tok::Ident
+                    | Tok::String
+                    | Tok::Number
+                    | Tok::BigInt
+                    | Tok::LBracket
+                    | Tok::PrivateName
             ) {
                 accessor = if self.is_kw(kw::GET) { GETTER } else { SETTER };
                 self.next()?;
             }
         }
-        let (key, computed, sname) = self.parse_property_name()?;
+        let (key, computed, sname, private) = if self.at(Tok::PrivateName) {
+            let t = self.tok;
+            self.next()?;
+            let n = self.node(NodeKind::PrivateName { name: t.name() }, t.start);
+            (n, false, None, Some((t.name(), t.start)))
+        } else {
+            let (k, c, s) = self.parse_property_name()?;
+            (k, c, s, None)
+        };
+        let static_bit = if is_static { super::PRIV_STATIC } else { 0 };
+        if !self.at(Tok::LParen) && flags == 0 && accessor == PLAIN {
+            // A field.
+            if !computed && sname == Some(kw::CONSTRUCTOR) {
+                return self.err("classes may not have a field named constructor", start);
+            }
+            if !computed && is_static && sname == Some(kw::PROTOTYPE) {
+                return self.err("classes may not have a static field named prototype", start);
+            }
+            if let Some((n, at)) = private {
+                self.declare_private(n, super::PRIV_OTHER | static_bit, at)?;
+            }
+            let value = if self.at(Tok::Eq) {
+                let s = self.tok.start;
+                self.next()?;
+                Some(self.parse_field_initializer(s)?)
+            } else {
+                None
+            };
+            if !self.eat(Tok::Semi)? && !self.at(Tok::RBrace) && !self.tok.newline_before {
+                return self.unexpected();
+            }
+            return Ok(self.node(
+                NodeKind::Field {
+                    key,
+                    value,
+                    is_static,
+                    computed,
+                },
+                start,
+            ));
+        }
+        if let Some((n, at)) = private {
+            let k = match accessor {
+                GETTER => super::PRIV_GET,
+                SETTER => super::PRIV_SET,
+                _ => super::PRIV_OTHER,
+            };
+            self.declare_private(n, k | static_bit, at)?;
+        }
         let mut kind = match accessor {
             GETTER => MethodKind::Get,
             SETTER => MethodKind::Set,
             _ => MethodKind::Method,
         };
-        if !computed && !is_static && sname == Some(kw::CONSTRUCTOR) {
+        if private.is_none() && !computed && !is_static && sname == Some(kw::CONSTRUCTOR) {
             if kind != MethodKind::Method || flags != 0 {
                 return self.err("class constructor may not be special", start);
             }

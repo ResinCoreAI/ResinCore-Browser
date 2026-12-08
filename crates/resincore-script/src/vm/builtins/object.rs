@@ -24,6 +24,7 @@ pub(crate) fn init(rt: &mut Runtime) {
         ("getOwnPropertyNames", 1, get_own_property_names),
         ("getOwnPropertySymbols", 1, get_own_property_symbols),
         ("getPrototypeOf", 1, get_prototype_of),
+        ("hasOwn", 2, has_own),
         ("is", 2, is),
         ("isExtensible", 1, is_extensible),
         ("isFrozen", 1, is_frozen),
@@ -370,6 +371,15 @@ fn has_own_property(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let k = rt.arg(ci, 0);
     let key = rt.to_property_key(k)?;
     let o = rt.this_obj(ci)?;
+    Ok(Value::bool(rt.has_own_property(o, key)?))
+}
+
+/// `Object.hasOwn(o, key)`.
+fn has_own(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    let v = rt.arg(ci, 0);
+    let o = rt.to_object(v)?;
+    let k = rt.arg(ci, 1);
+    let key = rt.to_property_key(k)?;
     Ok(Value::bool(rt.has_own_property(o, key)?))
 }
 

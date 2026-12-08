@@ -144,10 +144,26 @@ pub(crate) struct Unit<'a> {
     err: Option<SyntaxError>,
     depth: u32,
     derived: HashSet<FuncId>,
+    /// Name for an anonymous function that is the whole expression body of the next
+    /// function compiled (class field initializers).
+    body_hint: Option<Vec<u16>>,
+    /// The next function compiled is a class field initializer or static block: direct
+    /// eval inside it may not use `arguments`.
+    synth_init: bool,
 }
 
 /// Parse and compile `src`.
 pub(crate) fn compile(rt: &mut Runtime, src: &str, mode: Mode) -> Result<CodeRef, SyntaxError> {
+    compile_with_privates(rt, src, mode).map(|(c, _)| c)
+}
+
+/// [`compile`], also returning the private names eval code uses outside its own classes
+/// (the caller checks that its classes declare them).
+pub(crate) fn compile_with_privates(
+    rt: &mut Runtime,
+    src: &str,
+    mode: Mode,
+) -> Result<(CodeRef, Vec<String>), SyntaxError> {
     let limits = rt.limits.parse;
     let ast = match mode {
         Mode::Script => crate::parse_script(src, &limits)?,
@@ -158,9 +174,15 @@ pub(crate) fn compile(rt: &mut Runtime, src: &str, mode: Mode) -> Result<CodeRef
             ctx & scope::EVAL_NEW_TARGET != 0,
             ctx & scope::EVAL_SUPER_PROP != 0,
             ctx & scope::EVAL_SUPER_CALL != 0,
+            ctx & scope::EVAL_NO_ARGUMENTS != 0,
         )?,
     };
-    compile_ast(rt, &ast, src, mode)
+    let privates = ast
+        .outer_privates
+        .iter()
+        .map(|&n| ast.name(n).to_string())
+        .collect();
+    compile_ast(rt, &ast, src, mode).map(|c| (c, privates))
 }
 
 pub(crate) fn compile_ast(
@@ -184,6 +206,8 @@ pub(crate) fn compile_ast(
         err: None,
         depth: 0,
         derived: HashSet::new(),
+        body_hint: None,
+        synth_init: false,
     };
     if let Mode::Eval { ctx, .. } = mode {
         u.fs.eval_ctx = ctx;
@@ -808,6 +832,9 @@ impl Unit<'_> {
             }
             _ => scope::EVAL_NEW_TARGET | scope::EVAL_SUPER_PROP,
         };
+        if std::mem::take(&mut self.synth_init) {
+            fs.eval_ctx |= scope::EVAL_NO_ARGUMENTS;
+        }
         fs.next_reg = nparams as u32;
         fs.max_reg = nparams as u32;
         let outer = std::mem::replace(&mut self.fs, fs);
@@ -908,7 +935,15 @@ impl Unit<'_> {
                 })
                 .collect();
         }
+        let body_hint = self.body_hint.take();
         self.init_pseudo(fscope, kind == CodeKind::ClassDerived);
+        if kind == CodeKind::ClassBase {
+            let m = self.mark();
+            let t = self.reg();
+            self.emit(Op::This { dst: t });
+            self.emit(Op::InitFields { this: t });
+            self.release(m);
+        }
         // Parameters.
         for (i, &p) in params.iter().enumerate() {
             let i = i as Reg;
@@ -941,7 +976,7 @@ impl Unit<'_> {
             let m = self.mark();
             let r = self.reg();
             if let Some(&e) = body.first() {
-                self.expr(e, r);
+                self.expr_named(e, r, body_hint.as_deref());
             }
             self.emit(Op::Ret { src: r });
             self.release(m);

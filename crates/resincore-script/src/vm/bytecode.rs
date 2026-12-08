@@ -377,6 +377,59 @@ pub(crate) enum Op {
         dst: Reg,
         idx: u32,
     },
+    /// A fresh private name (a private symbol described by constant `name`, `#x`).
+    NewPrivateName {
+        dst: Reg,
+        name: u32,
+    },
+    /// `obj.#x` where `key` holds the private name.
+    PrivateGet {
+        dst: Reg,
+        obj: Reg,
+        key: Reg,
+    },
+    /// `obj.#x = src`.
+    PrivateSet {
+        obj: Reg,
+        key: Reg,
+        src: Reg,
+    },
+    /// `#x in obj`.
+    PrivateIn {
+        dst: Reg,
+        key: Reg,
+        obj: Reg,
+    },
+    /// Defines a class field on `obj`: `CreateDataPropertyOrThrow`, or `PrivateFieldAdd`
+    /// for a private name.
+    DefineField {
+        obj: Reg,
+        key: Reg,
+        src: Reg,
+    },
+    /// Adds a private method (`get` holds it, `accessor` false) or accessor pair (`get`,
+    /// `get + 1`) to `obj`.
+    PrivateMethod {
+        obj: Reg,
+        key: Reg,
+        get: Reg,
+        accessor: bool,
+    },
+    /// Stores the instance element list (an array of `[kind, key, a, b]` groups) on class
+    /// constructor `ctor`.
+    SetFields {
+        ctor: Reg,
+        list: Reg,
+    },
+    /// Sets the home object (`super` base) of class element function `func`.
+    SetHome {
+        func: Reg,
+        obj: Reg,
+    },
+    /// Runs the instance elements of the active class constructor on `this`.
+    InitFields {
+        this: Reg,
+    },
     /// Creates class constructor `dst` from child code `idx` and its prototype in `dst + 1`.
     Class {
         dst: Reg,

@@ -53,7 +53,9 @@ fn bin_op(op: BinaryOp) -> BinOp {
 
 fn assign_op(op: AssignOp) -> Option<BinOp> {
     Some(match op {
-        AssignOp::Assign => return None,
+        AssignOp::Assign | AssignOp::LogicalOr | AssignOp::LogicalAnd | AssignOp::Coalesce => {
+            return None;
+        }
         AssignOp::Add => BinOp::Add,
         AssignOp::Sub => BinOp::Sub,
         AssignOp::Mul => BinOp::Mul,
@@ -475,7 +477,11 @@ impl Unit<'_> {
                         });
                     } else {
                         self.emit(Op::Mov { dst: obj, src: val });
-                        if computed {
+                        if let NodeKind::PrivateName { name } = self.ast.node(property).kind {
+                            let key = self.reg();
+                            self.ident_read(property, name, key);
+                            self.emit(Op::PrivateGet { dst: val, obj, key });
+                        } else if computed {
                             let key = self.reg();
                             self.expr(property, key);
                             self.emit(Op::GetElem { dst: val, obj, key });
@@ -567,6 +573,8 @@ impl Unit<'_> {
                 }
             }
         }
+        // Field initializers may read `this` through arrows of the constructor.
+        self.emit(Op::InitFields { this: r });
         self.emit(Op::Mov { dst, src: r });
     }
 
@@ -762,6 +770,9 @@ impl Unit<'_> {
         let scope = self.an.scope_of.get(&n).copied();
         let prev = scope.map(|s| self.enter_scope(s));
         let m = self.mark();
+        if let Some(s) = scope {
+            self.class_private_names(s, c.body);
+        }
         let sup = self.reg();
         if let Some(sc) = c.super_class {
             self.expr(sc, sup);
@@ -811,18 +822,184 @@ impl Unit<'_> {
             sup,
             has_super: derived,
         });
-        for mm in methods {
-            let NodeKind::Method {
-                key,
-                value,
-                kind,
-                is_static,
-                computed,
-            } = self.ast.node(mm).kind
-            else {
-                continue;
+        let has_instance = methods.iter().any(|&mm| match self.ast.node(mm).kind {
+            NodeKind::Field { is_static, .. } => !is_static,
+            NodeKind::Method { key, is_static, .. } => {
+                !is_static && matches!(self.ast.node(key).kind, NodeKind::PrivateName { .. })
+            }
+            _ => false,
+        });
+        let list = self.reg();
+        let undef = self.reg();
+        self.emit(Op::Undef { dst: undef });
+        if has_instance {
+            self.emit(Op::NewArray { dst: list });
+        }
+        // Static fields and blocks run after every element is defined: (key, closure,
+        // has initializer, is block, names an anonymous function).
+        let mut statics: Vec<(Reg, Reg, bool, bool, bool)> = Vec::new();
+        let mut paired: Vec<crate::ast::Name> = Vec::new();
+        for &mm in &methods {
+            let (key, value, kind, is_static, computed) = match self.ast.node(mm).kind {
+                NodeKind::Method {
+                    key,
+                    value,
+                    kind,
+                    is_static,
+                    computed,
+                } => (key, value, kind, is_static, computed),
+                NodeKind::Field {
+                    key,
+                    value,
+                    is_static,
+                    computed,
+                } => {
+                    let target = if is_static { f } else { f + 1 };
+                    let lm = (!is_static).then(|| self.mark());
+                    let k = self.reg();
+                    let cl = self.reg();
+                    let units = if let NodeKind::PrivateName { name } = self.ast.node(key).kind {
+                        self.ident_read(key, name, k);
+                        Some(self.ast.name(name).encode_utf16().collect())
+                    } else {
+                        self.key_into(key, computed, k)
+                    };
+                    if let Some(v) = value {
+                        self.body_hint = units;
+                        self.synth_init = true;
+                        let idx = self.function_child(v, Some(CodeKind::Method), None);
+                        self.synth_init = false;
+                        self.body_hint = None;
+                        self.emit(Op::Closure { dst: cl, idx });
+                        self.emit(Op::SetHome {
+                            func: cl,
+                            obj: target,
+                        });
+                    } else {
+                        self.emit(Op::Undef { dst: cl });
+                    }
+                    // A computed key names an anonymous function initializer at run time.
+                    let named = computed
+                        && value.is_some_and(|v| {
+                            matches!(self.ast.node(v).kind, NodeKind::Function(f)
+                            if self.ast.list(f.body).first().is_some_and(|&e| {
+                                matches!(self.ast.node(e).kind,
+                                    NodeKind::Function(g) if g.id.is_none())
+                            }))
+                        });
+                    if is_static {
+                        statics.push((k, cl, value.is_some(), false, named));
+                    } else {
+                        let el = if named {
+                            crate::vm::private::EL_FIELD_NAMED
+                        } else {
+                            crate::vm::private::EL_FIELD
+                        };
+                        self.push_element(list, el, k, cl, undef);
+                        if let Some(lm) = lm {
+                            self.release(lm);
+                        }
+                    }
+                    continue;
+                }
+                NodeKind::StaticBlock { body } => {
+                    let cl = self.reg();
+                    self.synth_init = true;
+                    let idx = self.function_child(body, Some(CodeKind::Method), None);
+                    self.synth_init = false;
+                    self.emit(Op::Closure { dst: cl, idx });
+                    self.emit(Op::SetHome { func: cl, obj: f });
+                    statics.push((cl, cl, true, true, false));
+                    continue;
+                }
+                _ => continue,
             };
             if kind == MethodKind::Constructor {
+                continue;
+            }
+            if let NodeKind::PrivateName { name } = self.ast.node(key).kind {
+                if paired.contains(&name) {
+                    continue;
+                }
+                paired.push(name);
+                let lm = self.mark();
+                let target = if is_static { f } else { f + 1 };
+                let k = self.reg();
+                let a = self.regs(2);
+                self.ident_read(key, name, k);
+                let units: Vec<u16> = self.ast.name(name).encode_utf16().collect();
+                let accessor = kind != MethodKind::Method;
+                if accessor {
+                    // The getter and setter of one private name form one element.
+                    let mut parts = [None, None];
+                    for &o in &methods {
+                        if let NodeKind::Method {
+                            key: ok,
+                            value: ov,
+                            kind: okind,
+                            is_static: os,
+                            ..
+                        } = self.ast.node(o).kind
+                        {
+                            let same = matches!(self.ast.node(ok).kind,
+                                NodeKind::PrivateName { name: n2 } if n2 == name);
+                            if same && os == is_static {
+                                match okind {
+                                    MethodKind::Get => parts[0] = Some(ov),
+                                    MethodKind::Set => parts[1] = Some(ov),
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    for (i, part) in parts.iter().enumerate() {
+                        let r = a + i as Reg;
+                        match part {
+                            Some(fnode) => {
+                                let mut nm: Vec<u16> = if i == 0 { "get " } else { "set " }
+                                    .encode_utf16()
+                                    .collect();
+                                nm.extend_from_slice(&units);
+                                let ck = if i == 0 {
+                                    CodeKind::Getter
+                                } else {
+                                    CodeKind::Setter
+                                };
+                                let idx = self.function_child(*fnode, Some(ck), Some(nm));
+                                self.emit(Op::Closure { dst: r, idx });
+                                self.emit(Op::SetHome {
+                                    func: r,
+                                    obj: target,
+                                });
+                            }
+                            None => self.emit(Op::Undef { dst: r }),
+                        }
+                    }
+                } else {
+                    let idx = self.function_child(value, Some(CodeKind::Method), Some(units));
+                    self.emit(Op::Closure { dst: a, idx });
+                    self.emit(Op::SetHome {
+                        func: a,
+                        obj: target,
+                    });
+                    self.emit(Op::Undef { dst: a + 1 });
+                }
+                if is_static {
+                    self.emit(Op::PrivateMethod {
+                        obj: f,
+                        key: k,
+                        get: a,
+                        accessor,
+                    });
+                } else {
+                    let el = if accessor {
+                        crate::vm::private::EL_ACCESSOR
+                    } else {
+                        crate::vm::private::EL_METHOD
+                    };
+                    self.push_element(list, el, k, a, a + 1);
+                }
+                self.release(lm);
                 continue;
             }
             let lm = self.mark();
@@ -863,11 +1040,82 @@ impl Unit<'_> {
                 }
             }
         }
+        if has_instance {
+            self.emit(Op::SetFields { ctor: f, list });
+        }
+        for (k, cl, has_init, block, named) in statics {
+            let v = self.reg();
+            if has_init {
+                self.emit(Op::Call {
+                    dst: v,
+                    callee: cl,
+                    this: f,
+                    args: v,
+                    argc: 0,
+                });
+            } else {
+                self.emit(Op::Undef { dst: v });
+            }
+            if named {
+                self.emit(Op::SetFnName {
+                    func: v,
+                    key: k,
+                    prefix: 0,
+                });
+            }
+            if !block {
+                self.emit(Op::DefineField {
+                    obj: f,
+                    key: k,
+                    src: v,
+                });
+            }
+        }
         self.emit(Op::Mov { dst, src: f });
         self.release(m);
         if let (Some(s), Some(p)) = (scope, prev) {
             self.exit_scope(s, p);
         }
+    }
+
+    /// Create the class's private names (`#x`) and initialise their bindings.
+    fn class_private_names(&mut self, s: super::scope::ScopeId, body: crate::ast::ListId) {
+        let mut seen = Vec::new();
+        let els: Vec<NodeId> = self.ast.list(body).to_vec();
+        for el in els {
+            let key = match self.ast.node(el).kind {
+                NodeKind::Method { key, .. } | NodeKind::Field { key, .. } => key,
+                _ => continue,
+            };
+            let NodeKind::PrivateName { name } = self.ast.node(key).kind else {
+                continue;
+            };
+            if seen.contains(&name) {
+                continue;
+            }
+            seen.push(name);
+            let Some(i) = self.scope(s).find(super::scope::BName::Id(name)) else {
+                continue;
+            };
+            let m = self.mark();
+            let r = self.reg();
+            let units: Vec<u16> = self.ast.name(name).encode_utf16().collect();
+            let c = self.str_const_units(&units);
+            self.emit(Op::NewPrivateName { dst: r, name: c });
+            self.write_binding(s, i, None, r, true);
+            self.release(m);
+        }
+    }
+
+    /// Append one `[kind, key, a, b]` group to an instance element list.
+    fn push_element(&mut self, list: Reg, kind: f64, k: Reg, a: Reg, b: Reg) {
+        let m = self.mark();
+        let t = self.reg();
+        self.num(t, kind);
+        for src in [t, k, a, b] {
+            self.emit(Op::ArrPush { arr: list, src });
+        }
+        self.release(m);
     }
 
     fn implicit_ctor(&mut self, derived: bool, name: &[u16]) -> crate::vm::value::CodeRef {
@@ -878,6 +1126,7 @@ impl Unit<'_> {
                     Op::Rest { dst: 0, from: 0 },
                     Op::SuperCallSpread { dst: 1, arr: 0 },
                     Op::SetThis { src: 1 },
+                    Op::InitFields { this: 1 },
                     Op::Undef { dst: 2 },
                     Op::Ret { src: 2 },
                 ],
@@ -886,7 +1135,12 @@ impl Unit<'_> {
             )
         } else {
             (
-                vec![Op::Undef { dst: 0 }, Op::Ret { src: 0 }],
+                vec![
+                    Op::This { dst: 0 },
+                    Op::InitFields { this: 0 },
+                    Op::Undef { dst: 0 },
+                    Op::Ret { src: 0 },
+                ],
                 1,
                 CodeKind::ClassBase,
             )
@@ -1086,6 +1340,25 @@ impl Unit<'_> {
         while let Some(w) = work.pop() {
             match w {
                 Work::Eval(node, d) => match self.ast.node(node).kind {
+                    NodeKind::Binary {
+                        op: BinaryOp::In,
+                        left,
+                        right,
+                    } if matches!(self.ast.node(left).kind, NodeKind::PrivateName { .. }) => {
+                        let NodeKind::PrivateName { name } = self.ast.node(left).kind else {
+                            continue;
+                        };
+                        let mark = self.mark();
+                        let t = self.reg();
+                        self.ident_read(left, name, d);
+                        self.expr(right, t);
+                        self.emit(Op::PrivateIn {
+                            dst: d,
+                            key: d,
+                            obj: t,
+                        });
+                        self.release(mark);
+                    }
                     NodeKind::Binary { op, left, right } => {
                         let mark = self.mark();
                         let t = self.reg();
@@ -1175,7 +1448,51 @@ impl Unit<'_> {
         });
     }
 
+    /// `a ||= b`, `a &&= b`, `a ??= b`: the target is read once and written only when the
+    /// right-hand side runs.
+    fn logical_assign(&mut self, dst: Reg, op: AssignOp, target: NodeId, value: NodeId) {
+        let v = self.reg();
+        let end = self.label();
+        let skip = |u: &mut Self, v: Reg| match op {
+            AssignOp::LogicalOr => u.jmp_true(v, end),
+            AssignOp::LogicalAnd => u.jmp_false(v, end),
+            _ => u.jmp_not_nullish(v, end),
+        };
+        match self.ast.node(target).kind {
+            NodeKind::Identifier { name } => {
+                self.ident_read(target, name, v);
+                skip(self, v);
+                let hint = self.ident_hint(target);
+                self.expr_named(value, v, hint.as_deref());
+                self.ident_write(target, name, v);
+            }
+            NodeKind::Member { .. } => {
+                let Some(r) = self.member_ref(target) else {
+                    return;
+                };
+                self.member_get(&r, v);
+                skip(self, v);
+                self.expr(value, v);
+                self.member_put(&r, v);
+            }
+            _ => {
+                let t = self.reg();
+                self.expr(target, t);
+                self.throw_error(ErrKind::Reference, "Invalid left-hand side in assignment");
+                return;
+            }
+        }
+        self.place(end);
+        self.emit(Op::Mov { dst, src: v });
+    }
+
     fn assign(&mut self, dst: Reg, op: AssignOp, target: NodeId, value: NodeId) {
+        if matches!(
+            op,
+            AssignOp::LogicalOr | AssignOp::LogicalAnd | AssignOp::Coalesce
+        ) {
+            return self.logical_assign(dst, op, target, value);
+        }
         let v = self.reg();
         match (assign_op(op), self.ast.node(target).kind) {
             (None, NodeKind::Identifier { name }) => {

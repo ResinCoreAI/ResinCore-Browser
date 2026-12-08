@@ -36,9 +36,37 @@ pub(crate) fn init(rt: &mut Runtime) {
         rt.put_str(proto, "message", empty, WC);
         rt.set_global_prop(name, Value::object(c));
     }
+    let ap = rt.intr.aggregate_error_proto;
+    let c = rt.make_ctor("AggregateError", 2, aggregate_error, ap);
+    if let Some(o) = rt.heap.obj_mut(c) {
+        o.proto = Some(ctor);
+    }
+    let nv = rt.new_str("AggregateError");
+    rt.put_str(ap, "name", nv, WC);
+    rt.put_str(ap, "message", empty, WC);
+    rt.set_global_prop("AggregateError", Value::object(c));
 }
 
-fn make(rt: &mut Runtime, ci: &CallInfo, fallback: ObjRef) -> JsResult<Value> {
+impl Runtime {
+    /// A new `AggregateError` with `errors` (used by `Promise.any`).
+    pub(crate) fn new_aggregate_error(&mut self, errors: Vec<Value>, msg: &str) -> Value {
+        let ap = self.intr.aggregate_error_proto;
+        let o = self.alloc_obj(Some(ap), ObjClass::Error);
+        let m = self.new_str(msg);
+        let mk = PropKey::Str(self.names.message);
+        self.put(o, mk, m, WC);
+        let arr = self.new_array(errors);
+        self.put_str(o, "errors", Value::object(arr), WC);
+        Value::object(o)
+    }
+}
+
+fn make(rt: &mut Runtime, ci: &CallInfo, fallback: ObjRef) -> JsResult<ObjRef> {
+    make_at(rt, ci, fallback, 0)
+}
+
+/// The shared constructor steps; the message is argument `at`, the options `at + 1`.
+fn make_at(rt: &mut Runtime, ci: &CallInfo, fallback: ObjRef, at: usize) -> JsResult<ObjRef> {
     let nt = if ci.new_target.is_undefined() {
         Value::object(ci.callee)
     } else {
@@ -46,49 +74,72 @@ fn make(rt: &mut Runtime, ci: &CallInfo, fallback: ObjRef) -> JsResult<Value> {
     };
     let proto = rt.proto_from_ctor(nt, fallback)?;
     let o = rt.alloc_obj(Some(proto), ObjClass::Error);
-    let msg = rt.arg(ci, 0);
+    let msg = rt.arg(ci, at);
     if !msg.is_undefined() {
         let s = rt.to_string(msg)?;
         let k = PropKey::Str(rt.names.message);
         rt.put(o, k, Value::string(s), WC);
     }
-    // ES2022 `cause` is not part of ES2020.
+    // InstallErrorCause.
+    if let Some(opts) = rt.arg(ci, at + 1).as_object() {
+        let ck = rt.key("cause");
+        if rt.has_property(opts, ck)? {
+            let cause = rt.get(opts, ck)?;
+            rt.put(o, ck, cause, WC);
+        }
+    }
+    Ok(o)
+}
+
+fn aggregate_error(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    let p = rt.intr.aggregate_error_proto;
+    let o = make_at(rt, ci, p, 1)?;
+    let src = rt.arg(ci, 0);
+    let (it, next) = rt.get_iterator(src)?;
+    let mut errors = Vec::new();
+    while let Some(v) = rt.iterator_step(it, next)? {
+        // Rooted in this native scope while later steps run.
+        errors.push(rt.root(v));
+        rt.check_native_tick()?;
+    }
+    let arr = rt.new_array(errors);
+    rt.put_str(o, "errors", Value::object(arr), WC);
     Ok(Value::object(o))
 }
 
 fn error_ctor(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let p = rt.intr.error_proto;
-    make(rt, ci, p)
+    make(rt, ci, p).map(Value::object)
 }
 
 fn type_error(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let p = rt.intr.type_error_proto;
-    make(rt, ci, p)
+    make(rt, ci, p).map(Value::object)
 }
 
 fn range_error(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let p = rt.intr.range_error_proto;
-    make(rt, ci, p)
+    make(rt, ci, p).map(Value::object)
 }
 
 fn reference_error(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let p = rt.intr.reference_error_proto;
-    make(rt, ci, p)
+    make(rt, ci, p).map(Value::object)
 }
 
 fn syntax_error(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let p = rt.intr.syntax_error_proto;
-    make(rt, ci, p)
+    make(rt, ci, p).map(Value::object)
 }
 
 fn eval_error(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let p = rt.intr.eval_error_proto;
-    make(rt, ci, p)
+    make(rt, ci, p).map(Value::object)
 }
 
 fn uri_error(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let p = rt.intr.uri_error_proto;
-    make(rt, ci, p)
+    make(rt, ci, p).map(Value::object)
 }
 
 fn to_string(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
