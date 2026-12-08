@@ -23,11 +23,11 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use resincore_dom::Document;
+use resincore_dom::{Document, NodeId};
 use resincore_script::vm::{DateHost, EvalError, RuntimeLimits};
 use resincore_webapi::{
-    ConsoleLevel, DocumentInfo, EventTarget, HostHooks, NavigatorInfo, ReadyState, TaskId,
-    TaskSource, TimerId, WebRealm,
+    ConsoleLevel, ControlState, DocumentInfo, EventTarget, HostHooks, NavigatorInfo, ReadyState,
+    TaskId, TaskSource, TimerId, UiEvent, WebRealm,
 };
 
 /// Console messages kept in memory.
@@ -211,6 +211,8 @@ pub struct EventLoop {
     info: DocumentInfo,
     navigator: NavigatorInfo,
     stats: LoopStats,
+    /// Parser-inserted scripts marked "already started" before the realm existed.
+    started: Vec<NodeId>,
 }
 
 impl std::fmt::Debug for EventLoop {
@@ -246,6 +248,7 @@ impl EventLoop {
             info,
             navigator: NavigatorInfo::default(),
             stats: LoopStats::default(),
+            started: Vec::new(),
         }
     }
 
@@ -307,6 +310,9 @@ impl EventLoop {
     /// their due time).
     pub fn set_background(&mut self, background: bool) {
         lock(&self.shared).background = background;
+        if let Some(r) = self.realm.as_mut() {
+            r.set_visible(!background);
+        }
     }
 
     /// Run `f` with the realm (made now if needed) and `doc` swapped into it. `None` if the
@@ -329,6 +335,7 @@ impl EventLoop {
                         .set_date_host(Box::new(DateClock(self.shared.clone())));
                     r.set_document_info(self.info.clone());
                     r.set_navigator(self.navigator.clone());
+                    r.set_visible(!lock(&self.shared).background);
                     self.realm = Some(r);
                 }
                 Err(e) => {
@@ -339,6 +346,9 @@ impl EventLoop {
             }
         }
         let realm = self.realm.as_mut()?;
+        for n in self.started.drain(..) {
+            realm.mark_script_started(n);
+        }
         realm.swap_document(doc);
         let r = f(realm);
         realm.swap_document(doc);
@@ -362,6 +372,127 @@ impl EventLoop {
         if let Some(r) = r {
             self.report(r);
         }
+    }
+
+    /// Run the text of script element `node` (parser- or script-inserted) with
+    /// `document.currentScript` set to it.
+    pub fn run_script_element(&mut self, doc: &mut Document, src: &str, node: NodeId) {
+        self.mark_script_started(node);
+        self.stats.scripts += 1;
+        let r = self.with_document(doc, |realm| {
+            realm.mark_script_started(node);
+            realm.set_current_script(Some(node));
+            let r = realm.eval(src).map(|_| ());
+            realm.set_current_script(None);
+            r
+        });
+        if let Some(r) = r {
+            self.report(r);
+        }
+    }
+
+    /// Mark parser-inserted script `node` "already started" (moving it never runs it).
+    pub fn mark_script_started(&mut self, node: NodeId) {
+        match self.realm.as_mut() {
+            Some(r) => r.mark_script_started(node),
+            None => {
+                if self.started.len() < 1 << 16 {
+                    self.started.push(node);
+                }
+            }
+        }
+    }
+
+    /// External script elements script inserted since the last call.
+    pub fn take_inserted_scripts(&mut self) -> Vec<NodeId> {
+        self.realm
+            .as_mut()
+            .map(WebRealm::take_inserted_scripts)
+            .unwrap_or_default()
+    }
+
+    /// Fire trusted UI event `ev` at `node` (then the microtask checkpoint); `false` if a
+    /// listener canceled it. Without a realm nothing listens.
+    pub fn fire_ui_event(&mut self, doc: &mut Document, node: NodeId, ev: &UiEvent<'_>) -> bool {
+        if self.realm.is_none() {
+            return true;
+        }
+        let r = self.with_document(doc, |realm| {
+            let _ = realm.runtime().run_jobs();
+            let r = realm.fire_ui_event(node, ev);
+            let jobs = realm.runtime().run_jobs();
+            (r, jobs)
+        });
+        match r {
+            Some((r, jobs)) => {
+                self.report(jobs);
+                match r {
+                    Ok(not_canceled) => not_canceled,
+                    Err(e) => {
+                        self.report(Err(e));
+                        true
+                    }
+                }
+            }
+            None => true,
+        }
+    }
+
+    /// The user changed control `node`: the realm's copy of its value and checkedness.
+    pub fn set_control(
+        &mut self,
+        doc: &mut Document,
+        node: NodeId,
+        value: Option<&str>,
+        checked: Option<bool>,
+    ) {
+        if self.realm.is_none() {
+            return;
+        }
+        self.with_document(doc, |r| {
+            if let Some(v) = value {
+                r.set_control_value(node, v);
+            }
+            if let Some(c) = checked {
+                r.set_control_checked(node, c);
+            }
+        });
+    }
+
+    /// The controls script changed since the last call.
+    pub fn take_control_changes(&mut self) -> Vec<(NodeId, Option<ControlState>)> {
+        self.realm
+            .as_mut()
+            .map(WebRealm::take_control_changes)
+            .unwrap_or_default()
+    }
+
+    /// The focus moved by the user: fire the focus events (then the microtask checkpoint).
+    pub fn set_focus(&mut self, doc: &mut Document, node: Option<NodeId>) {
+        if self.realm.as_ref().is_none_or(|r| r.focus() == node) {
+            return;
+        }
+        let r = self.with_document(doc, |realm| {
+            let r = realm.set_focus(node);
+            let jobs = realm.runtime().run_jobs();
+            r.and(jobs)
+        });
+        if let Some(r) = r {
+            self.report(r);
+        }
+    }
+
+    /// A focus change script asked for since the last call.
+    pub fn take_focus_request(&mut self) -> Option<Option<NodeId>> {
+        self.realm.as_mut().and_then(WebRealm::take_focus_request)
+    }
+
+    /// Activation behaviours script triggered since the last call.
+    pub fn take_activations(&mut self) -> Vec<NodeId> {
+        self.realm
+            .as_mut()
+            .map(WebRealm::take_activations)
+            .unwrap_or_default()
     }
 
     /// Set `document.readyState` (no realm is made for it).

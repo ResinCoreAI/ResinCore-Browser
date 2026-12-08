@@ -1,9 +1,9 @@
 //! `Node` (DOM §4.4).
 
 use resincore_dom::{Namespace, NodeId, NodeKind, NodeRef};
-use resincore_script::vm::{Exception, Runtime};
+use resincore_script::vm::{Exception, Runtime, Value};
 
-use super::{mutate, with_doc, with_node};
+use super::{mutate, tree, with_doc, with_node, with_state};
 
 /// `tagName` of an element: the qualified name, ASCII-uppercased for HTML elements.
 pub(crate) fn html_upper_name(n: NodeRef<'_>) -> String {
@@ -133,7 +133,8 @@ pub(crate) fn set_text_content(
                 d.append_child(this, t)?;
             }
             Ok(())
-        }),
+        })
+        .and_then(|()| tree::inserted(rt, this, &[])),
         NodeKind::Document | NodeKind::DocumentType => Ok(()),
     }
 }
@@ -164,27 +165,7 @@ pub(crate) fn insert_before(
     node: NodeId,
     child: Option<NodeId>,
 ) -> Result<NodeId, Exception> {
-    if child == Some(node) {
-        return Ok(node);
-    }
-    mutate(rt, |d| {
-        // Validate before moving `node` out of its old place, so a refusal changes nothing.
-        let parent = d.get(this).ok_or(resincore_dom::DomError::StaleNode)?;
-        let mut cur = Some(parent);
-        while let Some(n) = cur {
-            if n.id() == node {
-                return Err(resincore_dom::DomError::HierarchyRequest);
-            }
-            cur = n.parent();
-        }
-        if let Some(c) = child {
-            if d.get(c).and_then(NodeRef::parent).map(NodeRef::id) != Some(this) {
-                return Err(resincore_dom::DomError::StaleNode);
-            }
-        }
-        d.detach(node)?;
-        d.insert_before(this, node, child)
-    })?;
+    tree::insert(rt, this, node, child)?;
     Ok(node)
 }
 
@@ -206,5 +187,177 @@ pub(crate) fn remove_child(
         return Err(rt.throw_type_error("NotFoundError: the node is not a child of this node"));
     }
     mutate(rt, |d| d.detach(child))?;
+    Ok(child)
+}
+
+pub(crate) fn base_uri(rt: &mut Runtime, _this: NodeId) -> Result<String, Exception> {
+    with_state(rt, |s| s.info.url.clone())
+}
+
+pub(crate) fn get_root_node(
+    rt: &mut Runtime,
+    this: NodeId,
+    _options: Value,
+) -> Result<NodeId, Exception> {
+    with_node(rt, this, |n| {
+        let mut cur = n;
+        let mut steps = 0;
+        while let Some(p) = cur.parent() {
+            cur = p;
+            steps += 1;
+            if steps > 1 << 20 {
+                break;
+            }
+        }
+        cur.id()
+    })
+}
+
+pub(crate) fn child_nodes(rt: &mut Runtime, this: NodeId) -> Result<Value, Exception> {
+    let kids = with_node(rt, this, |n| n.children().map(NodeRef::id).collect())?;
+    tree::node_array(rt, kids)
+}
+
+pub(crate) fn clone_node(rt: &mut Runtime, this: NodeId, deep: bool) -> Result<NodeId, Exception> {
+    if with_node(rt, this, |n| n.kind() == NodeKind::Document)? {
+        return Err(rt.throw_type_error("NotSupportedError: cannot clone a document"));
+    }
+    tree::clone(rt, this, deep)
+}
+
+pub(crate) fn is_same_node(
+    rt: &mut Runtime,
+    this: NodeId,
+    other: Option<NodeId>,
+) -> Result<bool, Exception> {
+    let _ = rt;
+    Ok(other == Some(this))
+}
+
+/// DOM "equals": same kind, names, attributes, data and equal children, in order.
+pub(crate) fn is_equal_node(
+    rt: &mut Runtime,
+    this: NodeId,
+    other: Option<NodeId>,
+) -> Result<bool, Exception> {
+    let Some(other) = other else {
+        return Ok(false);
+    };
+    with_doc(rt, |d| {
+        let (Some(a), Some(b)) = (d.get(this), d.get(other)) else {
+            return false;
+        };
+        let mut stack = vec![(a, b)];
+        while let Some((x, y)) = stack.pop() {
+            if x.kind() != y.kind()
+                || x.namespace() != y.namespace()
+                || x.local_name() != y.local_name()
+                || x.text() != y.text()
+            {
+                return false;
+            }
+            if x.doctype().map(|t| (t.name, t.public_id, t.system_id))
+                != y.doctype().map(|t| (t.name, t.public_id, t.system_id))
+            {
+                return false;
+            }
+            let mut xa: Vec<_> = x.attrs().map(|a| (a.ns, a.name_str, a.value)).collect();
+            let mut ya: Vec<_> = y.attrs().map(|a| (a.ns, a.name_str, a.value)).collect();
+            xa.sort_by(|p, q| p.1.cmp(q.1));
+            ya.sort_by(|p, q| p.1.cmp(q.1));
+            if xa != ya {
+                return false;
+            }
+            let xs: Vec<_> = x.children().collect();
+            let ys: Vec<_> = y.children().collect();
+            if xs.len() != ys.len() {
+                return false;
+            }
+            stack.extend(xs.into_iter().zip(ys));
+        }
+        true
+    })
+}
+
+/// DOM "compareDocumentPosition" (no attribute nodes).
+pub(crate) fn compare_document_position(
+    rt: &mut Runtime,
+    this: NodeId,
+    other: NodeId,
+) -> Result<u16, Exception> {
+    const DISCONNECTED: u16 = 0x01;
+    const PRECEDING: u16 = 0x02;
+    const FOLLOWING: u16 = 0x04;
+    const CONTAINS: u16 = 0x08;
+    const CONTAINED_BY: u16 = 0x10;
+    const IMPLEMENTATION_SPECIFIC: u16 = 0x20;
+    if this == other {
+        return Ok(0);
+    }
+    with_doc(rt, |d| {
+        let chain = |id: NodeId| {
+            let mut v = Vec::new();
+            let mut cur = d.get(id);
+            while let Some(n) = cur {
+                if v.len() > 1 << 20 {
+                    break;
+                }
+                v.push(n.id());
+                cur = n.parent();
+            }
+            v.reverse();
+            v
+        };
+        let a = chain(this);
+        let b = chain(other);
+        if a.first() != b.first() {
+            let order = if this.index() < other.index() {
+                PRECEDING
+            } else {
+                FOLLOWING
+            };
+            return DISCONNECTED | IMPLEMENTATION_SPECIFIC | order;
+        }
+        let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+        if common == a.len() {
+            return CONTAINED_BY | FOLLOWING;
+        }
+        if common == b.len() {
+            return CONTAINS | PRECEDING;
+        }
+        // Siblings under the last common ancestor: which comes first.
+        let (sa, sb) = (a[common], b[common]);
+        let parent = d.get(a[common - 1]);
+        let first =
+            parent.and_then(|p| p.children().map(NodeRef::id).find(|&c| c == sa || c == sb));
+        if first == Some(sb) {
+            PRECEDING
+        } else {
+            FOLLOWING
+        }
+    })
+}
+
+pub(crate) fn replace_child(
+    rt: &mut Runtime,
+    this: NodeId,
+    node: NodeId,
+    child: NodeId,
+) -> Result<NodeId, Exception> {
+    let parent = with_node(rt, child, |n| n.parent().map(NodeRef::id))?;
+    if parent != Some(this) {
+        return Err(rt.throw_type_error("NotFoundError: the node is not a child of this node"));
+    }
+    if node == child {
+        return Ok(child);
+    }
+    let next = with_node(rt, child, |n| n.next_sibling().map(NodeRef::id))?;
+    let next = if next == Some(node) {
+        with_node(rt, node, |n| n.next_sibling().map(NodeRef::id))?
+    } else {
+        next
+    };
+    mutate(rt, |d| d.detach(child))?;
+    tree::insert(rt, this, node, next)?;
     Ok(child)
 }

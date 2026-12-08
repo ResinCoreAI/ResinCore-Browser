@@ -121,7 +121,8 @@ fn smoke_under_gc_stress() {
 fn interfaces_and_prototypes() {
     let (mut r, _) = realm();
     for src in [
-        "Object.getPrototypeOf(document.body) === Element.prototype",
+        "Object.getPrototypeOf(document.body) === HTMLElement.prototype",
+        "Object.getPrototypeOf(HTMLElement.prototype) === Element.prototype",
         "Object.getPrototypeOf(Element.prototype) === Node.prototype",
         "Object.getPrototypeOf(Node.prototype) === EventTarget.prototype",
         "Object.getPrototypeOf(Element) === Node",

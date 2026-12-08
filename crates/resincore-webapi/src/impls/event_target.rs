@@ -261,7 +261,7 @@ pub(crate) fn dispatch_event(
 }
 
 /// The event path of `t`: itself, then its ancestors, the document and the window.
-fn path(rt: &mut Runtime, t: Target, type_: &str) -> Result<Vec<Target>, Exception> {
+pub(crate) fn path(rt: &mut Runtime, t: Target, type_: &str) -> Result<Vec<Target>, Exception> {
     let Target::Object(o) = t else {
         return Ok(vec![Target::Window]);
     };

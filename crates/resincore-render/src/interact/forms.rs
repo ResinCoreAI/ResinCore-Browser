@@ -422,6 +422,30 @@ impl Page {
         matches!(c.kind, Kind::Checkbox | Kind::Radio).then_some(c.checked)
     }
 
+    /// Every checkbox and radio with its checkedness and whether it is a radio.
+    pub fn checkable_controls(&mut self) -> Vec<(NodeId, bool, bool)> {
+        self.ensure_controls();
+        self.interact
+            .forms
+            .controls
+            .iter()
+            .filter_map(|c| match c.kind {
+                Kind::Checkbox => Some((c.node, c.checked, false)),
+                Kind::Radio => Some((c.node, c.checked, true)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Whether control `node` is a `<select>`.
+    pub fn is_select(&mut self, node: NodeId) -> bool {
+        self.ensure_controls();
+        self.interact
+            .forms
+            .get(node)
+            .is_some_and(|c| matches!(c.kind, Kind::Select { .. }))
+    }
+
     /// The focused element (`resincore_dom::NodeId`), if any.
     pub fn focused(&self) -> Option<NodeId> {
         self.interact.focus
@@ -518,6 +542,126 @@ impl Page {
         c.dirty = true;
         self.update_css_state(resincore_css::dynamic::CHECKED);
         true
+    }
+
+    /// The DOM changed under script: scan the controls again, keeping the state of the ones
+    /// that are still there (and of the same kind).
+    pub(crate) fn rescan_controls(&mut self) {
+        if !self.interact.forms.scanned {
+            return;
+        }
+        let old = std::mem::take(&mut self.interact.forms);
+        let mut new = scan(&self.doc);
+        for c in new.controls.iter_mut() {
+            if let Some(o) = old.get(c.node).filter(|o| o.kind == c.kind && o.dirty) {
+                *c = o.clone();
+            }
+        }
+        new.focus_visible = old.focus_visible;
+        new.last_cut = old.last_cut;
+        self.interact.forms = new;
+    }
+
+    /// Script set the state of control `node` (`None`: back to its default). Returns whether
+    /// anything changed.
+    pub fn apply_script_control(
+        &mut self,
+        node: NodeId,
+        value: Option<&str>,
+        checked: Option<bool>,
+    ) -> bool {
+        self.ensure_controls();
+        let Some(c) = self.interact.forms.get(node) else {
+            return false;
+        };
+        let kind = c.kind;
+        if value.is_none() && checked.is_none() {
+            let Some(c) = self.interact.forms.get_mut(node) else {
+                return false;
+            };
+            let dv = c.default_value.clone();
+            c.edit.set_value(&dv);
+            c.checked = c.default_checked;
+            for (o, d) in c.options.iter_mut().zip(c.default_options.iter()) {
+                o.1 = *d;
+            }
+            c.dirty = false;
+            self.sync_textarea(node);
+            self.update_css_state(resincore_css::dynamic::CHECKED);
+            return true;
+        }
+        if let Some(v) = value {
+            match kind {
+                Kind::Select { .. } => {
+                    let doc = &self.doc;
+                    let index = c
+                        .options
+                        .iter()
+                        .position(|o| doc.get(o.0).is_some_and(|n| option_value(n) == v));
+                    match index {
+                        Some(i) => {
+                            self.select_option(node, i);
+                        }
+                        None => {
+                            if let Some(c) = self.interact.forms.get_mut(node) {
+                                for o in c.options.iter_mut() {
+                                    o.1 = false;
+                                }
+                                c.dirty = true;
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    let mut v = v.to_owned();
+                    if v.len() > MAX_VALUE {
+                        v.truncate(floor_char(&v, MAX_VALUE));
+                    }
+                    if let Some(c) = self.interact.forms.get_mut(node) {
+                        if c.edit.value() != v {
+                            c.edit.set_value(&v);
+                            c.dirty = true;
+                        }
+                    }
+                    self.sync_textarea(node);
+                }
+            }
+        }
+        if let Some(on) = checked {
+            if let Some(c) = self.interact.forms.get_mut(node) {
+                if matches!(c.kind, Kind::Checkbox | Kind::Radio) && c.checked != on {
+                    c.checked = on;
+                    c.dirty = true;
+                }
+            }
+            self.update_css_state(resincore_css::dynamic::CHECKED);
+        }
+        true
+    }
+
+    /// Run the activation behaviour script asked for (`click()` on a link or a submit or
+    /// reset button, `form.submit()`).
+    pub fn activate_from_script(&mut self, node: NodeId) -> Vec<PageOutput> {
+        self.ensure_controls();
+        let Some(n) = self.doc.get(node) else {
+            return Vec::new();
+        };
+        if (n.is_html(atoms::A) || n.is_html(atoms::AREA)) && n.attr(atoms::HREF).is_some() {
+            let href = n.attr(atoms::HREF).unwrap_or("").to_owned();
+            return match self.resolve_url(&href) {
+                Some(url) => vec![self.link_navigation(node, url, false)],
+                None => Vec::new(),
+            };
+        }
+        if n.is_html(atoms::FORM) {
+            return self.submit(node, None);
+        }
+        self.activate(node)
+    }
+
+    /// Script moved the focus (`focus()`, `blur()`).
+    pub fn focus_from_script(&mut self, node: Option<NodeId>) -> Vec<PageOutput> {
+        self.set_focus(node, false)
     }
 
     /// Restore every control of form `form` to its default (reset button).

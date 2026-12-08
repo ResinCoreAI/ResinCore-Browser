@@ -15,4 +15,26 @@ interface Document : Node {
 
   Element? getElementById(DOMString elementId);
   Element createElement(DOMString localName);
+  Element createElementNS(DOMString? namespace, DOMString qualifiedName);
+  DocumentFragment createDocumentFragment();
+  Text createTextNode(DOMString data);
+  Comment createComment(DOMString data);
+  Node importNode(Node node, optional boolean deep = false);
+  Node adoptNode(Node node);
+  Event createEvent(DOMString interface);
+
+  // Simplified: static Arrays instead of live HTMLCollections.
+  any getElementsByTagName(DOMString qualifiedName);
+  any getElementsByClassName(DOMString classNames);
+  any getElementsByName(DOMString elementName);
+
+  attribute DOMString title;
+  attribute DOMString dir;
+  readonly attribute DOMString referrer;
+  readonly attribute any defaultView;
+  readonly attribute Element? currentScript;
+  readonly attribute Element? activeElement;
+  boolean hasFocus();
+  readonly attribute boolean hidden;
+  readonly attribute DOMString visibilityState;
 };

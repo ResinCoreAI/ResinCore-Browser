@@ -136,7 +136,49 @@ pub(crate) fn install(rt: &mut Runtime) -> Result<[Option<ObjRef>; InterfaceId::
         protos[id as usize] = Some(proto);
         ctors[id as usize] = Some(ctor);
     }
+    if let Some(proto) = protos[InterfaceId::CSSStyleDeclaration as usize] {
+        install_css_properties(rt, proto)?;
+    }
     Ok(protos)
+}
+
+/// The CSS property attributes of `CSSStyleDeclaration` (CSSOM §6.7.1): one accessor per
+/// property, camel-cased (`backgroundColor`) and as written (`background-color`). The host
+/// function's `data` is the index into the property list.
+fn install_css_properties(rt: &mut Runtime, proto: ObjRef) -> Result<(), Exception> {
+    use crate::impls::css_style_declaration::{css_property_names, property_get, property_set};
+    for (i, &name) in css_property_names().iter().enumerate() {
+        let i = i as u32;
+        let g = rt.create_host_function(name, 0, property_get, i, false)?;
+        let s = rt.create_host_function(name, 1, property_set, i, false)?;
+        let camel = camel_case(name);
+        rt.define_accessor_property(proto, &camel, Some(g), Some(s), EC);
+        if camel != name {
+            rt.define_accessor_property(proto, name, Some(g), Some(s), EC);
+        }
+    }
+    Ok(())
+}
+
+/// CSSOM "CSS property to IDL attribute": `-webkit-x` → `webkitX`, `background-color` →
+/// `backgroundColor`.
+fn camel_case(name: &str) -> String {
+    let name = name
+        .strip_prefix("-webkit-")
+        .map_or(name.to_string(), |r| format!("webkit-{r}"));
+    let mut out = String::with_capacity(name.len());
+    let mut up = false;
+    for c in name.chars() {
+        if c == '-' {
+            up = true;
+        } else if up {
+            out.push(c.to_ascii_uppercase());
+            up = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------- `this`
@@ -182,15 +224,47 @@ fn illegal_invocation(rt: &mut Runtime) -> Exception {
 
 /// The interface of the wrapper of `node`.
 pub(crate) fn node_interface(rt: &Runtime, node: NodeId) -> InterfaceId {
-    use resincore_dom::NodeKind;
+    use resincore_dom::{Namespace, NodeKind};
     let kind = rt
         .host_state::<WebState>()
         .and_then(|s| s.document.get(node))
-        .map(|n| n.kind());
+        .map(|n| (n.kind(), n.namespace(), n.local_name().to_string()));
+    let Some((kind, ns, name)) = kind else {
+        return InterfaceId::Node;
+    };
     match kind {
-        Some(NodeKind::Element) => InterfaceId::Element,
-        Some(NodeKind::Document) => InterfaceId::Document,
-        _ => InterfaceId::Node,
+        NodeKind::Element => match ns {
+            Namespace::Html => html_interface(&name),
+            Namespace::Svg => InterfaceId::SVGElement,
+            _ => InterfaceId::Element,
+        },
+        NodeKind::Document => InterfaceId::Document,
+        NodeKind::Text => InterfaceId::Text,
+        NodeKind::Comment => InterfaceId::Comment,
+        NodeKind::DocumentFragment => InterfaceId::DocumentFragment,
+        NodeKind::DocumentType => InterfaceId::DocumentType,
+    }
+}
+
+/// The interface of an HTML element named `name` (HTML §3.2.2 "element interface").
+fn html_interface(name: &str) -> InterfaceId {
+    match name {
+        "script" => InterfaceId::HTMLScriptElement,
+        "input" => InterfaceId::HTMLInputElement,
+        "textarea" => InterfaceId::HTMLTextAreaElement,
+        "select" => InterfaceId::HTMLSelectElement,
+        "option" => InterfaceId::HTMLOptionElement,
+        "button" => InterfaceId::HTMLButtonElement,
+        "form" => InterfaceId::HTMLFormElement,
+        "a" => InterfaceId::HTMLAnchorElement,
+        "link" => InterfaceId::HTMLLinkElement,
+        "img" => InterfaceId::HTMLImageElement,
+        "iframe" => InterfaceId::HTMLIFrameElement,
+        "template" => InterfaceId::HTMLTemplateElement,
+        "style" => InterfaceId::HTMLStyleElement,
+        "meta" => InterfaceId::HTMLMetaElement,
+        "label" => InterfaceId::HTMLLabelElement,
+        _ => InterfaceId::HTMLElement,
     }
 }
 
@@ -250,6 +324,38 @@ pub(crate) fn to_platform_object(
         }
     }
     Err(rt.throw_type_error(&format!("value is not of type '{iface:?}'")))
+}
+
+/// The node a node-bound platform object (`classList`, `style`) stands for.
+pub(crate) fn object_node(rt: &mut Runtime, o: ObjRef) -> Result<NodeId, Exception> {
+    match rt
+        .host_info(Value::object(o))
+        .and_then(|(_, id)| node_from_host_id(id))
+    {
+        Some(n) => Ok(n),
+        None => Err(illegal_invocation(rt)),
+    }
+}
+
+/// A platform object of interface `iface` standing for `node`, cached in host slot `slot` of
+/// the node's wrapper (so `el.style === el.style`).
+pub(crate) fn node_bound_object(
+    rt: &mut Runtime,
+    node: NodeId,
+    iface: InterfaceId,
+    slot: usize,
+) -> Result<ObjRef, Exception> {
+    let w = wrap_node(rt, node)?;
+    let Some(w) = w.as_object() else {
+        return Err(rt.throw_type_error("no wrapper"));
+    };
+    if let Some(o) = rt.host_slot(w, slot).as_object() {
+        return Ok(o);
+    }
+    let proto = rt.host_state::<WebState>().and_then(|s| s.proto(iface));
+    let o = rt.create_host_object(proto, iface.tag(), node_host_id(node));
+    rt.set_host_slot(w, slot, Value::object(o));
+    Ok(o)
 }
 
 /// WebIDL `object`.
