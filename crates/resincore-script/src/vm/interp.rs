@@ -1810,6 +1810,7 @@ impl Runtime {
     }
 
     /// An arrow closure's enclosing function ([`Closure::lexical`]), or undefined.
+    #[inline(never)]
     fn closure_lexical(&self, f: Value) -> Value {
         match f
             .as_object()
@@ -1824,6 +1825,7 @@ impl Runtime {
     /// The frame whose `this` / `super()` / class fields the current code uses: the current
     /// frame, or for an arrow function the live activation of its enclosing function (an
     /// arrow may be called from anywhere, e.g. `assert.throws(() => super())`).
+    #[inline(never)]
     pub(crate) fn function_frame(&self) -> Option<usize> {
         let top = self.frames.len().checked_sub(1)?;
         let f = self.frames.get(top)?;

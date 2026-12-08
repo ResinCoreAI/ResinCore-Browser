@@ -1334,6 +1334,24 @@ impl Unit<'_> {
         });
     }
 
+    /// `#x in o` into `d`.
+    #[inline(never)]
+    fn private_in(&mut self, left: NodeId, right: NodeId, d: Reg) {
+        let NodeKind::PrivateName { name } = self.ast.node(left).kind else {
+            return;
+        };
+        let mark = self.mark();
+        let t = self.reg();
+        self.ident_read(left, name, d);
+        self.expr(right, t);
+        self.emit(Op::PrivateIn {
+            dst: d,
+            key: d,
+            obj: t,
+        });
+        self.release(mark);
+    }
+
     /// Binary and logical operator trees with an explicit work list.
     fn binary_tree(&mut self, n: NodeId, dst: Reg) {
         let mut work = vec![Work::Eval(n, dst)];
@@ -1345,19 +1363,7 @@ impl Unit<'_> {
                         left,
                         right,
                     } if matches!(self.ast.node(left).kind, NodeKind::PrivateName { .. }) => {
-                        let NodeKind::PrivateName { name } = self.ast.node(left).kind else {
-                            continue;
-                        };
-                        let mark = self.mark();
-                        let t = self.reg();
-                        self.ident_read(left, name, d);
-                        self.expr(right, t);
-                        self.emit(Op::PrivateIn {
-                            dst: d,
-                            key: d,
-                            obj: t,
-                        });
-                        self.release(mark);
+                        self.private_in(left, right, d);
                     }
                     NodeKind::Binary { op, left, right } => {
                         let mark = self.mark();
@@ -1450,6 +1456,7 @@ impl Unit<'_> {
 
     /// `a ||= b`, `a &&= b`, `a ??= b`: the target is read once and written only when the
     /// right-hand side runs.
+    #[inline(never)]
     fn logical_assign(&mut self, dst: Reg, op: AssignOp, target: NodeId, value: NodeId) {
         let v = self.reg();
         let end = self.label();

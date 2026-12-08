@@ -146,15 +146,7 @@ impl Parser<'_> {
             if let Some((at, msg)) = self.pending_cover {
                 return self.err(msg, at);
             }
-            self.check_simple_target(lhs)?;
-            // Annex B's call-expression targets do not extend to logical assignment.
-            if matches!(
-                op,
-                AssignOp::LogicalOr | AssignOp::LogicalAnd | AssignOp::Coalesce
-            ) && matches!(self.kind(lhs), NodeKind::Call { .. })
-            {
-                return self.err("invalid assignment target", start);
-            }
+            self.check_assign_target(op, lhs, start)?;
         }
         self.pending_cover = saved;
         self.next()?;
@@ -167,6 +159,22 @@ impl Parser<'_> {
             },
             start,
         ))
+    }
+
+    /// Early errors of a non-pattern assignment target. Out of line to keep the frame of
+    /// `parse_assign_inner`, which every nesting level passes through, small.
+    #[inline(never)]
+    fn check_assign_target(&mut self, op: AssignOp, lhs: NodeId, start: u32) -> PResult<()> {
+        self.check_simple_target(lhs)?;
+        // Annex B's call-expression targets do not extend to logical assignment.
+        if matches!(
+            op,
+            AssignOp::LogicalOr | AssignOp::LogicalAnd | AssignOp::Coalesce
+        ) && matches!(self.kind(lhs), NodeKind::Call { .. })
+        {
+            return self.err("invalid assignment target", start);
+        }
+        Ok(())
     }
 
     /// An arrow function that was not parenthesized: nothing may follow it in an operator.
@@ -310,7 +318,7 @@ impl Parser<'_> {
     fn parse_binary(&mut self) -> PResult<NodeId> {
         let base = self.bin_stack.len();
         let mut left_start = self.tok.start;
-        let mut left = self.parse_bin_operand()?;
+        let mut left = self.parse_unary()?;
         loop {
             if self.is_bare_arrow(left) {
                 if self.bin_stack.len() > base {
@@ -349,7 +357,7 @@ impl Parser<'_> {
             self.bin_stack.push((left, op, prec, left_start));
             self.next()?;
             left_start = self.tok.start;
-            left = self.parse_bin_operand()?;
+            left = self.parse_unary()?;
         }
         if self.bin_stack.len() > base {
             self.check_no_pending()?;
@@ -363,18 +371,18 @@ impl Parser<'_> {
         Ok(left)
     }
 
-    /// A binary operand: a unary expression, or `#x` directly before `in`.
-    fn parse_bin_operand(&mut self) -> PResult<NodeId> {
-        if self.at(Tok::PrivateName) {
-            let t = self.tok;
-            let p = self.peek()?;
-            if p.kind == Tok::Ident && p.name() == kw::IN && !self.no_in {
-                self.next()?;
-                self.note_private_ref(t.name(), t.start)?;
-                return Ok(self.node(NodeKind::PrivateName { name: t.name() }, t.start));
-            }
+    /// A binary operand starting with a private name: `#x` directly before `in`. Kept out of
+    /// line: the parser's recursion runs through `parse_unary`, whose frame should not grow.
+    #[inline(never)]
+    fn private_in_operand(&mut self) -> PResult<NodeId> {
+        let t = self.tok;
+        let p = self.peek()?;
+        if p.kind == Tok::Ident && p.name() == kw::IN && !self.no_in {
+            self.next()?;
+            self.note_private_ref(t.name(), t.start)?;
+            return Ok(self.node(NodeKind::PrivateName { name: t.name() }, t.start));
         }
-        self.parse_unary()
+        self.unexpected()
     }
 
     /// Whether `id` is `a.#x` (possibly in an optional chain).
@@ -389,6 +397,10 @@ impl Parser<'_> {
 
     /// Prefix operators collected in a loop, then applied innermost first.
     fn parse_unary(&mut self) -> PResult<NodeId> {
+        // Only `parse_binary` calls this, so a private name here is a binary operand.
+        if self.at(Tok::PrivateName) {
+            return self.private_in_operand();
+        }
         let base = self.unary_stack.len();
         loop {
             let start = self.tok.start;
