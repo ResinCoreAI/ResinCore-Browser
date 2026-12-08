@@ -742,6 +742,232 @@ fn integer(it: &Item) -> Option<Value> {
     }
 }
 
+/// Copy `items[s..e]` onto `out`, rebasing block ends.
+fn append_items(out: &mut Vec<Item>, items: &[Item], s: usize, e: usize) {
+    let e = e.min(items.len());
+    let off = out.len();
+    if let Some(src) = items.get(s..e) {
+        out.extend(src.iter().map(|it| match it {
+            Item::Block { kind, end } => Item::Block {
+                kind: kind.clone(),
+                end: ((*end as usize).clamp(s, e) - s + off) as u32,
+            },
+            t => t.clone(),
+        }));
+    }
+}
+
+fn is_bracket(it: &Item) -> bool {
+    matches!(
+        it,
+        Item::Block {
+            kind: syntax::BlockKind::Bracket,
+            ..
+        }
+    )
+}
+
+fn ident_item(name: &str) -> Item {
+    Item::Token(Token::Ident(name.into()))
+}
+
+/// `grid-template` (CSS Grid 1 §7.4): `none`, `<rows> / <columns>`, or the areas form
+/// `[ <line-names>? <string> <track-size>? <line-names>? ]+ [ / <explicit-track-list> ]?`.
+/// Returns the values of rows, columns and areas.
+fn grid_template(data: &mut SheetData, items: &[Item], s: usize, e: usize) -> Option<[Value; 3]> {
+    use PropId as P;
+    let c = comps(items, s, e);
+    if let [k] = c.as_slice() {
+        if matches!(ident_kw(&items[*k]), Some(Kw::None)) {
+            let v = Value::Tokens(data.push_items(items, s, e));
+            return Some([v, v, v]);
+        }
+    }
+    let parts = crate::grid::slash_parts(items, s, e, 2)?;
+    let has_string = c
+        .iter()
+        .any(|&k| matches!(items.get(k), Some(Item::Token(Token::String(_)))));
+    if !has_string {
+        let [(a, b), (c1, d)] = parts.as_slice() else {
+            return None;
+        };
+        if !valid_grid(P::GridTemplateRows, items, *a, *b)
+            || !valid_grid(P::GridTemplateColumns, items, *c1, *d)
+        {
+            return None;
+        }
+        return Some([
+            Value::Tokens(data.push_items(items, *a, *b)),
+            Value::Tokens(data.push_items(items, *c1, *d)),
+            Value::Wide(Wide::Initial),
+        ]);
+    }
+    let &(a, b) = parts.first()?;
+    let pc = comps(items, a, b);
+    let mut rows: Vec<Item> = Vec::new();
+    let mut areas: Vec<Item> = Vec::new();
+    let ws = Item::Token(Token::Whitespace);
+    let copy = |out: &mut Vec<Item>, k: usize| {
+        append_items(out, items, k, syntax::next_sibling(items, k).max(k + 1));
+        out.push(Item::Token(Token::Whitespace));
+    };
+    let mut i = 0usize;
+    while i < pc.len() {
+        if is_bracket(&items[pc[i]]) {
+            copy(&mut rows, pc[i]);
+            i += 1;
+        }
+        let &k = pc.get(i)?;
+        if !matches!(items[k], Item::Token(Token::String(_))) {
+            return None;
+        }
+        copy(&mut areas, k);
+        i += 1;
+        match pc.get(i) {
+            Some(&k2)
+                if !is_bracket(&items[k2])
+                    && !matches!(items[k2], Item::Token(Token::String(_))) =>
+            {
+                copy(&mut rows, k2);
+                i += 1;
+            }
+            _ => {
+                rows.push(ident_item("auto"));
+                rows.push(ws.clone());
+            }
+        }
+        if let Some(&k3) = pc.get(i) {
+            if is_bracket(&items[k3]) {
+                copy(&mut rows, k3);
+                i += 1;
+            }
+        }
+    }
+    if crate::grid::parse_tracks(&rows, 0, rows.len(), &grid_len_check).is_none()
+        || crate::grid::parse_areas(&areas, 0, areas.len()).is_none()
+    {
+        return None;
+    }
+    let cols = match parts.get(1) {
+        Some(&(c1, d)) => {
+            if !valid_grid(P::GridTemplateColumns, items, c1, d) {
+                return None;
+            }
+            Value::Tokens(data.push_items(items, c1, d))
+        }
+        None => Value::Wide(Wide::Initial),
+    };
+    Some([
+        Value::Tokens(data.push_items(&rows, 0, rows.len())),
+        cols,
+        Value::Tokens(data.push_items(&areas, 0, areas.len())),
+    ])
+}
+
+/// `grid` (CSS Grid 1 §7.8): a `grid-template` value, or
+/// `<rows> / [ auto-flow && dense? ] <auto-columns>?` or
+/// `[ auto-flow && dense? ] <auto-rows>? / <columns>`. Every grid longhand it names is set.
+fn grid_shorthand(
+    data: &mut SheetData,
+    items: &[Item],
+    s: usize,
+    e: usize,
+    out: &mut Vec<(PropId, Value)>,
+) -> bool {
+    use PropId as P;
+    let init = Value::Wide(Wide::Initial);
+    if let Some([rows, cols, areas]) = grid_template(data, items, s, e) {
+        out.push((P::GridTemplateRows, rows));
+        out.push((P::GridTemplateColumns, cols));
+        out.push((P::GridTemplateAreas, areas));
+        out.push((P::GridAutoRows, init));
+        out.push((P::GridAutoColumns, init));
+        out.push((P::GridAutoFlow, init));
+        return true;
+    }
+    let Some(parts) = crate::grid::slash_parts(items, s, e, 2) else {
+        return false;
+    };
+    let [(a, b), (c1, d)] = parts.as_slice() else {
+        return false;
+    };
+    // `[ auto-flow && dense? ] <sizes>?` over `x..y`: (dense, sizes range).
+    let flow_side = |x: usize, y: usize| -> Option<(bool, Option<(usize, usize)>)> {
+        let c = comps(items, x, y);
+        let (mut flow, mut dense) = (false, false);
+        let mut i = 0usize;
+        while let Some(&k) = c.get(i) {
+            let n = match &items[k] {
+                Item::Token(Token::Ident(n)) => n.to_ascii_lowercase(),
+                _ => break,
+            };
+            match n.as_str() {
+                "auto-flow" if !flow => flow = true,
+                "dense" if !dense => dense = true,
+                _ => break,
+            }
+            i += 1;
+        }
+        if !flow {
+            return None;
+        }
+        let sizes = c.get(i).map(|&k| (k, y));
+        if let Some((p, q)) = sizes {
+            crate::grid::parse_auto_tracks(items, p, q, &grid_len_check)?;
+        }
+        Some((dense, sizes))
+    };
+    let flow_value = |data: &mut SheetData, column: bool, dense: bool| {
+        let mut v = vec![ident_item(if column { "column" } else { "row" })];
+        if dense {
+            v.push(Item::Token(Token::Whitespace));
+            v.push(ident_item("dense"));
+        }
+        Value::Tokens(data.push_items(&v, 0, v.len()))
+    };
+    if let Some((dense, sizes)) = flow_side(*a, *b) {
+        if !valid_grid(P::GridTemplateColumns, items, *c1, *d) {
+            return false;
+        }
+        let auto_rows = match sizes {
+            Some((p, q)) => Value::Tokens(data.push_items(items, p, q)),
+            None => init,
+        };
+        out.push((P::GridTemplateRows, init));
+        out.push((
+            P::GridTemplateColumns,
+            Value::Tokens(data.push_items(items, *c1, *d)),
+        ));
+        out.push((P::GridTemplateAreas, init));
+        out.push((P::GridAutoRows, auto_rows));
+        out.push((P::GridAutoColumns, init));
+        let f = flow_value(data, false, dense);
+        out.push((P::GridAutoFlow, f));
+        return true;
+    }
+    if let Some((dense, sizes)) = flow_side(*c1, *d) {
+        if !valid_grid(P::GridTemplateRows, items, *a, *b) {
+            return false;
+        }
+        let auto_cols = match sizes {
+            Some((p, q)) => Value::Tokens(data.push_items(items, p, q)),
+            None => init,
+        };
+        out.push((
+            P::GridTemplateRows,
+            Value::Tokens(data.push_items(items, *a, *b)),
+        ));
+        out.push((P::GridTemplateColumns, init));
+        out.push((P::GridTemplateAreas, init));
+        out.push((P::GridAutoRows, init));
+        out.push((P::GridAutoColumns, auto_cols));
+        let f = flow_value(data, true, dense);
+        out.push((P::GridAutoFlow, f));
+        return true;
+    }
+    false
+}
+
 /// A `column-count` integer: positive (CSS Multi-column 1 §3.2).
 fn column_count(it: &Item) -> Option<Value> {
     match integer(it)? {
@@ -1343,37 +1569,15 @@ pub(crate) fn parse_shorthand(
             true
         }
         Sh::GridTemplate => {
-            let c = comps(items, s, e);
-            if let [k] = c.as_slice() {
-                if matches!(ident_kw(&items[*k]), Some(Kw::None)) {
-                    for &p in longs {
-                        out.push((p, Value::Tokens(data.push_items(items, s, e))));
-                    }
-                    return true;
-                }
-            }
-            let Some(parts) = crate::grid::slash_parts(items, s, e, 2) else {
+            let Some([rows, cols, areas]) = grid_template(data, items, s, e) else {
                 return false;
             };
-            let [(a, b), (c1, d)] = parts.as_slice() else {
-                return false;
-            };
-            if !valid_grid(P::GridTemplateRows, items, *a, *b)
-                || !valid_grid(P::GridTemplateColumns, items, *c1, *d)
-            {
-                return false;
-            }
-            out.push((
-                P::GridTemplateRows,
-                Value::Tokens(data.push_items(items, *a, *b)),
-            ));
-            out.push((
-                P::GridTemplateColumns,
-                Value::Tokens(data.push_items(items, *c1, *d)),
-            ));
-            out.push((P::GridTemplateAreas, init));
+            out.push((P::GridTemplateRows, rows));
+            out.push((P::GridTemplateColumns, cols));
+            out.push((P::GridTemplateAreas, areas));
             true
         }
+        Sh::Grid => grid_shorthand(data, items, s, e, out),
         Sh::PlaceItems | Sh::PlaceSelf | Sh::PlaceContent => {
             let c = comps(items, s, e);
             let (a, b) = match c.as_slice() {

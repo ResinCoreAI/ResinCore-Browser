@@ -110,3 +110,53 @@ fn auto_columns_size_to_content() {
     assert_eq!(bbox(&p, "g").2, 84);
     assert_eq!(bbox(&p, "b").0, 34);
 }
+
+#[test]
+fn named_lines_breakout_layout() {
+    // The "breakout" pattern: named lines around a content column.
+    let p = page(
+        "<style>.g{display:grid;grid-template-columns:[full-start] 100px [content-start] 1fr \
+         [content-end] 100px [full-end]}.g>*{height:10px}</style><body style='margin:0'>\
+         <div class=g><div id=a style='grid-column:content'></div>\
+         <div id=b style='grid-column:full'></div>\
+         <div id=c style='grid-column:content-start / full-end'></div>\
+         <div id=d style='grid-column:1 / span content-end'></div></div>",
+    );
+    assert_eq!(bbox(&p, "a"), (100, 0, 600, 10));
+    assert_eq!(bbox(&p, "b"), (0, 10, 800, 10));
+    assert_eq!(bbox(&p, "c"), (100, 20, 700, 10));
+    assert_eq!(bbox(&p, "d"), (0, 30, 700, 10));
+}
+
+#[test]
+fn grid_shorthand_with_areas_and_auto_flow() {
+    let p = page(
+        "<body style='margin:0'><div style=\"display:grid;grid:'h h' 30px 's m' 50px / 100px 1fr\">\
+         <div id=m style='grid-area:m'></div><div id=h style='grid-area:h'></div>\
+         <div id=s style='grid-area:s'></div></div>\
+         <div id=g2 style='display:grid;grid:auto-flow 20px / repeat(2, 100px)'>\
+         <div id=x></div><div id=y></div><div id=z></div></div>",
+    );
+    assert_eq!(bbox(&p, "h"), (0, 0, 800, 30));
+    assert_eq!(bbox(&p, "s"), (0, 30, 100, 50));
+    assert_eq!(bbox(&p, "m"), (100, 30, 700, 50));
+    assert_eq!(bbox(&p, "x"), (0, 80, 100, 20));
+    assert_eq!(bbox(&p, "y"), (100, 80, 100, 20));
+    assert_eq!(bbox(&p, "z"), (0, 100, 100, 20));
+}
+
+#[test]
+fn multi_column_through_the_pipeline() {
+    let p = page(
+        "<style>p{margin:0;height:20px}</style><body style='margin:0'>\
+         <div id=m style='columns:3 100px;column-gap:20px;width:340px'>\
+         <p id=a></p><p id=b></p><p id=c></p><p id=d></p><p id=e></p><p id=f></p></div>\
+         <div id=after style='height:5px'></div>",
+    );
+    // 3 columns of (340 + 20) / 3 - 20 = 100; 120 px of content balance to 40 px.
+    assert_eq!(bbox(&p, "m"), (0, 0, 340, 40));
+    assert_eq!(bbox(&p, "a"), (0, 0, 100, 20));
+    assert_eq!(bbox(&p, "c"), (120, 0, 100, 20));
+    assert_eq!(bbox(&p, "f"), (240, 20, 100, 20));
+    assert_eq!(bbox(&p, "after").1, 40);
+}

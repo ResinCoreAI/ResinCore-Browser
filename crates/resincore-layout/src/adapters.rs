@@ -163,17 +163,23 @@ fn grid_spec(cs: &ComputedStyle) -> crate::GridSpec {
         min: breadth(t.min),
         max: breadth(t.max),
     };
+    let count = |n: g::RepeatCount| match n {
+        g::RepeatCount::Count(n) => RepeatCount::Count(n),
+        g::RepeatCount::AutoFill => RepeatCount::AutoFill,
+        g::RepeatCount::AutoFit => RepeatCount::AutoFit,
+    };
     let list = |l: &[g::TrackEntry]| -> Vec<TrackEntry> {
         l.iter()
             .map(|e| match e {
                 g::TrackEntry::Single(t) => TrackEntry::Single(size(t)),
-                g::TrackEntry::Repeat(n, ts) => TrackEntry::Repeat(
-                    match n {
-                        g::RepeatCount::Count(n) => RepeatCount::Count(*n),
-                        g::RepeatCount::AutoFill => RepeatCount::AutoFill,
-                        g::RepeatCount::AutoFit => RepeatCount::AutoFit,
-                    },
+                g::TrackEntry::Repeat(n, ts) => {
+                    TrackEntry::Repeat(count(*n), ts.iter().map(size).collect())
+                }
+                g::TrackEntry::Names(n) => TrackEntry::Names(n.to_vec()),
+                g::TrackEntry::NamedRepeat(n, ts, names) => TrackEntry::NamedRepeat(
+                    count(*n),
                     ts.iter().map(size).collect(),
+                    names.iter().map(|v| v.to_vec()).collect(),
                 ),
             })
             .collect()
@@ -183,6 +189,8 @@ fn grid_spec(cs: &ComputedStyle) -> crate::GridSpec {
         g::GridLine::Line(n) => GridLine::Line(*n),
         g::GridLine::Span(n) => GridLine::Span(*n),
         g::GridLine::Area(a) => GridLine::Area(a.clone()),
+        g::GridLine::Named(a, n) => GridLine::Named(a.clone(), *n),
+        g::GridLine::SpanNamed(a, n) => GridLine::SpanNamed(a.clone(), *n),
     };
     crate::GridSpec {
         columns: list(&cs.grid_template_columns),

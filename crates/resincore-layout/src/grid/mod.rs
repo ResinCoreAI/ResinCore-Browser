@@ -36,12 +36,15 @@
 //!   container's first baseline is that of its first item in the first row.
 //! - Absolutely positioned children take the content-box start as their static position;
 //!   grid-placement properties do not make the grid area their containing block.
-//! - Subgrid, masonry, named lines (`[name]`) and `grid-template-areas` with implicit names
-//!   other than `name-start` / `name-end` are not supported.
+//! - Subgrid and masonry are not supported. Named lines (`[name]`) are (layout-m5 design
+//!   §2), but explicit `name-start` / `name-end` lines do not define an implicit named area
+//!   for `grid-template-areas`' row and column counts.
 //! - An item laid out again at its stretched height keeps the row sizes from its first
 //!   layout.
 
 pub(crate) mod spec;
+
+use std::sync::Arc;
 
 #[cfg(test)]
 mod tests;
@@ -442,8 +445,22 @@ struct Placed {
 /// A grid area as `(columns, rows)` (or `(major, minor)` during placement) track ranges.
 type Area = ((usize, usize), (usize, usize));
 
-/// Explicit tracks of a track list: the expanded sizes and which come from `auto-fit`.
-fn expand(list: &[TrackEntry], avail: Option<i32>, gap: i32) -> (Vec<TrackSize>, Vec<bool>) {
+/// Most line names kept for one axis (copies made by `repeat()` count).
+const MAX_LINE_NAMES: usize = 1 << 16;
+
+/// The `repeat()` of a track list entry: count, sizes and (when named) the names of the
+/// lines of one repetition.
+fn repeat_of(e: &TrackEntry) -> Option<(RepeatCount, &[TrackSize], &[Vec<Arc<str>>])> {
+    match e {
+        TrackEntry::Repeat(n, ts) => Some((*n, ts, &[])),
+        TrackEntry::NamedRepeat(n, ts, names) => Some((*n, ts, names)),
+        _ => None,
+    }
+}
+
+/// Explicit tracks of a track list: the expanded sizes, which come from `auto-fit`, and
+/// the names of each of the `sizes.len() + 1` lines.
+fn expand(list: &[TrackEntry], avail: Option<i32>, gap: i32) -> Expanded {
     let fixed = |b: TrackBreadth| match b {
         TrackBreadth::Length(l) => l.resolve_opt(avail),
         _ => None,
@@ -456,16 +473,16 @@ fn expand(list: &[TrackEntry], avail: Option<i32>, gap: i32) -> (Vec<TrackSize>,
         if let TrackEntry::Single(t) = e {
             others = add(others, fixed(t.max).or(fixed(t.min)).unwrap_or(0));
             others_n += 1;
-        } else if let TrackEntry::Repeat(RepeatCount::Count(n), ts) = e {
+        } else if let Some((RepeatCount::Count(n), ts, _)) = repeat_of(e) {
             for t in ts {
                 let v = fixed(t.max).or(fixed(t.min)).unwrap_or(0);
-                others = add(others, clamp(i64::from(v) * i64::from(*n)));
+                others = add(others, clamp(i64::from(v) * i64::from(n)));
             }
-            others_n = others_n.saturating_add(ts.len().saturating_mul(usize::from(*n)));
+            others_n = others_n.saturating_add(ts.len().saturating_mul(usize::from(n)));
         }
     }
     for e in list {
-        if let TrackEntry::Repeat(RepeatCount::AutoFill | RepeatCount::AutoFit, ts) = e {
+        if let Some((RepeatCount::AutoFill | RepeatCount::AutoFit, ts, _)) = repeat_of(e) {
             let Some(avail) = avail else { break };
             let mut one = 0i32;
             let mut ok = !ts.is_empty();
@@ -497,25 +514,49 @@ fn expand(list: &[TrackEntry], avail: Option<i32>, gap: i32) -> (Vec<TrackSize>,
     }
     let mut out = Vec::new();
     let mut fit = Vec::new();
+    let mut names: Vec<Vec<Arc<str>>> = vec![Vec::new()];
+    let mut named = 0usize;
+    let mut name = |names: &mut Vec<Vec<Arc<str>>>, add: &[Arc<str>]| {
+        if let Some(last) = names.last_mut() {
+            for n in add {
+                if named < MAX_LINE_NAMES {
+                    named += 1;
+                    last.push(n.clone());
+                }
+            }
+        }
+    };
     for e in list {
         match e {
             TrackEntry::Single(t) => {
                 out.push(*t);
                 fit.push(false);
+                names.push(Vec::new());
             }
-            TrackEntry::Repeat(count, ts) => {
+            TrackEntry::Names(n) => name(&mut names, n),
+            TrackEntry::Repeat(..) | TrackEntry::NamedRepeat(..) => {
+                let Some((count, ts, rn)) = repeat_of(e) else {
+                    continue;
+                };
                 let (n, f) = match count {
-                    RepeatCount::Count(n) => (usize::from(*n), false),
+                    RepeatCount::Count(n) => (usize::from(n), false),
                     RepeatCount::AutoFill => (reps, false),
                     RepeatCount::AutoFit => (reps, true),
                 };
                 'outer: for _ in 0..n {
-                    for t in ts {
+                    for (i, t) in ts.iter().enumerate() {
                         if out.len() >= MAX_EXPLICIT {
                             break 'outer;
                         }
+                        if let Some(v) = rn.get(i) {
+                            name(&mut names, v);
+                        }
                         out.push(*t);
                         fit.push(f);
+                        names.push(Vec::new());
+                    }
+                    if let Some(v) = rn.get(ts.len()) {
+                        name(&mut names, v);
                     }
                 }
             }
@@ -524,8 +565,11 @@ fn expand(list: &[TrackEntry], avail: Option<i32>, gap: i32) -> (Vec<TrackSize>,
             break;
         }
     }
-    (out, fit)
+    (out, fit, names)
 }
+
+/// Expanded explicit tracks: sizes, `auto-fit` flags, line names.
+type Expanded = (Vec<TrackSize>, Vec<bool>, Vec<Vec<Arc<str>>>);
 
 /// A placement in one axis before auto-placement: definite lines `[a, b)` (explicit-grid
 /// line indices from 0, may be negative) or a span to auto-place.
@@ -535,14 +579,54 @@ enum Axis {
     Auto(i32),
 }
 
-/// Resolve `start` / `end` against an explicit grid of `explicit` tracks and its areas
-/// (`names` gives an area's `[start, end)` in this axis).
+/// Resolve `start` / `end` against an explicit grid of `explicit` tracks, its areas
+/// (`areas` gives an area's `[start, end)` in this axis) and its line names (`lines`, one
+/// list per explicit line), CSS Grid 1 §8.3.
 fn resolve_axis(
     start: &GridLine,
     end: &GridLine,
     explicit: i32,
-    names: &dyn Fn(&str) -> Option<(i32, i32)>,
+    areas: &dyn Fn(&str) -> Option<(i32, i32)>,
+    lines: &[Vec<Arc<str>>],
 ) -> Axis {
+    // Lines named `name`: explicit names, and `area-start` / `area-end` of named areas.
+    let positions = |name: &str| -> Vec<i32> {
+        let mut v: Vec<i32> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, ns)| ns.iter().any(|n| &**n == name))
+            .map(|(i, _)| i as i32)
+            .collect();
+        if let Some((a, _)) = name.strip_suffix("-start").and_then(areas) {
+            v.push(a);
+        }
+        if let Some((_, b)) = name.strip_suffix("-end").and_then(areas) {
+            v.push(b);
+        }
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    // The nth line named `name`; when there are not enough, every implicit line has the
+    // name.
+    let nth = |name: &str, n: i32| -> i32 {
+        let p = positions(name);
+        let m = p.len() as i32;
+        let n = n.clamp(-MAX_LINE, MAX_LINE);
+        if n > 0 {
+            match p.get((n - 1) as usize) {
+                Some(&v) => v,
+                None => explicit + (n - m),
+            }
+        } else {
+            let k = -n;
+            if k <= m {
+                p.get((m - k) as usize).copied().unwrap_or(0)
+            } else {
+                -(k - m)
+            }
+        }
+    };
     let line = |l: &GridLine, is_start: bool| -> Option<i32> {
         match l {
             GridLine::Line(n) => {
@@ -550,23 +634,46 @@ fn resolve_axis(
                 Some(if n > 0 { n - 1 } else { explicit + 1 + n })
             }
             GridLine::Area(name) => {
-                if let Some((a, b)) = names(name) {
-                    return Some(if is_start { a } else { b });
+                let edge = if is_start { "-start" } else { "-end" };
+                let edge = format!("{name}{edge}");
+                if let Some(&first) = positions(&edge).first() {
+                    return Some(first);
                 }
-                if let Some(base) = name.strip_suffix("-start") {
-                    return names(base).map(|(a, _)| a);
-                }
-                if let Some(base) = name.strip_suffix("-end") {
-                    return names(base).map(|(_, b)| b);
-                }
-                None
+                Some(nth(name, 1))
             }
+            GridLine::Named(name, n) => Some(nth(name, *n)),
             _ => None,
         }
     };
     let span = |l: &GridLine| match l {
         GridLine::Span(n) => Some(i32::from(*n).clamp(1, MAX_LINE)),
+        // A named span in an auto-placed axis spans one track (§8.3.1).
+        GridLine::SpanNamed(..) => Some(1),
         _ => None,
+    };
+    // A named span from line `from`: the nth line of that name after it (`forward`) or
+    // before it; past the named lines every implicit line counts.
+    let named_span = |l: &GridLine, from: i32, forward: bool| -> Option<i32> {
+        let GridLine::SpanNamed(name, n) = l else {
+            return None;
+        };
+        let n = i32::from(*n).clamp(1, MAX_LINE);
+        let p = positions(name);
+        if forward {
+            let after: Vec<i32> = p.into_iter().filter(|&v| v > from).collect();
+            Some(match after.get((n - 1) as usize) {
+                Some(&v) => v,
+                None => from.max(explicit) + (n - after.len() as i32),
+            })
+        } else {
+            let before: Vec<i32> = p.into_iter().filter(|&v| v < from).collect();
+            let m = before.len() as i32;
+            Some(if n <= m {
+                before.get((m - n) as usize).copied().unwrap_or(from - 1)
+            } else {
+                from.min(0) - (n - m)
+            })
+        }
     };
     match (line(start, true), line(end, false)) {
         (Some(a), Some(b)) => {
@@ -576,8 +683,14 @@ fn resolve_axis(
                 Axis::Lines(a.min(b), a.max(b))
             }
         }
-        (Some(a), None) => Axis::Lines(a, a + span(end).unwrap_or(1)),
-        (None, Some(b)) => Axis::Lines(b - span(start).unwrap_or(1), b),
+        (Some(a), None) => match named_span(end, a, true) {
+            Some(b) => Axis::Lines(a, b.max(a + 1)),
+            None => Axis::Lines(a, a + span(end).unwrap_or(1)),
+        },
+        (None, Some(b)) => match named_span(start, b, false) {
+            Some(a) => Axis::Lines(a.min(b - 1), b),
+            None => Axis::Lines(b - span(start).unwrap_or(1), b),
+        },
         (None, None) => Axis::Auto(span(start).or(span(end)).unwrap_or(1)),
     }
 }
@@ -636,8 +749,8 @@ fn place_items(
     col_gap: i32,
     row_gap: i32,
 ) -> Placed {
-    let (mut cols, col_fit) = expand(&spec.columns, avail_w, col_gap);
-    let (mut rows, row_fit) = expand(&spec.rows, avail_h, row_gap);
+    let (mut cols, col_fit, col_lines) = expand(&spec.columns, avail_w, col_gap);
+    let (mut rows, row_fit, row_lines) = expand(&spec.rows, avail_h, row_gap);
     let areas = spec.areas.as_ref();
     let ex_c = cols.len().max(areas.map_or(0, |a| usize::from(a.columns))) as i32;
     let ex_r = rows.len().max(areas.map_or(0, |a| usize::from(a.rows))) as i32;
@@ -656,8 +769,8 @@ fn place_items(
         .iter()
         .map(|(rs, re, cs, ce)| {
             (
-                resolve_axis(rs, re, ex_r, &row_names),
-                resolve_axis(cs, ce, ex_c, &col_names),
+                resolve_axis(rs, re, ex_r, &row_names, &row_lines),
+                resolve_axis(cs, ce, ex_c, &col_names, &col_lines),
             )
         })
         .collect();
