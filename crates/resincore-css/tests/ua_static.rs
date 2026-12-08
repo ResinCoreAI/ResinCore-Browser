@@ -11,6 +11,7 @@ static ALLOC: AllocCounter = AllocCounter::new();
 
 #[test]
 fn ua_sheet_is_static_and_never_parsed() {
+    ALLOC.count_only_this_thread(); // the harness allocates on other threads
     let doc = parse_str(
         "<!DOCTYPE html><h1>x</h1><p>y</p>",
         &ParseOptions::default(),

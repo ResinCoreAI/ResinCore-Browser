@@ -10,6 +10,7 @@ static ALLOC: AllocCounter = AllocCounter::new();
 
 #[test]
 fn counts_alloc_realloc_dealloc() {
+    ALLOC.count_only_this_thread(); // the harness allocates on other threads
     // Warm up anything lazy in the harness or std before measuring.
     drop(std::hint::black_box(Vec::<u8>::with_capacity(16)));
 
