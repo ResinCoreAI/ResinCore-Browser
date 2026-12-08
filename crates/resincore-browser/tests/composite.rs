@@ -9,7 +9,8 @@
 //! and look at the PNG again.
 
 use resincore_browser::{
-    BrowserHarness, CaptionStyle, Command, FakeNet, ShellEvent, Size, WindowButton, WindowState,
+    BrowserHarness, CaptionStyle, Command, FakeNet, ShellEvent, Size, Theme, WindowButton,
+    WindowState,
 };
 use resincore_ipc::types::{Modifiers, NamedKey};
 use resincore_render::PxRect;
@@ -101,14 +102,28 @@ fn caption_matches_the_reviewed_images() {
     h.event(ShellEvent::WindowState(WindowState {
         caption: CaptionStyle::Drawn,
         maximized: false,
+        ..WindowState::default()
     }));
     h.event(ShellEvent::CaptionHover(Some(WindowButton::Close)));
     check_golden(&mut h, "composite-caption");
     h.event(ShellEvent::WindowState(WindowState {
         caption: CaptionStyle::Drawn,
         maximized: true,
+        ..WindowState::default()
     }));
     check_golden(&mut h, "composite-caption-max");
+}
+
+/// The same scene in the dark theme (`composite-dark`).
+#[test]
+fn dark_theme_matches_the_reviewed_image() {
+    let mut h = scene();
+    h.event(ShellEvent::WindowState(WindowState {
+        caption: CaptionStyle::Drawn,
+        maximized: false,
+        theme: Theme::Dark,
+    }));
+    check_golden(&mut h, "composite-dark");
 }
 
 #[test]

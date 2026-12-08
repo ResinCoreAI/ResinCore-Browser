@@ -4197,7 +4197,7 @@ impl Browser {
             for (bar, r) in self.bars.iter().zip(rects) {
                 let vis = intersect(intersect(r, area), content);
                 if !is_empty(vis) {
-                    chrome::draw_bar(out, r, bar, &mut self.fonts, vis);
+                    chrome::draw_bar(out, r, bar, &mut self.fonts, vis, self.window.theme);
                 }
             }
         }
@@ -4238,6 +4238,7 @@ impl Browser {
             caption: self.window.caption,
             maximized: self.window.maximized,
             hover: self.caption_hover,
+            theme: self.window.theme,
         };
         chrome::draw_chrome(out, &view, &mut self.fonts, clip);
     }
@@ -4247,7 +4248,7 @@ impl Browser {
             return;
         };
         if let Some(p) = &self.page {
-            chrome::draw_page(out, content, p, &mut self.fonts, area);
+            chrome::draw_page(out, content, p, &mut self.fonts, area, self.window.theme);
             return;
         }
         out.fill_rect_px(

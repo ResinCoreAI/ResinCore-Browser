@@ -72,6 +72,7 @@ switch in the window (แท็บ: ด้านบน | ด้านข้า�
 | 4 | Workspaces and tab groups (one line colour each) | new state in `browser.rs` | after wave C |
 | 5 | Speed-dial new tab, Sarabun embedded for Thai initials | browser pages, fonts (ADR) | later |
 | 6 | Compact one-row mode for power users | `chrome.rs`, a setting | later |
+| 7 | Light and dark themes: a modern neutral look (white or charcoal surfaces, amber or gold accent) that follows the system setting and switches live | `chrome.rs` (`Theme`, `Palette`), shell | **done** |
 
 Phase 1 changes no `Hit` variant and no `browser.rs` code. Geometry: toolbar 48, tab strip 48
 (tabs 32 high), so the chrome is 96 px (was 76); `TAB_STRIP_H` now names the whole chrome,
@@ -101,11 +102,12 @@ Phase 2, how it works per system:
 - **macOS**: transparent, hidden title bar over a full-size content view; the traffic lights
   stay and the toolbar leaves 78 pt free for them; empty chrome drags the window.
 
-| Built (phase 2, real Windows window) | |
+| Built (phase 2, real Windows window, system in dark mode) | |
 |---|---|
-| ![header](built-phase2-header.png) | Normal size: one header row, the window buttons at the right end. |
+| ![header](built-phase2-header.png) | Normal size: one header row, the window buttons at the right end (dark theme, address field focused). |
 | ![header max](built-phase2-header-max.png) | Maximised: the client fills the work area, the middle button shows *restore*. |
-| ![golden](../../../crates/resincore-browser/tests/data/composite-caption.png) | Golden test image: the close button under the pointer turns red. |
+| ![golden](../../../crates/resincore-browser/tests/data/composite-caption.png) | Light theme (golden test image): the close button under the pointer turns red. |
+| ![dark](../../../crates/resincore-browser/tests/data/composite-dark.png) | Dark theme (golden test image). |
 
 
 ## 1 · Resin

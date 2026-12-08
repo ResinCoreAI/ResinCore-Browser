@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use resincore_browser::{
-    Command, Monotonic, PRODUCT, ShellEvent, WindowButton, WindowOp, WindowState,
+    Command, Monotonic, PRODUCT, ShellEvent, Theme, WindowButton, WindowOp, WindowState,
 };
 use resincore_gfx::present::Presenter;
 use resincore_platform::CaptionNotice;
@@ -272,9 +272,15 @@ impl App {
         let (Some(w), Some(f)) = (&self.window, &self.frame) else {
             return;
         };
+        // The system's light or dark setting (unknown: light).
+        let theme = match w.theme() {
+            Some(winit::window::Theme::Dark) => Theme::Dark,
+            _ => Theme::Light,
+        };
         let state = WindowState {
             caption: f.caption,
             maximized: w.is_maximized(),
+            theme,
         };
         self.send(ShellEvent::WindowState(state));
     }
@@ -392,6 +398,7 @@ impl ApplicationHandler<Wake> for App {
                 self.send_window_state();
             }
             WindowEvent::CursorLeft { .. } => self.send(ShellEvent::PointerLeft),
+            WindowEvent::ThemeChanged(_) => self.send_window_state(),
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::Focused(focused) => self.send(input::focus(focused)),
             WindowEvent::KeyboardInput {

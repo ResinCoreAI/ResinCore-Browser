@@ -52,8 +52,8 @@ pub use browser::{
 };
 pub use chrome::{
     BAR_H, BarAction, BarItem, BarView, CHROME_H, CaptionRegions, CaptionStyle, Hit, Layout,
-    LineStyle, PageAction, PageLine, PageView, SUGGESTION_H, TAB_STRIP_H, TOOLBAR_H,
-    WINDOW_BUTTON_W, WindowButton,
+    LineStyle, PageAction, PageLine, PageView, Palette, SUGGESTION_H, TAB_STRIP_H, TOOLBAR_H,
+    Theme, WINDOW_BUTTON_W, WindowButton,
 };
 pub use event::{
     Command, DamageRect, ImeEvent, Monotonic, ShellEffect, ShellEvent, Size, SystemRequest, TabId,

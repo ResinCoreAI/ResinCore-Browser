@@ -45,34 +45,12 @@ const PILL_LEFT: i32 = MARGIN + 116;
 /// Width of one window button (minimise, maximise, close) at the right end of the toolbar.
 pub const WINDOW_BUTTON_W: u32 = 46;
 
-// Colours: amber resin, walnut text, warm paper, transit green and blue.
+/// The close button's red under the pointer (Windows' own), in both themes.
+const CLOSE_RED: Rgba = Rgba::rgb(0xC4, 0x2B, 0x1C);
 const AMBER: Rgba = Rgba::rgb(0x8F, 0x4F, 0x0B);
-const PILL: Rgba = Rgba::rgb(0x72, 0x3E, 0x08);
-const CHIP: Rgba = Rgba::rgb(0x52, 0x2C, 0x05);
-const ON_AMBER: Rgba = Rgba::rgb(0xFF, 0xF3, 0xE0);
-const ON_AMBER_DIM: Rgba = Rgba::rgb(0xE3, 0xC4, 0x9F);
-const ON_AMBER_OFF: Rgba = Rgba::rgb(0xB6, 0x88, 0x55);
-const GOLD: Rgba = Rgba::rgb(0xFF, 0xC9, 0x70);
-const STRIP_BG: Rgba = Rgba::rgb(0xF6, 0xEC, 0xDF);
-const STRIP_LINE: Rgba = Rgba::rgb(0xE6, 0xD3, 0xBA);
-const TAB_BORDER: Rgba = Rgba::rgb(0xE2, 0xCD, 0xB0);
-const NEW_TAB_BG: Rgba = Rgba::rgb(0xEE, 0xDD, 0xC7);
-const CARD: Rgba = Rgba::WHITE;
-const TEXT: Rgba = Rgba::rgb(0x2A, 0x1E, 0x14);
-const TEXT_DIM: Rgba = Rgba::rgb(0x6B, 0x5A, 0x48);
-const SELECTION: Rgba = Rgba::rgb(0xFF, 0xE3, 0xB3);
-const HIGHLIGHT: Rgba = Rgba::rgb(0xFB, 0xEB, 0xD3);
 const LINE_GREEN: Rgba = Rgba::rgb(0x1F, 0x7A, 0x35);
 const LINE_BLUE: Rgba = Rgba::rgb(0x1F, 0x5F, 0xAE);
-const LINK: Rgba = Rgba::rgb(0x1F, 0x5F, 0xAE);
-const THROBBER_OFF: Rgba = Rgba::rgb(0xEB, 0xD3, 0xB4);
-const POUR: Rgba = Rgba::new(0x8F, 0x4F, 0x0B, 0x24);
-const PAGE_BG: Rgba = Rgba::rgb(0xFB, 0xF6, 0xEE);
-const BAR_BG: Rgba = Rgba::rgb(0xFB, 0xF6, 0xEE);
 const NAVY: Rgba = Rgba::rgb(0x10, 0x30, 0x5A);
-/// The window buttons' hover: white over amber, and the close button's red (Windows' own).
-const BUTTON_HOVER: Rgba = Rgba::rgb(0xA3, 0x66, 0x2B);
-const CLOSE_RED: Rgba = Rgba::rgb(0xC4, 0x2B, 0x1C);
 const FAVICONS: [Rgba; 6] = [
     AMBER,
     LINE_GREEN,
@@ -81,6 +59,168 @@ const FAVICONS: [Rgba; 6] = [
     Rgba::rgb(0x8A, 0x2C, 0x4A),
     Rgba::rgb(0x5B, 0x4A, 0x9E),
 ];
+
+/// Light or dark chrome (the window follows the system's setting).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Theme {
+    /// White surfaces, dark text, amber accent.
+    #[default]
+    Light,
+    /// Charcoal surfaces, light text, gold accent.
+    Dark,
+}
+
+impl Theme {
+    /// The colours of this theme.
+    pub fn palette(self) -> &'static Palette {
+        match self {
+            Theme::Light => &LIGHT,
+            Theme::Dark => &DARK,
+        }
+    }
+}
+
+/// The colours of one theme, by role. Text colours are at least 4.5:1 on the surfaces they
+/// sit on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Palette {
+    /// The toolbar (header row).
+    pub toolbar: Rgba,
+    /// Icons and text on the toolbar and in the pill.
+    pub on_bar: Rgba,
+    /// Secondary text on the toolbar and in the pill (the address path, the placeholder).
+    pub on_bar_dim: Rgba,
+    /// Disabled icons on the toolbar.
+    pub on_bar_off: Rgba,
+    /// The address pill while not edited.
+    pub pill: Rgba,
+    /// The "Secure" chip and its text.
+    pub chip: Rgba,
+    /// Text of the "Secure" chip.
+    pub chip_text: Rgba,
+    /// The "Not secure" chip.
+    pub chip_warn: Rgba,
+    /// Text of the "Not secure" chip.
+    pub chip_warn_text: Rgba,
+    /// Focus ring, progress line, the bookmarked star.
+    pub focus: Rgba,
+    /// Window buttons under the pointer (not close).
+    pub button_hover: Rgba,
+    /// The tab strip.
+    pub strip: Rgba,
+    /// The line under the strip, the top line of bars.
+    pub strip_line: Rgba,
+    /// Cards: the active tab, the field being edited, panels.
+    pub card: Rgba,
+    /// Borders of cards.
+    pub border: Rgba,
+    /// The new-tab button.
+    pub new_tab: Rgba,
+    /// Text on cards and the strip.
+    pub text: Rgba,
+    /// Secondary text.
+    pub text_dim: Rgba,
+    /// Selected text in the address field.
+    pub selection: Rgba,
+    /// The highlighted suggestion.
+    pub highlight: Rgba,
+    /// Transit line under unpinned tabs.
+    pub line_green: Rgba,
+    /// Transit line under pinned tabs.
+    pub line_blue: Rgba,
+    /// Links and suggestion addresses.
+    pub link: Rgba,
+    /// Buttons (Open, Retry, Restart) and the loading throbber.
+    pub accent: Rgba,
+    /// Text on accent buttons.
+    pub on_accent: Rgba,
+    /// Unlit dots of the throbber.
+    pub throbber_off: Rgba,
+    /// Resin pouring through a loading tab.
+    pub pour: Rgba,
+    /// Background of browser pages (new tab, errors).
+    pub page: Rgba,
+    /// The download bar.
+    pub bar: Rgba,
+    /// The update bar.
+    pub update: Rgba,
+    /// Text on the update bar.
+    pub on_update: Rgba,
+    /// The update bar's button.
+    pub update_button: Rgba,
+}
+
+/// The light theme: white toolbar, soft grey strip, amber accent.
+pub const LIGHT: Palette = Palette {
+    toolbar: Rgba::rgb(0xFF, 0xFF, 0xFF),
+    on_bar: Rgba::rgb(0x2B, 0x2B, 0x30),
+    on_bar_dim: Rgba::rgb(0x62, 0x62, 0x6A),
+    on_bar_off: Rgba::rgb(0xB8, 0xB8, 0xBE),
+    pill: Rgba::rgb(0xF0, 0xF0, 0xF3),
+    chip: Rgba::rgb(0xE3, 0xF2, 0xE6),
+    chip_text: Rgba::rgb(0x1A, 0x6B, 0x2E),
+    chip_warn: Rgba::rgb(0xFC, 0xE8, 0xE6),
+    chip_warn_text: Rgba::rgb(0xA8, 0x23, 0x1A),
+    focus: Rgba::rgb(0xC2, 0x6A, 0x0A),
+    button_hover: Rgba::rgb(0xEB, 0xEB, 0xEF),
+    strip: Rgba::rgb(0xF6, 0xF6, 0xF8),
+    strip_line: Rgba::rgb(0xE4, 0xE4, 0xE9),
+    card: Rgba::rgb(0xFF, 0xFF, 0xFF),
+    border: Rgba::rgb(0xDE, 0xDE, 0xE4),
+    new_tab: Rgba::rgb(0xEC, 0xEC, 0xF0),
+    text: Rgba::rgb(0x1C, 0x1C, 0x21),
+    text_dim: Rgba::rgb(0x5C, 0x5C, 0x64),
+    selection: Rgba::rgb(0xFF, 0xE1, 0xB5),
+    highlight: Rgba::rgb(0xF2, 0xF2, 0xF5),
+    line_green: LINE_GREEN,
+    line_blue: LINE_BLUE,
+    link: Rgba::rgb(0x1F, 0x5F, 0xAE),
+    accent: Rgba::rgb(0xA8, 0x5A, 0x06),
+    on_accent: Rgba::rgb(0xFF, 0xFF, 0xFF),
+    throbber_off: Rgba::rgb(0xE8, 0xDD, 0xD0),
+    pour: Rgba::new(0xC2, 0x6A, 0x0A, 0x22),
+    page: Rgba::rgb(0xFA, 0xFA, 0xFB),
+    bar: Rgba::rgb(0xF6, 0xF6, 0xF8),
+    update: NAVY,
+    on_update: Rgba::rgb(0xFF, 0xFF, 0xFF),
+    update_button: Rgba::rgb(0xFF, 0xC9, 0x70),
+};
+
+/// The dark theme: charcoal surfaces, gold accent.
+pub const DARK: Palette = Palette {
+    toolbar: Rgba::rgb(0x1F, 0x1F, 0x23),
+    on_bar: Rgba::rgb(0xEC, 0xEC, 0xF0),
+    on_bar_dim: Rgba::rgb(0xA6, 0xA6, 0xB0),
+    on_bar_off: Rgba::rgb(0x5E, 0x5E, 0x66),
+    pill: Rgba::rgb(0x2E, 0x2E, 0x34),
+    chip: Rgba::rgb(0x1C, 0x3A, 0x25),
+    chip_text: Rgba::rgb(0x86, 0xDB, 0x98),
+    chip_warn: Rgba::rgb(0x48, 0x1E, 0x1B),
+    chip_warn_text: Rgba::rgb(0xFF, 0xB4, 0xAB),
+    focus: Rgba::rgb(0xFF, 0xC9, 0x70),
+    button_hover: Rgba::rgb(0x36, 0x36, 0x3D),
+    strip: Rgba::rgb(0x17, 0x17, 0x1A),
+    strip_line: Rgba::rgb(0x2E, 0x2E, 0x34),
+    card: Rgba::rgb(0x2C, 0x2C, 0x32),
+    border: Rgba::rgb(0x3D, 0x3D, 0x45),
+    new_tab: Rgba::rgb(0x26, 0x26, 0x2C),
+    text: Rgba::rgb(0xEE, 0xEE, 0xF2),
+    text_dim: Rgba::rgb(0xA8, 0xA8, 0xB2),
+    selection: Rgba::rgb(0x6E, 0x4B, 0x12),
+    highlight: Rgba::rgb(0x38, 0x38, 0x40),
+    line_green: Rgba::rgb(0x4C, 0xC3, 0x6C),
+    line_blue: Rgba::rgb(0x6F, 0xA8, 0xF0),
+    link: Rgba::rgb(0x8C, 0xBA, 0xF7),
+    accent: Rgba::rgb(0xFF, 0xC9, 0x70),
+    on_accent: Rgba::rgb(0x2A, 0x1E, 0x14),
+    throbber_off: Rgba::rgb(0x3D, 0x3D, 0x45),
+    pour: Rgba::new(0xFF, 0xC9, 0x70, 0x1E),
+    page: Rgba::rgb(0x17, 0x17, 0x1A),
+    bar: Rgba::rgb(0x1F, 0x1F, 0x23),
+    update: Rgba::rgb(0x17, 0x32, 0x5C),
+    on_update: Rgba::rgb(0xFF, 0xFF, 0xFF),
+    update_button: Rgba::rgb(0xFF, 0xC9, 0x70),
+};
 
 /// Height of one bar at the bottom of the window (downloads, update).
 pub const BAR_H: u32 = 40;
@@ -170,6 +310,8 @@ pub struct ChromeView<'a> {
     pub maximized: bool,
     /// The window button under the pointer.
     pub hover: Option<WindowButton>,
+    /// Light or dark.
+    pub theme: Theme,
 }
 
 /// Where a point in the window is.
@@ -619,7 +761,7 @@ fn reload_icon(canvas: &mut Canvas, r: PxRect, color: Rgba, clip: resincore_gfx:
 }
 
 /// The loading throbber: 8 dots on a circle, three lit, turning with `now`.
-fn throbber(list: &mut DisplayList, cx: i32, cy: i32, now: u64) {
+fn throbber(list: &mut DisplayList, cx: i32, cy: i32, now: u64, p: &Palette) {
     let phase = ((now / 100) % 8) as usize;
     for i in 0..8usize {
         let (c, s) = CIRCLE[i * 2];
@@ -629,7 +771,7 @@ fn throbber(list: &mut DisplayList, cx: i32, cy: i32, now: u64) {
         fill(
             list,
             PxRect::new(x - 1, y - 1, 3, 3),
-            if lit { AMBER } else { THROBBER_OFF },
+            if lit { p.accent } else { p.throbber_off },
         );
     }
 }
@@ -708,6 +850,7 @@ fn security_chip(field: PxRect, secure: bool, font: &UiText) -> (PxRect, &'stati
 /// Draw the chrome (the top [`CHROME_H`] rows, plus the question box or suggestions if shown)
 /// into `canvas`, only inside `clip`.
 pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts, clip: PxRect) {
+    let p = view.theme.palette();
     let width = canvas.width;
     let pinned: Vec<bool> = view.tabs.iter().map(|t| t.pinned).collect();
     let layout = Layout::with_caption(width, &pinned, view.caption);
@@ -721,31 +864,31 @@ pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts
 
     // 1. Flat backgrounds: toolbar, strip, the transit line.
     let mut list = DisplayList::default();
-    fill(&mut list, PxRect::new(0, 0, width, TOOLBAR_H), AMBER);
+    fill(&mut list, PxRect::new(0, 0, width, TOOLBAR_H), p.toolbar);
     fill(
         &mut list,
         PxRect::new(0, TOOLBAR_H as i32, width, TABS_H - 1),
-        STRIP_BG,
+        p.strip,
     );
     fill(
         &mut list,
         PxRect::new(0, CHROME_H as i32 - 1, width, 1),
-        STRIP_LINE,
+        p.strip_line,
     );
     if view.loading {
-        // An indeterminate gold line sweeping along the bottom of the toolbar.
+        // An indeterminate accent line sweeping along the bottom of the toolbar.
         if let Some((x0, x1)) = sweep(view.now, width, 4) {
             fill(
                 &mut list,
                 PxRect::new(x0, TOOLBAR_H as i32 - 3, (x1 - x0) as u32, 3),
-                GOLD,
+                p.focus,
             );
         }
     }
     if let Some(h) = view.hover {
         let (i, color) = match h {
-            WindowButton::Minimize => (0, BUTTON_HOVER),
-            WindowButton::Maximize => (1, BUTTON_HOVER),
+            WindowButton::Minimize => (0, p.button_hover),
+            WindowButton::Maximize => (1, p.button_hover),
             WindowButton::Close => (2, CLOSE_RED),
         };
         fill(&mut list, layout.window_buttons[i], color);
@@ -765,12 +908,12 @@ pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts
         fill(
             &mut list,
             PxRect::new(first, LINE_Y - 1, (split - first).max(0) as u32, 2),
-            LINE_BLUE,
+            p.line_blue,
         );
         fill(
             &mut list,
             PxRect::new(split, LINE_Y - 1, (end - split).max(0) as u32, 2),
-            LINE_GREEN,
+            p.line_green,
         );
     }
     fonts.small.raster(&list, canvas, clip);
@@ -778,36 +921,41 @@ pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts
     // 2. Shapes: the pill, the tab cards, icon squares, the new-tab button, stations.
     let field = layout.address;
     if a.focused {
-        round_rect(canvas, field, PILL_H / 2, GOLD, units);
-        round_rect(canvas, inset(field, 2), PILL_H / 2 - 2, CARD, units);
+        round_rect(canvas, field, PILL_H / 2, p.focus, units);
+        round_rect(canvas, inset(field, 2), PILL_H / 2 - 2, p.card, units);
     } else {
-        round_rect(canvas, field, PILL_H / 2, PILL, units);
+        round_rect(canvas, field, PILL_H / 2, p.pill, units);
     }
-    if let Some((c, _)) = chip {
-        round_rect(canvas, c, c.height / 2, CHIP, units);
+    if let Some((c, label)) = chip {
+        let bg = if label == "Secure" {
+            p.chip
+        } else {
+            p.chip_warn
+        };
+        round_rect(canvas, c, c.height / 2, bg, units);
     }
     for (i, (tab, r)) in view.tabs.iter().zip(&layout.tabs).enumerate() {
         if i == view.active {
             let card = tab_card(*r);
-            round_rect(canvas, card, 8, TAB_BORDER, units);
-            round_rect(canvas, inset(card, 1), 7, CARD, units);
+            round_rect(canvas, card, 8, p.border, units);
+            round_rect(canvas, inset(card, 1), 7, p.card, units);
         }
         if !tab.loading {
             let icon = tab_icon(*r, tab.pinned);
             let color = if tab.has_page {
                 icon_color(&tab.title)
             } else {
-                AMBER
+                p.accent
             };
             round_rect(canvas, icon, 4, color, units);
         }
     }
-    round_rect(canvas, layout.new_tab, 8, NEW_TAB_BG, units);
-    for (i, (&x, &p)) in stations.iter().zip(&pinned).enumerate() {
-        let color = if p { LINE_BLUE } else { LINE_GREEN };
+    round_rect(canvas, layout.new_tab, 8, p.new_tab, units);
+    for (i, (&x, &pin)) in stations.iter().zip(&pinned).enumerate() {
+        let color = if pin { p.line_blue } else { p.line_green };
         if i == view.active {
             disc(canvas, x, LINE_Y, 5 * 64, color, units);
-            disc(canvas, x, LINE_Y, 5 * 32, CARD, units);
+            disc(canvas, x, LINE_Y, 5 * 32, p.card, units);
         } else {
             disc(canvas, x, LINE_Y, 3 * 64, color, units);
         }
@@ -826,18 +974,24 @@ pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts
                 fill(
                     &mut list,
                     PxRect::new(inner.x + x0, inner.y, (x1 - x0) as u32, inner.height),
-                    POUR,
+                    p.pour,
                 );
             }
             let (cx, cy) = centre(icon);
-            throbber(&mut list, cx, cy, view.now);
+            throbber(&mut list, cx, cy, view.now, p);
         } else if !tab.has_page {
             let (cx, cy) = centre(icon);
-            fill(&mut list, PxRect::new(cx - 4, cy - 1, 8, 2), CARD);
-            fill(&mut list, PxRect::new(cx - 1, cy - 4, 2, 8), CARD);
+            fill(&mut list, PxRect::new(cx - 4, cy - 1, 8, 2), p.on_accent);
+            fill(&mut list, PxRect::new(cx - 1, cy - 4, 2, 8), p.on_accent);
         } else if let Some(c) = initial(&tab.title) {
             let mut buf = [0u8; 4];
-            centred_text(&mut list, &fonts.small, icon, c.encode_utf8(&mut buf), CARD);
+            centred_text(
+                &mut list,
+                &fonts.small,
+                icon,
+                c.encode_utf8(&mut buf),
+                Rgba::WHITE,
+            );
         }
         if !tab.pinned {
             let close = layout.close_button(i, false, active);
@@ -847,7 +1001,7 @@ pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts
             list.items.push(Item::PushClip {
                 rect: text_box.to_units(),
             });
-            let color = if active { TEXT } else { TEXT_DIM };
+            let color = if active { p.text } else { p.text_dim };
             let top = line_top(&fonts.tab, card);
             fonts.tab.draw(&mut list, text_x, top, &tab.title, color);
             list.items.push(Item::PopClip);
@@ -856,67 +1010,75 @@ pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts
     // New-tab button: a plus and its label.
     let nt = layout.new_tab;
     let (px, py) = (nt.x + 16, centre(nt).1);
-    fill(&mut list, PxRect::new(px - 5, py - 1, 10, 2), TEXT);
-    fill(&mut list, PxRect::new(px - 1, py - 5, 2, 10), TEXT);
+    fill(&mut list, PxRect::new(px - 5, py - 1, 10, 2), p.text);
+    fill(&mut list, PxRect::new(px - 1, py - 5, 2, 10), p.text);
     let label_box = PxRect::new(nt.x + 28, nt.y, nt.width.saturating_sub(34), nt.height);
     list.items.push(Item::PushClip {
         rect: label_box.to_units(),
     });
     let top = line_top(&fonts.tab, nt);
-    fonts.tab.draw(&mut list, label_box.x, top, "New tab", TEXT);
+    fonts
+        .tab
+        .draw(&mut list, label_box.x, top, "New tab", p.text);
     list.items.push(Item::PopClip);
-    draw_address(&mut list, &layout, a, parts, chip, fonts, star.is_some());
-    window_glyphs(&mut list, &layout, view.maximized);
+    draw_address(&mut list, &layout, view, parts, chip, fonts, p);
+    window_glyphs(&mut list, &layout, view.maximized, p);
     fonts.small.raster(&list, canvas, clip);
 
     // 4. Icons on top.
-    let on = |enabled: bool| if enabled { ON_AMBER } else { ON_AMBER_OFF };
+    let on = |enabled: bool| if enabled { p.on_bar } else { p.on_bar_off };
     arrow(canvas, layout.back, -1, on(view.can_back), units);
     arrow(canvas, layout.forward, 1, on(view.can_forward), units);
     if view.loading {
-        cross(canvas, layout.reload, 5 * 64, 64, ON_AMBER, units);
+        cross(canvas, layout.reload, 5 * 64, 64, p.on_bar, units);
     } else {
-        reload_icon(canvas, layout.reload, ON_AMBER, units);
+        reload_icon(canvas, layout.reload, p.on_bar, units);
     }
     for (i, tab) in view.tabs.iter().enumerate() {
         if let Some(c) = layout.close_button(i, tab.pinned, i == view.active) {
-            cross(canvas, c, 4 * 64, 48, TEXT_DIM, units);
+            cross(canvas, c, 4 * 64, 48, p.text_dim, units);
         }
     }
     if let Some(on) = star {
-        star_icon(canvas, layout.star, on, units);
+        star_icon(canvas, layout.star, on, units, p);
     }
     let close = layout.window_buttons[2];
     if close.width > 0 {
-        cross(canvas, close, 5 * 64, 40, ON_AMBER, units);
+        // White on the red of the close button under the pointer.
+        let glyph = if view.hover == Some(WindowButton::Close) {
+            Rgba::WHITE
+        } else {
+            p.on_bar
+        };
+        cross(canvas, close, 5 * 64, 40, glyph, units);
     }
 
     if let Some(url) = view.prompt {
-        draw_prompt(canvas, &layout, url, view.prompt_note, fonts, clip);
+        draw_prompt(canvas, &layout, url, view.prompt_note, fonts, clip, p);
     } else if !view.suggestions.is_empty() && a.focused {
         draw_suggestions(canvas, &layout, view, fonts, clip);
     }
 }
 
 /// Minimise (a dash) and maximise (a square) or restore (two squares), 10 px, 1 px lines.
-fn window_glyphs(list: &mut DisplayList, layout: &Layout, maximized: bool) {
+fn window_glyphs(list: &mut DisplayList, layout: &Layout, maximized: bool, p: &Palette) {
     let [min, max, _] = layout.window_buttons;
     if min.width == 0 {
         return;
     }
     let (cx, cy) = centre(min);
-    fill(list, PxRect::new(cx - 5, cy, 10, 1), ON_AMBER);
+    fill(list, PxRect::new(cx - 5, cy, 10, 1), p.on_bar);
     let (cx, cy) = centre(max);
     let square = |list: &mut DisplayList, x: i32, y: i32, s: u32| {
-        fill(list, PxRect::new(x, y, s, 1), ON_AMBER);
-        fill(list, PxRect::new(x, y + sat(s) - 1, s, 1), ON_AMBER);
-        fill(list, PxRect::new(x, y, 1, s), ON_AMBER);
-        fill(list, PxRect::new(x + sat(s) - 1, y, 1, s), ON_AMBER);
+        fill(list, PxRect::new(x, y, s, 1), p.on_bar);
+        fill(list, PxRect::new(x, y + sat(s) - 1, s, 1), p.on_bar);
+        fill(list, PxRect::new(x, y, 1, s), p.on_bar);
+        fill(list, PxRect::new(x + sat(s) - 1, y, 1, s), p.on_bar);
     };
     if maximized {
         // The back square shows only above and right of the front one.
-        fill(list, PxRect::new(cx - 3, cy - 5, 8, 1), ON_AMBER);
-        fill(list, PxRect::new(cx + 4, cy - 5, 1, 8), ON_AMBER);
+        fill(list, PxRect::new(cx - 3, cy - 5, 8, 1), p.on_bar);
+        fill(list, PxRect::new(cx + 4, cy - 5, 1, 8), p.on_bar);
         square(list, cx - 5, cy - 3, 8);
     } else {
         square(list, cx - 5, cy - 5, 10);
@@ -949,18 +1111,23 @@ fn star_points(r: i32) -> Vec<(i32, i32)> {
 }
 
 /// The bookmark star centred in `r`: filled gold when `on`, an outline otherwise.
-fn star_icon(canvas: &mut Canvas, r: PxRect, on: bool, clip: resincore_gfx::Rect) {
+fn star_icon(canvas: &mut Canvas, r: PxRect, on: bool, clip: resincore_gfx::Rect, p: &Palette) {
     let (cx, cy) = centre(r);
     if on {
-        fill_path(canvas, &polygon(cx, cy, &star_points(8 * 64)), GOLD, clip);
+        fill_path(
+            canvas,
+            &polygon(cx, cy, &star_points(8 * 64)),
+            p.focus,
+            clip,
+        );
     } else {
         fill_path(
             canvas,
             &polygon(cx, cy, &star_points(8 * 64)),
-            ON_AMBER,
+            p.on_bar,
             clip,
         );
-        fill_path(canvas, &polygon(cx, cy, &star_points(5 * 64)), PILL, clip);
+        fill_path(canvas, &polygon(cx, cy, &star_points(5 * 64)), p.pill, clip);
     }
 }
 
@@ -971,6 +1138,7 @@ fn draw_suggestions(
     fonts: &mut Fonts,
     clip: PxRect,
 ) {
+    let p = view.theme.palette();
     let rows = layout.suggestion_rows(view.suggestions.len());
     let units = clip.to_units();
     if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
@@ -980,11 +1148,11 @@ fn draw_suggestions(
             first.width,
             (last.y + sat(last.height) - first.y).max(0) as u32,
         );
-        round_rect(canvas, all, 10, TAB_BORDER, units);
-        round_rect(canvas, inset(all, 1), 9, CARD, units);
+        round_rect(canvas, all, 10, p.border, units);
+        round_rect(canvas, inset(all, 1), 9, p.card, units);
     }
     if let Some(r) = view.suggestion_selected.and_then(|i| rows.get(i)) {
-        round_rect(canvas, inset(*r, 4), 6, HIGHLIGHT, units);
+        round_rect(canvas, inset(*r, 4), 6, p.highlight, units);
     }
     let mut list = DisplayList::default();
     for (r, (title, url)) in rows.iter().zip(view.suggestions) {
@@ -995,10 +1163,10 @@ fn draw_suggestions(
         let top = line_top(&fonts.text, *r);
         let mut x = text_box.x;
         if !title.is_empty() {
-            fonts.text.draw(&mut list, x, top, title, TEXT);
+            fonts.text.draw(&mut list, x, top, title, p.text);
             x = x.saturating_add(sat(fonts.text.advance(title)) + 12);
         }
-        fonts.text.draw(&mut list, x, top, url, LINK);
+        fonts.text.draw(&mut list, x, top, url, p.link);
         list.items.push(Item::PopClip);
     }
     fonts.small.raster(&list, canvas, clip);
@@ -1010,12 +1178,14 @@ fn draw_suggestions(
 fn draw_address(
     list: &mut DisplayList,
     layout: &Layout,
-    a: &AddressBar,
+    view: &ChromeView<'_>,
     parts: Option<(Option<bool>, &str, &str)>,
     chip: Option<(PxRect, &'static str)>,
     fonts: &Fonts,
-    star: bool,
+    p: &Palette,
 ) {
+    let a = view.address;
+    let star = view.star.is_some() && !a.focused;
     let field = layout.address;
     let text = &fonts.text;
     let star_w = if star { 30 } else { 0 };
@@ -1025,13 +1195,17 @@ fn draw_address(
         let (lx, ly) = (c.x + 10, c.y + sat(c.height) / 2 - 5);
         if secure {
             // A padlock: shackle over a body.
-            fill(list, PxRect::new(lx + 2, ly, 4, 1), GOLD);
-            fill(list, PxRect::new(lx + 1, ly + 1, 1, 3), GOLD);
-            fill(list, PxRect::new(lx + 6, ly + 1, 1, 3), GOLD);
-            fill(list, PxRect::new(lx, ly + 4, 8, 6), GOLD);
+            fill(list, PxRect::new(lx + 2, ly, 4, 1), p.chip_text);
+            fill(list, PxRect::new(lx + 1, ly + 1, 1, 3), p.chip_text);
+            fill(list, PxRect::new(lx + 6, ly + 1, 1, 3), p.chip_text);
+            fill(list, PxRect::new(lx, ly + 4, 8, 6), p.chip_text);
         }
         let tx = c.x + 10 + if secure { 14 } else { 0 };
-        let color = if secure { GOLD } else { ON_AMBER };
+        let color = if secure {
+            p.chip_text
+        } else {
+            p.chip_warn_text
+        };
         fonts
             .small
             .draw(list, tx, line_top(&fonts.small, c), label, color);
@@ -1052,8 +1226,8 @@ fn draw_address(
             } else {
                 left
             };
-            text.draw(list, x, top, host, ON_AMBER);
-            text.draw(list, x + sat(hw), top, rest, ON_AMBER_DIM);
+            text.draw(list, x, top, host, p.on_bar);
+            text.draw(list, x + sat(hw), top, rest, p.on_bar_dim);
         }
         None if !a.focused => {
             text.draw(
@@ -1061,7 +1235,7 @@ fn draw_address(
                 left,
                 top,
                 "Type a web address · พิมพ์ที่อยู่เว็บ",
-                ON_AMBER_DIM,
+                p.on_bar_dim,
             );
         }
         None => {
@@ -1073,11 +1247,11 @@ fn draw_address(
                 fill(
                     list,
                     PxRect::new(x, top, text.advance(&a.text), lh),
-                    SELECTION,
+                    p.selection,
                 );
             }
-            text.draw(list, x, top, &a.text, TEXT);
-            fill(list, PxRect::new(x + sat(caret_x), top, 1, lh), TEXT);
+            text.draw(list, x, top, &a.text, p.text);
+            fill(list, PxRect::new(x + sat(caret_x), top, 1, lh), p.text);
         }
     }
     list.items.push(Item::PopClip);
@@ -1090,14 +1264,15 @@ fn draw_prompt(
     note: &str,
     fonts: &mut Fonts,
     clip: PxRect,
+    p: &Palette,
 ) {
     let (b, open, cancel) = layout.prompt();
     let units = clip.to_units();
-    round_rect(canvas, b, 10, TAB_BORDER, units);
-    round_rect(canvas, inset(b, 1), 9, CARD, units);
-    round_rect(canvas, open, 6, AMBER, units);
-    round_rect(canvas, cancel, 6, TAB_BORDER, units);
-    round_rect(canvas, inset(cancel, 1), 5, CARD, units);
+    round_rect(canvas, b, 10, p.border, units);
+    round_rect(canvas, inset(b, 1), 9, p.card, units);
+    round_rect(canvas, open, 6, p.accent, units);
+    round_rect(canvas, cancel, 6, p.border, units);
+    round_rect(canvas, inset(cancel, 1), 5, p.card, units);
     let mut list = DisplayList::default();
     let inner = PxRect::new(b.x + 16, b.y + 10, b.width.saturating_sub(32), 40);
     list.items.push(Item::PushClip {
@@ -1106,13 +1281,13 @@ fn draw_prompt(
     let question = format!("Open {url} ?");
     fonts
         .text
-        .draw(&mut list, inner.x, inner.y, &question, TEXT);
+        .draw(&mut list, inner.x, inner.y, &question, p.text);
     fonts
         .small
-        .draw(&mut list, inner.x, inner.y + 20, note, TEXT_DIM);
+        .draw(&mut list, inner.x, inner.y + 20, note, p.text_dim);
     list.items.push(Item::PopClip);
-    centred_text(&mut list, &fonts.tab, open, "Open", CARD);
-    centred_text(&mut list, &fonts.tab, cancel, "Cancel", TEXT);
+    centred_text(&mut list, &fonts.tab, open, "Open", p.on_accent);
+    centred_text(&mut list, &fonts.tab, cancel, "Cancel", p.text);
     fonts.small.raster(&list, canvas, clip);
 }
 
@@ -1212,19 +1387,21 @@ pub fn draw_page(
     page: &PageView,
     fonts: &mut Fonts,
     clip: PxRect,
+    theme: Theme,
 ) {
+    let p = theme.palette();
     let mut list = DisplayList::default();
     fill(
         &mut list,
         area,
-        if page.white { Rgba::WHITE } else { PAGE_BG },
+        if page.white { Rgba::WHITE } else { p.page },
     );
     fonts.small.raster(&list, canvas, clip);
     let rects = page_rects(fonts, area, page);
     let units = clip.to_units();
     for (l, r) in page.lines.iter().zip(&rects) {
         if l.style == LineStyle::Button && r.y + sat(r.height) <= area.y + sat(area.height) {
-            round_rect(canvas, *r, 8, AMBER, units);
+            round_rect(canvas, *r, 8, p.accent, units);
         }
     }
     let mut list = DisplayList::default();
@@ -1233,13 +1410,15 @@ pub fn draw_page(
     });
     for (l, r) in page.lines.iter().zip(&rects) {
         match l.style {
-            LineStyle::Heading => fonts.big.draw(&mut list, r.x, r.y, &l.text, TEXT),
-            LineStyle::Text => fonts.text.draw(&mut list, r.x, r.y, &l.text, TEXT),
-            LineStyle::Dim => fonts.text.draw(&mut list, r.x, r.y, &l.text, TEXT_DIM),
-            LineStyle::Link => fonts.text.draw(&mut list, r.x, r.y, &l.text, LINK),
+            LineStyle::Heading => fonts.big.draw(&mut list, r.x, r.y, &l.text, p.text),
+            LineStyle::Text => fonts.text.draw(&mut list, r.x, r.y, &l.text, p.text),
+            LineStyle::Dim => fonts.text.draw(&mut list, r.x, r.y, &l.text, p.text_dim),
+            LineStyle::Link => fonts.text.draw(&mut list, r.x, r.y, &l.text, p.link),
             LineStyle::Button => {
                 let top = line_top(&fonts.text, *r);
-                fonts.text.draw(&mut list, r.x + 16, top, &l.text, CARD);
+                fonts
+                    .text
+                    .draw(&mut list, r.x + 16, top, &l.text, p.on_accent);
             }
         }
     }
@@ -1312,17 +1491,31 @@ pub fn bar_rects(fonts: &Fonts, r: PxRect, bar: &BarView) -> Vec<PxRect> {
 
 /// Draw `bar` into rectangle `r`, only inside `clip`. The update bar is navy, so it reads as
 /// news from the browser rather than from the page; the download bar is warm paper.
-pub fn draw_bar(canvas: &mut Canvas, r: PxRect, bar: &BarView, fonts: &mut Fonts, clip: PxRect) {
+pub fn draw_bar(
+    canvas: &mut Canvas,
+    r: PxRect,
+    bar: &BarView,
+    fonts: &mut Fonts,
+    clip: PxRect,
+    theme: Theme,
+) {
+    let p = theme.palette();
     let update = bar.close == BarAction::CloseUpdate;
     let (bg, text, dim, button, on_button) = if update {
-        (NAVY, CARD, Rgba::rgb(0xC9, 0xD6, 0xE8), GOLD, NAVY)
+        (
+            p.update,
+            p.on_update,
+            Rgba::rgb(0xC9, 0xD6, 0xE8),
+            p.update_button,
+            NAVY,
+        )
     } else {
-        (BAR_BG, TEXT, TEXT_DIM, AMBER, CARD)
+        (p.bar, p.text, p.text_dim, p.accent, p.on_accent)
     };
     let mut list = DisplayList::default();
     fill(&mut list, r, bg);
     if !update {
-        fill(&mut list, PxRect::new(r.x, r.y, r.width, 1), STRIP_LINE);
+        fill(&mut list, PxRect::new(r.x, r.y, r.width, 1), p.strip_line);
     }
     fonts.small.raster(&list, canvas, clip);
     let rects = bar_rects(fonts, r, bar);

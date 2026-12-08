@@ -14,6 +14,7 @@ fn drawn(maximized: bool) -> ShellEvent {
     ShellEvent::WindowState(WindowState {
         caption: CaptionStyle::Drawn,
         maximized,
+        ..WindowState::default()
     })
 }
 

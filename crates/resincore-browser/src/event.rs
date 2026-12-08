@@ -7,7 +7,7 @@ use resincore_ipc::renderer::{FromRenderer, ToRenderer};
 use resincore_ipc::types::{BuildId, CursorKind, InputEvent, RendererId};
 use resincore_render::PxRect;
 
-use crate::chrome::{CaptionStyle, WindowButton};
+use crate::chrome::{CaptionStyle, Theme, WindowButton};
 
 /// Time in milliseconds on the browser's own monotonic clock (not `std::time::Instant`, so
 /// tests make it up).
@@ -192,6 +192,8 @@ pub struct WindowState {
     pub caption: CaptionStyle,
     /// The window is maximised.
     pub maximized: bool,
+    /// Light or dark chrome (the system's setting).
+    pub theme: Theme,
 }
 
 /// Something only the window can do to itself, asked for by a click in the chrome.
