@@ -124,6 +124,11 @@ jobs:
           # web fonts (ADR 0027)
           - brotli
           - woff2
+          # HTTP/2 + WebSocket (ADR 0030)
+          - h2_frame
+          - hpack_decode
+          - h2_conn
+          - ws_frame
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc

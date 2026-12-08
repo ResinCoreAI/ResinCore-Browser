@@ -1,6 +1,6 @@
 [package]
 name = "resincore-net"
-description = "HTTP client for the ResinCore browser (HTTP/1.1 over rustls)"
+description = "HTTP client for the ResinCore browser (HTTP/1.1 and HTTP/2 over rustls, WebSocket)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
