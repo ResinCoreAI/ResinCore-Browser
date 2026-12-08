@@ -437,6 +437,7 @@ pub(crate) fn to_string(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
                     Some(ObjClass::Number(_)) => "Number",
                     Some(ObjClass::String(_)) => "String",
                     Some(ObjClass::RegExp { .. }) => "RegExp",
+                    Some(ObjClass::Date(_)) => "Date",
                     _ => "Object",
                 }
             };

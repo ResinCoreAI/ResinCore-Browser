@@ -24,15 +24,15 @@ pub(crate) fn init(rt: &mut Runtime) {
         ("indexOf", 1, index_of),
         ("lastIndexOf", 1, last_index_of),
         ("localeCompare", 1, locale_compare),
-        ("match", 1, regexp_needed),
-        ("matchAll", 1, regexp_needed),
+        ("match", 1, string_match),
+        ("matchAll", 1, string_match_all),
         ("normalize", 0, normalize),
         ("padEnd", 1, pad_end),
         ("padStart", 1, pad_start),
         ("repeat", 1, repeat),
         ("replace", 2, replace),
         ("replaceAll", 2, replace_all),
-        ("search", 1, regexp_needed),
+        ("search", 1, string_search),
         ("slice", 2, slice),
         ("split", 2, split),
         ("startsWith", 1, starts_with),
@@ -50,6 +50,25 @@ pub(crate) fn init(rt: &mut Runtime) {
         ("at", 1, at),
     ];
     for (name, len, f) in methods {
+        rt.define_method(sp, name, len, f);
+    }
+    // Annex B HTML methods.
+    let html: [(&str, u32, NativeFn); 13] = [
+        ("anchor", 1, html_anchor),
+        ("big", 0, html_big),
+        ("blink", 0, html_blink),
+        ("bold", 0, html_bold),
+        ("fixed", 0, html_fixed),
+        ("fontcolor", 1, html_fontcolor),
+        ("fontsize", 1, html_fontsize),
+        ("italics", 0, html_italics),
+        ("link", 1, html_link),
+        ("small", 0, html_small),
+        ("strike", 0, html_strike),
+        ("sub", 0, html_sub),
+        ("sup", 0, html_sup),
+    ];
+    for (name, len, f) in html {
         rt.define_method(sp, name, len, f);
     }
     // Annex B aliases.
@@ -211,18 +230,7 @@ fn concat(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
 }
 
 fn is_regexp(rt: &mut Runtime, v: Value) -> JsResult<bool> {
-    let Some(o) = v.as_object() else {
-        return Ok(false);
-    };
-    let mk = PropKey::Sym(rt.names.sym_match);
-    let m = rt.get(o, mk)?;
-    if !m.is_undefined() {
-        return Ok(rt.to_boolean(m));
-    }
-    Ok(matches!(
-        rt.heap.obj(o).map(|x| &x.class),
-        Some(ObjClass::RegExp { .. })
-    ))
+    super::regexp::is_regexp(rt, v)
 }
 
 fn search_arg(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Vec<u16>> {
@@ -324,8 +332,76 @@ fn locale_compare(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     }))
 }
 
-fn regexp_needed(rt: &mut Runtime, _ci: &CallInfo) -> JsResult<Value> {
-    Err(rt.type_error("regular expressions are not supported yet"))
+/// `String.prototype.match`/`search`: delegate to `@@match`/`@@search` of the argument, or
+/// of a new RegExp made from it.
+fn regexp_method(
+    rt: &mut Runtime,
+    ci: &CallInfo,
+    sym: crate::vm::value::SymRef,
+    what: &str,
+) -> JsResult<Value> {
+    if ci.this.is_nullish() {
+        return Err(rt.type_error(&format!(
+            "String.prototype.{what} called on null or undefined"
+        )));
+    }
+    let r = rt.arg(ci, 0);
+    let key = PropKey::Sym(sym);
+    if r.is_object() {
+        let m = rt.get_method(r, key)?;
+        if !m.is_undefined() {
+            return rt.call(m, r, &[ci.this]);
+        }
+    }
+    let s = rt.to_string(ci.this)?;
+    let sv = rt.root(Value::string(s));
+    let rx = super::regexp::create_regexp(rt, r, Value::UNDEFINED)?;
+    let f = rt.get_method(rx, key)?;
+    rt.call(f, rx, &[sv])
+}
+
+fn string_match(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    let sym = rt.names.sym_match;
+    regexp_method(rt, ci, sym, "match")
+}
+
+fn string_search(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    let sym = rt.names.sym_search;
+    regexp_method(rt, ci, sym, "search")
+}
+
+fn string_match_all(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    if ci.this.is_nullish() {
+        return Err(rt.type_error("String.prototype.matchAll called on null or undefined"));
+    }
+    let r = rt.arg(ci, 0);
+    let key = PropKey::Sym(rt.names.sym_match_all);
+    if r.is_object() {
+        if is_regexp(rt, r)? {
+            let fk = rt.key("flags");
+            let flags = match r.as_object() {
+                Some(o) => rt.get(o, fk)?,
+                None => Value::UNDEFINED,
+            };
+            if flags.is_nullish() {
+                return Err(rt.type_error("RegExp flags is null or undefined"));
+            }
+            let f = rt.to_units(flags)?;
+            if !f.contains(&u16::from(b'g')) {
+                return Err(rt.type_error("matchAll must be called with a global RegExp"));
+            }
+        }
+        let m = rt.get_method(r, key)?;
+        if !m.is_undefined() {
+            return rt.call(m, r, &[ci.this]);
+        }
+    }
+    let s = rt.to_string(ci.this)?;
+    let sv = rt.root(Value::string(s));
+    let g = rt.new_str("g");
+    let rx = super::regexp::create_regexp(rt, r, g)?;
+    let f = rt.get_method(rx, key)?;
+    rt.call(f, rx, &[sv])
 }
 
 fn normalize(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
@@ -450,7 +526,7 @@ fn replace_impl(rt: &mut Runtime, ci: &CallInfo, all: bool) -> JsResult<Value> {
     }
     let sv = rt.arg(ci, 0);
     let rv = rt.arg(ci, 1);
-    if !sv.is_nullish() {
+    if sv.is_object() {
         if all && is_regexp(rt, sv)? {
             let so = sv.as_object();
             let fk = rt.key("flags");
@@ -571,7 +647,7 @@ fn split(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     }
     let sep = rt.arg(ci, 0);
     let lim = rt.arg(ci, 1);
-    if !sep.is_nullish() {
+    if sep.is_object() {
         let sk = PropKey::Sym(rt.names.sym_split);
         let splitter = rt.get_method(sep, sk)?;
         if !splitter.is_undefined() {
@@ -735,4 +811,79 @@ fn iterator(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
         },
     );
     Ok(Value::object(o))
+}
+
+/// Annex B `CreateHTML`.
+fn create_html(rt: &mut Runtime, ci: &CallInfo, tag: &str, attr: &str) -> JsResult<Value> {
+    if ci.this.is_nullish() {
+        return Err(rt.type_error("String.prototype HTML method called on null or undefined"));
+    }
+    let s = rt.to_units(ci.this)?;
+    let mut out: Vec<u16> = Vec::with_capacity(s.len() + 2 * tag.len() + 5);
+    out.push(u16::from(b'<'));
+    out.extend(tag.encode_utf16());
+    if !attr.is_empty() {
+        let v = rt.arg(ci, 0);
+        let v = rt.to_units(v)?;
+        out.push(u16::from(b' '));
+        out.extend(attr.encode_utf16());
+        out.extend("=\"".encode_utf16());
+        for u in v {
+            if u == u16::from(b'"') {
+                out.extend("&quot;".encode_utf16());
+            } else {
+                out.push(u);
+            }
+        }
+        out.push(u16::from(b'"'));
+    }
+    out.push(u16::from(b'>'));
+    out.extend_from_slice(&s);
+    out.extend("</".encode_utf16());
+    out.extend(tag.encode_utf16());
+    out.push(u16::from(b'>'));
+    if out.len() > MAX_STRING_LEN {
+        return Err(rt.range_error("Invalid string length"));
+    }
+    Ok(units_value(rt, out))
+}
+
+fn html_anchor(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    create_html(rt, ci, "a", "name")
+}
+fn html_big(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    create_html(rt, ci, "big", "")
+}
+fn html_blink(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    create_html(rt, ci, "blink", "")
+}
+fn html_bold(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    create_html(rt, ci, "b", "")
+}
+fn html_fixed(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    create_html(rt, ci, "tt", "")
+}
+fn html_fontcolor(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    create_html(rt, ci, "font", "color")
+}
+fn html_fontsize(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    create_html(rt, ci, "font", "size")
+}
+fn html_italics(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    create_html(rt, ci, "i", "")
+}
+fn html_link(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    create_html(rt, ci, "a", "href")
+}
+fn html_small(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    create_html(rt, ci, "small", "")
+}
+fn html_strike(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    create_html(rt, ci, "strike", "")
+}
+fn html_sub(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    create_html(rt, ci, "sub", "")
+}
+fn html_sup(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    create_html(rt, ci, "sup", "")
 }

@@ -121,6 +121,7 @@ jobs:
           - js_compile
           - js_eval
           - js_json
+          - js_regexp
           # web fonts (ADR 0027)
           - brotli
           - woff2

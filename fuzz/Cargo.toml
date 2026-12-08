@@ -346,6 +346,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "js_regexp"
+path = "fuzz_targets/js_regexp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "brotli"
 path = "fuzz_targets/brotli.rs"
 test = false

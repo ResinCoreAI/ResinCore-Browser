@@ -28,6 +28,7 @@
 pub mod ast;
 pub mod lexer;
 mod parser;
+pub mod regexp;
 mod unicode;
 #[rustfmt::skip]
 mod unicode_tables;

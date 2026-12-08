@@ -283,9 +283,13 @@ pub(crate) fn collect(rt: &mut Runtime) {
                             }
                             m.value(*obj);
                         }
-                        ObjClass::RegExp { source, flags } => {
+                        ObjClass::RegExp { source, flags, .. } => {
                             m.work.push(Cell::Str(source.0));
                             m.work.push(Cell::Str(flags.0));
+                        }
+                        ObjClass::RegExpStringIter { matcher, s, .. } => {
+                            m.value(*matcher);
+                            m.work.push(Cell::Str(s.0));
                         }
                         ObjClass::Generator(d) => {
                             if let Some(f) = &d.frame {
@@ -347,6 +351,7 @@ pub(crate) fn collect(rt: &mut Runtime) {
                         ObjClass::Ordinary
                         | ObjClass::WeakSet(_)
                         | ObjClass::Error
+                        | ObjClass::Date(_)
                         | ObjClass::Boolean(_)
                         | ObjClass::Number(_)
                         | ObjClass::Arguments { env: None, .. } => {}

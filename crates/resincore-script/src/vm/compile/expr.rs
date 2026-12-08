@@ -208,6 +208,7 @@ impl Unit<'_> {
         let p = self.ast.name(pattern).to_string();
         let mut f = String::new();
         for (bit, c) in [
+            (crate::ast::RegExpFlags::HAS_INDICES, 'd'),
             (crate::ast::RegExpFlags::GLOBAL, 'g'),
             (crate::ast::RegExpFlags::IGNORE_CASE, 'i'),
             (crate::ast::RegExpFlags::MULTILINE, 'm'),
