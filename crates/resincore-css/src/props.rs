@@ -498,6 +498,9 @@ pub(crate) fn parse_longhand(
             return ok.then(|| Value::Tokens(data.push_items(items, s, e)));
         }
         P::BackgroundImage
+        | P::BackgroundPosition
+        | P::BackgroundSize
+        | P::BackgroundRepeat
         | P::BoxShadow
         | P::BorderTopLeftRadius
         | P::BorderTopRightRadius
@@ -535,6 +538,16 @@ fn grid_len_check(items: &[Item], k: usize) -> Option<crate::values::Length> {
     }
 }
 
+/// Which background longhand `p` is (one of the three placement longhands).
+pub(crate) fn bg_longhand(p: PropId) -> crate::decor::BgLonghand {
+    use crate::decor::BgLonghand;
+    match p {
+        PropId::BackgroundPosition => BgLonghand::Position,
+        PropId::BackgroundSize => BgLonghand::Size,
+        _ => BgLonghand::Repeat,
+    }
+}
+
 /// Type check of a color inside a decoration value.
 fn color_check(items: &[Item], k: usize) -> Option<Rgba> {
     color::parse_one(items, k).map(|_| Rgba::TRANSPARENT)
@@ -547,6 +560,9 @@ fn valid_decor(p: PropId, items: &[Item], s: usize, e: usize) -> bool {
     match p {
         P::BackgroundImage => {
             decor::parse_images(items, s, e, false, &grid_len_check, &color_check).is_some()
+        }
+        P::BackgroundPosition | P::BackgroundSize | P::BackgroundRepeat => {
+            decor::parse_bg_longhand(bg_longhand(p), items, s, e, &grid_len_check).is_some()
         }
         P::BoxShadow => decor::parse_shadows(
             items,
@@ -705,6 +721,9 @@ fn longhand_component(
         | P::GridColumnStart
         | P::GridColumnEnd
         | P::BackgroundImage
+        | P::BackgroundPosition
+        | P::BackgroundSize
+        | P::BackgroundRepeat
         | P::BoxShadow
         | P::BorderTopLeftRadius
         | P::BorderTopRightRadius
@@ -1140,6 +1159,15 @@ pub(crate) fn parse_shorthand(
                 P::BackgroundImage,
                 Value::Tokens(data.push_items(items, s, e)),
             ));
+            // The layers carry their own position, size and repeat (parsed with the images);
+            // the longhands are reset so an earlier longhand does not override them.
+            for p in [
+                P::BackgroundPosition,
+                P::BackgroundSize,
+                P::BackgroundRepeat,
+            ] {
+                out.push((p, init));
+            }
             true
         }
         Sh::BorderRadius => {

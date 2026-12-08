@@ -121,6 +121,9 @@ pub struct LoadOptions<'a> {
     pub fonts: Arc<FontSet>,
     /// Layout limits.
     pub limits: LayoutLimits,
+    /// The document's URL: `url()` values in linked style sheets are resolved against the
+    /// sheet's URL (its `href` against this) when it is given.
+    pub base_url: Option<&'a str>,
 }
 
 impl Default for LoadOptions<'_> {
@@ -129,6 +132,7 @@ impl Default for LoadOptions<'_> {
             loader: &NoResources,
             fonts: embedded_fonts(),
             limits: LayoutLimits::default(),
+            base_url: None,
         }
     }
 }
@@ -225,7 +229,17 @@ impl Page {
             presentational_hints: true,
             form_controls: true,
         });
-        let texts = sheets::collect_sheets(&doc, opts.loader);
+        let mut texts = sheets::collect_sheets(&doc, opts.loader);
+        if let Some(base) = opts
+            .base_url
+            .and_then(|u| resincore_url::Url::parse(u).ok())
+        {
+            for t in &mut texts {
+                if let Some(sheet_url) = t.href.as_deref().and_then(|h| base.join(h).ok()) {
+                    t.css = sheets::absolutize_urls(&t.css, &sheet_url);
+                }
+            }
+        }
         let viewport_dependent = texts.iter().any(|t| depends_on_viewport(&t.css));
         let limits = CssLimits::default();
         let mut webfonts = crate::webfonts::WebFontState::default();

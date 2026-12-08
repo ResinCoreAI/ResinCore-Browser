@@ -31,6 +31,7 @@ resincore-gfx = { path = "../crates/resincore-gfx" }
 resincore-script = { path = "../crates/resincore-script" }
 resincore-ipc = { path = "../crates/resincore-ipc" }
 resincore-image = { path = "../crates/resincore-image" }
+resincore-svg = { path = "../crates/resincore-svg" }
 resincore-store = { path = "../crates/resincore-store" }
 resincore-render = { path = "../crates/resincore-render" }
 # Reference decoder for the `inflate_diff` differential target only (ADR 0011 build/test tool,
@@ -355,6 +356,13 @@ bench = false
 [[bin]]
 name = "woff2"
 path = "fuzz_targets/woff2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "svg_render"
+path = "fuzz_targets/svg_render.rs"
 test = false
 doc = false
 bench = false

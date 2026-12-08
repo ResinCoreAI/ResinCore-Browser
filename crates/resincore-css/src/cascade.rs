@@ -1175,6 +1175,8 @@ pub(crate) fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId)
         P::JustifyItems => dst.justify_items = src.justify_items,
         P::JustifySelf => dst.justify_self = src.justify_self,
         P::BackgroundImage => dst.background_image = src.background_image.clone(),
+        // Kept inside the `url()` layers of `background-image`.
+        P::BackgroundPosition | P::BackgroundSize | P::BackgroundRepeat => {}
         P::BoxShadow => dst.box_shadow = src.box_shadow.clone(),
         P::Transform => dst.transforms[0] = src.transforms[0],
         P::Translate => dst.transforms[1] = src.transforms[1],
@@ -1254,6 +1256,15 @@ fn apply_decor(
                 } else {
                     Arc::from(list)
                 };
+            }
+        }
+        P::BackgroundPosition | P::BackgroundSize | P::BackgroundRepeat => {
+            let which = crate::props::bg_longhand(p);
+            if let Some(values) = decor::parse_bg_longhand(which, t, 0, t.len(), &len) {
+                if let Some(layers) = decor::apply_bg_longhand(&s.background_image, which, &values)
+                {
+                    s.background_image = layers;
+                }
             }
         }
         P::BoxShadow => {
@@ -1998,6 +2009,9 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
         | P::GridColumnStart
         | P::GridColumnEnd => apply_grid(s, p, v, view, em, ctx),
         P::BackgroundImage
+        | P::BackgroundPosition
+        | P::BackgroundSize
+        | P::BackgroundRepeat
         | P::BoxShadow
         | P::BorderTopLeftRadius
         | P::BorderTopRightRadius

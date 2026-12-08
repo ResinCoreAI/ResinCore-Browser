@@ -115,6 +115,9 @@ longhand justify-self          no  kw
 
 # Modern CSS (modern-css design §5): box decorations
 longhand background-image      no  tokens
+longhand background-position   no  tokens
+longhand background-size       no  tokens
+longhand background-repeat     no  tokens
 longhand box-shadow            no  tokens
 longhand border-top-left-radius     no  tokens
 longhand border-top-right-radius    no  tokens
@@ -154,7 +157,7 @@ shorthand border-bottom border-bottom-width border-bottom-style border-bottom-co
 shorthand border-left   border-left-width border-left-style border-left-color
 shorthand border        border-top-width border-right-width border-bottom-width border-left-width border-top-style border-right-style border-bottom-style border-left-style border-top-color border-right-color border-bottom-color border-left-color
 shorthand font          font-style font-weight font-size line-height font-family
-shorthand background    background-color background-image
+shorthand background    background-color background-image background-position background-size background-repeat
 shorthand text-decoration text-decoration-line text-decoration-color
 shorthand overflow      overflow-x overflow-y
 shorthand flex-flow     flex-direction flex-wrap
