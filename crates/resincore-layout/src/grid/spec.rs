@@ -58,6 +58,11 @@ pub enum TrackEntry {
     Single(TrackSize),
     /// `repeat(count, tracks)`.
     Repeat(RepeatCount, Vec<TrackSize>),
+    /// Names of the line at this position (`[a b]`).
+    Names(Vec<Arc<str>>),
+    /// `repeat()` with line names: the names of the `tracks.len() + 1` lines of one
+    /// repetition.
+    NamedRepeat(RepeatCount, Vec<TrackSize>, Vec<Vec<Arc<str>>>),
 }
 
 /// `grid-template-areas`: size and each area as 0-based `[row_start, row_end, col_start,
@@ -82,8 +87,12 @@ pub enum GridLine {
     Line(i32),
     /// `span n`.
     Span(u16),
-    /// An area name.
+    /// An area name, else the first line of that name.
     Area(Arc<str>),
+    /// The nth line of a name (negative: from the end).
+    Named(Arc<str>, i32),
+    /// `span n name`.
+    SpanNamed(Arc<str>, u16),
 }
 
 /// The grid properties of one style.

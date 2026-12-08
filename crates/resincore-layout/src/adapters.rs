@@ -163,17 +163,23 @@ fn grid_spec(cs: &ComputedStyle) -> crate::GridSpec {
         min: breadth(t.min),
         max: breadth(t.max),
     };
+    let count = |n: g::RepeatCount| match n {
+        g::RepeatCount::Count(n) => RepeatCount::Count(n),
+        g::RepeatCount::AutoFill => RepeatCount::AutoFill,
+        g::RepeatCount::AutoFit => RepeatCount::AutoFit,
+    };
     let list = |l: &[g::TrackEntry]| -> Vec<TrackEntry> {
         l.iter()
             .map(|e| match e {
                 g::TrackEntry::Single(t) => TrackEntry::Single(size(t)),
-                g::TrackEntry::Repeat(n, ts) => TrackEntry::Repeat(
-                    match n {
-                        g::RepeatCount::Count(n) => RepeatCount::Count(*n),
-                        g::RepeatCount::AutoFill => RepeatCount::AutoFill,
-                        g::RepeatCount::AutoFit => RepeatCount::AutoFit,
-                    },
+                g::TrackEntry::Repeat(n, ts) => {
+                    TrackEntry::Repeat(count(*n), ts.iter().map(size).collect())
+                }
+                g::TrackEntry::Names(n) => TrackEntry::Names(n.to_vec()),
+                g::TrackEntry::NamedRepeat(n, ts, names) => TrackEntry::NamedRepeat(
+                    count(*n),
                     ts.iter().map(size).collect(),
+                    names.iter().map(|v| v.to_vec()).collect(),
                 ),
             })
             .collect()
@@ -183,6 +189,8 @@ fn grid_spec(cs: &ComputedStyle) -> crate::GridSpec {
         g::GridLine::Line(n) => GridLine::Line(*n),
         g::GridLine::Span(n) => GridLine::Span(*n),
         g::GridLine::Area(a) => GridLine::Area(a.clone()),
+        g::GridLine::Named(a, n) => GridLine::Named(a.clone(), *n),
+        g::GridLine::SpanNamed(a, n) => GridLine::SpanNamed(a.clone(), *n),
     };
     crate::GridSpec {
         columns: list(&cs.grid_template_columns),
@@ -246,7 +254,8 @@ pub fn convert_style(cs: &ComputedStyle, family: u32) -> LayoutStyle {
         css::Clear::Both => Clear::Both,
     };
     let border_style = sides(cs.border_style, |b| match b {
-        css::BorderStyle::None | css::BorderStyle::Hidden => BorderStyle::None,
+        css::BorderStyle::None => BorderStyle::None,
+        css::BorderStyle::Hidden => BorderStyle::Hidden,
         css::BorderStyle::Solid => BorderStyle::Solid,
         _ => BorderStyle::Other,
     });
@@ -523,6 +532,18 @@ fn phase3_fields(cs: &ComputedStyle) -> LayoutStyle {
         table_layout: match cs.table_layout {
             css::TableLayout::Auto => TableLayout::Auto,
             css::TableLayout::Fixed => TableLayout::Fixed,
+        },
+        column_count: cs
+            .column_count
+            .unwrap_or(0)
+            .min(crate::multicol::MAX_COLUMNS),
+        column_width: match cs.column_width {
+            css::Length::Px(v) => Some(v.clamp(0, MAX_COORD)),
+            _ => None,
+        },
+        column_fill: match cs.column_fill {
+            css::ColumnFill::Balance => crate::style::ColumnFill::Balance,
+            css::ColumnFill::Auto => crate::style::ColumnFill::Auto,
         },
         caption_side: match cs.caption_side {
             css::CaptionSide::Top => CaptionSide::Top,

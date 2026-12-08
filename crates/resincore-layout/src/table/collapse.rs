@@ -2,10 +2,10 @@
 //! borders of the cells, rows, row groups, columns, column groups and the table that meet
 //! there (§17.6.2.1).
 //!
-//! Ranking: wider wins (a `none` border has width 0); then `solid` over the other drawn styles
-//! over `none`; then cell over row over row group over column over column group over table;
-//! then the one further left / further up. Layout's style keeps no `hidden` (it is `none`),
-//! so a `hidden` border does not suppress the others here (a known gap).
+//! Ranking: a `hidden` border wins over everything and leaves the edge without a border;
+//! otherwise wider wins (a `none` border has width 0); then `solid` over the other drawn
+//! styles over `none`; then cell over row over row group over column over column group over
+//! table; then the one further left / further up.
 //!
 //! Each edge of width `w` is split at a whole pixel: `start(w)` lies before the grid line
 //! (left of a vertical line, above a horizontal one) and `w - start(w)` after it. A cell's
@@ -98,7 +98,7 @@ fn candidate(st: &State, bx: u32, side: u8, prio: u8) -> Edge {
     let style = s.border_style[i];
     let width = s.used_border()[i];
     let rank = match style {
-        BorderStyle::None => 0,
+        BorderStyle::None | BorderStyle::Hidden => 0,
         BorderStyle::Other => 1,
         BorderStyle::Solid => 2,
     };
@@ -124,12 +124,32 @@ fn beats(a: &Edge, b: &Edge) -> bool {
 struct Pick<'a> {
     st: &'a State,
     best: Edge,
+    /// A `hidden` border was offered: the edge has no border.
+    hidden: bool,
 }
 
-impl Pick<'_> {
+impl<'a> Pick<'a> {
+    fn new(st: &'a State) -> Self {
+        Pick {
+            st,
+            best: NO_EDGE,
+            hidden: false,
+        }
+    }
+
+    fn result(&self) -> Edge {
+        if self.hidden { NO_EDGE } else { self.best }
+    }
+
     fn offer(&mut self, bx: u32, side: u8, prio: u8) {
         if bx == NONE {
             return;
+        }
+        if let Some(b) = self.st.bx(bx) {
+            if self.st.style_at(b.style).border_style[side as usize & 3] == BorderStyle::Hidden {
+                self.hidden = true;
+                return;
+            }
         }
         let e = candidate(self.st, bx, side, prio);
         if e.width > 0 && beats(&e, &self.best) {
@@ -184,7 +204,7 @@ pub(crate) fn resolve(st: &State, m: &Model, table: u32) -> Option<Borders> {
         for c in 0..=ncols {
             let left = if c == 0 { NONE } else { slot(r, c - 1) };
             let right = slot(r, c);
-            let mut p = Pick { st, best: NO_EDGE };
+            let mut p = Pick::new(st);
             if left != NONE && left == right {
                 vertical.push(NO_EDGE);
                 continue;
@@ -216,7 +236,7 @@ pub(crate) fn resolve(st: &State, m: &Model, table: u32) -> Option<Borders> {
                     p.offer(colgroup_bx(c), 3, P_COLGROUP);
                 }
             }
-            vertical.push(p.best);
+            vertical.push(p.result());
         }
     }
     let mut horizontal = Vec::with_capacity((nrows as usize + 1) * ncols as usize);
@@ -224,7 +244,7 @@ pub(crate) fn resolve(st: &State, m: &Model, table: u32) -> Option<Borders> {
         for c in 0..ncols {
             let above = if r == 0 { NONE } else { slot(r - 1, c) };
             let below = slot(r, c);
-            let mut p = Pick { st, best: NO_EDGE };
+            let mut p = Pick::new(st);
             if above != NONE && above == below {
                 horizontal.push(NO_EDGE);
                 continue;
@@ -257,7 +277,7 @@ pub(crate) fn resolve(st: &State, m: &Model, table: u32) -> Option<Borders> {
                 p.offer(colgroup_bx(c), side, P_COLGROUP);
                 p.offer(table, side, P_TABLE);
             }
-            horizontal.push(p.best);
+            horizontal.push(p.result());
         }
     }
     Some(Borders {
