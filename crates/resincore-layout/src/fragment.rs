@@ -211,6 +211,9 @@ pub struct FragmentTree {
     /// Styles of every [`StyleId`] used by a box fragment, sorted by id (addition: lets paint
     /// read colors without `resincore-css`).
     pub styles: Vec<(StyleId, LayoutStyle)>,
+    /// Backgrounds, shadows and radii of the styles in [`FragmentTree::styles`] that have
+    /// any, sorted by id (modern-css design §5).
+    pub decor: Vec<(StyleId, std::sync::Arc<resincore_css::decor::BoxDecor>)>,
 }
 
 impl FragmentTree {
@@ -232,7 +235,17 @@ impl FragmentTree {
             content_height: height,
             truncated: false,
             styles: Vec::new(),
+            decor: Vec::new(),
         }
+    }
+
+    /// The decorations of group `id` (modern-css design §5), if any.
+    pub fn decor(&self, id: StyleId) -> Option<&std::sync::Arc<resincore_css::decor::BoxDecor>> {
+        self.decor
+            .binary_search_by_key(&id, |s| s.0)
+            .ok()
+            .and_then(|i| self.decor.get(i))
+            .map(|s| &s.1)
     }
 
     /// The style of group `id` (addition); `None` for [`StyleId::ANONYMOUS`].

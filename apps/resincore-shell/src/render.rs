@@ -102,38 +102,111 @@ impl ResourceLoader for Resources {
                 }
                 loaded.bytes
             }
-            Resources::Dir(dir) => {
-                if href.starts_with('/') || href.starts_with('\\') || dump::scheme(href).is_some() {
-                    return None;
-                }
-                let rel = href.split(['?', '#']).next().unwrap_or("");
-                // Only plain names below the page's folder: no `..`, drive (`C:x.css`), root
-                // or UNC prefix, so a local page cannot read files outside its folder.
-                if rel.is_empty()
-                    || !Path::new(rel).components().all(|c| {
-                        matches!(
-                            c,
-                            std::path::Component::Normal(_) | std::path::Component::CurDir
-                        )
-                    })
-                    || rel.contains(':')
-                {
-                    return None;
-                }
-                let file = std::fs::File::open(dir.join(rel)).ok()?;
-                let mut bytes = Vec::new();
-                file.take(MAX_SHEET_BYTES + 1)
-                    .read_to_end(&mut bytes)
-                    .ok()?;
-                if bytes.len() as u64 > MAX_SHEET_BYTES {
-                    return None;
-                }
-                bytes
-            }
+            Resources::Dir(dir) => read_local(dir, href, MAX_SHEET_BYTES)?,
         };
         // Style sheets are read as UTF-8 (a BOM is dropped).
         let text = String::from_utf8_lossy(&bytes);
         Some(text.strip_prefix('\u{FEFF}').unwrap_or(&text).to_owned())
+    }
+}
+
+/// Read `href` (a relative URL) from below `dir`, at most `max` bytes: only plain names below
+/// the page's folder (no `..`, drive (`C:x.css`), root or UNC prefix), so a local page cannot
+/// read files outside its folder. Root-relative and absolute URLs are not read.
+fn read_local(dir: &Path, href: &str, max: u64) -> Option<Vec<u8>> {
+    if href.starts_with('/') || href.starts_with('\\') || dump::scheme(href).is_some() {
+        return None;
+    }
+    let rel = href.split(['?', '#']).next().unwrap_or("");
+    let rel = percent_decode(rel)?;
+    if rel.is_empty()
+        || !Path::new(&rel).components().all(|c| {
+            matches!(
+                c,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        })
+        || rel.contains(':')
+    {
+        return None;
+    }
+    let file = std::fs::File::open(dir.join(&rel)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(max + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= max).then_some(bytes)
+}
+
+/// `%XX` escapes of a URL path decoded (UTF-8); `None` for a bad escape or a NUL.
+fn percent_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = s.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    if out.contains(&0) {
+        return None;
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Largest image file `render` loads.
+const MAX_IMAGE_BYTES: u64 = resincore_render::images::MAX_ENCODED_BYTES as u64;
+
+/// Load the page's images (`<img>`): a URL page fetches them over HTTP(S), a local page reads
+/// them from its folder with the rules of [`read_local`]. Failed images keep their alt text.
+fn load_images(doc: &mut Document, target: &str, page_url: Option<&resincore_url::Url>) {
+    let dir = match page_url {
+        Some(u) => {
+            doc.page.set_image_base_url(u.as_str());
+            None
+        }
+        None => {
+            // Resolve sources against a file URL of the page's folder, then map them back.
+            doc.page.set_image_base_url("file:///page/index.html");
+            Some(
+                Path::new(target)
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_default(),
+            )
+        }
+    };
+    // Every request is answered before the next round, so this ends after one round
+    // (images ask for nothing more); the bound is a safeguard.
+    for _ in 0..4 {
+        let requests = doc.page.pending_resources();
+        if requests.is_empty() {
+            break;
+        }
+        for out in requests {
+            let resincore_render::PageOutput::RequestResource { req, url, .. } = out else {
+                continue;
+            };
+            let bytes = match &dir {
+                Some(dir) => url
+                    .strip_prefix("file:///page/")
+                    .and_then(|rel| read_local(dir, rel, MAX_IMAGE_BYTES)),
+                None if url.starts_with("http://") || url.starts_with("https://") => {
+                    dump::load(&url, true)
+                        .ok()
+                        .filter(|l| l.bytes.len() as u64 <= MAX_IMAGE_BYTES)
+                        .map(|l| l.bytes)
+                }
+                None => None,
+            };
+            let result = bytes
+                .as_deref()
+                .ok_or(resincore_ipc::renderer::ResourceError::Network);
+            doc.page.resource_arrived(req, result);
+        }
     }
 }
 
@@ -259,6 +332,10 @@ pub fn run(args: &[String]) -> Result<(), Failure> {
     let args = parse_args(args)?;
     let layout_height = args.height.unwrap_or(DEFAULT_HEIGHT);
     let mut doc = load_document_at(&args.target, Viewport::new(args.width, layout_height))?;
+    let page_url = resincore_url::Url::parse(&doc.address)
+        .ok()
+        .filter(|u| matches!(u.scheme(), "http" | "https"));
+    load_images(&mut doc, &args.target, page_url.as_ref());
     let canvas = match args.height {
         None => doc.page.render_full(),
         Some(h) => doc.page.render_viewport(0, args.width, h),

@@ -2,6 +2,10 @@
 //! hex, `rgb()`/`rgba()`, `hsl()`/`hsla()` and `hwb()`, in legacy (comma) and modern (space,
 //! `/ alpha`, `none`) syntax.
 //!
+//! `color-mix()` (CSS Color 5 §2) mixes in `srgb`, `srgb-linear` or `oklab`; the other
+//! interpolation spaces mix in `oklab` (modern-css design §5; hue interpolation is not done).
+//! A mix with `currentcolor` does not parse.
+//!
 //! Non-sRGB color spaces (`lab()`, `lch()`, `oklab()`, `oklch()`, `color()`) are outside the
 //! phase-2 property set and do not parse (the declaration is dropped).
 
@@ -72,8 +76,9 @@ pub(crate) fn parse_one(items: &[Item], i: usize) -> Option<Color> {
             ..
         } => {
             let (s, e) = syntax::block_contents(items, i);
-            let mut buf = [0u8; 8];
+            let mut buf = [0u8; 16];
             match lower_into(name, &mut buf)? {
+                "color-mix" => mix(items, s, e),
                 "rgb" | "rgba" => rgb(items, s, e),
                 "hsl" | "hsla" => hsl(items, s, e),
                 "hwb" => hwb(items, s, e),
@@ -347,6 +352,177 @@ fn hwb(items: &[Item], s: usize, e: usize) -> Option<Color> {
     })
 }
 
+/// Interpolation spaces of `color-mix()`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MixSpace {
+    Srgb,
+    Linear,
+    Oklab,
+}
+
+/// `color-mix(in <space>, <color> <percentage>?, <color> <percentage>?)`.
+fn mix(items: &[Item], s: usize, e: usize) -> Option<Color> {
+    let toks: Vec<usize> = syntax::siblings(items, s, e)
+        .filter(|&k| !items[k].is_ws())
+        .collect();
+    let mut parts = toks.split(|&k| matches!(items[k], Item::Token(Token::Comma)));
+    let head = parts.next()?;
+    let ident = |k: usize| match &items[k] {
+        Item::Token(Token::Ident(i)) => Some(i.to_ascii_lowercase()),
+        _ => None,
+    };
+    if head.len() < 2 || ident(head[0])? != "in" {
+        return None;
+    }
+    let space = match ident(head[1])?.as_str() {
+        "srgb" => MixSpace::Srgb,
+        "srgb-linear" => MixSpace::Linear,
+        "oklab" | "oklch" | "lab" | "lch" | "xyz" | "xyz-d50" | "xyz-d65" | "hsl" | "hwb"
+        | "display-p3" | "a98-rgb" | "prophoto-rgb" | "rec2020" => MixSpace::Oklab,
+        _ => return None,
+    };
+    // A hue interpolation method (`shorter hue` …) may follow polar spaces.
+    match head.len() {
+        2 => {}
+        4 if ident(head[3]).as_deref() == Some("hue")
+            && matches!(
+                ident(head[2]).as_deref(),
+                Some("shorter" | "longer" | "increasing" | "decreasing")
+            ) => {}
+        _ => return None,
+    }
+    let mut colors = Vec::new();
+    for part in parts {
+        let mut color = None;
+        let mut pct = None;
+        for &k in part {
+            match &items[k] {
+                Item::Token(Token::Percentage(n)) if pct.is_none() => {
+                    if !(0.0..=100.0).contains(&n.value) {
+                        return None;
+                    }
+                    pct = Some(n.value);
+                }
+                _ if color.is_none() => color = Some(parse_one(items, k)?),
+                _ => return None,
+            }
+        }
+        colors.push((color?, pct));
+    }
+    let [(c1, p1), (c2, p2)] = colors[..] else {
+        return None;
+    };
+    let (p1, p2) = match (p1, p2) {
+        (None, None) => (50.0, 50.0),
+        (Some(a), None) => (a, 100.0 - a),
+        (None, Some(b)) => (100.0 - b, b),
+        (Some(a), Some(b)) => (a, b),
+    };
+    let sum = p1 + p2;
+    if sum <= 0.0 {
+        return None;
+    }
+    let (
+        Color::Rgba {
+            r: r1,
+            g: g1,
+            b: b1,
+            a: a1,
+        },
+        Color::Rgba {
+            r: r2,
+            g: g2,
+            b: b2,
+            a: a2,
+        },
+    ) = (c1, c2)
+    else {
+        return None;
+    };
+    let t = p2 / sum;
+    let to = |r: f64, g: f64, b: f64| -> [f64; 3] {
+        let (r, g, b) = (r / 255.0, g / 255.0, b / 255.0);
+        match space {
+            MixSpace::Srgb => [r, g, b],
+            MixSpace::Linear => [linear(r), linear(g), linear(b)],
+            MixSpace::Oklab => oklab([linear(r), linear(g), linear(b)]),
+        }
+    };
+    let from = |c: [f64; 3]| -> [f64; 3] {
+        let l = match space {
+            MixSpace::Srgb => return c.map(|v| v * 255.0),
+            MixSpace::Linear => c,
+            MixSpace::Oklab => oklab_inv(c),
+        };
+        l.map(|v| gamma(v) * 255.0)
+    };
+    let (x1, x2) = (to(r1, g1, b1), to(r2, g2, b2));
+    // Premultiplied interpolation (CSS Color 4 §12.3).
+    let a = a1 * (1.0 - t) + a2 * t;
+    let mut out = [0.0f64; 3];
+    for i in 0..3 {
+        let v = x1[i] * a1 * (1.0 - t) + x2[i] * a2 * t;
+        out[i] = if a > 0.0 { v / a } else { 0.0 };
+    }
+    let [r, g, b] = from(out);
+    let scale = if sum < 100.0 { sum / 100.0 } else { 1.0 };
+    let ok = |v: f64| {
+        if v.is_finite() {
+            v.clamp(0.0, 255.0)
+        } else {
+            0.0
+        }
+    };
+    Some(Color::Rgba {
+        r: ok(r),
+        g: ok(g),
+        b: ok(b),
+        a: (a * scale).clamp(0.0, 1.0),
+    })
+}
+
+fn linear(v: f64) -> f64 {
+    if v.abs() <= 0.04045 {
+        v / 12.92
+    } else {
+        v.signum() * ((v.abs() + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn gamma(v: f64) -> f64 {
+    if v.abs() <= 0.003_130_8 {
+        v * 12.92
+    } else {
+        v.signum() * (1.055 * v.abs().powf(1.0 / 2.4) - 0.055)
+    }
+}
+
+/// Linear sRGB to OKLab.
+fn oklab([r, g, b]: [f64; 3]) -> [f64; 3] {
+    let l = 0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b;
+    let m = 0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b;
+    let s = 0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b;
+    let (l, m, s) = (l.cbrt(), m.cbrt(), s.cbrt());
+    [
+        0.210_454_255_3 * l + 0.793_617_785 * m - 0.004_072_046_8 * s,
+        1.977_998_495_1 * l - 2.428_592_205 * m + 0.450_593_709_9 * s,
+        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766 * s,
+    ]
+}
+
+/// OKLab to linear sRGB.
+fn oklab_inv([l, a, b]: [f64; 3]) -> [f64; 3] {
+    let l_ = l + 0.396_337_777_4 * a + 0.215_803_757_3 * b;
+    let m_ = l - 0.105_561_345_8 * a - 0.063_854_172_8 * b;
+    let s_ = l - 0.089_484_177_5 * a - 1.291_485_548 * b;
+    let (l, m, s) = (l_ * l_ * l_, m_ * m_ * m_, s_ * s_ * s_);
+    [
+        4.076_741_662_1 * l - 3.307_711_591_3 * m + 0.230_969_929_2 * s,
+        -1.268_438_004_6 * l + 2.609_757_401_1 * m - 0.341_319_396_5 * s,
+        -0.004_196_086_3 * l - 0.703_418_614_7 * m + 1.707_614_701 * s,
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -372,5 +548,36 @@ mod tests {
         assert_eq!(rgba("hsl(120, 100%, 50%)"), Some(Rgba::new(0, 255, 0, 255)));
         assert_eq!(parse_color("CurrentColor"), Some(Color::CurrentColor));
         assert_eq!(rgba("lab(50 0 0)"), None);
+    }
+
+    #[test]
+    fn color_mix() {
+        assert_eq!(
+            rgba("color-mix(in srgb, red, blue)"),
+            Some(Rgba::new(128, 0, 128, 255))
+        );
+        assert_eq!(
+            rgba("color-mix(in srgb, red 30%, blue)"),
+            Some(Rgba::new(77, 0, 179, 255))
+        );
+        // Mixing with transparent keeps the color and scales the alpha (premultiplied).
+        assert_eq!(
+            rgba("color-mix(in srgb, #2ef2ff 10%, transparent)"),
+            Some(Rgba::new(0x2e, 0xf2, 0xff, 25))
+        );
+        // Percentages summing below 100% scale the alpha.
+        assert_eq!(
+            rgba("color-mix(in srgb, red 20%, blue 30%)"),
+            Some(Rgba::new(102, 0, 153, 128))
+        );
+        assert_eq!(
+            rgba("color-mix(in oklab, white, black)").map(|c| c.a),
+            Some(255)
+        );
+        assert_eq!(rgba("color-mix(in srgb, red, currentcolor)"), None);
+        assert_eq!(rgba("color-mix(srgb, red, blue)"), None);
+        assert_eq!(rgba("color-mix(in srgb, red 0%, blue 0%)"), None);
+        assert_eq!(rgba("color-mix(in srgb, red 120%, blue)"), None);
+        assert_eq!(rgba("color-mix(in srgb, red, blue, green)"), None);
     }
 }

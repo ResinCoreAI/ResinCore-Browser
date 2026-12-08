@@ -762,31 +762,103 @@ where
             }
         }
         let border = widths.iter().any(|w| *w > 0);
-        if st.background.a == 0 && !border {
+        let decor = st.decor.as_deref();
+        if st.background.a == 0 && !border && decor.is_none() {
             return;
         }
         if !self.clip_to(f) {
             return;
         }
         let rect = snap(&translate(&border_box, self.trans(f)));
+        let radii = decor.map_or([0; 8], |d| crate::decor::radii(d, rect.width, rect.height));
+        let rounded = radii.iter().any(|r| *r > 0);
+        // The padding box (where inset shadows and the gradients' positioning area are).
+        let bw = st.border_widths.map(|w| w.max(0));
+        let pad = Rect {
+            x: rect.x.saturating_add(bw[3]),
+            y: rect.y.saturating_add(bw[0]),
+            width: rect
+                .width
+                .saturating_sub(bw[1].saturating_add(bw[3]))
+                .max(0),
+            height: rect
+                .height
+                .saturating_sub(bw[0].saturating_add(bw[2]))
+                .max(0),
+        };
+        let pad_radii = [
+            radii[0].saturating_sub(bw[3]).max(0),
+            radii[1].saturating_sub(bw[0]).max(0),
+            radii[2].saturating_sub(bw[1]).max(0),
+            radii[3].saturating_sub(bw[0]).max(0),
+            radii[4].saturating_sub(bw[1]).max(0),
+            radii[5].saturating_sub(bw[2]).max(0),
+            radii[6].saturating_sub(bw[3]).max(0),
+            radii[7].saturating_sub(bw[2]).max(0),
+        ];
+        // Outer shadows below everything, the first one on top.
+        if let Some(d) = decor {
+            for s in d.shadows.iter().rev().filter(|s| !s.inset) {
+                let item = crate::decor::shadow(s, &rect, &radii, &pad, &pad_radii);
+                let reach = s.blur.max(0).saturating_add(s.spread.max(0));
+                let b = crate::decor::grow(&rect, reach).union(&translate(
+                    &crate::decor::grow(&rect, reach),
+                    (s.offset[0], s.offset[1]),
+                ));
+                self.push(item, b);
+            }
+        }
         if st.background.a != 0 {
-            self.push(
+            let item = if rounded {
+                Item::FillRounded {
+                    rect,
+                    radii,
+                    color: st.background,
+                }
+            } else {
                 Item::FillRect {
                     rect,
                     color: st.background,
-                },
-                rect,
-            );
+                }
+            };
+            self.push(item, rect);
+        }
+        if let Some(d) = decor {
+            // The bottom layer first.
+            for g in d.images.iter().rev().flatten() {
+                let (ox, oy) = (pad.x - rect.x, pad.y - rect.y);
+                if let Some(gradient) = crate::decor::gradient(g, pad.width, pad.height, ox, oy) {
+                    self.push(
+                        Item::Gradient {
+                            rect,
+                            radii,
+                            gradient: Box::new(gradient),
+                        },
+                        rect,
+                    );
+                }
+            }
+            for s in d.shadows.iter().rev().filter(|s| s.inset) {
+                let item = crate::decor::shadow(s, &rect, &radii, &pad, &pad_radii);
+                self.push(item, rect);
+            }
         }
         if border {
-            self.push(
+            let item = if rounded {
+                Item::RoundedBorder {
+                    rect,
+                    radii,
+                    widths,
+                    colors,
+                }
+            } else {
                 Item::Border {
                     rect,
                     widths,
                     colors,
-                },
-                rect,
-            );
+                }
+            };
+            self.push(item, rect);
         }
     }
 

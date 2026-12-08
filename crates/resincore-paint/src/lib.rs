@@ -13,6 +13,7 @@
 //! input depth, or grows without a limit ([`PaintLimits`]).
 
 mod build;
+mod decor;
 pub mod fixture;
 mod fragment;
 mod layout;
@@ -29,6 +30,7 @@ pub use fragment::{
 };
 pub use layout::{FRAGMENT_STYLE, LayoutTree};
 pub use list::{
-    DecodeError, DisplayList, GlyphInstance, Item, MAX_GLYPH_SIZE_PX, PaintLimits, ValidateError,
+    DecodeError, DisplayList, GlyphInstance, GradientPaint, Item, MAX_GLYPH_SIZE_PX,
+    MAX_GRADIENT_STOPS, PaintLimits, ValidateError,
 };
 pub use types::{FontId, Point, Rect, Rgba, StyleId, UNITS_PER_PX};

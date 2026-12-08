@@ -19,7 +19,7 @@ use resincore_dom::{Document, NodeId, NodeKind, NodeRef};
 use crate::geom::{MAX_COORD, PX};
 use crate::style::{
     Display, DisplayInside, Float, LayoutStyle, Length, ListStyleType, Position, Rgba, StyleId,
-    StyleSource, WhiteSpace,
+    StyleSource, TextTransform, WhiteSpace,
 };
 use crate::text::{
     BreakKind, FontId, FontMetrics, GlyphRun, LineBreakOptions, LineBreaker, Shaper,
@@ -220,9 +220,18 @@ pub(crate) struct State {
     /// Relatively positioned inline boxes around a block-level box inside them, outermost
     /// first: their offset moves the block too (CSS 2.1 §9.2.1.1, WP-L1).
     pub inline_rel: HashMap<u32, Vec<u32>>,
+    /// Grid properties per style index, for the styles that set any (modern-css design §4).
+    pub grids: HashMap<u32, std::sync::Arc<crate::GridSpec>>,
+    /// Paint decorations per style index, for the styles that have any.
+    pub decors: HashMap<u32, std::sync::Arc<resincore_css::decor::BoxDecor>>,
 }
 
 impl State {
+    /// The grid properties of style index `s` (all initial when `None`).
+    pub(crate) fn grid_at(&self, s: u32) -> Option<&crate::GridSpec> {
+        self.grids.get(&s).map(|g| &**g)
+    }
+
     pub(crate) fn style(&self, bx: u32) -> &LayoutStyle {
         let s = self.boxes.get(bx as usize).map_or(0, |b| b.style);
         self.style_at(s)
@@ -330,6 +339,8 @@ pub(crate) fn build(
             replaced: HashMap::new(),
             propagated: Vec::new(),
             inline_rel: HashMap::new(),
+            grids: HashMap::new(),
+            decors: HashMap::new(),
         },
         style_map: HashMap::new(),
         anon_map: HashMap::new(),
@@ -411,6 +422,12 @@ impl Builder<'_> {
         let s = self.st.styles.len() as u32;
         self.st.styles.push(sanitize_style(style));
         self.st.style_ids.push(id);
+        if let Some(g) = self.src.grid_spec(id) {
+            self.st.grids.insert(s, g);
+        }
+        if let Some(d) = self.src.box_decor(id) {
+            self.st.decors.insert(s, d);
+        }
         self.style_map.insert(id, s);
         Some(s)
     }
@@ -494,6 +511,13 @@ impl Builder<'_> {
     /// Returns `true` when the children of `node` should be walked. Every element pushes one
     /// entry; text pushes none.
     fn enter(&mut self, node: NodeRef<'_>) -> Result<bool, LayoutError> {
+        if hidden_in_closed_details(node) {
+            if node.kind() == NodeKind::Element {
+                let top = self.top();
+                self.push(EntryKind::Leaf, top.deco, top.cb, 0);
+            }
+            return Ok(false);
+        }
         match node.kind() {
             NodeKind::Text => {
                 let text = node.text().unwrap_or("");
@@ -658,6 +682,7 @@ impl Builder<'_> {
                     || (!propagated && crate::overflow::makes_bfc(&style))
                     || flex_item
                     || style.display_inside == DisplayInside::Flex
+                    || style.display_inside == DisplayInside::Grid
                 {
                     self.st.boxes[bx as usize].bfc_root = true;
                 }
@@ -720,12 +745,17 @@ impl Builder<'_> {
         }
     }
 
-    /// Container entry `ci` is a flex container (its in-flow children are flex items).
+    /// Container entry `ci` is a flex or grid container (its in-flow children are flex or
+    /// grid items, which get the same box tree: blockified, each an independent formatting
+    /// context, runs of text wrapped in anonymous items).
     fn is_flex_container(&self, ci: usize) -> bool {
         let bx = self.container_box(ci);
         self.st.boxes.get(bx as usize).is_some_and(|b| {
             b.kind != BoxKind::Replaced
-                && self.st.style_at(b.style).display_inside == DisplayInside::Flex
+                && matches!(
+                    self.st.style_at(b.style).display_inside,
+                    DisplayInside::Flex | DisplayInside::Grid
+                )
         })
     }
 
@@ -1005,6 +1035,7 @@ impl Builder<'_> {
     fn add_text(&mut self, text: &str, style: u32, src: Option<NodeId>) -> Result<(), LayoutError> {
         let st = *self.st.style_at(style);
         let ws = st.white_space;
+        let tt = st.text_transform;
         let ci = self.top().container;
         let has_target = matches!(
             self.stack.get(ci).map(|e| e.kind),
@@ -1071,8 +1102,20 @@ impl Builder<'_> {
                 .position(|&b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c))
                 .unwrap_or(bytes.len() - pos);
             if run > 0 {
-                note(ifc, pos);
-                ifc.text.push_str(&text[pos..pos + run]);
+                let piece = &text[pos..pos + run];
+                if tt == TextTransform::None {
+                    note(ifc, pos);
+                    ifc.text.push_str(piece);
+                } else {
+                    // `text-transform` maps a character to one character whose UTF-8 length
+                    // may differ: note each one, as the character-at-a-time path below does.
+                    for (i, c) in piece.char_indices() {
+                        note(ifc, pos + i);
+                        let prev = ifc.text.chars().next_back();
+                        let c = tt.apply(c, prev.is_some_and(char::is_alphanumeric));
+                        ifc.text.push(c);
+                    }
+                }
                 ifc.last_space = false;
                 pos += run;
                 continue;
@@ -1112,6 +1155,12 @@ impl Builder<'_> {
                 continue;
             }
             note(ifc, di);
+            let c = if tt == TextTransform::None {
+                c
+            } else {
+                let prev = ifc.text.chars().next_back();
+                tt.apply(c, prev.is_some_and(char::is_alphanumeric))
+            };
             ifc.text.push(c);
             ifc.last_space = false;
         }
@@ -1205,11 +1254,45 @@ fn parse_int(s: &str) -> Option<i32> {
     Some(v.clamp(-(1 << 24), 1 << 24) as i32)
 }
 
+/// A child of a closed `<details>` other than its first `<summary>`: the details element's
+/// content slot is not rendered (HTML §15.5.4), whatever the child's `display`.
+fn hidden_in_closed_details(node: NodeRef<'_>) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    let html = |n: NodeRef<'_>, name| {
+        n.kind() == NodeKind::Element
+            && n.namespace() == resincore_dom::Namespace::Html
+            && n.name() == name
+    };
+    if !html(parent, atoms::DETAILS) || parent.attr(atoms::OPEN).is_some() {
+        return false;
+    }
+    if !html(node, atoms::SUMMARY) {
+        return true;
+    }
+    // Only the first summary child is the summary; later ones are content. The scan is
+    // bounded: a summary after 4,096 siblings counts as content.
+    let mut k = parent.first_child();
+    for _ in 0..4096 {
+        let Some(c) = k else { break };
+        if html(c, atoms::SUMMARY) {
+            return c.id() != node.id();
+        }
+        k = c.next_sibling();
+    }
+    true
+}
+
 /// Clamp every length of an adapter-provided style into the coordinate range.
 fn sanitize_style(mut s: LayoutStyle) -> LayoutStyle {
     let fix = |l: Length| match l {
         Length::Px(v) => Length::Px(v.clamp(-MAX_COORD, MAX_COORD)),
         Length::Percent(p) => Length::Percent(p.clamp(-6400 * 10_000, 6400 * 10_000)),
+        Length::Calc(v, p) => Length::Calc(
+            v.clamp(-MAX_COORD, MAX_COORD),
+            p.clamp(-6400 * 10_000, 6400 * 10_000),
+        ),
         Length::Auto => Length::Auto,
     };
     for v in s.inset.iter_mut().chain(s.margin.iter_mut()) {
@@ -1219,12 +1302,15 @@ fn sanitize_style(mut s: LayoutStyle) -> LayoutStyle {
         *v = match fix(*v) {
             Length::Px(p) => Length::Px(p.max(0)),
             Length::Percent(p) => Length::Percent(p.max(0)),
+            // A negative result is clamped where it is resolved.
+            l @ Length::Calc(..) => l,
             Length::Auto => Length::Px(0),
         };
     }
     let nonneg = |l: Length| match fix(l) {
         Length::Px(v) => Length::Px(v.max(0)),
         Length::Percent(p) => Length::Percent(p.max(0)),
+        l @ Length::Calc(..) => l,
         Length::Auto => Length::Auto,
     };
     s.width = nonneg(s.width);
@@ -1266,6 +1352,7 @@ fn nonzero(l: Length) -> bool {
     match l {
         Length::Px(v) => v != 0,
         Length::Percent(p) => p != 0,
+        Length::Calc(v, p) => v != 0 || p != 0,
         Length::Auto => false,
     }
 }
@@ -1530,6 +1617,15 @@ pub(crate) fn prepare_text(
                         && ifc.text.as_bytes().get(cl as usize) == Some(&b'\t')
                     {
                         adv = s.font.size.saturating_mul(4).min(MAX_COORD / 16);
+                    }
+                    // `letter-spacing`: after the last glyph of each cluster.
+                    if s.letter_spacing != 0
+                        && run
+                            .clusters
+                            .get(k + 1)
+                            .is_none_or(|&n| n != run.clusters[k])
+                    {
+                        adv = adv.saturating_add(s.letter_spacing);
                     }
                     Arc::make_mut(&mut ifc.glyphs).push(run.glyphs[k]);
                     Arc::make_mut(&mut ifc.advances).push(adv);

@@ -15,6 +15,8 @@
 #   num     a <number> (a percentage becomes a number) or keywords
 #   pair    one or two non-negative lengths (`border-spacing`)
 #   ratio   `auto || <ratio>` (`aspect-ratio`)
+#   tokens  kept as component values and parsed when computed (grid, decorations); keywords
+#           only in UA
 # The order of longhands is the order of `PropId` and the order the cascade computes them in.
 
 longhand display              no   kw
@@ -97,6 +99,36 @@ longhand aspect-ratio         no   ratio
 longhand cursor               yes  kw
 longhand pointer-events       yes  kw
 
+# Modern CSS (modern-css design §4): CSS Grid
+longhand grid-template-columns no  tokens
+longhand grid-template-rows    no  tokens
+longhand grid-template-areas   no  tokens
+longhand grid-auto-columns     no  tokens
+longhand grid-auto-rows        no  tokens
+longhand grid-auto-flow        no  tokens
+longhand grid-row-start        no  tokens
+longhand grid-row-end          no  tokens
+longhand grid-column-start     no  tokens
+longhand grid-column-end       no  tokens
+longhand justify-items         no  kw
+longhand justify-self          no  kw
+
+# Modern CSS (modern-css design §5): box decorations
+longhand background-image      no  tokens
+longhand box-shadow            no  tokens
+longhand border-top-left-radius     no  tokens
+longhand border-top-right-radius    no  tokens
+longhand border-bottom-right-radius no  tokens
+longhand border-bottom-left-radius  no  tokens
+# Modern CSS (modern-css design §6): text
+longhand text-transform        yes kw
+longhand letter-spacing        yes len
+# Modern CSS (modern-css design §7): transforms
+longhand transform             no  tokens
+longhand translate             no  tokens
+longhand rotate                no  tokens
+longhand scale                 no  tokens
+
 shorthand margin        margin-top margin-right margin-bottom margin-left
 shorthand padding       padding-top padding-right padding-bottom padding-left
 shorthand inset         top right bottom left
@@ -109,14 +141,49 @@ shorthand border-bottom border-bottom-width border-bottom-style border-bottom-co
 shorthand border-left   border-left-width border-left-style border-left-color
 shorthand border        border-top-width border-right-width border-bottom-width border-left-width border-top-style border-right-style border-bottom-style border-left-style border-top-color border-right-color border-bottom-color border-left-color
 shorthand font          font-style font-weight font-size line-height font-family
-shorthand background    background-color
+shorthand background    background-color background-image
 shorthand text-decoration text-decoration-line text-decoration-color
 shorthand overflow      overflow-x overflow-y
 shorthand flex-flow     flex-direction flex-wrap
 shorthand flex          flex-grow flex-shrink flex-basis
 shorthand gap           row-gap column-gap
 shorthand list-style    list-style-type
+shorthand grid-row      grid-row-start grid-row-end
+shorthand grid-column   grid-column-start grid-column-end
+shorthand grid-area     grid-row-start grid-column-start grid-row-end grid-column-end
+shorthand grid-template grid-template-rows grid-template-columns grid-template-areas
+shorthand place-items   align-items justify-items
+shorthand place-self    align-self justify-self
+shorthand place-content align-content justify-content
+shorthand margin-inline margin-left margin-right
+shorthand margin-block  margin-top margin-bottom
+shorthand padding-inline padding-left padding-right
+shorthand padding-block padding-top padding-bottom
+shorthand inset-inline  left right
+shorthand inset-block   top bottom
+shorthand border-inline border-left-width border-right-width border-left-style border-right-style border-left-color border-right-color
+shorthand border-block  border-top-width border-bottom-width border-top-style border-bottom-style border-top-color border-bottom-color
+shorthand border-radius border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius
 
 alias word-wrap overflow-wrap
 alias grid-row-gap row-gap
 alias grid-column-gap column-gap
+# Logical properties in horizontal-tb, ltr (the only writing mode laid out).
+alias margin-inline-start margin-left
+alias margin-inline-end   margin-right
+alias margin-block-start  margin-top
+alias margin-block-end    margin-bottom
+alias padding-inline-start padding-left
+alias padding-inline-end  padding-right
+alias padding-block-start padding-top
+alias padding-block-end   padding-bottom
+alias inset-inline-start  left
+alias inset-inline-end    right
+alias inset-block-start   top
+alias inset-block-end     bottom
+alias inline-size         width
+alias block-size          height
+alias min-inline-size     min-width
+alias min-block-size      min-height
+alias max-inline-size     max-width
+alias max-block-size      max-height

@@ -55,6 +55,7 @@ mod flex;
 mod flow;
 mod fragment;
 mod geom;
+mod grid;
 mod incremental;
 mod inline;
 mod measure;
@@ -73,6 +74,9 @@ pub use fragment::{
     ScrollInfo, StickyInfo,
 };
 pub use geom::{Edges, MAX_COORD, PX, Point, Rect};
+pub use grid::spec::{
+    GridAreas, GridLine, GridSpec, RepeatCount, TrackBreadth, TrackEntry, TrackSize,
+};
 pub use incremental::IncrementalStats;
 pub use replaced::{NoReplaced, ReplacedContent, ReplacedSource};
 pub use style::{
@@ -80,8 +84,8 @@ pub use style::{
     Clear, DecorationLines, Display, DisplayInside, EmptyCells, FLEX_FACTOR_SCALE, FlexBasis,
     FlexDirection, FlexWrap, Float, FontQuery, JustifyContent, LayoutStyle, Length,
     LineBreakStrictness, LineHeight, ListStyleType, Overflow, OverflowAxis, OverflowWrap, Position,
-    Rgba, SizeKeyword, SizeKeywords, StyleId, StyleSource, TableLayout, TextAlign, VerticalAlign,
-    Visibility, WhiteSpace, WordBreak,
+    Rgba, SizeKeyword, SizeKeywords, StyleId, StyleSource, TableLayout, TextAlign, TextTransform,
+    Translation, VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
 pub use text::{
     BreakKind, FontId, FontMetrics, GlyphRun, LineBreakOptions, LineBreaker, MAX_GLYPHS_PER_RUN,

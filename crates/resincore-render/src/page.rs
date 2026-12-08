@@ -703,6 +703,7 @@ fn blank_tree(width: i32, height: i32) -> FragmentTree {
         content_height: height,
         truncated: true,
         styles: Vec::new(),
+        decor: Vec::new(),
     }
 }
 
