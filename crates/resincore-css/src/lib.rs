@@ -68,11 +68,12 @@ mod ua_drift;
 pub use cascade::{StyleEngine, StyleId, StyleOptions, Styles, Viewport};
 pub use computed::{
     AlignContent, AlignItems, AspectRatio, BorderCollapse, BorderStyle, BoxSizing, CaptionSide,
-    Clear, ComputedStyle, Cursor, Display, DisplayInside, EmptyCells, FlexBasis, FlexDirection,
-    FlexWrap, Float, FontFamily, FontStyle, JustifyContent, LineBreak, LineHeight, ListStyleType,
-    MAX_FLEX_FACTOR, MEDIUM_BORDER, MEDIUM_FONT_SIZE, NUMBER_SCALE, Overflow, OverflowWrap,
-    PointerEvents, Position, Sides, SizeKeyword, SizeKeywords, TableLayout, TextAlign,
-    TextDecorationLine, TextTransform, VerticalAlign, Visibility, WhiteSpace, WordBreak,
+    Clear, ColumnFill, ComputedStyle, Cursor, Display, DisplayInside, EmptyCells, FlexBasis,
+    FlexDirection, FlexWrap, Float, FontFamily, FontStyle, JustifyContent, LineBreak, LineHeight,
+    ListStyleType, MAX_COLUMN_COUNT, MAX_FLEX_FACTOR, MEDIUM_BORDER, MEDIUM_FONT_SIZE,
+    NUMBER_SCALE, Overflow, OverflowWrap, PointerEvents, Position, Sides, SizeKeyword,
+    SizeKeywords, TableLayout, TextAlign, TextDecorationLine, TextTransform, VerticalAlign,
+    Visibility, WhiteSpace, WordBreak,
 };
 pub use selector::{ElementState, dynamic};
 pub use sheet::CompiledSheet;

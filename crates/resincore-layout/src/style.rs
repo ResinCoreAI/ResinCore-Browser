@@ -599,6 +599,16 @@ pub enum BorderCollapse {
     Collapse,
 }
 
+/// `column-fill` (CSS Multi-column 1 §7.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum ColumnFill {
+    /// `balance`.
+    #[default]
+    Balance,
+    /// `auto`.
+    Auto,
+}
+
 /// `table-layout`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum TableLayout {
@@ -832,6 +842,12 @@ pub struct LayoutStyle {
     pub border_spacing: [i32; 2],
     /// `table-layout`.
     pub table_layout: TableLayout,
+    /// `column-count`: 0 is `auto`, else `1..=1000` (multi-column layout).
+    pub column_count: u32,
+    /// `column-width` in 1/64 px, `None` for `auto`.
+    pub column_width: Option<i32>,
+    /// `column-fill`.
+    pub column_fill: ColumnFill,
     /// `caption-side`.
     pub caption_side: CaptionSide,
     /// `empty-cells`.
@@ -914,6 +930,9 @@ impl Default for LayoutStyle {
             border_collapse: BorderCollapse::Separate,
             border_spacing: [0; 2],
             table_layout: TableLayout::Auto,
+            column_count: 0,
+            column_width: None,
+            column_fill: ColumnFill::Balance,
             caption_side: CaptionSide::Top,
             empty_cells: EmptyCells::Show,
             aspect_ratio: AspectRatio::default(),
@@ -980,6 +999,12 @@ impl LayoutStyle {
     /// `true` unless `position: static`.
     pub fn is_positioned(&self) -> bool {
         self.position != Position::Static
+    }
+
+    /// `true` for a multi-column container: `column-count` or `column-width` is not `auto`
+    /// (CSS Multi-column 1 §2). Only block containers lay out as one (`multicol`).
+    pub fn is_multicol(&self) -> bool {
+        self.column_count > 0 || self.column_width.is_some()
     }
 }
 

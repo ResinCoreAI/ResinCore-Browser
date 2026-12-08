@@ -524,6 +524,18 @@ fn phase3_fields(cs: &ComputedStyle) -> LayoutStyle {
             css::TableLayout::Auto => TableLayout::Auto,
             css::TableLayout::Fixed => TableLayout::Fixed,
         },
+        column_count: cs
+            .column_count
+            .unwrap_or(0)
+            .min(crate::multicol::MAX_COLUMNS),
+        column_width: match cs.column_width {
+            css::Length::Px(v) => Some(v.clamp(0, MAX_COORD)),
+            _ => None,
+        },
+        column_fill: match cs.column_fill {
+            css::ColumnFill::Balance => crate::style::ColumnFill::Balance,
+            css::ColumnFill::Auto => crate::style::ColumnFill::Auto,
+        },
         caption_side: match cs.caption_side {
             css::CaptionSide::Top => CaptionSide::Top,
             css::CaptionSide::Bottom => CaptionSide::Bottom,

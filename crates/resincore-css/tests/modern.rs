@@ -188,3 +188,45 @@ fn place_shorthands() {
     let c = child("justify-items: right");
     assert_eq!(c.justify_items, AlignItems::End);
 }
+
+#[test]
+fn multicol_properties() {
+    use resincore_css::{ColumnFill, MAX_COLUMN_COUNT};
+    assert_eq!(child("column-count: 3").column_count, Some(3));
+    assert_eq!(child("column-count: 0").column_count, None);
+    assert_eq!(child("column-count: -2").column_count, None);
+    assert_eq!(child("column-count: 2.5").column_count, None);
+    assert_eq!(
+        child("column-count: 99999999").column_count,
+        Some(MAX_COLUMN_COUNT)
+    );
+    assert_eq!(child("column-width: 10em").column_width, px(200.0));
+    assert_eq!(child("column-width: -1px").column_width, Length::Auto);
+    assert_eq!(child("column-width: 50%").column_width, Length::Auto);
+    assert_eq!(child("column-fill: auto").column_fill, ColumnFill::Auto);
+    assert_eq!(
+        child("column-fill: balance-all").column_fill,
+        ColumnFill::Balance
+    );
+    // `columns`: width || count, `auto` fills the other slot.
+    let s = child("columns: 12em 2");
+    assert_eq!((s.column_width, s.column_count), (px(240.0), Some(2)));
+    let s = child("columns: 3 auto");
+    assert_eq!((s.column_width, s.column_count), (Length::Auto, Some(3)));
+    let s = child("columns: 100px");
+    assert_eq!((s.column_width, s.column_count), (px(100.0), None));
+    let s = child("columns: 0");
+    assert_eq!((s.column_width, s.column_count), (px(0.0), None));
+    // Invalid: two counts, two widths, three values; the declaration is dropped.
+    for bad in ["columns: 2 3", "columns: 1px 2px", "columns: 1 2px auto"] {
+        let s = child(&format!("columns: 5 7px; {bad}"));
+        assert_eq!(
+            (s.column_width, s.column_count),
+            (px(7.0), Some(5)),
+            "{bad}"
+        );
+    }
+    // Not inherited.
+    let (d, s) = styled("#p { column-count: 2 }");
+    assert_eq!(s.get(by_id(&d, "c")).expect("style").column_count, None);
+}

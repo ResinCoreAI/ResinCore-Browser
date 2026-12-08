@@ -1157,6 +1157,9 @@ pub(crate) fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId)
         P::BorderCollapse => dst.border_collapse = src.border_collapse,
         P::BorderSpacing => dst.border_spacing = src.border_spacing,
         P::TableLayout => dst.table_layout = src.table_layout,
+        P::ColumnCount => dst.column_count = src.column_count,
+        P::ColumnWidth => dst.column_width = src.column_width,
+        P::ColumnFill => dst.column_fill = src.column_fill,
         P::CaptionSide => dst.caption_side = src.caption_side,
         P::EmptyCells => dst.empty_cells = src.empty_cells,
         P::AspectRatio => dst.aspect_ratio = src.aspect_ratio,
@@ -1961,6 +1964,30 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
                 s.caption_side = match k {
                     Kw::Bottom => CaptionSide::Bottom,
                     _ => CaptionSide::Top,
+                };
+            }
+        }
+        P::ColumnCount => match v {
+            Value::Kw(Kw::Auto) => s.column_count = None,
+            Value::Int(i) if i >= 1 => {
+                s.column_count = Some((i as u32).min(crate::computed::MAX_COLUMN_COUNT));
+            }
+            _ => {}
+        },
+        P::ColumnWidth => match v {
+            Value::Kw(Kw::Auto) => s.column_width = Length::Auto,
+            v @ (Value::Len(..) | Value::Mix(..)) => {
+                if let Some(Length::Px(px)) = len_value(v, em, ctx) {
+                    s.column_width = Length::Px(px.max(0));
+                }
+            }
+            _ => {}
+        },
+        P::ColumnFill => {
+            if let Some(k) = kw {
+                s.column_fill = match k {
+                    Kw::Auto => ColumnFill::Auto,
+                    _ => ColumnFill::Balance,
                 };
             }
         }

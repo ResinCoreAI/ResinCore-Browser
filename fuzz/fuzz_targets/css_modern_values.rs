@@ -2,7 +2,7 @@
 //!
 //! Input: a property value, UTF-8 lossy. It is set as the value of every property whose
 //! parser the modern-css work package added or extended (grid, gradients, shadows, radii,
-//! transforms, `color-mix()`, math functions, text) on one element, then cascaded and computed,
+//! transforms, `color-mix()`, math functions, text, multi-column) on one element, then cascaded and computed,
 //! which parses each value again with real lengths and colors.
 //! Invariants: no panic; computing the same sheet twice gives the same style; the box
 //! decoration is built from the computed style without panicking.
@@ -34,6 +34,10 @@ const PROPS: &[&str] = &[
     "letter-spacing",
     "text-transform",
     "margin-inline",
+    "columns",
+    "column-count",
+    "column-width",
+    "column-fill",
 ];
 
 fuzz_target!(|data: &[u8]| {

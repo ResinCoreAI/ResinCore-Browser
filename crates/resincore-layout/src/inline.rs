@@ -852,6 +852,9 @@ impl Engine<'_> {
         }
         self.scratch.stack = stack;
         self.scratch.pieces = pieces;
+        if h > 0 && !self.multicol.is_empty() {
+            self.lines.push((f.frag, add(cy, y), add(add(cy, y), h)));
+        }
         if h > 0 || real {
             let fr = &mut self.frames[fi];
             fr.first_baseline.get_or_insert(baseline);

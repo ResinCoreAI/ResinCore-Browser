@@ -681,6 +681,9 @@ fn longhand_component(
         }
         P::BorderCollapse => kw_in(it, &[Kw::Separate, Kw::Collapse]),
         P::TableLayout => kw_in(it, &[Kw::Auto, Kw::Fixed]),
+        P::ColumnCount => kw_in(it, &[Kw::Auto]).or_else(|| column_count(it)),
+        P::ColumnWidth => kw_in(it, &[Kw::Auto]).or_else(|| length(data, items, k, false, true)),
+        P::ColumnFill => kw_in(it, &[Kw::Balance, Kw::BalanceAll, Kw::Auto]),
         P::CaptionSide => kw_in(it, &[Kw::Top, Kw::Bottom]),
         P::EmptyCells => kw_in(it, &[Kw::Show, Kw::Hide]),
         P::PointerEvents => kw_in(it, &[Kw::Auto, Kw::None]),
@@ -737,6 +740,53 @@ fn integer(it: &Item) -> Option<Value> {
         )),
         _ => None,
     }
+}
+
+/// A `column-count` integer: positive (CSS Multi-column 1 §3.2).
+fn column_count(it: &Item) -> Option<Value> {
+    match integer(it)? {
+        Value::Int(i) if i >= 1 => Some(Value::Int(i)),
+        _ => None,
+    }
+}
+
+/// `columns`: `<'column-width'> || <'column-count'>`, where `auto` fills a slot the other
+/// component leaves (CSS Multi-column 1 §3.3).
+fn columns_shorthand(
+    data: &mut SheetData,
+    items: &[Item],
+    s: usize,
+    e: usize,
+    out: &mut Vec<(PropId, Value)>,
+) -> bool {
+    let c = comps(items, s, e);
+    if c.is_empty() || c.len() > 2 {
+        return false;
+    }
+    let (mut width, mut count) = (None, None);
+    for k in c {
+        let it = &items[k];
+        if matches!(ident_kw(it), Some(Kw::Auto)) {
+            continue;
+        }
+        // A positive integer is the count; a unitless 0 is a `column-width` length.
+        if count.is_none() {
+            if let Some(v) = column_count(it) {
+                count = Some(v);
+                continue;
+            }
+        }
+        if width.is_none() {
+            if let Some(v) = length(data, items, k, false, true) {
+                width = Some(v);
+                continue;
+            }
+        }
+        return false;
+    }
+    out.push((PropId::ColumnWidth, width.unwrap_or(Value::Kw(Kw::Auto))));
+    out.push((PropId::ColumnCount, count.unwrap_or(Value::Kw(Kw::Auto))));
+    true
 }
 
 /// `first baseline` / `last baseline` (two identifiers) for the alignment properties.
@@ -1240,6 +1290,7 @@ pub(crate) fn parse_shorthand(
             true
         }
         Sh::Flex => flex_shorthand(data, items, s, e, out),
+        Sh::Columns => columns_shorthand(data, items, s, e, out),
         Sh::Animation | Sh::Transition => {
             let Some(lists) = crate::anim::split_shorthand(sh, items, s, e) else {
                 return false;
