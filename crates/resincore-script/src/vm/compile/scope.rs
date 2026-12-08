@@ -19,6 +19,8 @@ pub(crate) enum BName {
     Id(Name),
     This,
     NewTarget,
+    /// The `*default*` binding of `export default <expression>`.
+    Default,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -37,6 +39,8 @@ pub(crate) enum BKind {
     This,
     NewTarget,
     Arguments,
+    /// An import binding (module scope; reads go through the import cell).
+    Import,
 }
 
 impl BKind {
@@ -48,7 +52,7 @@ impl BKind {
     }
 
     pub(crate) fn immutable(self) -> bool {
-        matches!(self, BKind::Const | BKind::ClassInner)
+        matches!(self, BKind::Const | BKind::ClassInner | BKind::Import)
     }
 }
 
@@ -72,6 +76,7 @@ pub(crate) struct Binding {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SKind {
     Script,
+    Module,
     Eval { strict: bool },
     Function,
     Block,
@@ -182,6 +187,7 @@ enum Task {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
     Script,
+    Module,
     /// `ctx`: what the calling code allows inside a direct eval ([`EVAL_NEW_TARGET`] …).
     Eval {
         strict: bool,
@@ -211,9 +217,10 @@ struct Builder<'a> {
 }
 
 pub(crate) fn analyze(ast: &Ast, mode: Mode) -> Analysis {
-    let strict = ast.is_strict() || matches!(mode, Mode::Eval { strict: true, .. });
+    let strict = ast.is_strict() || matches!(mode, Mode::Eval { strict: true, .. } | Mode::Module);
     let kind = match mode {
         Mode::Script => SKind::Script,
+        Mode::Module => SKind::Module,
         Mode::Eval { .. } => SKind::Eval { strict },
     };
     let arguments_name = ast.names.lookup("arguments");
@@ -329,7 +336,7 @@ impl Builder<'_> {
         loop {
             let sc = &self.a.scopes[s as usize];
             match sc.kind {
-                SKind::Function | SKind::Script | SKind::Eval { .. } => return s,
+                SKind::Function | SKind::Script | SKind::Module | SKind::Eval { .. } => return s,
                 _ => match sc.parent {
                     Some(p) => s = p,
                     None => return s,
@@ -413,6 +420,33 @@ impl Builder<'_> {
                         name: BName::NewTarget,
                         write: false,
                     });
+                }
+            }
+            NodeKind::Import { specifiers, .. } => {
+                for &sp in ast.list(specifiers) {
+                    let local = match ast.node(sp).kind {
+                        NodeKind::ImportSpecifier { local, .. }
+                        | NodeKind::ImportDefault { local }
+                        | NodeKind::ImportNamespace { local } => local,
+                        _ => continue,
+                    };
+                    if let NodeKind::Identifier { name } = ast.node(local).kind {
+                        let s = self.scope;
+                        self.declare(s, BName::Id(name), BKind::Import, 0);
+                    }
+                }
+            }
+            NodeKind::ExportNamed { declaration, .. } => {
+                if let Some(d) = declaration {
+                    self.tasks.push(Task::Visit(d));
+                }
+            }
+            NodeKind::ExportAll { .. } => {}
+            NodeKind::ExportDefault { value } => {
+                self.tasks.push(Task::Visit(value));
+                if let Some(kind) = default_binding_kind(ast, value) {
+                    let s = self.scope;
+                    self.declare(s, BName::Default, kind, node.span.end);
                 }
             }
             NodeKind::Function(f) => self.visit_function(n, f),
@@ -758,7 +792,7 @@ impl Builder<'_> {
                     self.a.top.vars.push(name);
                 }
             }
-            SKind::Function | SKind::Eval { strict: true } => {
+            SKind::Function | SKind::Module | SKind::Eval { strict: true } => {
                 self.declare(s, BName::Id(name), BKind::Func, end);
             }
             _ => {
@@ -912,12 +946,12 @@ impl Builder<'_> {
             let tainted = self.a.funcs[f].tainted;
             let sloppy_eval = self.a.funcs[f].sloppy_eval;
             let sc = &mut self.a.scopes[s];
-            if tainted {
+            if tainted || sc.kind == SKind::Module {
                 sc.materialized = true;
             }
             let mut n = 0u16;
             for b in &mut sc.bindings {
-                if tainted {
+                if tainted || sc.kind == SKind::Module {
                     b.captured = true;
                 }
                 if b.captured {
@@ -928,6 +962,7 @@ impl Builder<'_> {
             sc.nslots = n;
             sc.has_env = n > 0
                 || sc.kind == SKind::With
+                || sc.kind == SKind::Module
                 || (sc.kind == SKind::Function && sloppy_eval)
                 || (sc.materialized && matches!(sc.kind, SKind::Eval { strict: true }));
         }
@@ -982,7 +1017,7 @@ impl Builder<'_> {
                         Res::Dynamic
                     });
                 }
-                SKind::Eval { strict: true } => return None,
+                SKind::Eval { strict: true } | SKind::Module => return None,
                 _ => {
                     if let Some(i) = sc.find(BName::Id(name)) {
                         if (sc.bindings[i as usize].kind.lexical()
@@ -1040,6 +1075,7 @@ impl Builder<'_> {
                     }
                 }
                 SKind::Script => return if dynamic { Res::Dynamic } else { Res::Global },
+                SKind::Module => return if dynamic { Res::Dynamic } else { Res::Global },
                 SKind::Eval { .. } => return Res::Dynamic,
                 _ => {}
             }
@@ -1061,7 +1097,7 @@ impl Builder<'_> {
             let _ = write;
             let boundary = match kind {
                 SKind::Function => !self.a.funcs[func as usize].arrow,
-                SKind::Script | SKind::Eval { .. } => true,
+                SKind::Script | SKind::Module | SKind::Eval { .. } => true,
                 _ => false,
             };
             if boundary {
@@ -1083,5 +1119,22 @@ impl Builder<'_> {
                 None => return MetaRes::Frame,
             }
         }
+    }
+}
+
+/// The kind of the `*default*` binding `export default <value>` needs: none when `value`
+/// is a named function or class declaration (its own name is the binding), `Func` for an
+/// anonymous function declaration (hoisted), `Let` otherwise.
+pub(crate) fn default_binding_kind(ast: &Ast, value: NodeId) -> Option<BKind> {
+    match ast.node(value).kind {
+        NodeKind::Function(f) if f.flags.contains(FnFlags::DECLARATION) => {
+            if f.id.is_some() {
+                None
+            } else {
+                Some(BKind::Func)
+            }
+        }
+        NodeKind::Class(c) if c.declaration && c.id.is_some() => None,
+        _ => Some(BKind::Let),
     }
 }

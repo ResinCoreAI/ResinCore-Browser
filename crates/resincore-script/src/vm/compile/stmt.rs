@@ -61,6 +61,13 @@ impl Unit<'_> {
             NodeKind::With { object, body } => self.with_stmt(n, object, body),
             NodeKind::Debugger => self.emit(Op::Debugger),
             NodeKind::Empty => {}
+            NodeKind::Import { .. } | NodeKind::ExportAll { .. } => {}
+            NodeKind::ExportNamed { declaration, .. } => {
+                if let Some(d) = declaration {
+                    self.stmt(d);
+                }
+            }
+            NodeKind::ExportDefault { value } => self.export_default(value),
             _ => self.throw_error(
                 crate::vm::bytecode::ErrKind::Syntax,
                 "modules are not supported yet",

@@ -88,6 +88,8 @@ pub(crate) enum Job {
         thenable: Value,
         then: Value,
     },
+    /// Continue loading modules (dynamic `import()`).
+    Modules,
 }
 
 /// The result of running a script that did not complete normally.
@@ -212,6 +214,7 @@ pub(crate) struct Intrinsics {
     pub(crate) finreg_proto: ObjRef,
     pub(crate) map_iter_proto: ObjRef,
     pub(crate) set_iter_proto: ObjRef,
+    pub(crate) b3: super::builtins::typed::B3Intrinsics,
 }
 
 /// Compiled RegExp programs keyed by (source, flags).
@@ -224,6 +227,8 @@ pub struct Runtime {
     pub(crate) stack: Vec<Value>,
     pub(crate) frames: Vec<Frame>,
     pub(crate) scope_roots: Vec<Value>,
+    /// The module map.
+    pub(crate) modules: super::module::Modules,
     pub(crate) names: Names,
     pub(crate) intr: Intrinsics,
     pub(crate) limits: RuntimeLimits,
@@ -315,12 +320,14 @@ impl Runtime {
             finreg_proto: z,
             map_iter_proto: z,
             set_iter_proto: z,
+            b3: Default::default(),
         };
         let mut rt = Runtime {
             heap,
             stack: Vec::new(),
             frames: Vec::new(),
             scope_roots: Vec::new(),
+            modules: Default::default(),
             names,
             intr,
             limits,
@@ -848,6 +855,9 @@ impl Intrinsics {
             self.map_iter_proto,
             self.set_iter_proto,
         ]
+        .into_iter()
+        .chain(self.b3.all())
+        .collect()
     }
 }
 
