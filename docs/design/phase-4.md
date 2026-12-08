@@ -485,7 +485,7 @@ Corpus เริ่มต้น: harness ของ test262 + ไฟล์ test �
 
 ## 22. สถานะ implementation จริง
 
-### WP-VM1 (branch `claude/phase-4-js-bee7dd`, 2026-12-08)
+### WP-VM1 (branch `phase-4-js`, PR #11, 2026-12-08)
 
 | เรื่อง | สถานะ |
 |---|---|
@@ -501,7 +501,7 @@ Corpus เริ่มต้น: harness ของ test262 + ไฟล์ test �
 | ยังไม่ทำใน VM1 | `js.realm_bytes` ยังไม่รายงาน · ยังไม่มี verifier ของ bytecode · PropertyMap ยังไม่ใช่ shape (VM2) |
 
 
-### WP-B1 (branch `claude/phase-4-b1`, 2026-12-08)
+### WP-B1 (branch `phase-4-js-b1`, PR #18, 2026-12-08)
 
 | เรื่อง | สถานะ |
 |---|---|
