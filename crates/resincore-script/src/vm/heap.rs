@@ -439,6 +439,13 @@ pub(crate) enum ObjClass {
     TypedArray(Box<super::builtins::typed::TypedData>),
     /// A `DataView`.
     DataView(Box<super::builtins::typed::ViewData>),
+    /// An import binding: reads go to `slot` of module `module`'s environment.
+    ImportCell {
+        module: u32,
+        slot: u16,
+    },
+    /// A module namespace exotic object.
+    ModuleNamespace(u32),
 }
 
 /// An object.

@@ -741,6 +741,28 @@ impl Runtime {
                     let v = self.env_slot(env, hops, slot).or_undefined();
                     self.set_reg(base, dst, v);
                 }
+                Op::GetImport {
+                    dst,
+                    hops,
+                    slot,
+                    name,
+                } => {
+                    let env = self.frames.last().and_then(|f| f.env);
+                    let v = self.env_slot(env, hops, slot);
+                    match self.import_value(v) {
+                        Ok(v) if !v.is_empty() => self.set_reg(base, dst, v),
+                        _ => return Err(self.tdz_error(code, name)),
+                    }
+                }
+                Op::ImportCall { dst, src } => {
+                    let s = self.reg(base, src);
+                    let p = self.import_call(s)?;
+                    self.set_reg(base, dst, p);
+                }
+                Op::ImportMeta { dst } => {
+                    let v = self.import_meta()?;
+                    self.set_reg(base, dst, v);
+                }
                 Op::GetEnvChecked {
                     dst,
                     hops,

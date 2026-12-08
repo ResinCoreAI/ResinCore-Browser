@@ -14,6 +14,7 @@ use super::heap::{
     CONFIGURABLE, ENUMERABLE, Handler, ObjClass, Prop, PropKey, Reaction, Slot, WC, WEC, WRITABLE,
 };
 use super::interp::CallInfo;
+use super::module::ModuleSource;
 use super::ops::ErrorType;
 use super::runtime::{Abrupt, EvalError, Job, JsResult, Runtime};
 use super::value::{ObjRef, Value};
@@ -120,6 +121,31 @@ pub trait HostState: Any + Send {
 
     /// `self` as mutable [`Any`] (for [`Runtime::host_state_mut`]).
     fn as_any_mut(&mut self) -> &mut dyn Any;
+
+    /// Resolve the module specifier `specifier` imported by module `referrer` (`None`
+    /// for a classic script) to a module key. `Err` carries a message for a `TypeError`.
+    fn resolve_module(
+        &mut self,
+        specifier: &str,
+        referrer: Option<&str>,
+    ) -> Result<String, String> {
+        let _ = (specifier, referrer);
+        Err("module loading is not supported".to_string())
+    }
+
+    /// Start loading the module `key`: return its source at once, or
+    /// [`ModuleSource::Pending`] and deliver it later with [`Runtime::provide_module`].
+    /// Must not call back into the runtime.
+    fn load_module(&mut self, key: &str) -> ModuleSource {
+        let _ = key;
+        ModuleSource::Failed("module loading is not supported".to_string())
+    }
+
+    /// Properties (name, string value) of `import.meta` for module `key`.
+    fn import_meta(&mut self, key: &str) -> Vec<(String, String)> {
+        let _ = key;
+        Vec::new()
+    }
 }
 
 /// An exception or termination raised inside the engine, as seen by host functions.
@@ -191,7 +217,7 @@ pub(crate) struct HostData {
 /// The embedder's part of a runtime.
 #[derive(Default)]
 pub(crate) struct HostSlot {
-    state: Option<Box<dyn HostState>>,
+    pub(crate) state: Option<Box<dyn HostState>>,
     fns: Vec<(HostFn, u32)>,
     /// `HostId` → wrapper: weak (pruned after marking).
     wrappers: HashMap<HostId, ObjRef>,

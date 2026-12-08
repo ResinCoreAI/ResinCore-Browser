@@ -176,6 +176,9 @@ impl Unit<'_> {
                     self.expr(e, dst);
                 }
             }
+            NodeKind::MetaProperty {
+                meta: crate::ast::MetaKind::ImportMeta,
+            } => self.emit(Op::ImportMeta { dst }),
             NodeKind::MetaProperty { .. } => match self.an.meta.get(&n).copied() {
                 Some(MetaRes::Binding(s, i)) => self.read_binding(s, i, None, dst),
                 _ => self.emit(Op::NewTarget { dst }),
@@ -195,8 +198,10 @@ impl Unit<'_> {
                 self.emit(Op::Await { dst: t, src: t });
                 self.emit(Op::Mov { dst, src: t });
             }
-            NodeKind::ImportCall { .. } => {
-                self.throw_error(ErrKind::Syntax, "import() is not supported yet")
+            NodeKind::ImportCall { source } => {
+                let t = self.reg();
+                self.expr(source, t);
+                self.emit(Op::ImportCall { dst, src: t });
             }
             _ => self.emit(Op::Undef { dst }),
         }
@@ -1175,6 +1180,7 @@ impl Unit<'_> {
                     0
                 },
             source: None,
+            module: self.module,
         };
         self.rt.heap.alloc_code(code)
     }

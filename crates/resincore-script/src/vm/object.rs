@@ -182,6 +182,9 @@ impl Runtime {
         if self.is_proxy(o) {
             return self.proxy_get_own_property(o, key);
         }
+        if let Some(k) = self.ns_key(o, key) {
+            return self.ns_get_own(o, k);
+        }
         Ok(self.ordinary_get_own_property(o, key))
     }
 
@@ -302,6 +305,9 @@ impl Runtime {
         }
         if let Some(k) = self.ta_key(o, key) {
             return self.ta_define(o, k, &d);
+        }
+        if let Some(k) = self.ns_key(o, key) {
+            return self.ns_define(o, k, &d);
         }
         let len_key = self.len_key();
         let is_array = matches!(
@@ -634,6 +640,9 @@ impl Runtime {
             if let Some(k) = self.ta_key(r, key) {
                 return Ok(matches!(k, TaKey::Valid(_)));
             }
+            if let Some(k) = self.ns_key(r, key) {
+                return Ok(k.is_some());
+            }
             if self.get_own_property(r, key)?.is_some() {
                 return Ok(true);
             }
@@ -655,6 +664,7 @@ impl Runtime {
                         | ObjClass::Arguments { env: Some(_), .. }
                         | ObjClass::Proxy { .. }
                         | ObjClass::TypedArray(_)
+                        | ObjClass::ModuleNamespace(_)
                 ) {
                     match obj.props.get(key) {
                         Some(Prop {
@@ -683,6 +693,12 @@ impl Runtime {
             }
             if let Some(k) = self.ta_key(r, key) {
                 return Ok(self.ta_key_get(r, k));
+            }
+            if let Some(k) = self.ns_key(r, key) {
+                return match k {
+                    Some(i) => self.ns_get(r, i),
+                    None => Ok(Value::UNDEFINED),
+                };
             }
             match self.get_own_property(r, key)? {
                 Some(Prop {
@@ -808,6 +824,12 @@ impl Runtime {
         while let Some(r) = cur {
             if self.is_proxy(r) {
                 return self.proxy_set(r, key, v, receiver);
+            }
+            if matches!(
+                self.heap.obj(r).map(|x| &x.class),
+                Some(ObjClass::ModuleNamespace(_))
+            ) {
+                return Ok(false);
             }
             if let Some(k) = self.ta_key(r, key) {
                 if receiver == Value::object(r) {
@@ -935,6 +957,9 @@ impl Runtime {
         if let Some(k) = self.ta_key(o, key) {
             return Ok(matches!(k, TaKey::Invalid));
         }
+        if let Some(k) = self.ns_key(o, key) {
+            return Ok(k.is_none());
+        }
         let len_key = self.len_key();
         let Some(obj) = self.heap.obj_mut(o) else {
             return Ok(true);
@@ -990,6 +1015,7 @@ impl Runtime {
     pub(crate) fn ordinary_own_keys(&mut self, o: ObjRef) -> Vec<PropKey> {
         let len_key = self.len_key();
         let ta_len = self.ta_data(o).map(|t| self.ta_len(&t));
+        let ns_keys = self.ns_keys(o);
         let Some(obj) = self.heap.obj(o) else {
             return Vec::new();
         };
@@ -1011,6 +1037,7 @@ impl Runtime {
                 strs.push(len_key);
             }
             ObjClass::TypedArray(_) => idx.extend(0..ta_len.unwrap_or(0) as u32),
+            ObjClass::ModuleNamespace(_) => strs.extend(ns_keys),
             _ => {}
         }
         let dense_count = idx.len();

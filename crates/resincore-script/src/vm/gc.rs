@@ -120,6 +120,7 @@ pub(crate) fn collect(rt: &mut Runtime) {
                 m.value(*thenable);
                 m.value(*then);
             }
+            Job::Modules => {}
         }
     }
     for s in rt.names.all_strings() {
@@ -138,6 +139,19 @@ pub(crate) fn collect(rt: &mut Runtime) {
     for (k, s) in &rt.symbol_registry {
         m.work.push(Cell::Str(k.0));
         m.work.push(Cell::Sym(s.0));
+    }
+    let (codes, envs, values, strings) = rt.modules.roots();
+    for c in codes {
+        m.code(c);
+    }
+    for e in envs {
+        m.env(Some(e));
+    }
+    for v in values {
+        m.value(v);
+    }
+    for s in strings {
+        m.work.push(Cell::Str(s.0));
     }
     // Clear marks.
     let heap = &mut rt.heap;
@@ -335,6 +349,7 @@ pub(crate) fn collect(rt: &mut Runtime) {
                         }
                         ObjClass::WeakMap(_) => weakmaps.push(i),
                         ObjClass::WeakRef(t) => m.value(*t),
+                        ObjClass::ImportCell { .. } | ObjClass::ModuleNamespace(_) => {}
                         ObjClass::FinalizationRegistry(d) => {
                             m.value(d.0);
                             for &v in &d.1 {

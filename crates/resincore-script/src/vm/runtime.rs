@@ -88,6 +88,8 @@ pub(crate) enum Job {
         thenable: Value,
         then: Value,
     },
+    /// Continue loading modules (dynamic `import()`).
+    Modules,
 }
 
 /// The result of running a script that did not complete normally.
@@ -218,6 +220,8 @@ pub struct Runtime {
     pub(crate) stack: Vec<Value>,
     pub(crate) frames: Vec<Frame>,
     pub(crate) scope_roots: Vec<Value>,
+    /// The module map.
+    pub(crate) modules: super::module::Modules,
     pub(crate) names: Names,
     pub(crate) intr: Intrinsics,
     pub(crate) limits: RuntimeLimits,
@@ -309,6 +313,7 @@ impl Runtime {
             stack: Vec::new(),
             frames: Vec::new(),
             scope_roots: Vec::new(),
+            modules: Default::default(),
             names,
             intr,
             limits,

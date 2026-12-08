@@ -122,6 +122,22 @@ pub(crate) enum Op {
         slot: u16,
         name: u32,
     },
+    /// Read an import binding: the slot holds an import cell (or a namespace object).
+    GetImport {
+        dst: Reg,
+        hops: u16,
+        slot: u16,
+        name: u32,
+    },
+    /// `import(src)`.
+    ImportCall {
+        dst: Reg,
+        src: Reg,
+    },
+    /// `import.meta`.
+    ImportMeta {
+        dst: Reg,
+    },
     SetEnv {
         src: Reg,
         hops: u16,
@@ -576,6 +592,7 @@ pub(crate) struct Handler {
 pub(crate) enum CodeKind {
     Script,
     Eval,
+    Module,
     Normal,
     Arrow,
     Method,
@@ -648,6 +665,8 @@ pub(crate) struct Code {
     /// What a direct eval in this code may use (`compile::scope::EVAL_*`).
     pub(crate) eval_ctx: u8,
     pub(crate) source: Option<(Rc<str>, u32, u32)>,
+    /// The module this code belongs to (an index into the module map), or [`NONE`].
+    pub(crate) module: u32,
 }
 
 impl Code {
