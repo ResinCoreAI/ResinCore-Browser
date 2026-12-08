@@ -348,6 +348,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "js_regexp"
+path = "fuzz_targets/js_regexp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "brotli"
 path = "fuzz_targets/brotli.rs"
 test = false
@@ -364,6 +371,35 @@ bench = false
 [[bin]]
 name = "svg_render"
 path = "fuzz_targets/svg_render.rs"
+test = false
+doc = false
+bench = false
+
+# M5.2 (ADR 0030)
+[[bin]]
+name = "h2_frame"
+path = "fuzz_targets/h2_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hpack_decode"
+path = "fuzz_targets/hpack_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "h2_conn"
+path = "fuzz_targets/h2_conn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ws_frame"
+path = "fuzz_targets/ws_frame.rs"
 test = false
 doc = false
 bench = false

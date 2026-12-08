@@ -186,6 +186,9 @@ pub(crate) struct Intrinsics {
     pub(crate) array_iter_proto: ObjRef,
     pub(crate) string_iter_proto: ObjRef,
     pub(crate) regexp_proto: ObjRef,
+    pub(crate) regexp_ctor: ObjRef,
+    pub(crate) regexp_string_iter_proto: ObjRef,
+    pub(crate) date_proto: ObjRef,
     pub(crate) object_ctor: ObjRef,
     pub(crate) function_ctor: ObjRef,
     pub(crate) array_ctor: ObjRef,
@@ -211,6 +214,10 @@ pub(crate) struct Intrinsics {
     pub(crate) set_iter_proto: ObjRef,
 }
 
+/// Compiled RegExp programs keyed by (source, flags).
+pub(crate) type RegExpCache =
+    std::collections::HashMap<(Box<[u16]>, Box<[u16]>), std::rc::Rc<crate::regexp::Regex>>;
+
 /// One JavaScript runtime: heap, realm, stacks and limits.
 pub struct Runtime {
     pub(crate) heap: Heap,
@@ -221,6 +228,10 @@ pub struct Runtime {
     pub(crate) intr: Intrinsics,
     pub(crate) limits: RuntimeLimits,
     pub(crate) interrupt: Arc<AtomicBool>,
+    /// Clock and time zone of `Date`.
+    pub(crate) date_host: Box<dyn super::builtins::date::DateHost>,
+    /// Compiled patterns by (source, flags), shared by RegExp objects (bounded).
+    pub(crate) regexp_cache: RegExpCache,
     pub(crate) steps: u64,
     pub(crate) native_depth: u32,
     pub(crate) gc_threshold: usize,
@@ -278,6 +289,9 @@ impl Runtime {
             array_iter_proto: z,
             string_iter_proto: z,
             regexp_proto: z,
+            regexp_ctor: z,
+            regexp_string_iter_proto: z,
+            date_proto: z,
             object_ctor: z,
             function_ctor: z,
             array_ctor: z,
@@ -311,6 +325,8 @@ impl Runtime {
             intr,
             limits,
             interrupt: Arc::new(AtomicBool::new(false)),
+            regexp_cache: std::collections::HashMap::new(),
+            date_host: Box::new(super::builtins::date::SystemDateHost),
             steps: 0,
             native_depth: 0,
             gc_threshold: MIN_GC_THRESHOLD,
@@ -327,6 +343,12 @@ impl Runtime {
         super::realm::init(&mut rt);
         rt.collect_garbage();
         rt
+    }
+
+    /// Replace the clock and time zone `Date` uses (the default reads the system clock and
+    /// treats local time as UTC).
+    pub fn set_date_host(&mut self, host: Box<dyn super::builtins::date::DateHost>) {
+        self.date_host = host;
     }
 
     /// The flag that stops running scripts at the next safepoint (phase-4 design §14.2).
@@ -799,6 +821,9 @@ impl Intrinsics {
             self.array_iter_proto,
             self.string_iter_proto,
             self.regexp_proto,
+            self.regexp_ctor,
+            self.regexp_string_iter_proto,
+            self.date_proto,
             self.object_ctor,
             self.function_ctor,
             self.array_ctor,

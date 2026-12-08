@@ -82,7 +82,7 @@
 | เปิด PDF ในแท็บ (viewer) | 4 | P1 | ทำแล้ว (`resincore-pdf`, [ADR 0028](decisions/0028-pdf-viewer.md)): ข้อความด้วยฟอนต์ที่ฝัง (TrueType, CFF), vector, รูป JPEG/Flate, scroll และซูม · เลือก/ค้นหาข้อความ, ลิงก์, shading/pattern, Type1/Type3, PDF ที่เข้ารหัส ยังไม่ทำ |
 | Grid, transform/transition/animation, web font | 5 | P0 | |
 | Canvas 2D | 5 | P1 | ใช้ software rasterizer เดิม |
-| WebSocket | 5 | P1 | |
+| WebSocket | 5 | P1 | client RFC 6455 บน HTTP/1.1 (`resincore_net::ws`, [ADR 0030](decisions/0030-network-io-model.md)); binding ฝั่ง JS ยังไม่มี |
 | IndexedDB, Cache API | 6 | P1 | |
 | Web Worker, Service Worker | 7 | P1 | |
 | `<video>`/`<audio>` | 7 | P1 | decoder ของ OS ใน sandbox |
@@ -98,7 +98,7 @@
 | Cookie, HTTP cache, HSTS | 3 | P0 | |
 | Proxy ของระบบ | 3 | P1 | |
 | Download ต่อได้ (range request) | 3 | P1 | |
-| HTTP/2, brotli | 5 | P0 | |
+| HTTP/2, brotli | 5 | P0 | HTTP/2 ผ่าน ALPN `h2` บน TLS, HPACK + multiplexing, fallback HTTP/1.1 ([ADR 0030](decisions/0030-network-io-model.md)) |
 | DNS-over-HTTPS | 7 | P1 | |
 | HTTP/3 | 7 | P2 | |
 
