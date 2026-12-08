@@ -13,6 +13,7 @@ publish = false
 aws-lc-rs = "1.19.0"
 resincore-common.workspace = true
 resincore-net.workspace = true
+resincore-store.workspace = true
 resincore-testutil.workspace = true
 resincore-update.workspace = true
 resincore-url.workspace = true

@@ -9,6 +9,7 @@
 //!   containing block, so an `overflow: hidden` ancestor of the containing block clips them).
 
 use core::ops::Range;
+use std::sync::Arc;
 
 use resincore_dom::NodeId;
 
@@ -49,8 +50,9 @@ pub enum FragmentKind {
     },
     /// Glyphs of one text piece on one line.
     Text {
-        /// Glyphs with final advances (justification included) and offsets.
-        run: GlyphRun,
+        /// Glyphs with final advances (justification included) and offsets (shared: a
+        /// reused layout and the fragment tree point at the same run).
+        run: Arc<GlyphRun>,
         /// Font of every glyph.
         font: FontId,
         /// Font size in px (addition: paint's `Glyphs` item needs it).
@@ -71,7 +73,7 @@ pub enum FragmentKind {
         /// Marker color.
         color: Rgba,
         /// Glyphs of the marker text (`"3. "`, `"๓. "`); empty for `Disc`.
-        run: GlyphRun,
+        run: Arc<GlyphRun>,
         /// Font of the glyphs.
         font: FontId,
         /// Font size in px.
@@ -209,6 +211,9 @@ pub struct FragmentTree {
     /// Styles of every [`StyleId`] used by a box fragment, sorted by id (addition: lets paint
     /// read colors without `resincore-css`).
     pub styles: Vec<(StyleId, LayoutStyle)>,
+    /// Backgrounds, shadows and radii of the styles in [`FragmentTree::styles`] that have
+    /// any, sorted by id (modern-css design §5).
+    pub decor: Vec<(StyleId, std::sync::Arc<resincore_css::decor::BoxDecor>)>,
 }
 
 impl FragmentTree {
@@ -230,7 +235,17 @@ impl FragmentTree {
             content_height: height,
             truncated: false,
             styles: Vec::new(),
+            decor: Vec::new(),
         }
+    }
+
+    /// The decorations of group `id` (modern-css design §5), if any.
+    pub fn decor(&self, id: StyleId) -> Option<&std::sync::Arc<resincore_css::decor::BoxDecor>> {
+        self.decor
+            .binary_search_by_key(&id, |s| s.0)
+            .ok()
+            .and_then(|i| self.decor.get(i))
+            .map(|s| &s.1)
     }
 
     /// The style of group `id` (addition); `None` for [`StyleId::ANONYMOUS`].

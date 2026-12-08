@@ -1,0 +1,43 @@
+<!--
+  Per-user MSI for ResinCore Browser (WiX v5: `wix build -arch x64|arm64 -d Version=1.2.3
+  -d BinPath=path\to\resincore.exe -d IconPath=path\to\resincore.ico -o out.msi`).
+  Installs to %LOCALAPPDATA%\Programs\ResinCore Browser without admin rights, so the
+  built-in updater can replace the binary in place.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="ResinCore Browser" Manufacturer="Mrgunshi Studio" Version="$(Version)"
+           UpgradeCode="6B1E2F7A-3C4D-4E8F-9A0B-5C6D7E8F9A01" Scope="perUser" Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of ResinCore Browser is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="ResinCoreIcon" SourceFile="$(IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="ResinCoreIcon" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="ResinCore Browser">
+          <Component Id="MainExe" Guid="7C2F3A8B-4D5E-4F60-8B1C-6D7E8F9A0B12">
+            <File Id="ResinCoreExe" Source="$(BinPath)" Name="resincore.exe" />
+            <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+            <RemoveFolder Id="RemoveProgramsDir" Directory="ProgramsDir" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\ResinCore\Browser" Name="InstallDir"
+                           Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="8D3A4B9C-5E6F-4071-9C2D-7E8F9A0B1C23">
+        <Shortcut Id="StartMenuEntry" Name="ResinCore Browser" Target="[INSTALLFOLDER]resincore.exe"
+                  Arguments="open" WorkingDirectory="INSTALLFOLDER" Icon="ResinCoreIcon" />
+        <RegistryValue Root="HKCU" Key="Software\ResinCore\Browser" Name="StartMenuShortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="Main">
+      <ComponentRef Id="MainExe" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Package>
+</Wix>

@@ -789,6 +789,10 @@ impl Interner {
         Name(n)
     }
 
+    pub(crate) fn lookup(&self, s: &str) -> Option<Name> {
+        self.map.get(s).map(|&n| Name(n))
+    }
+
     pub(crate) fn get(&self, n: Name) -> &str {
         self.list.get(n.0 as usize).map(|s| &**s).unwrap_or("")
     }

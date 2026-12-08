@@ -6,3 +6,4 @@ tests/data/** -text
 crates/*/tests/data/** -text
 crates/*/data/** -text
 *.gz binary
+benches/data/images/** binary

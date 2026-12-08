@@ -48,6 +48,8 @@ pub enum Length {
     Px(i32),
     /// A percentage in 1/64 %.
     Percent(i32),
+    /// A computed `calc()` with both parts: 1/64 px plus 1/64 % (modern-css design §3).
+    Calc(i32, i32),
 }
 
 impl Length {
@@ -61,6 +63,10 @@ impl Length {
             Length::Px(v) => Some(v),
             Length::Percent(p) => {
                 let v = (basis as i64 * p as i64) / (100 * PX as i64);
+                Some(v.clamp(-(MAX_LENGTH as i64), MAX_LENGTH as i64) as i32)
+            }
+            Length::Calc(px, p) => {
+                let v = px as i64 + (basis as i64 * p as i64) / (100 * PX as i64);
                 Some(v.clamp(-(MAX_LENGTH as i64), MAX_LENGTH as i64) as i32)
             }
         }
@@ -110,8 +116,10 @@ impl Unit {
             b"rem" => Unit::Rem,
             b"ex" => Unit::Ex,
             b"ch" => Unit::Ch,
-            b"vw" => Unit::Vw,
-            b"vh" => Unit::Vh,
+            // The small, large and dynamic viewport units are the viewport units here: the
+            // viewport has no retractable browser UI.
+            b"vw" | b"svw" | b"lvw" | b"dvw" => Unit::Vw,
+            b"vh" | b"svh" | b"lvh" | b"dvh" => Unit::Vh,
             b"vmin" => Unit::Vmin,
             b"vmax" => Unit::Vmax,
             b"pt" => Unit::Pt,

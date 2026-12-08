@@ -162,7 +162,7 @@ impl FixtureStyles {
 
 impl StyleSource for FixtureStyles {
     fn box_style(&self, style: StyleId) -> Option<BoxStyle> {
-        self.styles.get(style.0 as usize).copied()
+        self.styles.get(style.0 as usize).cloned()
     }
 }
 

@@ -55,6 +55,7 @@ mod flex;
 mod flow;
 mod fragment;
 mod geom;
+mod grid;
 mod incremental;
 mod inline;
 mod measure;
@@ -73,6 +74,9 @@ pub use fragment::{
     ScrollInfo, StickyInfo,
 };
 pub use geom::{Edges, MAX_COORD, PX, Point, Rect};
+pub use grid::spec::{
+    GridAreas, GridLine, GridSpec, RepeatCount, TrackBreadth, TrackEntry, TrackSize,
+};
 pub use incremental::IncrementalStats;
 pub use replaced::{NoReplaced, ReplacedContent, ReplacedSource};
 pub use style::{
@@ -80,8 +84,8 @@ pub use style::{
     Clear, DecorationLines, Display, DisplayInside, EmptyCells, FLEX_FACTOR_SCALE, FlexBasis,
     FlexDirection, FlexWrap, Float, FontQuery, JustifyContent, LayoutStyle, Length,
     LineBreakStrictness, LineHeight, ListStyleType, Overflow, OverflowAxis, OverflowWrap, Position,
-    Rgba, SizeKeyword, SizeKeywords, StyleId, StyleSource, TableLayout, TextAlign, VerticalAlign,
-    Visibility, WhiteSpace, WordBreak,
+    Rgba, SizeKeyword, SizeKeywords, StyleId, StyleSource, TableLayout, TextAlign, TextTransform,
+    Translation, VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
 pub use text::{
     BreakKind, FontId, FontMetrics, GlyphRun, LineBreakOptions, LineBreaker, MAX_GLYPHS_PER_RUN,
@@ -192,6 +196,7 @@ impl LayoutState {
             input.breaks,
             replaced,
             limits,
+            None,
         )?;
         let n = st.boxes.len();
         let mut state = LayoutState {
@@ -214,7 +219,11 @@ impl LayoutState {
     /// inputs did not change is copied instead of computed. The result of the next
     /// [`LayoutState::layout_at`] equals that of a new state built from the same input.
     ///
-    /// Shaping and line breaking run again unless `input.fonts` / `input.breaks` cache them
+    /// Paragraphs whose text, items and styles equal those of the paragraph with the same
+    /// index in the previous tree take its shaped glyphs and break opportunities as they are
+    /// (WP-BN), so `input.fonts` and `input.breaks` must shape and break like the ones the
+    /// previous tree was built with (the same fonts). Other paragraphs are shaped again,
+    /// through the caches of `input.fonts` / `input.breaks` if they have them
     /// ([`adapters::ShapeCache`]). The viewport height is taken from `input`; the width is
     /// the one of the next layout.
     pub fn update(
@@ -229,6 +238,7 @@ impl LayoutState {
             input.breaks,
             replaced,
             &self.limits,
+            Some(&self.st),
         )?;
         let old = std::mem::replace(&mut self.st, new);
         self.inc.rebuilt(&old, &mut self.st, &mut self.intrinsic);

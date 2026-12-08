@@ -38,7 +38,7 @@ use crate::geom::{MAX_COORD, PX};
 use crate::style::{
     BorderStyle, BoxSizing, Clear, DecorationLines, Display, Float, FontQuery, LayoutStyle, Length,
     LineBreakStrictness, LineHeight, ListStyleType, Overflow, OverflowWrap, Position, Rgba,
-    StyleId, StyleSource, TextAlign, Visibility, WhiteSpace, WordBreak,
+    StyleId, StyleSource, TextAlign, TextTransform, Translation, Visibility, WhiteSpace, WordBreak,
 };
 use crate::text::{
     BreakKind, FontId, FontMetrics, GlyphRun, LineBreakOptions, LineBreaker, Shaper,
@@ -58,6 +58,10 @@ pub struct CssStyles<'a> {
     styles: &'a Styles,
     converted: Vec<LayoutStyle>,
     families: Vec<Arc<[FontFamily]>>,
+    /// Grid properties per group, `None` when all initial (shared between equal groups).
+    grids: Vec<Option<Arc<crate::GridSpec>>>,
+    /// Paint decorations per group (shared between equal groups).
+    decors: Vec<Option<Arc<css::decor::BoxDecor>>>,
 }
 
 /// Most distinct `font-family` lists interned; later lists share key 0.
@@ -69,11 +73,31 @@ impl<'a> CssStyles<'a> {
         let mut families: Vec<Arc<[FontFamily]>> = Vec::new();
         let mut index: HashMap<Arc<[FontFamily]>, u32> = HashMap::new();
         let mut converted = Vec::with_capacity(styles.group_count());
+        let mut grids = Vec::with_capacity(styles.group_count());
+        let mut grid_index: HashMap<crate::GridSpec, Arc<crate::GridSpec>> = HashMap::new();
+        let mut decors = Vec::with_capacity(styles.group_count());
+        let mut decor_index: HashMap<css::decor::BoxDecor, Arc<css::decor::BoxDecor>> =
+            HashMap::new();
         for i in 0..styles.group_count() {
             let Some(cs) = styles.group(i) else {
                 converted.push(LayoutStyle::default());
+                grids.push(None);
+                decors.push(None);
                 continue;
             };
+            decors.push(css::decor::BoxDecor::of(cs).map(|d| {
+                decor_index
+                    .entry(d.clone())
+                    .or_insert_with(|| Arc::new(d))
+                    .clone()
+            }));
+            let g = grid_spec(cs);
+            grids.push((g != crate::GridSpec::default()).then(|| {
+                grid_index
+                    .entry(g.clone())
+                    .or_insert_with(|| Arc::new(g))
+                    .clone()
+            }));
             let family = match index.get(&cs.font_family) {
                 Some(&k) => k,
                 None if families.len() < MAX_FAMILY_LISTS => {
@@ -90,6 +114,8 @@ impl<'a> CssStyles<'a> {
             styles,
             converted,
             families,
+            grids,
+            decors,
         }
     }
 
@@ -111,6 +137,68 @@ impl StyleSource for CssStyles<'_> {
     fn layout_style(&self, id: StyleId) -> Option<LayoutStyle> {
         self.converted.get(id.0 as usize).copied()
     }
+
+    fn grid_spec(&self, id: StyleId) -> Option<Arc<crate::GridSpec>> {
+        self.grids.get(id.0 as usize).cloned().flatten()
+    }
+
+    fn box_decor(&self, id: StyleId) -> Option<Arc<css::decor::BoxDecor>> {
+        self.decors.get(id.0 as usize).cloned().flatten()
+    }
+}
+
+/// The grid properties of one computed style as layout's [`crate::GridSpec`].
+fn grid_spec(cs: &ComputedStyle) -> crate::GridSpec {
+    use crate::{GridAreas, GridLine, RepeatCount, TrackBreadth, TrackEntry, TrackSize};
+    use css::grid as g;
+    let breadth = |b: g::TrackBreadth| match b {
+        g::TrackBreadth::Length(l) => TrackBreadth::Length(length(l)),
+        g::TrackBreadth::Fr(f) => TrackBreadth::Fr(f),
+        g::TrackBreadth::Auto => TrackBreadth::Auto,
+        g::TrackBreadth::MinContent => TrackBreadth::MinContent,
+        g::TrackBreadth::MaxContent => TrackBreadth::MaxContent,
+        g::TrackBreadth::FitContent(l) => TrackBreadth::FitContent(length(l)),
+    };
+    let size = |t: &g::TrackSize| TrackSize {
+        min: breadth(t.min),
+        max: breadth(t.max),
+    };
+    let list = |l: &[g::TrackEntry]| -> Vec<TrackEntry> {
+        l.iter()
+            .map(|e| match e {
+                g::TrackEntry::Single(t) => TrackEntry::Single(size(t)),
+                g::TrackEntry::Repeat(n, ts) => TrackEntry::Repeat(
+                    match n {
+                        g::RepeatCount::Count(n) => RepeatCount::Count(*n),
+                        g::RepeatCount::AutoFill => RepeatCount::AutoFill,
+                        g::RepeatCount::AutoFit => RepeatCount::AutoFit,
+                    },
+                    ts.iter().map(size).collect(),
+                ),
+            })
+            .collect()
+    };
+    let line = |l: &g::GridLine| match l {
+        g::GridLine::Auto => GridLine::Auto,
+        g::GridLine::Line(n) => GridLine::Line(*n),
+        g::GridLine::Span(n) => GridLine::Span(*n),
+        g::GridLine::Area(a) => GridLine::Area(a.clone()),
+    };
+    crate::GridSpec {
+        columns: list(&cs.grid_template_columns),
+        rows: list(&cs.grid_template_rows),
+        areas: cs.grid_template_areas.as_ref().map(|a| GridAreas {
+            rows: a.rows,
+            columns: a.columns,
+            areas: a.areas.to_vec(),
+        }),
+        auto_columns: cs.grid_auto_columns.iter().map(size).collect(),
+        auto_rows: cs.grid_auto_rows.iter().map(size).collect(),
+        flow_column: cs.grid_auto_flow.column,
+        dense: cs.grid_auto_flow.dense,
+        row: [line(&cs.grid_row.0), line(&cs.grid_row.1)],
+        column: [line(&cs.grid_column.0), line(&cs.grid_column.1)],
+    }
 }
 
 fn length(l: css::Length) -> Length {
@@ -118,6 +206,7 @@ fn length(l: css::Length) -> Length {
         css::Length::Auto => Length::Auto,
         css::Length::Px(v) => Length::Px(v),
         css::Length::Percent(p) => Length::Percent(p),
+        css::Length::Calc(v, p) => Length::Calc(v, p),
     }
 }
 
@@ -258,6 +347,13 @@ pub fn convert_style(cs: &ComputedStyle, family: u32) -> LayoutStyle {
                 .contains(css::TextDecorationLine::LINE_THROUGH),
         },
         white_space,
+        text_transform: match cs.text_transform {
+            css::TextTransform::None => TextTransform::None,
+            css::TextTransform::Uppercase => TextTransform::Uppercase,
+            css::TextTransform::Lowercase => TextTransform::Lowercase,
+            css::TextTransform::Capitalize => TextTransform::Capitalize,
+        },
+        letter_spacing: cs.letter_spacing,
         word_break,
         overflow_wrap,
         line_break,
@@ -332,13 +428,31 @@ fn phase3_fields(cs: &ComputedStyle) -> LayoutStyle {
         css::AlignItems::SelfEnd => LAi::SelfEnd,
     };
     let factor = |f: i32| f.clamp(0, css::MAX_FLEX_FACTOR);
+    // translate · rotate · scale · transform (CSS Transforms 2 §6).
+    let [t, translate, rotate, scale] = &cs.transforms;
+    let used = translate.then(rotate).then(scale).then(t);
+    let transformed = !used.is_identity();
+    let shift = |s: css::transform::Shift| {
+        [s.px, s.w, s.h].map(|v| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+    };
+    let translation = Translation {
+        x: shift(used.tx),
+        y: shift(used.ty),
+    };
+    let opacity = if transformed && used.is_degenerate() {
+        0
+    } else {
+        cs.opacity
+    };
     LayoutStyle {
         display_inside,
         sticky: cs.position == css::Position::Sticky,
         overflow_x: axis(cs.overflow_x),
         overflow_y: axis(cs.overflow_y),
         z_index: cs.z_index,
-        opacity: cs.opacity,
+        opacity,
+        transformed,
+        translation,
         vertical_align,
         text_decoration_color: rgba(cs.text_decoration_color),
         flex_direction: match cs.flex_direction {
@@ -441,6 +555,8 @@ fn phase3_fields(cs: &ComputedStyle) -> LayoutStyle {
             }
         },
         static_block_level: cs.static_block_level,
+        justify_items: align_items(cs.justify_items),
+        justify_self: cs.justify_self.map(align_items),
         ..LayoutStyle::default()
     }
 }

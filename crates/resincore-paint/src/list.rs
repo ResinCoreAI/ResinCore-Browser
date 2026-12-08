@@ -108,6 +108,72 @@ pub enum Item {
         /// Caret colour (straight alpha).
         color: Rgba,
     },
+    /// Fill a rectangle with rounded corners (modern-css design §5).
+    FillRounded {
+        /// Area to fill.
+        rect: Rect,
+        /// Corner radii, 1/64 px: top-left x, y, top-right x, y, bottom-right x, y,
+        /// bottom-left x, y.
+        radii: [i32; 8],
+        /// Fill colour (straight alpha).
+        color: Rgba,
+    },
+    /// Fill a rectangle (rounded by `radii`) with a gradient.
+    Gradient {
+        /// Area to fill.
+        rect: Rect,
+        /// Corner radii as in [`Item::FillRounded`].
+        radii: [i32; 8],
+        /// The gradient, its geometry relative to `rect`'s origin.
+        gradient: Box<GradientPaint>,
+    },
+    /// A solid border with rounded corners, in one colour (the first visible side's).
+    RoundedBorder {
+        /// Border box.
+        rect: Rect,
+        /// Outer corner radii as in [`Item::FillRounded`].
+        radii: [i32; 8],
+        /// Side widths in 1/64 px: top, right, bottom, left.
+        widths: [i32; 4],
+        /// Side colours: top, right, bottom, left.
+        colors: [Rgba; 4],
+    },
+    /// A box shadow (CSS Backgrounds 3 §7.1).
+    Shadow {
+        /// The shadow's shape before blurring.
+        shape: Rect,
+        /// Corner radii of `shape`.
+        radii: [i32; 8],
+        /// Blur radius, 1/64 px.
+        blur: i32,
+        /// Shadow colour (straight alpha).
+        color: Rgba,
+        /// The box the shadow belongs to: an outer shadow is drawn only outside it, an inset
+        /// one only inside it.
+        border_box: Rect,
+        /// Corner radii of `border_box`.
+        box_radii: [i32; 8],
+        /// `inset` (then `shape` is the inner edge of the shadow).
+        inset: bool,
+    },
+}
+
+/// Most color stops a [`GradientPaint`] may have.
+pub const MAX_GRADIENT_STOPS: usize = 256;
+
+/// A gradient ready to draw (modern-css design §5).
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct GradientPaint {
+    /// Radial (else linear).
+    pub radial: bool,
+    /// Linear: start x, y and end x, y of the gradient line; radial: center x, y and radii
+    /// x, y of the 100% ellipse. 1/64 px relative to the item's rectangle.
+    pub geom: [i32; 4],
+    /// Repeats between its first and last stop.
+    pub repeating: bool,
+    /// Color stops: position in 1/65536 of the gradient line (or ray), ascending, and color
+    /// (straight alpha).
+    pub stops: Vec<(i32, Rgba)>,
 }
 
 /// One positioned glyph. `x`/`y` is the glyph origin on the baseline, 1/64 px.
@@ -245,6 +311,10 @@ const TAG_PUSH_STACK: u8 = 9;
 const TAG_POP_STACK: u8 = 10;
 const TAG_SELECTION: u8 = 11;
 const TAG_CARET: u8 = 12;
+const TAG_FILL_ROUNDED: u8 = 13;
+const TAG_GRADIENT: u8 = 14;
+const TAG_ROUNDED_BORDER: u8 = 15;
+const TAG_SHADOW: u8 = 16;
 
 impl DisplayList {
     /// An empty list.
@@ -336,7 +406,31 @@ impl DisplayList {
                     }
                     open.pop();
                 }
+                Item::Gradient { rect, gradient, .. } => {
+                    if neg(rect)
+                        || gradient.stops.len() > MAX_GRADIENT_STOPS
+                        || gradient.stops.windows(2).any(|w| w[1].0 < w[0].0)
+                    {
+                        return Err(ValidateError::NegativeSize { item: i });
+                    }
+                }
+                Item::RoundedBorder { rect, widths, .. } => {
+                    if neg(rect) || widths.iter().any(|w| *w < 0) {
+                        return Err(ValidateError::NegativeSize { item: i });
+                    }
+                }
+                Item::Shadow {
+                    shape,
+                    border_box,
+                    blur,
+                    ..
+                } => {
+                    if neg(shape) || neg(border_box) || *blur < 0 {
+                        return Err(ValidateError::NegativeSize { item: i });
+                    }
+                }
                 Item::Image { dest: rect, .. }
+                | Item::FillRounded { rect, .. }
                 | Item::SelectionHighlight { rect, .. }
                 | Item::Caret { rect, .. } => {
                     if neg(rect) {
@@ -423,6 +517,59 @@ impl DisplayList {
                     put_rect(out, rect);
                     put_rgba(out, *color);
                 }
+                Item::FillRounded { rect, radii, color } => {
+                    out.push(TAG_FILL_ROUNDED);
+                    put_rect(out, rect);
+                    radii.iter().for_each(|v| put_i32(out, *v));
+                    put_rgba(out, *color);
+                }
+                Item::Gradient {
+                    rect,
+                    radii,
+                    gradient,
+                } => {
+                    out.push(TAG_GRADIENT);
+                    put_rect(out, rect);
+                    radii.iter().for_each(|v| put_i32(out, *v));
+                    out.push(u8::from(gradient.radial) | (u8::from(gradient.repeating) << 1));
+                    gradient.geom.iter().for_each(|v| put_i32(out, *v));
+                    let n = gradient.stops.len().min(MAX_GRADIENT_STOPS);
+                    put_u32(out, n as u32);
+                    for (p, c) in gradient.stops.iter().take(n) {
+                        put_i32(out, *p);
+                        put_rgba(out, *c);
+                    }
+                }
+                Item::RoundedBorder {
+                    rect,
+                    radii,
+                    widths,
+                    colors,
+                } => {
+                    out.push(TAG_ROUNDED_BORDER);
+                    put_rect(out, rect);
+                    radii.iter().for_each(|v| put_i32(out, *v));
+                    widths.iter().for_each(|v| put_i32(out, *v));
+                    colors.iter().for_each(|c| put_rgba(out, *c));
+                }
+                Item::Shadow {
+                    shape,
+                    radii,
+                    blur,
+                    color,
+                    border_box,
+                    box_radii,
+                    inset,
+                } => {
+                    out.push(TAG_SHADOW);
+                    put_rect(out, shape);
+                    radii.iter().for_each(|v| put_i32(out, *v));
+                    put_i32(out, *blur);
+                    put_rgba(out, *color);
+                    put_rect(out, border_box);
+                    box_radii.iter().for_each(|v| put_i32(out, *v));
+                    out.push(u8::from(*inset));
+                }
             }
         }
         put_u32(out, self.glyphs.len() as u32);
@@ -497,6 +644,56 @@ impl DisplayList {
                 TAG_CARET => Item::Caret {
                     rect: r.rect()?,
                     color: r.rgba()?,
+                },
+                TAG_FILL_ROUNDED => Item::FillRounded {
+                    rect: r.rect()?,
+                    radii: r.radii()?,
+                    color: r.rgba()?,
+                },
+                TAG_GRADIENT => {
+                    let rect = r.rect()?;
+                    let radii = r.radii()?;
+                    let flags = r.u8()?;
+                    let geom = [r.i32()?, r.i32()?, r.i32()?, r.i32()?];
+                    let n = r.u32()? as usize;
+                    if n > MAX_GRADIENT_STOPS {
+                        return Err(DecodeError::TooLarge);
+                    }
+                    let mut stops = Vec::with_capacity(n.min(r.remaining() / 8));
+                    for _ in 0..n {
+                        stops.push((r.i32()?, r.rgba()?));
+                    }
+                    Item::Gradient {
+                        rect,
+                        radii,
+                        gradient: Box::new(GradientPaint {
+                            radial: flags & 1 != 0,
+                            geom,
+                            repeating: flags & 2 != 0,
+                            stops,
+                        }),
+                    }
+                }
+                TAG_ROUNDED_BORDER => {
+                    let rect = r.rect()?;
+                    let radii = r.radii()?;
+                    let widths = [r.i32()?, r.i32()?, r.i32()?, r.i32()?];
+                    let colors = [r.rgba()?, r.rgba()?, r.rgba()?, r.rgba()?];
+                    Item::RoundedBorder {
+                        rect,
+                        radii,
+                        widths,
+                        colors,
+                    }
+                }
+                TAG_SHADOW => Item::Shadow {
+                    shape: r.rect()?,
+                    radii: r.radii()?,
+                    blur: r.i32()?,
+                    color: r.rgba()?,
+                    border_box: r.rect()?,
+                    box_radii: r.radii()?,
+                    inset: r.u8()? != 0,
                 },
                 other => return Err(DecodeError::BadTag(other)),
             };
@@ -584,6 +781,14 @@ impl<'a> Reader<'a> {
             width: self.i32()?,
             height: self.i32()?,
         })
+    }
+
+    fn radii(&mut self) -> Result<[i32; 8], DecodeError> {
+        let mut v = [0i32; 8];
+        for x in &mut v {
+            *x = self.i32()?;
+        }
+        Ok(v)
     }
 
     fn rgba(&mut self) -> Result<Rgba, DecodeError> {

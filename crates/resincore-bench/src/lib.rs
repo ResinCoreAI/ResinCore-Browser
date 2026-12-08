@@ -69,6 +69,12 @@ pub fn run(
 /// (the JSON is printed anyway), 2 on a usage error.
 pub fn main_with(args: &[String], alloc: Option<&'static AllocCounter>) -> u8 {
     let usage = "usage: resincore-bench <scenario|all|list> [--runs N] [--warmup N] [--root DIR]";
+    // The child of the cross-process IPC round trip (`scenarios::ipc`).
+    if let [cmd, token] = args {
+        if cmd == scenarios::ipc::ECHO_COMMAND {
+            return scenarios::ipc::echo_child(token);
+        }
+    }
     let mut target: Option<&str> = None;
     let mut runs = DEFAULT_RUNS;
     let mut warmup = DEFAULT_WARMUP;

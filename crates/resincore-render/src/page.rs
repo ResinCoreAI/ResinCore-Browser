@@ -703,6 +703,7 @@ fn blank_tree(width: i32, height: i32) -> FragmentTree {
         content_height: height,
         truncated: true,
         styles: Vec::new(),
+        decor: Vec::new(),
     }
 }
 
@@ -763,6 +764,6 @@ fn fill_disc_markers(tree: &mut FragmentTree, fonts: &FontSet) {
         origin.x = rect.x.saturating_add(rect.width / 2).saturating_sub(cx);
         origin.y = rect.y.saturating_add(rect.height / 2).saturating_add(cy);
         *mfont = resincore_layout::FontId(font_id.0);
-        *run = shaped;
+        *run = std::sync::Arc::new(shaped);
     }
 }

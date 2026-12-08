@@ -115,6 +115,12 @@ jobs:
           - cache_headers
           - hsts_header
           - form_encode
+          # modern CSS (docs/design/modern-css.md §10)
+          - css_modern_values
+          # phase 4 (docs/design/phase-4.md §15)
+          - js_compile
+          - js_eval
+          - js_json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
@@ -185,6 +191,20 @@ jobs:
       - name: Cold-start budget (300 ms median)
         shell: bash
         run: cargo xtask bench-startup --bin target/release/resincore --runs 30 --max-ms 300 -- --version
+      # phase-3 design §17 (WP-BN): process creation to the first present of `resincore open`
+      # with the ADR 0012 profile. Wall-clock on a shared runner: reported, and a GitHub
+      # warning above the budget (2x the R1 target), never a failure. Linux runners have no
+      # display, so the window opens on Xvfb there. A crash of `resincore open` fails the job.
+      - name: X11 libraries winit loads at run time (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxrandr2 libxi6
+      - name: First frame of the browser window (report only)
+        if: runner.os != 'Linux'
+        shell: bash
+        run: cargo xtask bench-startup --first-frame --bin target/release/resincore --runs 10
+      - name: First frame of the browser window (report only, Xvfb)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" cargo xtask bench-startup --first-frame --bin target/release/resincore --runs 10
       - name: Binary size budget (12 MiB, phase 3)
         shell: bash
         run: |

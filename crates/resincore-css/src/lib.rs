@@ -43,9 +43,12 @@
 #[rustfmt::skip]
 mod generated;
 
+mod calc;
 mod cascade;
 pub mod color;
 mod computed;
+pub mod decor;
+pub mod grid;
 mod media;
 mod presentational;
 mod props;
@@ -53,6 +56,7 @@ mod selector;
 mod sheet;
 mod stylesheet;
 pub mod syntax;
+pub mod transform;
 mod values;
 mod var;
 
@@ -66,7 +70,7 @@ pub use computed::{
     FlexWrap, Float, FontFamily, FontStyle, JustifyContent, LineBreak, LineHeight, ListStyleType,
     MAX_FLEX_FACTOR, MEDIUM_BORDER, MEDIUM_FONT_SIZE, NUMBER_SCALE, Overflow, OverflowWrap,
     PointerEvents, Position, Sides, SizeKeyword, SizeKeywords, TableLayout, TextAlign,
-    TextDecorationLine, VerticalAlign, Visibility, WhiteSpace, WordBreak,
+    TextDecorationLine, TextTransform, VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
 pub use selector::{ElementState, dynamic};
 pub use sheet::CompiledSheet;

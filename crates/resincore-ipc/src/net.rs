@@ -167,6 +167,16 @@ pub enum FromNet {
     /// never trusted. Added after wave B's first release of the protocol (WP-SW): a browser
     /// that does not know it is a different build and fails the handshake anyway.
     SandboxStatus(SandboxReport),
+    /// Whether the cookie jar holds a cookie for the final URL of a `Document` request (after
+    /// the response's own `Set-Cookie`), sent right before its `Response`. The browser lets
+    /// only sites without cookies share a renderer process (design §16.5). Added in WP-LC; a
+    /// browser that does not know it is a different build and fails the handshake anyway.
+    SiteCookies {
+        /// Request (a `Document` fetch without a response yet).
+        req: ReqId,
+        /// The jar has a cookie for it.
+        has_cookies: bool,
+    },
 }
 
 /// Largest shared-memory body chunk the browser accepts from the network process (bytes).
@@ -235,6 +245,7 @@ wire_enum!(FromNet: u16 {
     4 => Failed { req, error },
     5 => DownloadProgress { req, received, total },
     6 => SandboxStatus(level),
+    7 => SiteCookies { req, has_cookies },
 });
 
 impl ToNet {
@@ -244,7 +255,7 @@ impl ToNet {
 
 impl FromNet {
     /// Highest message id; ids run from 1 to this.
-    pub const MAX_ID: u16 = 6;
+    pub const MAX_ID: u16 = 7;
 }
 
 crate::transport::impl_message!(ToNet, crate::transport::Interface::Net);

@@ -25,6 +25,8 @@ pub enum Length {
     Px(i32),
     /// Percentage in 1/64 percent (`6400` = 100%).
     Percent(i32),
+    /// `calc()` with both parts: 1/64 px plus 1/64 percent.
+    Calc(i32, i32),
     /// `auto` (for `max-width`/`max-height`: `none`; for `min-*`: 0).
     #[default]
     Auto,
@@ -46,6 +48,7 @@ impl Length {
         match self {
             Length::Px(v) => Some(v),
             Length::Percent(p) => Some(mul_div(base, p, 6400)),
+            Length::Calc(v, p) => Some(crate::geom::add(v, mul_div(base, p, 6400))),
             Length::Auto => None,
         }
     }
@@ -60,6 +63,7 @@ impl Length {
         match (self, base) {
             (Length::Px(v), _) => Some(v),
             (Length::Percent(p), Some(b)) => Some(mul_div(b, p, 6400)),
+            (Length::Calc(v, p), Some(b)) => Some(crate::geom::add(v, mul_div(b, p, 6400))),
             _ => None,
         }
     }
@@ -182,6 +186,64 @@ pub enum TextAlign {
     Center,
     /// `justify`.
     Justify,
+}
+
+/// The translation of a box's used transform (modern-css design §7): per axis, an absolute
+/// part (1/64 px) and parts relative to the border box width and height (1/64 %).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct Translation {
+    /// `[px, % of width, % of height]` along x.
+    pub x: [i32; 3],
+    /// `[px, % of width, % of height]` along y.
+    pub y: [i32; 3],
+}
+
+impl Translation {
+    /// The offset `(dx, dy)` in 1/64 px of a `w` x `h` border box.
+    pub fn resolve(&self, w: i32, h: i32) -> (i32, i32) {
+        let r = |v: [i32; 3]| {
+            let s = i64::from(v[0])
+                + i64::from(w) * i64::from(v[1]) / 6400
+                + i64::from(h) * i64::from(v[2]) / 6400;
+            crate::geom::clamp(s)
+        };
+        (r(self.x), r(self.y))
+    }
+}
+
+/// `text-transform` (modern-css design §6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum TextTransform {
+    /// `none`.
+    #[default]
+    None,
+    /// `uppercase`.
+    Uppercase,
+    /// `lowercase`.
+    Lowercase,
+    /// `capitalize`.
+    Capitalize,
+}
+
+impl TextTransform {
+    /// `c` after the transform; `prev_alnum` says whether the character before it is a
+    /// letter or digit (for `capitalize`). A mapping that changes the UTF-8 length or
+    /// yields several characters is skipped, so paragraph offsets still match the DOM.
+    pub fn apply(self, c: char, prev_alnum: bool) -> char {
+        fn single(mut it: impl Iterator<Item = char>, c: char) -> char {
+            match (it.next(), it.next()) {
+                (Some(m), None) if m.len_utf8() == c.len_utf8() => m,
+                _ => c,
+            }
+        }
+        match self {
+            TextTransform::None => c,
+            TextTransform::Uppercase => single(c.to_uppercase(), c),
+            TextTransform::Lowercase => single(c.to_lowercase(), c),
+            TextTransform::Capitalize if !prev_alnum => single(c.to_uppercase(), c),
+            TextTransform::Capitalize => c,
+        }
+    }
 }
 
 /// `white-space`.
@@ -699,6 +761,10 @@ pub struct LayoutStyle {
     pub text_decoration: DecorationLines,
     /// `white-space`.
     pub white_space: WhiteSpace,
+    /// `text-transform`.
+    pub text_transform: TextTransform,
+    /// `letter-spacing` (1/64 px), added after every character.
+    pub letter_spacing: i32,
     /// `word-break`.
     pub word_break: WordBreak,
     /// `overflow-wrap`.
@@ -725,6 +791,13 @@ pub struct LayoutStyle {
     pub z_index: Option<i32>,
     /// `opacity` as alpha: 255 = 1.0; any value below 1.0 is at most 254.
     pub opacity: u8,
+    /// The box has a transform other than the identity: it is a stacking context. Only the
+    /// transform's translation moves the box ([`LayoutStyle::translation`]); a transform
+    /// that flattens the box (`scale(0)`) shows as `opacity: 0`.
+    pub transformed: bool,
+    /// Translation of the used transform, about the default `transform-origin` (the border
+    /// box center, which only the translation moves).
+    pub translation: Translation,
     /// `vertical-align`.
     pub vertical_align: VerticalAlign,
     /// `text-decoration-color` (`currentcolor` already resolved).
@@ -770,6 +843,10 @@ pub struct LayoutStyle {
     /// An absolutely positioned box that was block-level before blockification: its static
     /// position is that of a block box (phase 3, WP-L2b).
     pub static_block_level: bool,
+    /// `justify-items` (grid containers; modern-css design §4).
+    pub justify_items: AlignItems,
+    /// `justify-self`: `None` is `auto` (grid items).
+    pub justify_self: Option<AlignItems>,
 }
 
 impl Default for LayoutStyle {
@@ -801,6 +878,8 @@ impl Default for LayoutStyle {
             text_indent: Length::Px(0),
             text_decoration: DecorationLines::NONE,
             white_space: WhiteSpace::Normal,
+            text_transform: TextTransform::None,
+            letter_spacing: 0,
             word_break: WordBreak::Normal,
             overflow_wrap: OverflowWrap::Normal,
             line_break: LineBreakStrictness::Auto,
@@ -813,6 +892,11 @@ impl Default for LayoutStyle {
             overflow_y: OverflowAxis::Visible,
             z_index: None,
             opacity: 255,
+            transformed: false,
+            translation: Translation {
+                x: [0; 3],
+                y: [0; 3],
+            },
             vertical_align: VerticalAlign::Baseline,
             text_decoration_color: Rgba::BLACK,
             flex_direction: FlexDirection::Row,
@@ -835,6 +919,8 @@ impl Default for LayoutStyle {
             aspect_ratio: AspectRatio::default(),
             size_keywords: SizeKeywords::default(),
             static_block_level: false,
+            justify_items: AlignItems::Normal,
+            justify_self: None,
         }
     }
 }
@@ -851,6 +937,8 @@ impl LayoutStyle {
             text_align: self.text_align,
             text_indent: self.text_indent,
             white_space: self.white_space,
+            text_transform: self.text_transform,
+            letter_spacing: self.letter_spacing,
             word_break: self.word_break,
             overflow_wrap: self.overflow_wrap,
             line_break: self.line_break,
@@ -905,4 +993,33 @@ pub trait StyleSource {
     fn style_id(&self, node: NodeId) -> Option<StyleId>;
     /// The phase-2 properties of group `id`; `None` = not rendered.
     fn layout_style(&self, id: StyleId) -> Option<LayoutStyle>;
+    /// The grid properties of group `id` (modern-css design §4), `None` when they all have
+    /// their initial values.
+    fn grid_spec(&self, id: StyleId) -> Option<std::sync::Arc<crate::GridSpec>> {
+        let _ = id;
+        None
+    }
+    /// Backgrounds, shadows and corner radii of group `id` for paint (modern-css design §5),
+    /// `None` when it has none.
+    fn box_decor(&self, id: StyleId) -> Option<std::sync::Arc<resincore_css::decor::BoxDecor>> {
+        let _ = id;
+        None
+    }
+}
+
+#[cfg(test)]
+mod text_transform_tests {
+    use super::TextTransform;
+
+    #[test]
+    fn keeps_utf8_length() {
+        assert_eq!(TextTransform::Uppercase.apply('a', false), 'A');
+        assert_eq!(TextTransform::Lowercase.apply('Q', true), 'q');
+        assert_eq!(TextTransform::Capitalize.apply('w', false), 'W');
+        assert_eq!(TextTransform::Capitalize.apply('w', true), 'w');
+        // ß uppercases to "SS": left alone.
+        assert_eq!(TextTransform::Uppercase.apply('ß', false), 'ß');
+        // ı (2 bytes) uppercases to I (1 byte): left alone.
+        assert_eq!(TextTransform::Uppercase.apply('ı', false), 'ı');
+    }
 }

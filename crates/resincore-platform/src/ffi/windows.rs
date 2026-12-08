@@ -56,6 +56,11 @@ use windows_sys::Win32::System::Memory::{
     UnmapViewOfFile,
 };
 use windows_sys::Win32::System::Pipes::{CreatePipe, PeekNamedPipe};
+use windows_sys::Win32::System::ProcessStatus::{
+    K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    PROCESS_MEMORY_COUNTERS_EX2,
+};
+use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
@@ -1188,6 +1193,63 @@ pub(crate) fn clipboard_write(units: &[u16]) -> io::Result<()> {
     }
     drop(guard);
     Ok(())
+}
+
+// ---- Memory (phase-3 design §16.3) ------------------------------------------------------
+
+/// Private memory of process `h`: its private working set (ADR 0012), or its private commit
+/// on a Windows that does not know `PROCESS_MEMORY_COUNTERS_EX2` (before 10 1809).
+fn private_bytes_raw(h: HANDLE) -> io::Result<u64> {
+    let mut ex2 = PROCESS_MEMORY_COUNTERS_EX2 {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `h` is a live process handle (borrowed or the current-process pseudo-handle) and
+    // the buffer is a local `PROCESS_MEMORY_COUNTERS_EX2` whose `cb` is its exact size; the
+    // function writes at most `cb` bytes.
+    let ok = unsafe {
+        K32GetProcessMemoryInfo(h, (&raw mut ex2).cast::<PROCESS_MEMORY_COUNTERS>(), ex2.cb)
+    };
+    if ok != 0 && (ex2.PrivateWorkingSetSize > 0 || ex2.WorkingSetSize == 0) {
+        return Ok(ex2.PrivateWorkingSetSize as u64);
+    }
+    let mut ex = PROCESS_MEMORY_COUNTERS_EX {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: as above, with a local `PROCESS_MEMORY_COUNTERS_EX` of size `cb`.
+    let ok = unsafe {
+        K32GetProcessMemoryInfo(h, (&raw mut ex).cast::<PROCESS_MEMORY_COUNTERS>(), ex.cb)
+    };
+    if ok == 0 {
+        return Err(last_error());
+    }
+    Ok(ex.PrivateUsage as u64)
+}
+
+/// Private memory of the child process `h` (see [`private_bytes_raw`]).
+pub(crate) fn process_private_bytes(h: &OwnedHandle) -> io::Result<u64> {
+    private_bytes_raw(h.as_raw_handle())
+}
+
+/// Private memory of this process.
+pub(crate) fn current_private_bytes() -> io::Result<u64> {
+    // SAFETY: no preconditions; the pseudo-handle needs no closing.
+    let h = unsafe { GetCurrentProcess() };
+    private_bytes_raw(h)
+}
+
+/// Physical memory of the machine (bytes).
+pub(crate) fn physical_memory() -> io::Result<u64> {
+    let mut status = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `status` is a local `MEMORYSTATUSEX` whose `dwLength` is its exact size.
+    if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+        return Err(last_error());
+    }
+    Ok(status.ullTotalPhys)
 }
 
 #[cfg(test)]

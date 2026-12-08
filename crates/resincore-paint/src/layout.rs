@@ -63,6 +63,7 @@ impl LayoutTree {
             border_colors: s.border_color.map(c),
             border_solid: s.border_style.map(|b| b == BorderStyle::Solid),
             visible: s.visibility == Visibility::Visible,
+            decor: self.tree.decor(id).cloned(),
         })
     }
 }

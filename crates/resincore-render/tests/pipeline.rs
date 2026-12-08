@@ -251,7 +251,7 @@ fn line_starts(tree: &FragmentTree, text: &str, set: &FontSet) -> Vec<u32> {
         .fragments
         .iter()
         .filter_map(|f| match &f.kind {
-            FragmentKind::Text { run, .. } => Some(run),
+            FragmentKind::Text { run, .. } => Some(&**run),
             _ => None,
         })
         .collect();

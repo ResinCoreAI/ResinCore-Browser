@@ -754,8 +754,68 @@ fn box_len(v: Value, em: i32, ctx: &Ctx<'_>) -> Option<Length> {
         Value::Kw(Kw::Auto | Kw::None | Kw::MinContent | Kw::MaxContent | Kw::FitContent) => {
             Some(Length::Auto)
         }
+        v => len_value(v, em, ctx),
+    }
+}
+
+/// A `<length-percentage>` value (a length, a percentage or a computed math function).
+fn len_value(v: Value, em: i32, ctx: &Ctx<'_>) -> Option<Length> {
+    match v {
         Value::Len(x, u) => Some(compute_len(x, u, em, ctx)),
+        Value::Mix(px, pct) => Some(Length::Calc(to_fixed(px as f64), to_fixed(pct as f64))),
         _ => None,
+    }
+}
+
+/// Evaluate the math function `toks` for property `p` (CSS Values 4 §10.12): every unit but
+/// `%` folds into px; percentages of the font size (`font-size`, `line-height`) fold too.
+/// Properties that take no negative values clamp to 0. A value that does not evaluate is
+/// invalid at computed-value time: `unset`.
+fn calc_value(p: PropId, toks: &[crate::syntax::Item], s: &ComputedStyle, ctx: &Ctx<'_>) -> Value {
+    use crate::calc::{self, Calc};
+    use PropId as P;
+    let em = if p == P::FontSize {
+        ctx.parent.font_size
+    } else {
+        s.font_size
+    };
+    let to_px = |v: f64, u: Unit| match compute_len(v as f32, u, em, ctx) {
+        Length::Px(x) => Some(x as f64 / PX as f64),
+        _ => None,
+    };
+    let Some(Calc::Len { mut px, mut pct }) = calc::eval(toks, 0, &to_px) else {
+        return Value::Wide(Wide::Unset);
+    };
+    if matches!(p, P::FontSize | P::LineHeight) {
+        px += pct / 100.0 * em as f64 / PX as f64;
+        pct = 0.0;
+    }
+    let nonneg = !matches!(
+        p,
+        P::Top
+            | P::Right
+            | P::Bottom
+            | P::Left
+            | P::MarginTop
+            | P::MarginRight
+            | P::MarginBottom
+            | P::MarginLeft
+            | P::TextIndent
+            | P::VerticalAlign
+            | P::LetterSpacing
+    );
+    // CSS Values 4 §10.12: clamp a result outside the property's range. With a percentage
+    // part the sign is known only at used-value time; layout clamps sizes there.
+    if nonneg && pct == 0.0 {
+        px = px.max(0.0);
+    }
+    let f = |v: f64| v.clamp(-1e9, 1e9) as f32;
+    if pct == 0.0 {
+        Value::Len(f(px), Unit::Px)
+    } else if px == 0.0 {
+        Value::Len(f(pct), Unit::Percent)
+    } else {
+        Value::Mix(f(px), f(pct))
     }
 }
 
@@ -900,6 +960,8 @@ fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId) {
         P::TextIndent => dst.text_indent = src.text_indent,
         P::TextDecorationLine => dst.text_decoration_line = src.text_decoration_line,
         P::WhiteSpace => dst.white_space = src.white_space,
+        P::TextTransform => dst.text_transform = src.text_transform,
+        P::LetterSpacing => dst.letter_spacing = src.letter_spacing,
         P::WordBreak => dst.word_break = src.word_break,
         P::OverflowWrap => dst.overflow_wrap = src.overflow_wrap,
         P::LineBreak => dst.line_break = src.line_break,
@@ -931,12 +993,208 @@ fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId) {
         P::AspectRatio => dst.aspect_ratio = src.aspect_ratio,
         P::Cursor => dst.cursor = src.cursor,
         P::PointerEvents => dst.pointer_events = src.pointer_events,
+        P::GridTemplateColumns => dst.grid_template_columns = src.grid_template_columns.clone(),
+        P::GridTemplateRows => dst.grid_template_rows = src.grid_template_rows.clone(),
+        P::GridTemplateAreas => dst.grid_template_areas = src.grid_template_areas.clone(),
+        P::GridAutoColumns => dst.grid_auto_columns = src.grid_auto_columns.clone(),
+        P::GridAutoRows => dst.grid_auto_rows = src.grid_auto_rows.clone(),
+        P::GridAutoFlow => dst.grid_auto_flow = src.grid_auto_flow,
+        P::GridRowStart => dst.grid_row.0 = src.grid_row.0.clone(),
+        P::GridRowEnd => dst.grid_row.1 = src.grid_row.1.clone(),
+        P::GridColumnStart => dst.grid_column.0 = src.grid_column.0.clone(),
+        P::GridColumnEnd => dst.grid_column.1 = src.grid_column.1.clone(),
+        P::JustifyItems => dst.justify_items = src.justify_items,
+        P::JustifySelf => dst.justify_self = src.justify_self,
+        P::BackgroundImage => dst.background_image = src.background_image.clone(),
+        P::BoxShadow => dst.box_shadow = src.box_shadow.clone(),
+        P::Transform => dst.transforms[0] = src.transforms[0],
+        P::Translate => dst.transforms[1] = src.transforms[1],
+        P::Rotate => dst.transforms[2] = src.transforms[2],
+        P::Scale => dst.transforms[3] = src.transforms[3],
+        P::BorderTopLeftRadius => dst.border_radius[0] = src.border_radius[0],
+        P::BorderTopRightRadius => dst.border_radius[1] = src.border_radius[1],
+        P::BorderBottomRightRadius => dst.border_radius[2] = src.border_radius[2],
+        P::BorderBottomLeftRadius => dst.border_radius[3] = src.border_radius[3],
+    }
+}
+
+/// Largest `letter-spacing` magnitude kept (1/64 px): 1000 px.
+const MAX_LETTER_SPACING: i32 = 1000 * PX;
+
+/// Compute one decoration longhand (its value is kept as items, see [`crate::decor`]).
+fn apply_decor(
+    s: &mut ComputedStyle,
+    p: PropId,
+    v: Value,
+    view: &SheetView<'_>,
+    em: i32,
+    ctx: &Ctx<'_>,
+) {
+    use crate::decor;
+    use PropId as P;
+    let Value::Tokens(r) = v else { return };
+    let t = view.tokens(r);
+    let len = |items: &[crate::syntax::Item], k: usize| grid_len(items, k, em, ctx);
+    let current = s.color;
+    let color = |items: &[crate::syntax::Item], k: usize| match crate::color::parse_one(items, k)? {
+        crate::color::Color::CurrentColor => Some(current),
+        c => c.to_rgba(),
+    };
+    match p {
+        P::BackgroundImage => {
+            if let Some(list) = decor::parse_images(t, 0, t.len(), true, &len, &color) {
+                s.background_image = if list.iter().all(Option::is_none) {
+                    decor::no_images()
+                } else {
+                    Arc::from(list)
+                };
+            }
+        }
+        P::BoxShadow => {
+            if let Some(list) = decor::parse_shadows(t, 0, t.len(), &len, &color, current) {
+                s.box_shadow = if list.is_empty() {
+                    decor::no_shadows()
+                } else {
+                    Arc::from(list)
+                };
+            }
+        }
+        P::BorderTopLeftRadius
+        | P::BorderTopRightRadius
+        | P::BorderBottomRightRadius
+        | P::BorderBottomLeftRadius => {
+            if let Some(r) = decor::parse_radius(t, 0, t.len(), &len) {
+                let i = match p {
+                    P::BorderTopLeftRadius => 0,
+                    P::BorderTopRightRadius => 1,
+                    P::BorderBottomRightRadius => 2,
+                    _ => 3,
+                };
+                s.border_radius[i] = r;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A `<length-percentage>` inside a grid value at `items[k]`, computed: a dimension, a
+/// percentage, `0` or a math function.
+fn grid_len(items: &[crate::syntax::Item], k: usize, em: i32, ctx: &Ctx<'_>) -> Option<Length> {
+    use crate::syntax::{Item, Token};
+    if crate::calc::is_math(items, k) {
+        let to_px = |v: f64, u: Unit| match compute_len(v as f32, u, em, ctx) {
+            Length::Px(x) => Some(x as f64 / PX as f64),
+            _ => None,
+        };
+        let crate::calc::Calc::Len { px, pct } = crate::calc::eval(items, k, &to_px)? else {
+            return None;
+        };
+        let (px, pct) = (to_fixed(px), to_fixed(pct));
+        return Some(match (px, pct) {
+            (v, 0) => Length::Px(v),
+            (0, p) => Length::Percent(p),
+            (v, p) => Length::Calc(v, p),
+        });
+    }
+    match items.get(k)? {
+        Item::Token(Token::Dimension(n, u)) => {
+            let unit = Unit::from_name(u)?;
+            Some(compute_len(n.value as f32, unit, em, ctx))
+        }
+        Item::Token(Token::Percentage(n)) => {
+            Some(compute_len(n.value as f32, Unit::Percent, em, ctx))
+        }
+        Item::Token(Token::Number(n)) if n.value == 0.0 => Some(Length::Px(0)),
+        _ => None,
+    }
+}
+
+/// Compute one grid longhand (its value is kept as items, see [`crate::grid`]). The keyword
+/// `auto` comes from a placement shorthand's omitted part.
+fn apply_grid(
+    s: &mut ComputedStyle,
+    p: PropId,
+    v: Value,
+    view: &SheetView<'_>,
+    em: i32,
+    ctx: &Ctx<'_>,
+) {
+    use crate::grid;
+    use PropId as P;
+    let line = |v: Value| match v {
+        Value::Kw(Kw::Auto) => Some(grid::GridLine::Auto),
+        Value::Tokens(r) => {
+            let t = view.tokens(r);
+            grid::parse_line(t, 0, t.len())
+        }
+        _ => None,
+    };
+    if matches!(
+        p,
+        P::GridRowStart | P::GridRowEnd | P::GridColumnStart | P::GridColumnEnd
+    ) {
+        if let Some(l) = line(v) {
+            match p {
+                P::GridRowStart => s.grid_row.0 = l,
+                P::GridRowEnd => s.grid_row.1 = l,
+                P::GridColumnStart => s.grid_column.0 = l,
+                _ => s.grid_column.1 = l,
+            }
+        }
+        return;
+    }
+    let Value::Tokens(r) = v else { return };
+    let t = view.tokens(r);
+    let len = |items: &[crate::syntax::Item], k: usize| grid_len(items, k, em, ctx);
+    match p {
+        P::GridTemplateColumns | P::GridTemplateRows => {
+            if let Some(list) = grid::parse_tracks(t, 0, t.len(), &len) {
+                if p == P::GridTemplateColumns {
+                    s.grid_template_columns = list;
+                } else {
+                    s.grid_template_rows = list;
+                }
+            }
+        }
+        P::GridTemplateAreas => {
+            if let Some(a) = grid::parse_areas(t, 0, t.len()) {
+                s.grid_template_areas = a.map(Arc::new);
+            }
+        }
+        P::GridAutoColumns | P::GridAutoRows => {
+            if let Some(list) = grid::parse_auto_tracks(t, 0, t.len(), &len) {
+                if p == P::GridAutoColumns {
+                    s.grid_auto_columns = list;
+                } else {
+                    s.grid_auto_rows = list;
+                }
+            }
+        }
+        P::GridAutoFlow => {
+            if let Some(f) = grid::parse_auto_flow(t, 0, t.len()) {
+                s.grid_auto_flow = f;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `justify-items` / `justify-self` keyword (no `legacy`; `left`/`right` → `start`/`end`).
+fn justify_kw(k: Kw) -> AlignItems {
+    match k {
+        Kw::Left => AlignItems::Start,
+        Kw::Right => AlignItems::End,
+        k => align_items(k),
     }
 }
 
 /// Apply one cascaded value of `p` to `s`.
 fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>, ctx: &Ctx<'_>) {
     use PropId as P;
+    let v = match v {
+        Value::Calc(r) => calc_value(p, view.tokens(r), s, ctx),
+        v => v,
+    };
     let wide = match v {
         Value::Wide(w) => Some(w),
         _ => None,
@@ -1060,8 +1318,7 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
             }
         }
         P::PaddingTop | P::PaddingRight | P::PaddingBottom | P::PaddingLeft => {
-            if let Value::Len(x, u) = v {
-                let l = compute_len(x, u, em, ctx);
+            if let Some(l) = len_value(v, em, ctx) {
                 match p {
                     P::PaddingTop => s.padding.top = l,
                     P::PaddingRight => s.padding.right = l,
@@ -1206,13 +1463,30 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
             }
         }
         P::TextIndent => {
-            if let Value::Len(x, u) = v {
-                s.text_indent = compute_len(x, u, em, ctx);
+            if let Some(l) = len_value(v, em, ctx) {
+                s.text_indent = l;
             }
         }
         P::TextDecorationLine => {
             if let Value::Deco(d) = v {
                 s.text_decoration_line = TextDecorationLine(d);
+            }
+        }
+        P::TextTransform => {
+            if let Some(k) = kw {
+                s.text_transform = match k {
+                    Kw::Uppercase => TextTransform::Uppercase,
+                    Kw::Lowercase => TextTransform::Lowercase,
+                    Kw::Capitalize => TextTransform::Capitalize,
+                    _ => TextTransform::None,
+                };
+            }
+        }
+        P::LetterSpacing => {
+            if kw == Some(Kw::Normal) {
+                s.letter_spacing = 0;
+            } else if let Some(Length::Px(v)) = len_value(v, em, ctx) {
+                s.letter_spacing = v.clamp(-MAX_LETTER_SPACING, MAX_LETTER_SPACING);
             }
         }
         P::WhiteSpace => {
@@ -1327,8 +1601,10 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
                     _ => VerticalAlign::Baseline,
                 }
             }
-            Value::Len(x, u) => {
-                s.vertical_align = VerticalAlign::Length(compute_len(x, u, em, ctx))
+            v @ (Value::Len(..) | Value::Mix(..)) => {
+                if let Some(l) = len_value(v, em, ctx) {
+                    s.vertical_align = VerticalAlign::Length(l);
+                }
             }
             _ => {}
         },
@@ -1376,10 +1652,11 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
                     _ => FlexBasis::Auto,
                 }
             }
-            Value::Len(x, u) => {
-                let l = match compute_len(x, u, em, ctx) {
-                    Length::Px(v) => Length::Px(v.max(0)),
-                    l => l,
+            v @ (Value::Len(..) | Value::Mix(..)) => {
+                let l = match len_value(v, em, ctx) {
+                    Some(Length::Px(v)) => Length::Px(v.max(0)),
+                    Some(l) => l,
+                    None => Length::Auto,
                 };
                 s.flex_basis = FlexBasis::Length(l);
             }
@@ -1434,10 +1711,10 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
         P::RowGap | P::ColumnGap => {
             let g = match v {
                 Value::Kw(Kw::Normal) => Some(Length::Auto),
-                Value::Len(x, u) => Some(match compute_len(x, u, em, ctx) {
-                    Length::Px(v) => Length::Px(v.max(0)),
+                v @ (Value::Len(..) | Value::Mix(..)) => match len_value(v, em, ctx) {
+                    Some(Length::Px(v)) => Some(Length::Px(v.max(0))),
                     l => l,
-                }),
+                },
                 _ => None,
             };
             if let Some(g) = g {
@@ -1502,6 +1779,48 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
         P::Cursor => {
             if let Some(k) = kw {
                 s.cursor = cursor_kw(k);
+            }
+        }
+        P::GridTemplateColumns
+        | P::GridTemplateRows
+        | P::GridTemplateAreas
+        | P::GridAutoColumns
+        | P::GridAutoRows
+        | P::GridAutoFlow
+        | P::GridRowStart
+        | P::GridRowEnd
+        | P::GridColumnStart
+        | P::GridColumnEnd => apply_grid(s, p, v, view, em, ctx),
+        P::BackgroundImage
+        | P::BoxShadow
+        | P::BorderTopLeftRadius
+        | P::BorderTopRightRadius
+        | P::BorderBottomRightRadius
+        | P::BorderBottomLeftRadius => apply_decor(s, p, v, view, em, ctx),
+        P::Transform | P::Translate | P::Rotate | P::Scale => {
+            use crate::transform as t;
+            let Value::Tokens(r) = v else { return };
+            let items = view.tokens(r);
+            let n = items.len();
+            let len = |items: &[crate::syntax::Item], k: usize| grid_len(items, k, em, ctx);
+            let (i, v) = match p {
+                P::Transform => (0, t::parse_transform(items, 0, n, &len)),
+                P::Translate => (1, t::parse_translate(items, 0, n, &len)),
+                P::Rotate => (2, t::parse_rotate(items, 0, n)),
+                _ => (3, t::parse_scale(items, 0, n)),
+            };
+            if let Some(v) = v {
+                s.transforms[i] = v;
+            }
+        }
+        P::JustifyItems => {
+            if let Some(k) = kw {
+                s.justify_items = justify_kw(k);
+            }
+        }
+        P::JustifySelf => {
+            if let Some(k) = kw {
+                s.justify_self = (k != Kw::Auto).then(|| justify_kw(k));
             }
         }
         P::PointerEvents => {
@@ -1772,6 +2091,58 @@ mod tests {
         };
         parent.cursor = Cursor::Pointer;
         parent.pointer_events = PointerEvents::None;
+        {
+            use crate::grid::*;
+            let one = TrackSize {
+                min: TrackBreadth::Auto,
+                max: TrackBreadth::Fr(1),
+            };
+            parent.grid_template_columns = Arc::from(vec![TrackEntry::Single(one)]);
+            parent.grid_template_rows = Arc::from(vec![TrackEntry::Single(one)]);
+            parent.grid_template_areas = Some(Arc::new(GridAreas {
+                rows: 1,
+                columns: 1,
+                areas: Arc::from(Vec::new()),
+            }));
+            parent.grid_auto_columns = Arc::from(vec![one]);
+            parent.grid_auto_rows = Arc::from(vec![one]);
+            parent.grid_auto_flow = GridAutoFlow {
+                column: true,
+                dense: true,
+            };
+            parent.grid_row = (GridLine::Line(1), GridLine::Span(2));
+            parent.grid_column = (GridLine::Line(1), GridLine::Span(2));
+            parent.justify_items = AlignItems::Center;
+            parent.justify_self = Some(AlignItems::End);
+        }
+        {
+            let mut t = crate::transform::Transform::IDENTITY;
+            t.linear[1] = 7;
+            parent.transforms = [t; 4];
+        }
+        {
+            use crate::decor::*;
+            let stops: Arc<[ColorStop]> = Arc::from(vec![
+                ColorStop {
+                    color: Rgba::new(1, 2, 3, 4),
+                    pos: None,
+                };
+                2
+            ]);
+            parent.background_image = Arc::from(vec![Some(Gradient::Linear {
+                dir: LinearDir::Angle(0),
+                stops,
+                repeating: false,
+            })]);
+            parent.box_shadow = Arc::from(vec![Shadow {
+                offset: [1, 2],
+                blur: 3,
+                spread: 4,
+                color: Rgba::new(1, 2, 3, 4),
+                inset: true,
+            }]);
+            parent.border_radius = [[Length::Px(5); 2]; 4];
+        }
         let mut child = ComputedStyle::initial();
         child.inherit_from(&parent);
         let init = ComputedStyle::initial();

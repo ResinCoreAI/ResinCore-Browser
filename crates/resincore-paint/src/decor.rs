@@ -1,0 +1,318 @@
+//! Box decorations to display items (modern-css design §5): corner radii, gradient geometry
+//! (CSS Images 3 §3) and box shadows (CSS Backgrounds 3 §7).
+//!
+//! Integer arithmetic only, like the rasterizer: angles go through the sine table of
+//! [`resincore_css::transform::sin_cos`] and lengths through an integer square root, so the
+//! items are the same on every platform.
+
+use resincore_css::Length;
+use resincore_css::decor::{BoxDecor, ColorStop, Gradient, LinearDir, RadialSize, Shadow};
+use resincore_css::transform::sin_cos;
+
+use crate::list::{GradientPaint, Item, MAX_GRADIENT_STOPS};
+use crate::types::{Rect, Rgba};
+
+fn isqrt(v: i128) -> i64 {
+    if v <= 0 {
+        return 0;
+    }
+    let mut x = (v as f64).sqrt() as i128;
+    while x * x > v {
+        x -= 1;
+    }
+    while (x + 1) * (x + 1) <= v {
+        x += 1;
+    }
+    x.min(i128::from(i64::MAX)) as i64
+}
+
+fn clamp32(v: i64) -> i32 {
+    v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+/// Largest magnitude of a resolved length (1/64 px): far beyond any page, small enough that
+/// the products below stay inside `i64`.
+const MAX_LEN: i64 = 1 << 40;
+
+/// `l` resolved against `base` (1/64 px), bounded by [`MAX_LEN`].
+fn resolve(l: Length, base: i64) -> i64 {
+    let pct = |p: i32| i128::from(base) * i128::from(p) / 6400;
+    let v = match l {
+        Length::Px(v) => i128::from(v),
+        Length::Percent(p) => pct(p),
+        Length::Calc(v, p) => i128::from(v) + pct(p),
+        Length::Auto => 0,
+    };
+    v.clamp(-i128::from(MAX_LEN), i128::from(MAX_LEN)) as i64
+}
+
+/// Used corner radii of a `w` x `h` box: `[tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y]`.
+pub(crate) fn radii(d: &BoxDecor, w: i32, h: i32) -> [i32; 8] {
+    let mut out = [0i32; 8];
+    for (i, [rx, ry]) in d.radii.iter().enumerate() {
+        out[2 * i] = clamp32(resolve(*rx, i64::from(w)).max(0));
+        out[2 * i + 1] = clamp32(resolve(*ry, i64::from(h)).max(0));
+    }
+    out
+}
+
+/// Radii of a shape grown by `by` (negative: shrunk); a zero radius stays zero.
+pub(crate) fn grow_radii(r: &[i32; 8], by: i32) -> [i32; 8] {
+    r.map(|v| {
+        if v > 0 {
+            v.saturating_add(by).max(0)
+        } else {
+            0
+        }
+    })
+}
+
+/// `r` grown by `by` on every side.
+pub(crate) fn grow(r: &Rect, by: i32) -> Rect {
+    Rect {
+        x: r.x.saturating_sub(by),
+        y: r.y.saturating_sub(by),
+        width: r.width.saturating_add(by.saturating_mul(2)).max(0),
+        height: r.height.saturating_add(by.saturating_mul(2)).max(0),
+    }
+}
+
+/// Stop positions (1/65536 of `len`) after the fixup of CSS Images 3 §3.4.3.
+fn stops(list: &[ColorStop], len: i64) -> Vec<(i32, Rgba)> {
+    let n = list.len().min(MAX_GRADIENT_STOPS);
+    let list = &list[..n];
+    let len = len.max(1);
+    let mut pos: Vec<Option<i64>> = list
+        .iter()
+        .map(|s| s.pos.map(|p| resolve(p, len).saturating_mul(65536) / len))
+        .collect();
+    if let Some(first) = pos.first_mut() {
+        first.get_or_insert(0);
+    }
+    if let Some(last) = pos.last_mut() {
+        last.get_or_insert(65536);
+    }
+    let mut max = i64::MIN;
+    for p in pos.iter_mut().flatten() {
+        max = max.max(*p);
+        *p = max;
+    }
+    let mut i = 0;
+    while i < pos.len() {
+        if pos[i].is_some() {
+            i += 1;
+            continue;
+        }
+        let a = i - 1;
+        let mut b = i;
+        while b < pos.len() && pos[b].is_none() {
+            b += 1;
+        }
+        let (pa, pb) = (
+            pos[a].unwrap_or(0),
+            pos.get(b).copied().flatten().unwrap_or(65536),
+        );
+        let gaps = (b - a) as i64;
+        for (k, p) in pos.iter_mut().enumerate().take(b).skip(i) {
+            *p = Some(pa + (pb - pa) * (k - a) as i64 / gaps);
+        }
+        i = b;
+    }
+    list.iter()
+        .zip(pos)
+        .map(|(s, p)| {
+            let c = s.color;
+            (clamp32(p.unwrap_or(0)), Rgba::new(c.r, c.g, c.b, c.a))
+        })
+        .collect()
+}
+
+/// Geometry and stops of gradient `g` over a `w` x `h` positioning area at offset `(ox, oy)`
+/// from the item's rectangle.
+pub(crate) fn gradient(g: &Gradient, w: i32, h: i32, ox: i32, oy: i32) -> Option<GradientPaint> {
+    let (w64, h64) = (i64::from(w.max(0)), i64::from(h.max(0)));
+    let (ox, oy) = (i64::from(ox), i64::from(oy));
+    match g {
+        Gradient::Linear {
+            dir,
+            stops: list,
+            repeating,
+        } => {
+            // Direction vector (any length) and the gradient line length.
+            let (dx, dy) = match *dir {
+                LinearDir::Angle(a) => {
+                    let (s, c) = sin_cos(a);
+                    (s, -c)
+                }
+                LinearDir::Corner { right, bottom } => {
+                    let sx = if right { 1 } else { -1 };
+                    let sy = if bottom { 1 } else { -1 };
+                    (sx * h64, sy * w64)
+                }
+            };
+            let norm = isqrt(i128::from(dx) * i128::from(dx) + i128::from(dy) * i128::from(dy));
+            if norm == 0 {
+                return None;
+            }
+            let len = (i128::from(w64) * i128::from(dx.abs())
+                + i128::from(h64) * i128::from(dy.abs()))
+                / i128::from(norm);
+            let len = len.clamp(0, i128::from(i32::MAX)) as i64;
+            let hx = (i128::from(dx) * i128::from(len) / 2 / i128::from(norm)) as i64;
+            let hy = (i128::from(dy) * i128::from(len) / 2 / i128::from(norm)) as i64;
+            let (cx, cy) = (ox + w64 / 2, oy + h64 / 2);
+            Some(GradientPaint {
+                radial: false,
+                geom: [
+                    clamp32(cx - hx),
+                    clamp32(cy - hy),
+                    clamp32(cx + hx),
+                    clamp32(cy + hy),
+                ],
+                repeating: *repeating,
+                stops: stops(list, len),
+            })
+        }
+        Gradient::Radial {
+            circle,
+            size,
+            at,
+            stops: list,
+            repeating,
+        } => {
+            let cx = resolve(at[0], w64);
+            let cy = resolve(at[1], h64);
+            let (near_x, far_x) = (
+                cx.abs().min((w64 - cx).abs()),
+                cx.abs().max((w64 - cx).abs()),
+            );
+            let (near_y, far_y) = (
+                cy.abs().min((h64 - cy).abs()),
+                cy.abs().max((h64 - cy).abs()),
+            );
+            // √2 in 1/65536.
+            let root2 = |v: i64| v.saturating_mul(92682) / 65536;
+            let (rx, ry) = match (size, circle) {
+                (RadialSize::ClosestSide, true) => {
+                    let r = near_x.min(near_y);
+                    (r, r)
+                }
+                (RadialSize::FarthestSide, true) => {
+                    let r = far_x.max(far_y);
+                    (r, r)
+                }
+                (RadialSize::ClosestCorner, true) => {
+                    let r = isqrt(i128::from(near_x).pow(2) + i128::from(near_y).pow(2));
+                    (r, r)
+                }
+                (RadialSize::FarthestCorner, true) => {
+                    let r = isqrt(i128::from(far_x).pow(2) + i128::from(far_y).pow(2));
+                    (r, r)
+                }
+                (RadialSize::ClosestSide, false) => (near_x, near_y),
+                (RadialSize::FarthestSide, false) => (far_x, far_y),
+                (RadialSize::ClosestCorner, false) => (root2(near_x), root2(near_y)),
+                (RadialSize::FarthestCorner, false) => (root2(far_x), root2(far_y)),
+                (RadialSize::Radii(a, b), _) => (resolve(*a, w64), resolve(*b, h64)),
+            };
+            let (rx, ry) = (rx.max(1), ry.max(1));
+            Some(GradientPaint {
+                radial: true,
+                geom: [clamp32(ox + cx), clamp32(oy + cy), clamp32(rx), clamp32(ry)],
+                repeating: *repeating,
+                stops: stops(list, rx),
+            })
+        }
+    }
+}
+
+/// The shadow item of `s` for a box with border box `bb`, radii `r` and padding box `pb`
+/// (radii `pr`).
+pub(crate) fn shadow(s: &Shadow, bb: &Rect, r: &[i32; 8], pb: &Rect, pr: &[i32; 8]) -> Item {
+    let c = s.color;
+    let color = Rgba::new(c.r, c.g, c.b, c.a);
+    let mv = |x: &Rect| Rect {
+        x: x.x.saturating_add(s.offset[0]),
+        y: x.y.saturating_add(s.offset[1]),
+        ..*x
+    };
+    if s.inset {
+        Item::Shadow {
+            shape: grow(&mv(pb), -s.spread),
+            radii: grow_radii(pr, -s.spread),
+            blur: s.blur.max(0),
+            color,
+            border_box: *pb,
+            box_radii: *pr,
+            inset: true,
+        }
+    } else {
+        Item::Shadow {
+            shape: grow(&mv(bb), s.spread),
+            radii: grow_radii(r, s.spread),
+            blur: s.blur.max(0),
+            color,
+            border_box: *bb,
+            box_radii: *r,
+            inset: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn huge_radial_center_does_not_overflow() {
+        let stop = ColorStop {
+            color: resincore_css::Rgba::new(0, 0, 0, 255),
+            pos: Some(Length::Percent(i32::MAX)),
+        };
+        let g = Gradient::Radial {
+            circle: false,
+            size: RadialSize::FarthestCorner,
+            at: [Length::Percent(i32::MAX), Length::Calc(i32::MIN, i32::MIN)],
+            stops: vec![stop; 2].into(),
+            repeating: true,
+        };
+        assert!(gradient(&g, i32::MAX, i32::MAX, i32::MIN, i32::MAX).is_some());
+        let d = BoxDecor {
+            images: vec![Some(g)].into(),
+            shadows: Vec::new().into(),
+            radii: [[Length::Percent(i32::MAX), Length::Calc(i32::MAX, i32::MAX)]; 4],
+        };
+        assert!(radii(&d, i32::MAX, i32::MAX).iter().all(|&r| r >= 0));
+    }
+
+    #[test]
+    fn sine_table() {
+        assert_eq!(sin_cos(0), (0, 65536));
+        assert_eq!(sin_cos(90 * 64), (65536, 0));
+        assert_eq!(sin_cos(180 * 64), (0, -65536));
+        let (s, c) = sin_cos(45 * 64);
+        assert!((s - 46341).abs() <= 1 && (c - 46341).abs() <= 1);
+    }
+
+    #[test]
+    fn to_bottom_spans_the_height() {
+        let g = Gradient::Linear {
+            dir: LinearDir::Angle(180 * 64),
+            stops: vec![
+                ColorStop {
+                    color: resincore_css::Rgba::new(0, 0, 0, 255),
+                    pos: None,
+                };
+                3
+            ]
+            .into(),
+            repeating: false,
+        };
+        let p = gradient(&g, 6400, 3200, 0, 0).unwrap();
+        assert_eq!(p.geom, [3200, 0, 3200, 3200]);
+        assert_eq!(
+            p.stops.iter().map(|s| s.0).collect::<Vec<_>>(),
+            vec![0, 32768, 65536]
+        );
+    }
+}

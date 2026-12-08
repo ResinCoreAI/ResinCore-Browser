@@ -1,5 +1,6 @@
 //! OS services the engine needs (phase-3 design §12.5): shared memory, a duplex byte pipe,
-//! spawning a child that inherits only the handles it is given, and the clipboard.
+//! spawning a child that inherits only the handles it is given, the clipboard, and the memory
+//! of processes and of the machine ([`memory`]).
 //!
 //! `unsafe` is allowed only in the modules named `ffi` and `shm` (ADR 0011 C.3); each exposes a
 //! safe wrapper that is the only way other crates use it. `UNSAFE.md` next to `Cargo.toml` lists
@@ -23,6 +24,7 @@ mod shm;
 pub mod clipboard;
 pub mod dirs;
 mod handle;
+pub mod memory;
 pub mod pipe;
 pub mod process;
 mod token;

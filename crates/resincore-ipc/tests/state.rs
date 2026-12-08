@@ -742,3 +742,19 @@ fn net_downloads_and_cancel() {
         Err(BadMessage::Decode(DecodeError::Truncated))
     );
 }
+
+#[test]
+fn site_cookies_come_before_the_response_of_a_document() {
+    let cookies = |req: u32| FromNet::SiteCookies {
+        req: ReqId(req),
+        has_cookies: true,
+    };
+    let mut st = NetChannelState::new();
+    assert_eq!(st.accept(&cookies(1)), Err(BadMessage::NotOwned("request")));
+    st.note_sent(&fetch(1, Destination::Document)).unwrap();
+    st.note_sent(&fetch(2, Destination::Image)).unwrap();
+    assert_eq!(st.accept(&cookies(1)), Ok(()));
+    assert!(st.accept(&cookies(2)).is_err(), "not a document");
+    st.accept(&response(1, 1)).unwrap();
+    assert!(st.accept(&cookies(1)).is_err(), "after the response");
+}
