@@ -75,6 +75,12 @@ pub trait HostHooks: Send {
     /// renderer: the animation clock). Monotonic.
     fn now(&self) -> f64;
 
+    /// The document's time origin in milliseconds since the Unix epoch
+    /// (`performance.timeOrigin`). The default is 0.
+    fn time_origin(&self) -> f64 {
+        0.0
+    }
+
     /// A console message, already formatted.
     fn console(&mut self, level: ConsoleLevel, message: &str);
 

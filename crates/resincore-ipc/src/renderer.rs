@@ -170,6 +170,9 @@ pub enum ToRenderer {
         /// The browser's monotonic clock, milliseconds.
         time_ms: u64,
     },
+    /// The delay the renderer asked for with [`FromRenderer::WakeAfter`] has passed: run the
+    /// timers that are due (ADR 0028). Sent to background tabs too, never to frozen ones.
+    Wake,
 }
 
 /// One updated tile in a frame.
@@ -256,6 +259,9 @@ pub enum FromRenderer {
     /// Whether CSS animations or transitions run and want [`ToRenderer::BeginFrame`]s; sent
     /// when it changes and in answer to every `BeginFrame` (ADR 0027).
     Animating(bool),
+    /// Send [`ToRenderer::Wake`] after this many milliseconds (the next script timer is due
+    /// then; ADR 0028), replacing an earlier request; `None` cancels it.
+    WakeAfter(Option<u32>),
 }
 
 /// Longest text naming what a reduced sandbox lacks (bytes).
@@ -335,6 +341,7 @@ wire_enum!(ToRenderer: u16 {
     16 => ImeCommit(text),
     17 => Shutdown,
     18 => BeginFrame { time_ms },
+    19 => Wake,
 });
 
 wire_enum!(FromRenderer: u16 {
@@ -351,6 +358,7 @@ wire_enum!(FromRenderer: u16 {
     11 => FormState(state),
     12 => SandboxStatus(level),
     13 => Animating(on),
+    14 => WakeAfter(ms),
 });
 
 wire_enum!(SandboxReport: u8 {
@@ -361,12 +369,12 @@ wire_enum!(SandboxReport: u8 {
 
 impl ToRenderer {
     /// Highest message id; ids run from 1 to this.
-    pub const MAX_ID: u16 = 18;
+    pub const MAX_ID: u16 = 19;
 }
 
 impl FromRenderer {
     /// Highest message id; ids run from 1 to this.
-    pub const MAX_ID: u16 = 13;
+    pub const MAX_ID: u16 = 14;
 }
 
 crate::transport::impl_message!(ToRenderer, crate::transport::Interface::Renderer);

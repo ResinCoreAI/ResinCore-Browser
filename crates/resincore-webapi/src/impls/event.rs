@@ -21,6 +21,15 @@ const CANCELED: u32 = 8;
 const STOP: u32 = 16;
 const STOP_IMMEDIATE: u32 = 32;
 const TRUSTED: u32 = 64;
+const DISPATCH: u32 = 128;
+const IN_PASSIVE: u32 = 256;
+
+/// `Event.CAPTURING_PHASE`.
+pub(crate) const CAPTURING_PHASE: u16 = 1;
+/// `Event.AT_TARGET`.
+pub(crate) const AT_TARGET: u16 = 2;
+/// `Event.BUBBLING_PHASE`.
+pub(crate) const BUBBLING_PHASE: u16 = 3;
 
 fn flags(rt: &Runtime, this: ObjRef) -> u32 {
     rt.host_slot(this, FLAGS).as_number().unwrap_or(0.0) as u32
@@ -29,6 +38,89 @@ fn flags(rt: &Runtime, this: ObjRef) -> u32 {
 fn set_flag(rt: &mut Runtime, this: ObjRef, flag: u32) {
     let f = flags(rt, this) | flag;
     rt.set_host_slot(this, FLAGS, Value::number(f64::from(f)));
+}
+
+fn clear_flag(rt: &mut Runtime, this: ObjRef, flag: u32) {
+    let f = flags(rt, this) & !flag;
+    rt.set_host_slot(this, FLAGS, Value::number(f64::from(f)));
+}
+
+/// A new event the user agent fires (`isTrusted` is true).
+pub(crate) fn new_trusted(
+    rt: &mut Runtime,
+    type_: &str,
+    bubbles: bool,
+    cancelable: bool,
+) -> Result<ObjRef, Exception> {
+    let init = EventInit {
+        bubbles,
+        cancelable,
+        composed: false,
+    };
+    let e = constructor(rt, Value::UNDEFINED, type_.to_string(), init)?;
+    set_flag(rt, e, TRUSTED);
+    Ok(e)
+}
+
+pub(crate) fn is_dispatching(rt: &Runtime, e: ObjRef) -> bool {
+    flags(rt, e) & DISPATCH != 0
+}
+
+/// Whether `e` is an `Event` made by the constructor (always initialized).
+pub(crate) fn is_initialized(rt: &Runtime, e: ObjRef) -> bool {
+    rt.host_slot(e, TYPE).as_string().is_some()
+}
+
+pub(crate) fn set_trusted(rt: &mut Runtime, e: ObjRef, trusted: bool) {
+    if trusted {
+        set_flag(rt, e, TRUSTED);
+    } else {
+        clear_flag(rt, e, TRUSTED);
+    }
+}
+
+/// Start dispatching `e` to `target`.
+pub(crate) fn begin_dispatch(rt: &mut Runtime, e: ObjRef, target: Value) {
+    set_flag(rt, e, DISPATCH);
+    rt.set_host_slot(e, TARGET, target);
+}
+
+/// The listeners of `current` are about to run in `phase`.
+pub(crate) fn set_current(rt: &mut Runtime, e: ObjRef, current: Value, phase: u16) {
+    rt.set_host_slot(e, CURRENT_TARGET, current);
+    rt.set_host_slot(e, PHASE, Value::number(f64::from(phase)));
+}
+
+/// Dispatch is over (DOM §2.9 steps 25–29).
+pub(crate) fn end_dispatch(rt: &mut Runtime, e: ObjRef) {
+    rt.set_host_slot(e, PHASE, Value::number(0.0));
+    rt.set_host_slot(e, CURRENT_TARGET, Value::NULL);
+    clear_flag(rt, e, DISPATCH | STOP | STOP_IMMEDIATE | IN_PASSIVE);
+}
+
+pub(crate) fn propagation_stopped(rt: &Runtime, e: ObjRef) -> bool {
+    flags(rt, e) & STOP != 0
+}
+
+pub(crate) fn immediate_stopped(rt: &Runtime, e: ObjRef) -> bool {
+    flags(rt, e) & STOP_IMMEDIATE != 0
+}
+
+/// A passive listener runs: `preventDefault` does nothing meanwhile.
+pub(crate) fn set_passive(rt: &mut Runtime, e: ObjRef, on: bool) {
+    if on {
+        set_flag(rt, e, IN_PASSIVE);
+    } else {
+        clear_flag(rt, e, IN_PASSIVE);
+    }
+}
+
+/// Cancel `e` if it is cancelable and no passive listener runs.
+pub(crate) fn cancel(rt: &mut Runtime, e: ObjRef) {
+    let f = flags(rt, e);
+    if f & CANCELABLE != 0 && f & IN_PASSIVE == 0 {
+        set_flag(rt, e, CANCELED);
+    }
 }
 
 pub(crate) fn constructor(
@@ -107,9 +199,7 @@ pub(crate) fn cancelable(rt: &mut Runtime, this: ObjRef) -> Result<bool, Excepti
 }
 
 pub(crate) fn prevent_default(rt: &mut Runtime, this: ObjRef) -> Result<(), Exception> {
-    if flags(rt, this) & CANCELABLE != 0 {
-        set_flag(rt, this, CANCELED);
-    }
+    cancel(rt, this);
     Ok(())
 }
 

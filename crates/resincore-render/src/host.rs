@@ -21,12 +21,15 @@
 //! `Frame` is not written again until the browser lists it in `TilesReleased`.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use resincore_common::atoms;
-use resincore_dom::{Document, NodeKind};
+use resincore_dom::{Document, NodeId, NodeKind};
 use resincore_gfx::Canvas;
-use resincore_html::{ByteInput, ParseOptions};
+use resincore_html::{
+    ByteInput, DocumentParser, ParseOptions, ParseStep, Preload, ScriptKind, preload_scan,
+    script_kind,
+};
 use resincore_ipc::codec::{BoundedString, BoundedVec};
 use resincore_ipc::renderer::{
     Bytes, FromRenderer, IpcUrl, MAX_FORM_BODY, MAX_FORM_STATE, MAX_TILES, MAX_TITLE,
@@ -37,7 +40,9 @@ use resincore_ipc::types::{
     ReqId, ResourceKind, ShmId, TileId, WheelMode,
 };
 use resincore_url::Url;
+use resincore_webapi::{ConsoleLevel, DocumentInfo, EventTarget, NavigatorInfo, ReadyState};
 
+use crate::event_loop::EventLoop;
 use crate::output::PageOutput;
 use crate::page::{Page, PxRect, Viewport};
 use crate::sheets::{self, ResourceLoader};
@@ -55,6 +60,10 @@ pub const MAX_STYLESHEET_BYTES: usize = 4 << 20;
 pub const MAX_OUTSTANDING: usize = 512;
 /// Pixels scrolled per wheel line ([`WheelMode::Line`], one line = 64 units).
 pub const LINE_PX: i64 = 18;
+/// Largest external script kept (bytes; a larger one fails like a network error).
+pub const MAX_SCRIPT_BYTES: usize = 16 << 20;
+/// Most external scripts one document loads.
+pub const MAX_SCRIPTS: usize = 512;
 
 /// Host-owned state of a page: the root scroll offset and the lifecycle state.
 #[derive(Debug, Default)]
@@ -157,6 +166,108 @@ enum Pending {
     Sheet { nav: NavId, index: usize },
     /// A request of the page, under the page's own id.
     Page(ReqId),
+    /// External script `index` of navigation `nav` (WP-W1).
+    Script { nav: NavId, index: usize },
+}
+
+/// An external script being fetched.
+#[derive(Debug)]
+struct ScriptFetch {
+    url: String,
+    /// The source once it arrived (taken when it runs).
+    text: Option<String>,
+    done: bool,
+    /// A `<script>` element uses it (a preload nobody used yet is unclaimed).
+    claimed: bool,
+}
+
+/// The scripts of one navigation and its event loop (phase-4 design §10, WP-W1).
+struct Scripting {
+    nav: NavId,
+    base: Option<Url>,
+    js: EventLoop,
+    fetches: Vec<ScriptFetch>,
+    /// The parser waits for this script.
+    blocking: Option<usize>,
+    /// `defer` scripts, run in order after parsing.
+    deferred: VecDeque<usize>,
+    /// `async` scripts, run as they arrive.
+    asyncs: Vec<usize>,
+    /// `DOMContentLoaded` was fired.
+    dcl: bool,
+    /// `load` was fired.
+    loaded: bool,
+}
+
+impl Scripting {
+    fn new(nav: NavId, meta: &ResponseMeta) -> Scripting {
+        let url = meta.url.as_str();
+        let mut js = EventLoop::new(DocumentInfo {
+            url: url.to_owned(),
+            charset: "UTF-8".into(),
+            content_type: if meta.mime.as_str().is_empty() {
+                "text/html".into()
+            } else {
+                meta.mime.as_str().to_owned()
+            },
+        });
+        js.set_navigator(navigator_info());
+        Scripting {
+            nav,
+            base: Url::parse(url).ok(),
+            js,
+            fetches: Vec::new(),
+            blocking: None,
+            deferred: VecDeque::new(),
+            asyncs: Vec::new(),
+            dcl: false,
+            loaded: false,
+        }
+    }
+
+    /// Run fetched script `index` (a failed fetch runs nothing).
+    fn run_fetched(&mut self, doc: &mut Document, index: usize) {
+        let text = self.fetches.get_mut(index).and_then(|f| f.text.take());
+        if let Some(text) = text {
+            self.js.run_script(doc, &text);
+        }
+    }
+
+    /// Run the `async` scripts that arrived.
+    fn run_asyncs(&mut self, doc: &mut Document) {
+        let fetches = &self.fetches;
+        let (ready, waiting): (Vec<usize>, Vec<usize>) = self
+            .asyncs
+            .iter()
+            .partition(|&&i| fetches.get(i).is_none_or(|f| f.done));
+        self.asyncs = waiting;
+        for i in ready {
+            self.run_fetched(doc, i);
+        }
+    }
+}
+
+/// What `navigator` reports in this renderer.
+fn navigator_info() -> NavigatorInfo {
+    let platform = if cfg!(target_os = "windows") {
+        "Win32"
+    } else if cfg!(target_os = "macos") {
+        "MacIntel"
+    } else {
+        "Linux x86_64"
+    };
+    NavigatorInfo {
+        platform: platform.into(),
+        hardware_concurrency: std::thread::available_parallelism()
+            .map_or(1, |n| u32::try_from(n.get()).unwrap_or(1).min(64)),
+        ..NavigatorInfo::default()
+    }
+}
+
+/// `href` against `base`, if it is a URL this renderer may ask for.
+fn resolve(base: Option<&Url>, href: &str) -> Option<Url> {
+    base.and_then(|u| u.join(href).ok())
+        .filter(|u| matches!(u.scheme(), "http" | "https" | "file") && u.as_str().len() <= 8192)
 }
 
 /// A linked style sheet being loaded.
@@ -173,9 +284,22 @@ struct Loading {
     meta: ResponseMeta,
     body: BodyId,
     bytes: Vec<u8>,
-    /// Parsed at `BodyEnd`.
+    /// The parse, from `BodyEnd` until it finishes (it pauses at scripts).
+    parser: Option<DocumentParser>,
+    /// The parsed document.
     doc: Option<Document>,
     sheets: Vec<Sheet>,
+    js: Scripting,
+}
+
+/// The scripting state and the document of a navigation that is loading.
+fn loading_parts(l: &mut Loading) -> Option<(&mut Scripting, &mut Document)> {
+    let doc = match (l.parser.as_mut(), l.doc.as_mut()) {
+        (Some(p), _) => p.document_mut(),
+        (None, Some(d)) => d,
+        (None, None) => return None,
+    };
+    Some((&mut l.js, doc))
 }
 
 /// Records the `href` of every linked style sheet [`sheets::collect`] asks for.
@@ -231,6 +355,12 @@ pub struct RendererHost {
     next_req: u32,
     requests: BTreeMap<ReqId, Pending>,
     stats: HostStats,
+    /// The committed page's scripts and event loop.
+    js: Option<Scripting>,
+    /// The timer wake last reported with `WakeAfter` (which loop, due time), ADR 0028.
+    wake_sent: Option<(bool, u64)>,
+    /// The title last sent.
+    title: String,
 }
 
 impl std::fmt::Debug for RendererHost {
@@ -267,7 +397,15 @@ impl RendererHost {
             next_req: 1,
             requests: BTreeMap::new(),
             stats: HostStats::default(),
+            js: None,
+            wake_sent: None,
+            title: String::new(),
         }
+    }
+
+    /// The committed page's event loop (it has a realm only if a script ran).
+    pub fn event_loop(&mut self) -> Option<&mut EventLoop> {
+        self.js.as_mut().map(|s| &mut s.js)
     }
 
     /// The committed page, if any.
@@ -319,13 +457,17 @@ impl RendererHost {
                 }
             }
             ToRenderer::Navigate { nav, meta, body } => {
+                let mut js = Scripting::new(nav, &meta);
+                js.js.set_background(self.lifecycle != Lifecycle::Active);
                 self.loading = Some(Loading {
                     nav,
                     meta,
                     body,
                     bytes: Vec::new(),
+                    parser: None,
                     doc: None,
                     sheets: Vec::new(),
+                    js,
                 });
             }
             ToRenderer::BodyChunk { body, bytes } => {
@@ -334,7 +476,7 @@ impl RendererHost {
                     Bytes::Shared { shm, len } => mem.take_bytes(shm, len),
                 };
                 if let (Some(l), Some(data)) = (self.loading.as_mut(), data) {
-                    if l.body == body && l.doc.is_none() {
+                    if l.body == body && l.doc.is_none() && l.parser.is_none() {
                         let room = MAX_DOCUMENT_BYTES.saturating_sub(l.bytes.len());
                         l.bytes.extend_from_slice(&data[..data.len().min(room)]);
                     }
@@ -344,17 +486,30 @@ impl RendererHost {
                 if self
                     .loading
                     .as_ref()
-                    .is_some_and(|l| l.body == body && l.doc.is_none())
+                    .is_some_and(|l| l.body == body && l.doc.is_none() && l.parser.is_none())
                 {
                     self.parse_and_request(&mut out);
                 }
             }
-            ToRenderer::ResourceData { req, bytes, .. } => {
+            ToRenderer::ResourceData { req, bytes, meta } => {
                 let data = match bytes {
                     Bytes::Inline(v) => Some(v.into_vec()),
                     Bytes::Shared { shm, len } => mem.take_bytes(shm, len),
                 };
-                let result = data.ok_or(ResourceError::Network);
+                // Fetch "should response to request be blocked due to its MIME type?" for
+                // scripts (the network's ORB checks it too).
+                let mime = meta.mime.as_str().to_ascii_lowercase();
+                let not_script = ["image/", "audio/", "video/"]
+                    .iter()
+                    .any(|p| mime.starts_with(p))
+                    || mime == "text/csv";
+                let blocked =
+                    not_script && matches!(self.requests.get(&req), Some(Pending::Script { .. }));
+                let result = data.filter(|_| !blocked).ok_or(if blocked {
+                    ResourceError::Blocked
+                } else {
+                    ResourceError::Network
+                });
                 self.resource(req, result, &mut out);
             }
             ToRenderer::ResourceFailed { req, error } => self.resource(req, Err(error), &mut out),
@@ -406,9 +561,28 @@ impl RendererHost {
             }
             ToRenderer::BeginFrame { time_ms } => {
                 begin_frame = true;
+                if self.lifecycle == Lifecycle::Active {
+                    self.on_page(&mut out, |s, d| s.js.run_animation_frame(d));
+                }
                 if let Some(p) = self.page.as_mut() {
                     if p.advance_animations(time_ms) {
                         self.invalidate();
+                    }
+                }
+            }
+            ToRenderer::Wake => {
+                // The browser forgot the wake it sent; the timer reported is due by its
+                // clock.
+                let sent = self.wake_sent.take();
+                if self.lifecycle != Lifecycle::Frozen {
+                    let until =
+                        |loading: bool| sent.and_then(|(l, due)| (l == loading).then_some(due));
+                    let page_until = until(false);
+                    self.on_page(&mut out, |s, d| {
+                        s.js.run_timers(d, page_until);
+                    });
+                    if let Some((s, d)) = self.loading.as_mut().and_then(loading_parts) {
+                        s.js.run_timers(d, until(true));
                     }
                 }
             }
@@ -416,14 +590,18 @@ impl RendererHost {
                 self.shut_down = true;
                 self.page = None;
                 self.loading = None;
+                self.js = None;
                 self.requests.clear();
                 return out;
             }
         }
         self.maybe_frame(mem, &mut out);
+        self.report_wake(&mut out);
         // Every `BeginFrame` is answered, so the browser knows when to send the next one.
-        let animating =
-            self.page.as_ref().is_some_and(Page::animating) && self.lifecycle == Lifecycle::Active;
+        // Waiting animation-frame callbacks ride on the same frames (ADR 0028).
+        let frames = self.js.as_ref().is_some_and(|s| s.js.wants_frame());
+        let animating = self.page.as_ref().is_some_and(|p| p.animating() || frames)
+            && self.lifecycle == Lifecycle::Active;
         if begin_frame || animating != self.animating {
             self.animating = animating;
             out.push(FromRenderer::Animating(animating));
@@ -431,48 +609,341 @@ impl RendererHost {
         out
     }
 
-    /// Parse the finished body, then ask for its linked style sheets (or commit at once).
+    /// The body is complete: start the parse (HTML pauses at scripts), ask early for the
+    /// scripts and style sheets the preload scanner finds, and run until the first wait.
     fn parse_and_request(&mut self, out: &mut Vec<FromRenderer>) {
         let Some(l) = self.loading.as_mut() else {
             return;
         };
         let bytes = std::mem::take(&mut l.bytes);
         let url = Url::parse(l.meta.url.as_str()).ok();
-        let doc = parse_document(&bytes, &l.meta, url.as_ref());
-        let recorder = Recorder::default();
-        sheets::collect(&doc, &recorder);
-        l.doc = Some(doc);
-        let hrefs = recorder.0.into_inner();
-        let nav = l.nav;
-        let mut wanted = Vec::new();
-        for href in hrefs {
-            let target = url.as_ref().and_then(|u| u.join(&href).ok()).filter(|u| {
-                matches!(u.scheme(), "http" | "https" | "file") && u.as_str().len() <= 8192
-            });
-            l.sheets.push(Sheet {
-                href,
-                text: None,
-                done: target.is_none(),
-            });
-            if let Some(t) = target {
-                wanted.push((l.sheets.len() - 1, t));
+        let mime = l.meta.mime.as_str();
+        if !(mime.is_empty() || mime == "text/html" || mime == "application/xhtml+xml") {
+            l.doc = Some(parse_document(&bytes, &l.meta, url.as_ref()));
+            self.request_document_sheets(out);
+            self.finish_loading(out);
+            return;
+        }
+        let opts = ParseOptions {
+            scripting: true,
+            ..ParseOptions::default()
+        };
+        let parser = DocumentParser::new(
+            &ByteInput {
+                bytes: &bytes,
+                override_label: None,
+                transport_label: l.meta.charset.as_ref().map(|c| c.as_str().as_bytes()),
+                host: url.as_ref().and_then(Url::host_str),
+                locale: None,
+            },
+            &opts,
+        );
+        let preloads = preload_scan(parser.text());
+        l.js.js.set_document_charset(parser.encoding().name());
+        l.parser = Some(parser);
+        for p in preloads {
+            match p {
+                Preload::Script { src, module: false } => {
+                    if let Some(u) = resolve(url.as_ref(), &src) {
+                        self.fetch_script(u, false, out);
+                    }
+                }
+                Preload::Script { module: true, .. } => {}
+                Preload::Stylesheet { href } => self.request_sheet(href, out),
             }
         }
-        for (index, target) in wanted {
-            match self.new_request(Pending::Sheet { nav, index }) {
-                Some(req) => out.push(FromRenderer::RequestResource {
-                    req,
-                    url: BoundedString::truncated(target.as_str()),
-                    kind: ResourceKind::Stylesheet,
-                }),
-                None => {
-                    if let Some(s) = self.loading.as_mut().and_then(|l| l.sheets.get_mut(index)) {
-                        s.done = true;
-                    }
+        self.pump(out);
+    }
+
+    /// Ask for style sheet `href` (as written) of the loading document unless it was asked
+    /// for already.
+    fn request_sheet(&mut self, href: String, out: &mut Vec<FromRenderer>) {
+        let Some(l) = self.loading.as_mut() else {
+            return;
+        };
+        if l.sheets.len() >= sheets::MAX_SHEETS || l.sheets.iter().any(|s| s.href == href) {
+            return;
+        }
+        let target = resolve(l.js.base.as_ref(), &href);
+        let nav = l.nav;
+        l.sheets.push(Sheet {
+            href,
+            text: None,
+            done: target.is_none(),
+        });
+        let index = l.sheets.len() - 1;
+        let Some(target) = target else {
+            return;
+        };
+        match self.new_request(Pending::Sheet { nav, index }) {
+            Some(req) => out.push(FromRenderer::RequestResource {
+                req,
+                url: BoundedString::truncated(target.as_str()),
+                kind: ResourceKind::Stylesheet,
+            }),
+            None => {
+                if let Some(s) = self.loading.as_mut().and_then(|l| l.sheets.get_mut(index)) {
+                    s.done = true;
                 }
             }
         }
+    }
+
+    /// Ask for the linked style sheets of the parsed document the preload scanner missed.
+    fn request_document_sheets(&mut self, out: &mut Vec<FromRenderer>) {
+        let Some(doc) = self.loading.as_ref().and_then(|l| l.doc.as_ref()) else {
+            return;
+        };
+        let recorder = Recorder::default();
+        sheets::collect(doc, &recorder);
+        for href in recorder.0.into_inner() {
+            self.request_sheet(href, out);
+        }
+    }
+
+    /// Fetch script `url` for the loading document. A `<script>` element (`claim`) takes a
+    /// preloaded fetch of the same URL if one is unused. Returns the fetch's index.
+    fn fetch_script(
+        &mut self,
+        url: Url,
+        claim: bool,
+        out: &mut Vec<FromRenderer>,
+    ) -> Option<usize> {
+        let l = self.loading.as_mut()?;
+        let s = &mut l.js;
+        if claim {
+            if let Some(f) = s
+                .fetches
+                .iter_mut()
+                .position(|f| !f.claimed && f.url == url.as_str())
+            {
+                if let Some(x) = s.fetches.get_mut(f) {
+                    x.claimed = true;
+                }
+                return Some(f);
+            }
+        }
+        if s.fetches.len() >= MAX_SCRIPTS {
+            s.js.log(ConsoleLevel::Warn, "too many scripts: some were not loaded");
+            return None;
+        }
+        s.fetches.push(ScriptFetch {
+            url: url.as_str().to_owned(),
+            text: None,
+            done: false,
+            claimed: claim,
+        });
+        let index = s.fetches.len() - 1;
+        let nav = s.nav;
+        match self.new_request(Pending::Script { nav, index }) {
+            Some(req) => out.push(FromRenderer::RequestResource {
+                req,
+                url: BoundedString::truncated(url.as_str()),
+                kind: ResourceKind::Script,
+            }),
+            None => {
+                if let Some(f) = self
+                    .loading
+                    .as_mut()
+                    .and_then(|l| l.js.fetches.get_mut(index))
+                {
+                    f.done = true;
+                }
+            }
+        }
+        Some(index)
+    }
+
+    /// Run the parser until it waits for a script or finishes (HTML §13.2.6.4.4 "an end tag
+    /// whose tag name is script"); then the steps after parsing.
+    fn pump(&mut self, out: &mut Vec<FromRenderer>) {
+        loop {
+            let Some(l) = self.loading.as_mut() else {
+                return;
+            };
+            if let Some(i) = l.js.blocking {
+                if !l.js.fetches.get(i).is_none_or(|f| f.done) {
+                    // Wait for the script; its arrival calls `pump` again.
+                    return;
+                }
+                l.js.blocking = None;
+                if let Some((s, d)) = loading_parts(l) {
+                    s.run_fetched(d, i);
+                }
+                continue;
+            }
+            let Some(parser) = l.parser.as_mut() else {
+                break;
+            };
+            match parser.run() {
+                ParseStep::Script(node) => self.prepare_script(node, out),
+                ParseStep::Done => {
+                    if let Some(parser) = l.parser.take() {
+                        let o = parser.finish();
+                        l.js.js.set_document_charset(o.encoding.name());
+                        l.doc = Some(o.document);
+                    }
+                    self.request_document_sheets(out);
+                    break;
+                }
+            }
+        }
+        self.finish_loading(out);
+    }
+
+    /// The parser reached the end of `<script>` `node` (HTML §4.12.1.1 "prepare the script
+    /// element", for parser-inserted classic scripts).
+    fn prepare_script(&mut self, node: NodeId, out: &mut Vec<FromRenderer>) {
+        let Some(l) = self.loading.as_mut() else {
+            return;
+        };
+        let Some(parser) = l.parser.as_ref() else {
+            return;
+        };
+        let Some(n) = parser.document().get(node) else {
+            return;
+        };
+        let kind = script_kind(n.attr(atoms::TYPE), n.attr(atoms::LANGUAGE));
+        let src = n.attr(atoms::SRC).map(str::to_owned);
+        let is_async = n.attr(atoms::ASYNC).is_some();
+        let defer = n.attr(atoms::DEFER).is_some();
+        let mut inline = String::new();
+        if src.is_none() {
+            for c in n.children() {
+                if c.kind() == NodeKind::Text {
+                    inline.push_str(c.text().unwrap_or(""));
+                }
+            }
+        }
+        match kind {
+            // A data block.
+            None => return,
+            Some(ScriptKind::Module) => {
+                l.js.js.log(
+                    ConsoleLevel::Warn,
+                    "module scripts are not supported yet; one was skipped",
+                );
+                return;
+            }
+            Some(ScriptKind::Classic) => {}
+        }
+        let Some(src) = src else {
+            if let Some((s, d)) = loading_parts(l) {
+                s.js.run_script(d, &inline);
+            }
+            return;
+        };
+        // An empty `src` is an error (the `error` event is W2), not the page itself.
+        let Some(url) = (!src.trim().is_empty())
+            .then(|| resolve(l.js.base.as_ref(), &src))
+            .flatten()
+        else {
+            return;
+        };
+        let Some(index) = self.fetch_script(url, true, out) else {
+            return;
+        };
+        let Some(l) = self.loading.as_mut() else {
+            return;
+        };
+        if is_async {
+            l.js.asyncs.push(index);
+        } else if defer {
+            l.js.deferred.push_back(index);
+        } else {
+            l.js.blocking = Some(index);
+        }
+    }
+
+    /// After parsing: the `defer` scripts in order, `DOMContentLoaded`, then the commit.
+    fn finish_loading(&mut self, out: &mut Vec<FromRenderer>) {
+        let Some(l) = self.loading.as_mut() else {
+            return;
+        };
+        if l.parser.is_some() {
+            return;
+        }
+        let Some((s, d)) = loading_parts(l) else {
+            return;
+        };
+        s.run_asyncs(d);
+        while let Some(&i) = s.deferred.front() {
+            if !s.fetches.get(i).is_none_or(|f| f.done) {
+                return;
+            }
+            s.deferred.pop_front();
+            s.run_fetched(d, i);
+        }
+        if !s.dcl {
+            s.dcl = true;
+            s.js.set_ready_state(ReadyState::Interactive);
+            s.js.fire_event(d, EventTarget::Document, "DOMContentLoaded", true, false);
+        }
         self.commit_if_ready(out);
+    }
+
+    /// Fire `load` once the page committed and its `async` scripts ran.
+    fn maybe_load(&mut self, out: &mut Vec<FromRenderer>) {
+        if self
+            .js
+            .as_ref()
+            .is_none_or(|s| s.loaded || !s.dcl || !s.asyncs.is_empty())
+        {
+            return;
+        }
+        self.on_page(out, |s, d| {
+            s.loaded = true;
+            s.js.set_ready_state(ReadyState::Complete);
+            s.js.fire_event(d, EventTarget::Window, "load", false, false);
+        });
+    }
+
+    /// Run `f` with the committed page's scripts and document; if the document changed,
+    /// restyle and lay it out again (and pick up new images and a new title).
+    fn on_page(
+        &mut self,
+        out: &mut Vec<FromRenderer>,
+        f: impl FnOnce(&mut Scripting, &mut Document),
+    ) {
+        let (Some(s), Some(p)) = (self.js.as_mut(), self.page.as_mut()) else {
+            return;
+        };
+        let version = p.doc.version();
+        f(s, &mut p.doc);
+        if p.doc.version() == version {
+            return;
+        }
+        p.restyle();
+        let title = document_title(&p.doc);
+        let outputs = p.pending_resources();
+        if title != self.title {
+            out.push(FromRenderer::TitleChanged(BoundedString::truncated(&title)));
+            self.title = title;
+        }
+        self.invalidate();
+        self.outputs(outputs, out);
+    }
+
+    /// Tell the browser when the next timer is due (`WakeAfter`, ADR 0028), when that
+    /// changed.
+    fn report_wake(&mut self, out: &mut Vec<FromRenderer>) {
+        let page = self
+            .js
+            .as_ref()
+            .and_then(|s| Some((false, s.js.next_due_us()?, s.js.next_wake_ms()?)));
+        let loading = self
+            .loading
+            .as_ref()
+            .and_then(|l| Some((true, l.js.js.next_due_us()?, l.js.js.next_wake_ms()?)));
+        let next = match (page, loading) {
+            (Some(a), Some(b)) => Some(if b.2 < a.2 { b } else { a }),
+            (a, b) => a.or(b),
+        };
+        let key = next.map(|(which, due, _)| (which, due));
+        if key != self.wake_sent {
+            self.wake_sent = key;
+            out.push(FromRenderer::WakeAfter(next.map(|n| n.2)));
+        }
     }
 
     fn new_request(&mut self, what: Pending) -> Option<ReqId> {
@@ -492,6 +963,13 @@ impl RendererHost {
         self.lifecycle = state;
         if let Some(p) = self.page.as_mut() {
             p.set_lifecycle(state);
+        }
+        let background = state != Lifecycle::Active;
+        if let Some(s) = self.js.as_mut() {
+            s.js.set_background(background);
+        }
+        if let Some(l) = self.loading.as_mut() {
+            l.js.js.set_background(background);
         }
         if state == Lifecycle::Frozen && was != Lifecycle::Frozen {
             if let Some(p) = self.page.as_mut() {
@@ -517,7 +995,7 @@ impl RendererHost {
         let ready = self
             .loading
             .as_ref()
-            .is_some_and(|l| l.doc.is_some() && l.sheets.iter().all(|s| s.done));
+            .is_some_and(|l| l.doc.is_some() && l.js.dcl && l.sheets.iter().all(|s| s.done));
         if !ready {
             return;
         }
@@ -529,7 +1007,7 @@ impl RendererHost {
         };
         // Requests of the previous page are answered into nothing from now on.
         self.requests
-            .retain(|_, p| matches!(p, Pending::Sheet { .. }));
+            .retain(|_, p| matches!(p, Pending::Sheet { .. } | Pending::Script { .. }));
         let title = document_title(&doc);
         let opts = LoadOptions {
             loader: &Loaded(&l.sheets),
@@ -546,6 +1024,7 @@ impl RendererHost {
         // Relative `<img src>` resolves against the document's final URL.
         page.set_image_base_url(l.meta.url.as_str());
         self.page = Some(page);
+        self.js = Some(l.js);
         self.url = Url::parse(l.meta.url.as_str()).ok();
         self.invalidate();
         self.stats.commits += 1;
@@ -554,10 +1033,12 @@ impl RendererHost {
             url: l.meta.url,
             title: BoundedString::truncated(&title),
         });
+        self.title = title;
         if let Some(p) = self.page.as_mut() {
             let outputs = p.pending_resources();
             self.outputs(outputs, out);
         }
+        self.maybe_load(out);
     }
 
     fn resource(
@@ -590,6 +1071,32 @@ impl RendererHost {
                 if let Some(p) = self.page.as_mut() {
                     let outputs = p.resource_arrived(page_req, result.as_deref().map_err(|e| *e));
                     self.outputs(outputs, out);
+                }
+            }
+            Pending::Script { nav, index } => {
+                let text = result
+                    .ok()
+                    .filter(|b| b.len() <= MAX_SCRIPT_BYTES)
+                    .map(|b| {
+                        let t = String::from_utf8_lossy(&b);
+                        t.strip_prefix('\u{FEFF}').unwrap_or(&t).to_owned()
+                    });
+                let set = |s: &mut Scripting| {
+                    if let Some(f) = s.fetches.get_mut(index) {
+                        f.done = true;
+                        f.text = text;
+                    }
+                };
+                if let Some(l) = self.loading.as_mut().filter(|l| l.nav == nav) {
+                    set(&mut l.js);
+                    if let Some((s, d)) = loading_parts(l) {
+                        s.run_asyncs(d);
+                    }
+                    self.pump(out);
+                } else if let Some(s) = self.js.as_mut().filter(|s| s.nav == nav) {
+                    set(s);
+                    self.on_page(out, |s, d| s.run_asyncs(d));
+                    self.maybe_load(out);
                 }
             }
         }
@@ -1572,6 +2079,186 @@ mod tests {
                 &mem
             )
             .is_empty()
+        );
+    }
+
+    /// The answer to script request `req`.
+    fn script_data(req: ReqId, src: &str) -> ToRenderer {
+        ToRenderer::ResourceData {
+            req,
+            meta: ResponseMeta {
+                status: 200,
+                url: IpcUrl::new("https://a.test/x.js").unwrap_or_default(),
+                mime: BoundedString::truncated("text/javascript"),
+                charset: None,
+            },
+            bytes: Bytes::Inline(BoundedVec::new(src.as_bytes().to_vec()).unwrap_or_default()),
+        }
+    }
+
+    fn script_requests(out: &[FromRenderer]) -> Vec<(ReqId, String)> {
+        out.iter()
+            .filter_map(|m| match m {
+                FromRenderer::RequestResource {
+                    req,
+                    url,
+                    kind: ResourceKind::Script,
+                } => Some((*req, url.as_str().to_owned())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Evaluate `src` in the committed page's realm.
+    fn page_eval(host: &mut RendererHost, src: &str) -> String {
+        let (Some(s), Some(p)) = (host.js.as_mut(), host.page.as_mut()) else {
+            return String::new();
+        };
+        s.js.with_document(&mut p.doc, |r| match r.eval(src) {
+            Ok(v) => r.runtime().display(v),
+            Err(e) => format!("{e:?}"),
+        })
+        .unwrap_or_default()
+    }
+
+    #[test]
+    fn static_pages_make_no_realm() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let out = navigate(
+            &mut host,
+            &mem,
+            "https://a.test/",
+            "<p>static<script type=application/json>{\"a\":1}</script>",
+        );
+        assert!(
+            out.iter()
+                .any(|m| matches!(m, FromRenderer::DidCommitNavigation { .. }))
+        );
+        assert!(!out.iter().any(|m| matches!(m, FromRenderer::WakeAfter(_))));
+        assert!(host.event_loop().is_some_and(|l| !l.has_realm()));
+    }
+
+    #[test]
+    fn scripts_run_in_spec_order() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let html = "<!doctype html><title>t</title>\
+            <script>var log = ['inline1:' + document.readyState];\
+              document.addEventListener('DOMContentLoaded', function () { log.push('dcl'); });\
+              window.addEventListener('load', function () { log.push('load:' + document.readyState); });</script>\
+            <script defer src=d.js></script>\
+            <script async src=a.js></script>\
+            <script src=b.js></script>\
+            <script>log.push('inline2:' + (typeof fromB))</script>\
+            <script type=module>log.push('module')</script>\
+            <p id=x>body</p>";
+        let out = navigate(&mut host, &mem, "https://a.test/", html);
+        // The preload scanner asked for all three before the parser reached them.
+        let reqs = script_requests(&out);
+        let urls: Vec<&str> = reqs.iter().map(|(_, u)| u.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://a.test/d.js",
+                "https://a.test/a.js",
+                "https://a.test/b.js"
+            ]
+        );
+        assert!(
+            !out.iter()
+                .any(|m| matches!(m, FromRenderer::DidCommitNavigation { .. }))
+        );
+        // The deferred one arrives first but waits for parsing.
+        host.handle(
+            script_data(
+                reqs[0].0,
+                "log.push('defer:' + !!document.getElementById('x'))",
+            ),
+            &mem,
+        );
+        let out = host.handle(
+            script_data(reqs[2].0, "var fromB = 1; log.push('blocking')"),
+            &mem,
+        );
+        assert!(
+            out.iter()
+                .any(|m| matches!(m, FromRenderer::DidCommitNavigation { .. }))
+        );
+        // `load` waits for the async script.
+        assert_eq!(
+            page_eval(&mut host, "log.join()"),
+            "inline1:loading,blocking,inline2:number,defer:true,dcl"
+        );
+        host.handle(script_data(reqs[1].0, "log.push('async')"), &mem);
+        assert_eq!(
+            page_eval(&mut host, "log.join()"),
+            "inline1:loading,blocking,inline2:number,defer:true,dcl,async,load:complete"
+        );
+        let console = host.event_loop().map(|l| l.console()).unwrap_or_default();
+        assert!(
+            console
+                .iter()
+                .any(|(l, m)| *l == ConsoleLevel::Warn && m.contains("module"))
+        );
+    }
+
+    #[test]
+    fn timers_wake_the_renderer_and_mutations_relayout() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let html = "<title id=t>before</title><p id=x>a</p>\
+            <script>setTimeout(function () {\
+              document.getElementById('t').textContent = 'after';\
+              document.getElementById('x').textContent = 'a much longer paragraph than before';\
+            }, 0)</script>";
+        let out = navigate(&mut host, &mem, "https://a.test/", html);
+        assert!(
+            matches!(
+                out.iter().find(|m| matches!(m, FromRenderer::WakeAfter(_))),
+                Some(FromRenderer::WakeAfter(Some(0)))
+            ),
+            "{out:?}"
+        );
+        let out = host.handle(ToRenderer::Wake, &mem);
+        assert!(
+            out.iter()
+                .any(|m| matches!(m, FromRenderer::TitleChanged(t) if t.as_str() == "after")),
+            "{out:?}"
+        );
+        assert!(out.iter().any(|m| matches!(m, FromRenderer::Frame { .. })));
+        // The browser forgot the wake it sent; nothing else waits.
+        assert!(!out.iter().any(|m| matches!(m, FromRenderer::WakeAfter(_))));
+        assert_eq!(host.event_loop().map(|l| l.stats().timers), Some(1));
+    }
+
+    #[test]
+    fn animation_frames_ride_begin_frame() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let html = "<script>var frames = 0; function f(t) { if (++frames < 2) requestAnimationFrame(f); }\
+            requestAnimationFrame(f);</script>";
+        let out = navigate(&mut host, &mem, "https://a.test/", html);
+        assert!(
+            matches!(out.last(), Some(FromRenderer::Animating(true))),
+            "{out:?}"
+        );
+        let out = host.handle(ToRenderer::BeginFrame { time_ms: 16 }, &mem);
+        assert!(matches!(out.last(), Some(FromRenderer::Animating(true))));
+        let out = host.handle(ToRenderer::BeginFrame { time_ms: 32 }, &mem);
+        assert!(matches!(out.last(), Some(FromRenderer::Animating(false))));
+        assert_eq!(page_eval(&mut host, "frames"), "2");
+        // Background pages get no frames.
+        host.handle(ToRenderer::SetLifecycle(Lifecycle::Background), &mem);
+        page_eval(&mut host, "requestAnimationFrame(f)");
+        let out = host.handle(ToRenderer::ScrollTo(IpcPoint { x: 0, y: 0 }), &mem);
+        assert!(
+            !out.iter()
+                .any(|m| matches!(m, FromRenderer::Animating(true)))
         );
     }
 }

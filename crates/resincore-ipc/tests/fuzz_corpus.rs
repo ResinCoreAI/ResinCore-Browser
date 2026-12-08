@@ -221,5 +221,6 @@ fn stories_are_accepted_step_by_step() {
         |m| st.borrow_mut().accept(m).is_ok(),
     );
     assert!(n > 8);
-    assert_eq!(st.borrow().pending(), 3);
+    // One sample fetch per destination (six); the story ends two of them.
+    assert_eq!(st.borrow().pending(), 4);
 }

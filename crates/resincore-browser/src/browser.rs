@@ -371,6 +371,8 @@ struct Channel {
     animating: bool,
     /// A `BeginFrame` was sent and not answered yet: at most one is in flight.
     frame_pending: bool,
+    /// When the renderer's next timer is due (`FromRenderer::WakeAfter`; ADR 0028).
+    wake_at: Option<Monotonic>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1258,6 +1260,7 @@ impl Browser {
                 group,
                 animating: false,
                 frame_pending: false,
+                wake_at: None,
             },
         );
         let (w, h) = self.viewport();
@@ -1416,6 +1419,12 @@ impl Browser {
                 if let Some(c) = self.channels.get_mut(&id) {
                     c.animating = on;
                     c.frame_pending = false;
+                }
+            }
+            FromRenderer::WakeAfter(ms) => {
+                let now = self.now;
+                if let Some(c) = self.channels.get_mut(&id) {
+                    c.wake_at = ms.map(|ms| Monotonic(now.0.saturating_add(u64::from(ms))));
                 }
             }
             FromRenderer::DidCommitNavigation { nav, url, title } => {
@@ -1618,6 +1627,7 @@ impl Browser {
             ResourceKind::Stylesheet => Destination::Stylesheet,
             ResourceKind::Image => Destination::Image,
             ResourceKind::Font => Destination::Font,
+            ResourceKind::Script => Destination::Script,
         };
         let mut headers = BoundedVec::default();
         let mut credentials = Credentials::Include;
@@ -3091,6 +3101,7 @@ impl Browser {
         self.now = t;
         self.freeze_idle();
         self.begin_frame(t);
+        self.wake_renderers(t);
         let frame = t.0 / 50;
         if self
             .tabs
@@ -3121,6 +3132,40 @@ impl Browser {
         }
         c.frame_pending = true;
         self.send_renderer(r, ToRenderer::BeginFrame { time_ms: t.0 });
+    }
+
+    /// Send `Wake` to every renderer whose timer is due (ADR 0028). Frozen tabs keep their
+    /// wake until they thaw; background tabs are woken (their timers are clamped).
+    fn wake_renderers(&mut self, t: Monotonic) {
+        let due: Vec<RendererId> = self
+            .channels
+            .iter()
+            .filter(|(_, c)| c.ready && c.wake_at.is_some_and(|w| w <= t))
+            .filter(|(_, c)| {
+                self.tab_index(c.tab)
+                    .is_some_and(|ti| self.tabs[ti].lifecycle != Lifecycle::Frozen)
+            })
+            .map(|(&r, _)| r)
+            .collect();
+        for r in due {
+            if let Some(c) = self.channels.get_mut(&r) {
+                c.wake_at = None;
+            }
+            self.send_renderer(r, ToRenderer::Wake);
+        }
+    }
+
+    /// When the next renderer timer is due (the shell ticks then); `None` if none waits.
+    pub fn next_wake(&self) -> Option<Monotonic> {
+        self.channels
+            .values()
+            .filter(|c| c.ready)
+            .filter(|c| {
+                self.tab_index(c.tab)
+                    .is_some_and(|ti| self.tabs[ti].lifecycle != Lifecycle::Frozen)
+            })
+            .filter_map(|c| c.wake_at)
+            .min()
     }
 
     /// `true` while the active page animates: the shell should tick at the frame rate.

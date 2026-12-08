@@ -5,4 +5,7 @@ interface Window : EventTarget {
   [LegacyUnforgeable] readonly attribute Window window;
   [Replaceable] readonly attribute Window self;
   [LegacyUnforgeable] readonly attribute Document document;
+  [LegacyUnforgeable] readonly attribute Location location;
+  [Replaceable] readonly attribute Navigator navigator;
+  [Replaceable] readonly attribute Performance performance;
 };

@@ -8,6 +8,10 @@ interface Document : Node {
   readonly attribute Element? head;
   readonly attribute Element? body;
   readonly attribute DOMString readyState;
+  readonly attribute USVString URL;
+  readonly attribute USVString documentURI;
+  readonly attribute DOMString characterSet;
+  readonly attribute DOMString contentType;
 
   Element? getElementById(DOMString elementId);
   Element createElement(DOMString localName);

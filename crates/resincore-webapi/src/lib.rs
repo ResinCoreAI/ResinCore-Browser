@@ -32,7 +32,7 @@ pub use generated::InterfaceId;
 pub use hooks::{
     ConsoleLevel, HostHooks, ModuleLoadError, ModuleRequest, NullHooks, TaskId, TaskSource, TimerId,
 };
-pub use state::WebState;
+pub use state::{DocumentInfo, NavigatorInfo, WebState};
 
 /// `document.readyState`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -54,6 +54,17 @@ impl ReadyState {
             ReadyState::Complete => "complete",
         }
     }
+}
+
+/// Where [`WebRealm::fire_event`] dispatches.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EventTarget {
+    /// The window (`load`, `resize`, …).
+    Window,
+    /// The document node.
+    Document,
+    /// A node of the document.
+    Node(NodeId),
 }
 
 /// A JavaScript realm for one document.
@@ -120,6 +131,84 @@ impl WebRealm {
     pub fn set_ready_state(&mut self, state: ReadyState) {
         if let Some(s) = self.state_mut() {
             s.ready_state = state;
+        }
+    }
+
+    /// Swap the realm's document with `other` (the host takes the document out to lay it
+    /// out, and puts it back before running script).
+    pub fn swap_document(&mut self, other: &mut Document) {
+        if let Some(s) = self.state_mut() {
+            std::mem::swap(&mut s.document, other);
+        }
+    }
+
+    /// Set the document's URL, encoding and content type.
+    pub fn set_document_info(&mut self, info: DocumentInfo) {
+        if let Some(s) = self.state_mut() {
+            s.info = info;
+        }
+    }
+
+    /// Set what `navigator` reports.
+    pub fn set_navigator(&mut self, info: NavigatorInfo) {
+        if let Some(s) = self.state_mut() {
+            s.navigator = info;
+        }
+    }
+
+    /// Fire a trusted event named `type_` at `target` (HTML "fire an event"): listeners run,
+    /// and an exception a listener throws is reported to the console. Returns `false` if a
+    /// listener canceled the event. Only a termination is returned as an error.
+    pub fn fire_event(
+        &mut self,
+        target: EventTarget,
+        type_: &str,
+        bubbles: bool,
+        cancelable: bool,
+    ) -> Result<bool, EvalError> {
+        let r = self.fire_event_inner(target, type_, bubbles, cancelable);
+        self.finish(r)
+    }
+
+    fn fire_event_inner(
+        &mut self,
+        target: EventTarget,
+        type_: &str,
+        bubbles: bool,
+        cancelable: bool,
+    ) -> Result<bool, resincore_script::vm::Exception> {
+        let rt = &mut self.rt;
+        let t = match target {
+            EventTarget::Window => impls::event_target::Target::Window,
+            EventTarget::Document | EventTarget::Node(_) => {
+                let node = match target {
+                    EventTarget::Node(n) => n,
+                    _ => match rt.host_state::<WebState>() {
+                        Some(s) => s.document.root(),
+                        None => return Ok(true),
+                    },
+                };
+                let w = binding::wrap_node(rt, node)?;
+                match w.as_object() {
+                    Some(o) => impls::event_target::Target::Object(o),
+                    None => return Ok(true),
+                }
+            }
+        };
+        let ev = impls::event::new_trusted(rt, type_, bubbles, cancelable)?;
+        impls::event_target::dispatch(rt, t, ev)
+    }
+
+    /// Report an uncaught exception of a script the host ran (HTML "report the
+    /// exception"): an `Uncaught …` console error.
+    pub fn report_error(&mut self, e: &EvalError) {
+        let msg = match e {
+            EvalError::Thrown { message, .. } => format!("Uncaught {message}"),
+            EvalError::Syntax(s) => format!("Uncaught SyntaxError: {s}"),
+            EvalError::Terminated(t) => format!("Script terminated: {t:?}"),
+        };
+        if let Some(s) = self.state_mut() {
+            s.hooks.console(ConsoleLevel::Error, &msg);
         }
     }
 

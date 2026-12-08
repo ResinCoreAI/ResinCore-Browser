@@ -774,3 +774,62 @@ fn css_animations_run_on_clock_ticks_and_stop() {
     // No fill mode: back to the base style.
     assert_eq!(pixel(&h.frame(), 100, y) & 0xFF_FFFF, 0xFF_FFFF);
 }
+
+#[test]
+fn script_timers_wake_the_renderer() {
+    let (mut h, n) = harness();
+    n.add_html(
+        "https://js.test/",
+        "<title>before</title><script>document.title === undefined;\
+         setTimeout(function () { document.getElementsByTagName ? 0 : 0;\
+           document.querySelector ? 0 : 0;\
+           var t = document.head.firstChild; t.textContent = 'after'; }, 100)</script>",
+    );
+    go(&mut h, "https://js.test/");
+    h.pump();
+    assert!(h.title().starts_with("before"), "{}", h.title());
+    assert!(h.browser().next_wake().is_some(), "a timer waits");
+    let wakes = |h: &BrowserHarness| {
+        h.sent()
+            .iter()
+            .filter(|(_, m)| matches!(m, ToRenderer::Wake))
+            .count()
+    };
+    h.clear_log();
+    h.tick(50);
+    assert_eq!(wakes(&h), 0, "not due yet");
+    h.tick(60);
+    assert_eq!(wakes(&h), 1);
+    h.pump();
+    assert!(h.title().starts_with("after"), "{}", h.title());
+    assert!(h.browser().next_wake().is_none());
+}
+
+#[test]
+fn external_scripts_load_through_the_network() {
+    let (mut h, n) = harness();
+    n.add_html(
+        "https://js.test/",
+        "<title id=t>static</title><script src=app.js></script><script src=bad.js></script>",
+    );
+    n.add(
+        "https://js.test/app.js",
+        FakeResponse::file(
+            "text/javascript",
+            b"document.getElementById('t').textContent = 'ran';",
+            None,
+        ),
+    );
+    // An image is never a script (ORB): it does not run.
+    n.add(
+        "https://js.test/bad.js",
+        FakeResponse::file(
+            "image/png",
+            b"document.getElementById('t').textContent = 'image ran';",
+            None,
+        ),
+    );
+    go(&mut h, "https://js.test/");
+    h.pump();
+    assert!(h.title().starts_with("ran"), "{}", h.title());
+}

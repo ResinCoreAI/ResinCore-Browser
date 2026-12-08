@@ -339,7 +339,7 @@ impl FetchRequest {
     fn priority(&self) -> u8 {
         match self.destination {
             Destination::Document => 0,
-            Destination::Stylesheet => 1,
+            Destination::Stylesheet | Destination::Script => 1,
             Destination::Font => 2,
             Destination::Image => 3,
             Destination::Download => 4,

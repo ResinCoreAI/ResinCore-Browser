@@ -80,3 +80,19 @@ pub(crate) fn create_element(
         d.create_element(Namespace::Html, atom)
     })
 }
+
+pub(crate) fn url(rt: &mut Runtime, _this: NodeId) -> Result<String, Exception> {
+    with_state(rt, |s| s.info.url.clone())
+}
+
+pub(crate) fn document_uri(rt: &mut Runtime, this: NodeId) -> Result<String, Exception> {
+    url(rt, this)
+}
+
+pub(crate) fn character_set(rt: &mut Runtime, _this: NodeId) -> Result<String, Exception> {
+    with_state(rt, |s| s.info.charset.clone())
+}
+
+pub(crate) fn content_type(rt: &mut Runtime, _this: NodeId) -> Result<String, Exception> {
+    with_state(rt, |s| s.info.content_type.clone())
+}

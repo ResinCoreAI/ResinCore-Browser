@@ -1,0 +1,626 @@
+//! The renderer's event loop (phase-4 design §10, WP-W1, ADR 0028): one JavaScript realm per
+//! document, created when the first script runs (a page without script never makes one),
+//! timers, the microtask checkpoint after every task, and animation-frame callbacks.
+//!
+//! The renderer has no thread of its own that waits: its loop blocks reading the pipe. So
+//! the loop owns no sleeping timer either. It keeps the timers in a queue ordered by due
+//! time, and the renderer reports the earliest one to the browser
+//! ([`EventLoop::next_wake_ms`] → `FromRenderer::WakeAfter`); the browser sends
+//! `ToRenderer::Wake` when it is due and the renderer runs the due timers
+//! ([`EventLoop::run_timers`]). Animation frames ride on the animation clock of ADR 0027:
+//! while callbacks wait, the page reports `Animating(true)` and each `BeginFrame` runs them
+//! ([`EventLoop::run_animation_frame`]).
+//!
+//! Time (`performance.now()`, timer due times, the animation-frame timestamp) is a
+//! monotonic clock local to the renderer that starts at the document's time origin; only
+//! the pacing of frames comes from the browser.
+//!
+//! The document belongs to the parser while loading and to the [`crate::Page`] after the
+//! commit. Script runs with it swapped into the realm ([`EventLoop::with_document`]) and
+//! swapped back afterwards, so layout never sees a document that script is using.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use resincore_dom::Document;
+use resincore_script::vm::{DateHost, EvalError, RuntimeLimits};
+use resincore_webapi::{
+    ConsoleLevel, DocumentInfo, EventTarget, HostHooks, NavigatorInfo, ReadyState, TaskId,
+    TaskSource, TimerId, WebRealm,
+};
+
+/// Console messages kept in memory.
+pub const MAX_CONSOLE_LINES: usize = 1000;
+/// Longest console message kept (bytes; longer ones are cut).
+pub const MAX_CONSOLE_LINE: usize = 4096;
+/// Interpreter safepoints one task (a script, a timer, a frame, an event) may use before it
+/// is terminated. Hang detection with a watchdog is WP-SEC.
+pub const TASK_STEPS: u64 = 200_000_000;
+/// Heap budget of a realm (bytes).
+pub const REALM_HEAP_BYTES: usize = 512 << 20;
+/// Most timers run in one turn ([`EventLoop::run_timers`]); the rest wait for the next wake.
+pub const TIMERS_PER_TURN: usize = 256;
+/// Timers nested deeper than this are clamped to [`NESTED_MIN_MS`] (HTML §8.6 step 11).
+pub const MAX_UNCLAMPED_NESTING: u32 = 5;
+/// The shortest delay of a deeply nested timer.
+pub const NESTED_MIN_MS: u32 = 4;
+/// The shortest delay of any timer while the page is in the background.
+pub const BACKGROUND_MIN_MS: u32 = 1000;
+
+/// The loop's clock.
+#[derive(Clone, Copy, Debug)]
+enum Clock {
+    /// Real time since `Instant`.
+    Real(Instant),
+    /// Stands still at this many microseconds until moved (tests).
+    Manual(u64),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Timer {
+    delay_ms: u32,
+    repeat: bool,
+    nesting: u32,
+    /// The queue entry of this timer (a stale entry has another `seq`).
+    seq: u64,
+}
+
+/// State the hooks and the loop share.
+struct Shared {
+    clock: Clock,
+    time_origin: f64,
+    timers: HashMap<TimerId, Timer>,
+    /// `(due µs, seq)` → timer.
+    queue: BTreeMap<(u64, u64), TimerId>,
+    seq: u64,
+    /// Nesting level of the running timer task (0 outside one).
+    nesting: u32,
+    background: bool,
+    frame_requested: bool,
+    console: VecDeque<(ConsoleLevel, String)>,
+    echo: bool,
+}
+
+impl Shared {
+    fn now_us(&self) -> u64 {
+        match self.clock {
+            Clock::Real(start) => u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX),
+            Clock::Manual(us) => us,
+        }
+    }
+
+    fn schedule(&mut self, id: TimerId, delay_ms: u32, repeat: bool, nesting: u32) {
+        let mut delay = delay_ms;
+        if nesting > MAX_UNCLAMPED_NESTING {
+            delay = delay.max(NESTED_MIN_MS);
+        }
+        if self.background {
+            delay = delay.max(BACKGROUND_MIN_MS);
+        }
+        self.seq += 1;
+        let due = self
+            .now_us()
+            .saturating_add(u64::from(delay).saturating_mul(1000));
+        self.queue.insert((due, self.seq), id);
+        self.timers.insert(
+            id,
+            Timer {
+                delay_ms,
+                repeat,
+                nesting,
+                seq: self.seq,
+            },
+        );
+    }
+
+    /// The first live queue entry, dropping stale ones.
+    fn first(&mut self) -> Option<(u64, TimerId)> {
+        while let Some((&(due, seq), &id)) = self.queue.iter().next() {
+            if self.timers.get(&id).is_some_and(|t| t.seq == seq) {
+                return Some((due, id));
+            }
+            self.queue.remove(&(due, seq));
+        }
+        None
+    }
+}
+
+fn lock(s: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
+    s.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The [`HostHooks`] of a renderer realm: they only record (design: hooks never call back
+/// into the realm).
+struct Hooks(Arc<Mutex<Shared>>);
+
+impl HostHooks for Hooks {
+    fn now(&self) -> f64 {
+        lock(&self.0).now_us() as f64 / 1000.0
+    }
+
+    fn time_origin(&self) -> f64 {
+        lock(&self.0).time_origin
+    }
+
+    fn console(&mut self, level: ConsoleLevel, message: &str) {
+        let mut s = lock(&self.0);
+        let mut end = message.len().min(MAX_CONSOLE_LINE);
+        while !message.is_char_boundary(end) {
+            end -= 1;
+        }
+        let text = message.get(..end).unwrap_or("").to_owned();
+        if s.echo {
+            eprintln!("[console.{level:?}] {text}");
+        }
+        if s.console.len() >= MAX_CONSOLE_LINES {
+            s.console.pop_front();
+        }
+        s.console.push_back((level, text));
+    }
+
+    fn set_timer(&mut self, id: TimerId, delay_ms: u32, repeat: bool) {
+        let mut s = lock(&self.0);
+        let nesting = s.nesting.saturating_add(1);
+        s.schedule(id, delay_ms, repeat, nesting);
+    }
+
+    fn clear_timer(&mut self, id: TimerId) {
+        lock(&self.0).timers.remove(&id);
+    }
+
+    fn request_animation_frame(&mut self) {
+        lock(&self.0).frame_requested = true;
+    }
+
+    fn queue_task(&mut self, _source: TaskSource, _task: TaskId) {
+        // No binding queues tasks yet (W2 adds the ones that do).
+    }
+}
+
+/// `Date.now()` on the same clock as `performance.now()` (local time is UTC until the OS
+/// time zone is read; phase-4 design §22 WP-B2).
+struct DateClock(Arc<Mutex<Shared>>);
+
+impl DateHost for DateClock {
+    fn now_ms(&self) -> f64 {
+        let s = lock(&self.0);
+        (s.time_origin + s.now_us() as f64 / 1000.0).floor()
+    }
+}
+
+/// Counters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LoopStats {
+    /// Scripts run.
+    pub scripts: u64,
+    /// Timer callbacks run.
+    pub timers: u64,
+    /// Animation frames run.
+    pub frames: u64,
+    /// Uncaught exceptions and terminations.
+    pub errors: u64,
+}
+
+/// The event loop of one document.
+pub struct EventLoop {
+    shared: Arc<Mutex<Shared>>,
+    realm: Option<WebRealm>,
+    /// The realm could not be made: no script runs.
+    broken: bool,
+    info: DocumentInfo,
+    navigator: NavigatorInfo,
+    stats: LoopStats,
+}
+
+impl std::fmt::Debug for EventLoop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EventLoop")
+            .field("realm", &self.realm.is_some())
+            .field("stats", &self.stats)
+            .finish_non_exhaustive()
+    }
+}
+
+impl EventLoop {
+    /// A loop for a document at `info.url`; its time origin is now.
+    pub fn new(info: DocumentInfo) -> EventLoop {
+        let time_origin = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+        EventLoop {
+            shared: Arc::new(Mutex::new(Shared {
+                clock: Clock::Real(Instant::now()),
+                time_origin,
+                timers: HashMap::new(),
+                queue: BTreeMap::new(),
+                seq: 0,
+                nesting: 0,
+                background: false,
+                frame_requested: false,
+                console: VecDeque::new(),
+                echo: std::env::var_os("RESINCORE_JS_CONSOLE").is_some_and(|v| v == "1"),
+            })),
+            realm: None,
+            broken: false,
+            info,
+            navigator: NavigatorInfo::default(),
+            stats: LoopStats::default(),
+        }
+    }
+
+    /// Stop the clock at 0; it moves only with [`EventLoop::advance_clock`] (tests).
+    pub fn use_manual_clock(&mut self) {
+        lock(&self.shared).clock = Clock::Manual(0);
+    }
+
+    /// Move a manual clock forward by `ms`.
+    pub fn advance_clock(&mut self, ms: u32) {
+        let mut s = lock(&self.shared);
+        if let Clock::Manual(us) = s.clock {
+            s.clock = Clock::Manual(us.saturating_add(u64::from(ms) * 1000));
+        }
+    }
+
+    /// Milliseconds since the time origin.
+    pub fn now_ms(&self) -> f64 {
+        lock(&self.shared).now_us() as f64 / 1000.0
+    }
+
+    /// Whether a realm exists (some script ran).
+    pub fn has_realm(&self) -> bool {
+        self.realm.is_some()
+    }
+
+    /// Counters.
+    pub fn stats(&self) -> LoopStats {
+        self.stats
+    }
+
+    /// The console messages kept so far, oldest first.
+    pub fn console(&self) -> Vec<(ConsoleLevel, String)> {
+        lock(&self.shared).console.iter().cloned().collect()
+    }
+
+    /// Add a message of the renderer's own to the console (e.g. a script it skipped).
+    pub fn log(&mut self, level: ConsoleLevel, message: &str) {
+        Hooks(self.shared.clone()).console(level, message);
+    }
+
+    /// The encoding name the parser used (`document.characterSet`).
+    pub fn set_document_charset(&mut self, charset: &str) {
+        self.info.charset = charset.to_owned();
+        if let Some(r) = self.realm.as_mut() {
+            r.set_document_info(self.info.clone());
+        }
+    }
+
+    /// What `navigator` reports (applies to a realm made later).
+    pub fn set_navigator(&mut self, info: NavigatorInfo) {
+        if let Some(r) = self.realm.as_mut() {
+            r.set_navigator(info.clone());
+        }
+        self.navigator = info;
+    }
+
+    /// Background tabs clamp timers to [`BACKGROUND_MIN_MS`] (timers already queued keep
+    /// their due time).
+    pub fn set_background(&mut self, background: bool) {
+        lock(&self.shared).background = background;
+    }
+
+    /// Run `f` with the realm (made now if needed) and `doc` swapped into it. `None` if the
+    /// realm cannot be made.
+    pub fn with_document<R>(
+        &mut self,
+        doc: &mut Document,
+        f: impl FnOnce(&mut WebRealm) -> R,
+    ) -> Option<R> {
+        if self.realm.is_none() && !self.broken {
+            let hooks = Box::new(Hooks(self.shared.clone()));
+            let limits = RuntimeLimits {
+                max_steps: Some(TASK_STEPS),
+                max_heap_bytes: REALM_HEAP_BYTES,
+                ..RuntimeLimits::default()
+            };
+            match WebRealm::new(Document::new(), hooks, limits) {
+                Ok(mut r) => {
+                    r.runtime()
+                        .set_date_host(Box::new(DateClock(self.shared.clone())));
+                    r.set_document_info(self.info.clone());
+                    r.set_navigator(self.navigator.clone());
+                    self.realm = Some(r);
+                }
+                Err(e) => {
+                    self.broken = true;
+                    let msg = format!("could not create the script realm: {e:?}");
+                    Hooks(self.shared.clone()).console(ConsoleLevel::Error, &msg);
+                }
+            }
+        }
+        let realm = self.realm.as_mut()?;
+        realm.swap_document(doc);
+        let r = f(realm);
+        realm.swap_document(doc);
+        Some(r)
+    }
+
+    fn report(&mut self, r: Result<(), EvalError>) {
+        if let Err(e) = r {
+            self.stats.errors += 1;
+            if let Some(realm) = self.realm.as_mut() {
+                realm.report_error(&e);
+            }
+        }
+    }
+
+    /// Run `src` as a classic script (then the microtask checkpoint). Uncaught exceptions
+    /// go to the console.
+    pub fn run_script(&mut self, doc: &mut Document, src: &str) {
+        self.stats.scripts += 1;
+        let r = self.with_document(doc, |realm| realm.eval(src).map(|_| ()));
+        if let Some(r) = r {
+            self.report(r);
+        }
+    }
+
+    /// Set `document.readyState` (no realm is made for it).
+    pub fn set_ready_state(&mut self, state: ReadyState) {
+        if let Some(r) = self.realm.as_mut() {
+            r.set_ready_state(state);
+        }
+    }
+
+    /// Fire a trusted event (then the microtask checkpoint). Without a realm nothing can be
+    /// listening, so nothing runs. Returns `false` if a listener canceled it.
+    pub fn fire_event(
+        &mut self,
+        doc: &mut Document,
+        target: EventTarget,
+        type_: &str,
+        bubbles: bool,
+        cancelable: bool,
+    ) -> bool {
+        if self.realm.is_none() {
+            return true;
+        }
+        let r = self.with_document(doc, |realm| {
+            // `run_jobs` first also gives the task a fresh step budget.
+            let _ = realm.runtime().run_jobs();
+            let r = realm.fire_event(target, type_, bubbles, cancelable);
+            let jobs = realm.runtime().run_jobs();
+            (r, jobs)
+        });
+        match r {
+            Some((r, jobs)) => {
+                self.report(jobs);
+                match r {
+                    Ok(not_canceled) => not_canceled,
+                    Err(e) => {
+                        self.report(Err(e));
+                        true
+                    }
+                }
+            }
+            None => true,
+        }
+    }
+
+    /// Run the timers that are due (at most [`TIMERS_PER_TURN`]), each as its own task with
+    /// a microtask checkpoint. Timers due by `until_us` count as due even if this clock has
+    /// not got there yet (the browser's `Wake` decides; the clocks may drift apart a little).
+    /// Returns how many ran.
+    pub fn run_timers(&mut self, doc: &mut Document, until_us: Option<u64>) -> usize {
+        if self.realm.is_none() {
+            return 0;
+        }
+        let mut ran = 0;
+        while ran < TIMERS_PER_TURN {
+            let (id, timer) = {
+                let mut s = lock(&self.shared);
+                let now = s.now_us().max(until_us.unwrap_or(0));
+                let Some((due, id)) = s.first() else {
+                    break;
+                };
+                if due > now {
+                    break;
+                }
+                let Some(&timer) = s.timers.get(&id) else {
+                    break;
+                };
+                s.queue.remove(&(due, timer.seq));
+                s.nesting = timer.nesting;
+                (id, timer)
+            };
+            ran += 1;
+            self.stats.timers += 1;
+            let r = self.with_document(doc, |realm| {
+                let _ = realm.runtime().run_jobs();
+                let fired = realm.fire_timer(id);
+                let jobs = realm.runtime().run_jobs();
+                fired.and(jobs)
+            });
+            if let Some(r) = r {
+                self.report(r);
+            }
+            let mut s = lock(&self.shared);
+            s.nesting = 0;
+            // An interval runs again unless its callback cleared it.
+            if timer.repeat && s.timers.get(&id).is_some_and(|t| t.seq == timer.seq) {
+                let nesting = timer.nesting.saturating_add(1);
+                s.schedule(id, timer.delay_ms, true, nesting);
+            }
+        }
+        ran
+    }
+
+    /// Whether animation-frame callbacks wait for a frame.
+    pub fn wants_frame(&self) -> bool {
+        self.realm.is_some() && lock(&self.shared).frame_requested
+    }
+
+    /// Run the waiting animation-frame callbacks (a `BeginFrame`), then the microtask
+    /// checkpoint.
+    pub fn run_animation_frame(&mut self, doc: &mut Document) {
+        let now = {
+            let mut s = lock(&self.shared);
+            if !std::mem::take(&mut s.frame_requested) {
+                return;
+            }
+            s.now_us() as f64 / 1000.0
+        };
+        self.stats.frames += 1;
+        let r = self.with_document(doc, |realm| {
+            let _ = realm.runtime().run_jobs();
+            let frame = realm.run_animation_frame_callbacks(now);
+            let jobs = realm.runtime().run_jobs();
+            frame.and(jobs)
+        });
+        if let Some(r) = r {
+            self.report(r);
+        }
+    }
+
+    /// Milliseconds until the next timer is due (0 if one is due now); `None` without timers.
+    pub fn next_wake_ms(&self) -> Option<u32> {
+        let mut s = lock(&self.shared);
+        let now = s.now_us();
+        let (due, _) = s.first()?;
+        let wait = due.saturating_sub(now).div_ceil(1000);
+        Some(u32::try_from(wait).unwrap_or(u32::MAX))
+    }
+
+    /// The due time of the next timer (µs on the loop's clock), to tell whether the wake the
+    /// browser holds is still the right one.
+    pub fn next_due_us(&self) -> Option<u64> {
+        lock(&self.shared).first().map(|(due, _)| due)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc() -> Document {
+        resincore_html::parse_str(
+            "<!doctype html><title>t</title><body><p id=x>a</p>",
+            &resincore_html::ParseOptions::default(),
+        )
+        .document
+    }
+
+    fn lp() -> EventLoop {
+        let mut l = EventLoop::new(DocumentInfo::default());
+        l.use_manual_clock();
+        l
+    }
+
+    fn eval(l: &mut EventLoop, d: &mut Document, src: &str) -> String {
+        l.with_document(d, |r| {
+            let v = r.eval(src).expect("eval");
+            r.runtime().display(v)
+        })
+        .unwrap_or_default()
+    }
+
+    #[test]
+    fn no_realm_until_script() {
+        let mut l = lp();
+        let mut d = doc();
+        assert!(!l.has_realm());
+        assert!(l.fire_event(&mut d, EventTarget::Window, "load", false, false));
+        assert_eq!(l.run_timers(&mut d, None), 0);
+        assert!(!l.has_realm());
+        assert_eq!(l.next_wake_ms(), None);
+        l.run_script(&mut d, "document.getElementById('x').textContent = 'b'");
+        assert!(l.has_realm());
+        assert_eq!(l.stats().scripts, 1);
+        // The document came back with the change.
+        let p = d.get(d.root()).and_then(|r| {
+            r.descendants()
+                .find(|n| n.is_html(resincore_common::atoms::P))
+        });
+        let text: String = p
+            .map(|p| p.children().filter_map(|c| c.text()).collect())
+            .unwrap_or_default();
+        assert_eq!(text, "b");
+    }
+
+    #[test]
+    fn timers_run_in_due_order_with_microtasks() {
+        let mut l = lp();
+        let mut d = doc();
+        l.run_script(
+            &mut d,
+            "var log = [];\
+             setTimeout(function () { log.push('b'); Promise.resolve().then(function () { log.push('b-micro'); }); }, 20);\
+             setTimeout(function () { log.push('a'); }, 10);\
+             setTimeout(function () { log.push('c'); }, 20);\
+             var cleared = setTimeout(function () { log.push('never'); }, 5); clearTimeout(cleared);",
+        );
+        assert_eq!(l.next_wake_ms(), Some(10));
+        assert_eq!(l.run_timers(&mut d, None), 0);
+        l.advance_clock(10);
+        assert_eq!(l.run_timers(&mut d, None), 1);
+        assert_eq!(l.next_wake_ms(), Some(10));
+        l.advance_clock(15);
+        assert_eq!(l.run_timers(&mut d, None), 2);
+        assert_eq!(eval(&mut l, &mut d, "log.join()"), "a,b,b-micro,c");
+        assert_eq!(l.next_wake_ms(), None);
+    }
+
+    #[test]
+    fn intervals_repeat_and_nesting_clamps() {
+        let mut l = lp();
+        let mut d = doc();
+        l.run_script(
+            &mut d,
+            "var n = 0; var id = setInterval(function () { if (++n === 3) clearInterval(id); }, 0);\
+             var depth = 0; function nest() { if (++depth < 10) setTimeout(nest, 0); } setTimeout(nest, 0);",
+        );
+        let mut turns = 0;
+        while l.next_wake_ms().is_some() && turns < 100 {
+            if l.run_timers(&mut d, None) == 0 {
+                l.advance_clock(1);
+            }
+            turns += 1;
+        }
+        assert_eq!(eval(&mut l, &mut d, "n + ',' + depth"), "3,10");
+        // Nesting levels past 5 wait at least 4 ms each.
+        assert!(l.now_ms() >= 16.0, "{}", l.now_ms());
+    }
+
+    #[test]
+    fn background_clamps_and_frames() {
+        let mut l = lp();
+        let mut d = doc();
+        l.set_background(true);
+        l.run_script(
+            &mut d,
+            "var t = []; setTimeout(function () {}, 0);\
+             requestAnimationFrame(function (ts) { t.push(typeof ts); });",
+        );
+        assert_eq!(l.next_wake_ms(), Some(BACKGROUND_MIN_MS));
+        assert!(l.wants_frame());
+        l.run_animation_frame(&mut d);
+        assert!(!l.wants_frame());
+        assert_eq!(eval(&mut l, &mut d, "t.join()"), "number");
+    }
+
+    #[test]
+    fn errors_go_to_the_console_and_runaway_scripts_stop() {
+        let mut l = lp();
+        let mut d = doc();
+        l.run_script(&mut d, "console.log('hi'); throw new TypeError('bad')");
+        l.run_script(&mut d, "setTimeout(function () { null.x; }, 0)");
+        l.run_timers(&mut d, None);
+        let c = l.console();
+        assert_eq!(c[0], (ConsoleLevel::Log, "hi".to_owned()));
+        assert_eq!(
+            c[1],
+            (ConsoleLevel::Error, "Uncaught TypeError: bad".to_owned())
+        );
+        assert!(c[2].1.starts_with("Uncaught TypeError"), "{:?}", c[2]);
+        assert_eq!(l.stats().errors, 2);
+    }
+}
