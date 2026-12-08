@@ -620,9 +620,11 @@ fn cors_allows(origin: &str, final_url: &str, allow: Option<&str>) -> bool {
     }
 }
 
-/// Whether the renderer shows a document of MIME type `mime` (empty: it sniffs).
+/// Whether the renderer shows a document of MIME type `mime` (empty: it sniffs). Images it
+/// decodes are shown as an image document (`resincore_render::media`).
 fn renderable(mime: &str) -> bool {
     mime.is_empty()
+        || resincore_render::media::is_image_document(mime)
         || mime.eq_ignore_ascii_case("text/html")
         || mime.eq_ignore_ascii_case("application/xhtml+xml")
         || mime

@@ -208,6 +208,31 @@ impl ImageState {
         }
     }
 
+    /// Decodes `bytes` as the image at `url` without a request (the body of an image document,
+    /// already fetched as the navigation). `<img>` elements with this source share the entry.
+    fn seed(&mut self, url: &str, bytes: &[u8]) {
+        let Ok(url) = Url::parse(url) else {
+            return;
+        };
+        let url = url.as_str_without_fragment().to_owned();
+        if url.len() > MAX_URL || self.by_url.contains_key(&url) || self.entries.len() >= MAX_IMAGES
+        {
+            return;
+        }
+        let key = self.entries.len() as u32;
+        self.next_req = self.next_req.wrapping_add(1);
+        let req = ReqId(self.next_req);
+        self.entries.push(Entry {
+            url: url.clone(),
+            req,
+            status: Status::Requested,
+            natural: None,
+        });
+        self.by_url.insert(url, key);
+        self.by_req.insert(req, key);
+        self.arrived(req, Ok(bytes));
+    }
+
     /// `RequestResource` for every entry not yet requested.
     fn take_requests(&mut self) -> Vec<PageOutput> {
         let mut out = Vec::new();
@@ -335,6 +360,14 @@ impl Page {
     pub fn set_image_base_url(&mut self, url: &str) {
         self.images.document_url = Url::parse(url).ok();
         self.images.scanned = false;
+    }
+
+    /// Gives the page the image at `url` it would otherwise request (an image document's own
+    /// body). Call before [`Page::pending_resources`]. A decode failure leaves the image
+    /// failed (the page shows its placeholder), exactly as a fetched `<img>` would; if the
+    /// bitmap is dropped later (a frozen page) it is requested again like any other image.
+    pub fn provide_image(&mut self, url: &str, bytes: &[u8]) {
+        self.images.seed(url, bytes);
     }
 
     /// The page's images (for layout's `ReplacedSource` and the rasterizer's `ImageSource`).

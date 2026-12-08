@@ -280,6 +280,30 @@ fn bookmarks_persist_in_a_profile_on_disk() {
 }
 
 #[test]
+fn an_image_address_opens_in_the_tab() {
+    // A 1 × 1 GIF.
+    const DOT: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+    let n = net();
+    n.add(
+        "https://img.test/dot.gif",
+        FakeResponse::file("image/gif", DOT, None),
+    );
+    n.add(
+        "https://img.test/save.gif",
+        FakeResponse::file("image/gif", DOT, Some("save.gif")),
+    );
+    let mut h = harness(&n);
+    go(&mut h, "https://img.test/dot.gif");
+    let t = active(&h);
+    assert_eq!(t.content, TabContent::Page);
+    assert_eq!(t.title, "dot.gif (GIF image, 1 \u{d7} 1 pixels)");
+    assert!(h.browser().downloads().is_empty());
+    // An attachment is still a download.
+    go(&mut h, "https://img.test/save.gif");
+    assert_eq!(h.browser().downloads()[0].name, "save.gif");
+}
+
+#[test]
 fn downloads_go_to_the_bar_the_folder_and_the_downloads_page() {
     let dir = TempDir::new("downloads");
     let n = net();

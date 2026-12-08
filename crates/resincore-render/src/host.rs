@@ -43,6 +43,7 @@ use resincore_url::Url;
 use resincore_webapi::{ConsoleLevel, DocumentInfo, EventTarget, NavigatorInfo, ReadyState};
 
 use crate::event_loop::EventLoop;
+use crate::media;
 use crate::output::PageOutput;
 use crate::page::{Page, PxRect, Viewport};
 use crate::sheets::{self, ResourceLoader};
@@ -290,6 +291,8 @@ struct Loading {
     doc: Option<Document>,
     sheets: Vec<Sheet>,
     js: Scripting,
+    /// The body of an image document, given to the page at commit (it is the page's image).
+    image: Option<Vec<u8>>,
 }
 
 /// The scripting state and the document of a navigation that is loading.
@@ -468,6 +471,7 @@ impl RendererHost {
                     doc: None,
                     sheets: Vec::new(),
                     js,
+                    image: None,
                 });
             }
             ToRenderer::BodyChunk { body, bytes } => {
@@ -620,6 +624,9 @@ impl RendererHost {
         let mime = l.meta.mime.as_str();
         if !(mime.is_empty() || mime == "text/html" || mime == "application/xhtml+xml") {
             l.doc = Some(parse_document(&bytes, &l.meta, url.as_ref()));
+            if media::is_image_document(mime) {
+                l.image = Some(bytes);
+            }
             self.request_document_sheets(out);
             self.finish_loading(out);
             return;
@@ -1023,6 +1030,9 @@ impl RendererHost {
         page.set_animations_enabled(true);
         // Relative `<img src>` resolves against the document's final URL.
         page.set_image_base_url(l.meta.url.as_str());
+        if let Some(bytes) = l.image.take() {
+            page.provide_image(l.meta.url.as_str(), &bytes);
+        }
         self.page = Some(page);
         self.js = Some(l.js);
         self.url = Url::parse(l.meta.url.as_str()).ok();
@@ -1411,8 +1421,9 @@ pub fn convert_output(output: PageOutput) -> Option<FromRenderer> {
     })
 }
 
-/// Parse a document body by its MIME type: HTML (with the transport charset), plain text as
-/// preformatted text, anything else as a short notice.
+/// Parse a document body by its MIME type: HTML (with the transport charset), images as an
+/// image document ([`media`]), plain text as preformatted text, anything else as a short
+/// notice.
 fn parse_document(bytes: &[u8], meta: &ResponseMeta, url: Option<&Url>) -> Document {
     let mime = meta.mime.as_str();
     let opts = ParseOptions::default();
@@ -1430,7 +1441,9 @@ fn parse_document(bytes: &[u8], meta: &ResponseMeta, url: Option<&Url>) -> Docum
         )
         .document;
     }
-    let html = if mime.starts_with("text/") {
+    let html = if media::is_image_document(mime) {
+        media::image_document(bytes, url)
+    } else if mime.starts_with("text/") {
         format!(
             "<pre>{}</pre>",
             escape_html(&String::from_utf8_lossy(bytes))
@@ -1900,6 +1913,71 @@ mod tests {
             meta: meta("https://a.test/i.gif"),
             bytes: Bytes::Inline(BoundedVec::new(gif_2x2()).unwrap_or_default()),
         }
+    }
+
+    #[test]
+    fn an_image_body_becomes_an_image_document_without_a_second_fetch() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let mut m = meta("https://a.test/pics/dot.gif#x");
+        m.mime = BoundedString::truncated("image/gif");
+        host.handle(
+            ToRenderer::Navigate {
+                nav: NavId(5),
+                meta: m,
+                body: BodyId(9),
+            },
+            &mem,
+        );
+        host.handle(chunk(9, &gif_2x2()), &mem);
+        let out = host.handle(ToRenderer::BodyEnd { body: BodyId(9) }, &mem);
+        assert!(
+            !out.iter()
+                .any(|m| matches!(m, FromRenderer::RequestResource { .. })),
+            "{out:?}"
+        );
+        let Some(FromRenderer::DidCommitNavigation { title, .. }) = out.first() else {
+            panic!("{out:?}");
+        };
+        assert_eq!(title.as_str(), "dot.gif (GIF image, 2 \u{d7} 2 pixels)");
+        let page = host.page().expect("page");
+        assert_eq!(page.images().decoded_bytes(), 16);
+        assert_eq!(page.images().outstanding(), 0);
+        // The 2 × 2 image is centred in the 300 × 200 viewport.
+        let items = page.image_items(0, 0);
+        let [resincore_paint::Item::Image { dest, .. }] = items.as_slice() else {
+            panic!("{items:?}");
+        };
+        let px = resincore_layout::PX;
+        assert_eq!((dest.x / px, dest.y / px), (149, 99), "{dest:?}");
+        assert_eq!((dest.width / px, dest.height / px), (2, 2));
+    }
+
+    #[test]
+    fn an_undecodable_image_document_still_commits() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let mut m = meta("https://a.test/bad.png");
+        m.mime = BoundedString::truncated("image/png");
+        host.handle(
+            ToRenderer::Navigate {
+                nav: NavId(5),
+                meta: m,
+                body: BodyId(9),
+            },
+            &mem,
+        );
+        host.handle(chunk(9, b"\x89PNG\r\n\x1a\ngarbage"), &mem);
+        let out = host.handle(ToRenderer::BodyEnd { body: BodyId(9) }, &mem);
+        let Some(FromRenderer::DidCommitNavigation { title, .. }) = out.first() else {
+            panic!("{out:?}");
+        };
+        assert_eq!(title.as_str(), "bad.png");
+        let page = host.page().expect("page");
+        assert_eq!(page.images().decoded_bytes(), 0);
+        assert_eq!(page.images().outstanding(), 0);
     }
 
     #[test]
