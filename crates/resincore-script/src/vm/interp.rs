@@ -741,27 +741,8 @@ impl Runtime {
                     let v = self.env_slot(env, hops, slot).or_undefined();
                     self.set_reg(base, dst, v);
                 }
-                Op::GetImport {
-                    dst,
-                    hops,
-                    slot,
-                    name,
-                } => {
-                    let env = self.frames.last().and_then(|f| f.env);
-                    let v = self.env_slot(env, hops, slot);
-                    match self.import_value(v) {
-                        Ok(v) if !v.is_empty() => self.set_reg(base, dst, v),
-                        _ => return Err(self.tdz_error(code, name)),
-                    }
-                }
-                Op::ImportCall { dst, src } => {
-                    let s = self.reg(base, src);
-                    let p = self.import_call(s)?;
-                    self.set_reg(base, dst, p);
-                }
-                Op::ImportMeta { dst } => {
-                    let v = self.import_meta()?;
-                    self.set_reg(base, dst, v);
+                Op::GetImport { .. } | Op::ImportCall { .. } | Op::ImportMeta { .. } => {
+                    self.exec_module_op(op, base, code)?;
                 }
                 Op::GetEnvChecked {
                     dst,
@@ -1420,6 +1401,37 @@ impl Runtime {
                 self.scope_roots.truncate(mark);
             }
         }
+    }
+
+    /// Module ops (kept out of `exec` so its frame does not grow).
+    #[inline(never)]
+    fn exec_module_op(&mut self, op: Op, base: usize, code: CodeRef) -> JsResult<()> {
+        match op {
+            Op::GetImport {
+                dst,
+                hops,
+                slot,
+                name,
+            } => {
+                let env = self.frames.last().and_then(|f| f.env);
+                let v = self.env_slot(env, hops, slot);
+                match self.import_value(v) {
+                    Ok(v) if !v.is_empty() => self.set_reg(base, dst, v),
+                    _ => return Err(self.tdz_error(code, name)),
+                }
+            }
+            Op::ImportCall { dst, src } => {
+                let s = self.reg(base, src);
+                let p = self.import_call(s)?;
+                self.set_reg(base, dst, p);
+            }
+            Op::ImportMeta { dst } => {
+                let v = self.import_meta()?;
+                self.set_reg(base, dst, v);
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// Private-name and class-field ops (kept out of `exec` like [`Self::exec_suspend_op`]).

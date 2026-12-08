@@ -28,9 +28,9 @@ use super::value::{CodeRef, EnvRef, ObjRef, StrRef, Value};
 
 /// Most modules one runtime keeps.
 const MAX_MODULES: usize = 10_000;
-/// Deepest `export *` chain followed while resolving exports (the only recursive walk over
-/// the module graph; evaluation and linking use work lists).
-const MAX_MODULE_DEPTH: u32 = 256;
+/// Deepest `export *` chain followed while resolving an export (the walks over the module
+/// graph use work lists on the heap, never native recursion).
+const MAX_MODULE_DEPTH: u32 = 1_000;
 
 /// The host's answer to [`HostState::load_module`].
 #[derive(Debug, Clone)]
@@ -571,7 +571,7 @@ impl Runtime {
     fn initialize_environment(&mut self, m: u32) -> JsResult<()> {
         let info = self.modules.records[m as usize].info.clone();
         for ie in &info.indirect_exports {
-            let res = self.resolve_export(m, &ie.export, &mut Vec::new(), 0)?;
+            let res = self.resolve_export(m, &ie.export)?;
             if matches!(res, Resolution::Null | Resolution::Ambiguous) {
                 let name = ie.import.clone().unwrap_or_else(|| ie.export.clone());
                 return Err(self.resolution_error(m, ie.req, &name, res));
@@ -588,7 +588,7 @@ impl Runtime {
             }
             let v = match &ie.name {
                 None => Value::object(self.module_namespace(target)?),
-                Some(name) => match self.resolve_export(target, name, &mut Vec::new(), 0)? {
+                Some(name) => match self.resolve_export(target, name)? {
                     Resolution::Binding(t, slot) => {
                         let cell = self.alloc_obj(None, ObjClass::ImportCell { module: t, slot });
                         Value::object(cell)
@@ -607,21 +607,82 @@ impl Runtime {
         Ok(())
     }
 
-    /// `ResolveExport`. A chain of indirect exports (`export { x } from`) is followed in a
-    /// loop; only `export *` recurses, bounded by [`MAX_MODULE_DEPTH`].
-    fn resolve_export(
-        &mut self,
-        m: u32,
-        name: &str,
-        set: &mut Vec<(u32, String)>,
-        depth: u32,
-    ) -> JsResult<Resolution> {
-        if depth > MAX_MODULE_DEPTH {
-            return Err(self.range_error("Module export resolution too deep"));
+    /// `ResolveExport`, without native recursion: a chain of indirect exports is followed in
+    /// a loop and `export *` fans out through an explicit stack of frames (at most
+    /// [`MAX_MODULE_DEPTH`] deep), so a hostile module graph costs heap, not native stack.
+    fn resolve_export(&mut self, m: u32, name: &str) -> JsResult<Resolution> {
+        struct Star {
+            name: String,
+            targets: Vec<u32>,
+            next: usize,
+            found: Resolution,
         }
+        let mut set: Vec<(u32, String)> = Vec::new();
+        let mut frames: Vec<Star> = Vec::new();
+        let mut pending = Some((m, name.to_string()));
+        loop {
+            // The answer for the request just made, or `None` when it opened a frame.
+            let mut answer = match pending.take() {
+                Some((m, name)) => match self.resolve_head(m, name, &mut set) {
+                    Ok(r) => Some(r),
+                    Err((name, targets)) => {
+                        if frames.len() >= MAX_MODULE_DEPTH as usize {
+                            return Err(self.range_error("Module export resolution too deep"));
+                        }
+                        frames.push(Star {
+                            name,
+                            targets,
+                            next: 0,
+                            found: Resolution::Null,
+                        });
+                        None
+                    }
+                },
+                None => None,
+            };
+            loop {
+                let Some(top) = frames.last_mut() else {
+                    return Ok(answer.unwrap_or(Resolution::Null));
+                };
+                match answer.take() {
+                    Some(Resolution::Ambiguous) => {
+                        frames.pop();
+                        answer = Some(Resolution::Ambiguous);
+                        continue;
+                    }
+                    Some(Resolution::Null) | None => {}
+                    Some(res) => {
+                        if top.found == Resolution::Null {
+                            top.found = res;
+                        } else if top.found != res {
+                            frames.pop();
+                            answer = Some(Resolution::Ambiguous);
+                            continue;
+                        }
+                    }
+                }
+                if let Some(&t) = top.targets.get(top.next) {
+                    top.next += 1;
+                    pending = Some((t, top.name.clone()));
+                    break;
+                }
+                let done = frames.pop().map(|f| f.found);
+                answer = done;
+            }
+        }
+    }
+
+    /// One step of `ResolveExport` for (`m`, `name`): the resolution, or the name and the
+    /// `export *` targets still to search.
+    fn resolve_head(
+        &self,
+        m: u32,
+        name: String,
+        set: &mut Vec<(u32, String)>,
+    ) -> Result<Resolution, (String, Vec<u32>)> {
         let mut m = m;
-        let mut name = name.to_string();
-        let stars = loop {
+        let mut name = name;
+        loop {
             if set.iter().any(|(x, n)| *x == m && *n == name) {
                 return Ok(Resolution::Null);
             }
@@ -647,23 +708,9 @@ impl Runtime {
             if name == "default" {
                 return Ok(Resolution::Null);
             }
-            break self.star_targets(m);
-        };
-        let mut star = Resolution::Null;
-        for t in stars {
-            match self.resolve_export(t, &name, set, depth + 1)? {
-                Resolution::Ambiguous => return Ok(Resolution::Ambiguous),
-                Resolution::Null => {}
-                res => {
-                    if star == Resolution::Null {
-                        star = res;
-                    } else if star != res {
-                        return Ok(Resolution::Ambiguous);
-                    }
-                }
-            }
+            let targets = self.star_targets(m);
+            return Err((name, targets));
         }
-        Ok(star)
     }
 
     /// The modules that `m` re-exports with `export *`, in request order.
@@ -677,15 +724,9 @@ impl Runtime {
             .collect()
     }
 
-    /// `GetExportedNames`.
-    fn exported_names(&mut self, m: u32, set: &mut Vec<u32>, depth: u32) -> JsResult<Vec<String>> {
-        if depth > MAX_MODULE_DEPTH {
-            return Err(self.range_error("Module export resolution too deep"));
-        }
-        if set.contains(&m) {
-            return Ok(Vec::new());
-        }
-        set.push(m);
+    /// `GetExportedNames`, walking `export *` with a work list. The order of the names does
+    /// not matter: the namespace sorts them.
+    fn exported_names(&self, m: u32) -> Vec<String> {
         let r = &self.modules.records[m as usize];
         let mut names: Vec<String> = r
             .info
@@ -694,14 +735,24 @@ impl Runtime {
             .map(|(e, _)| e.clone())
             .collect();
         names.extend(r.info.indirect_exports.iter().map(|ie| ie.export.clone()));
-        for t in self.star_targets(m) {
-            for n in self.exported_names(t, set, depth + 1)? {
-                if n != "default" && !names.contains(&n) {
-                    names.push(n);
+        let mut seen = vec![m];
+        let mut work = self.star_targets(m);
+        while let Some(t) = work.pop() {
+            if seen.contains(&t) {
+                continue;
+            }
+            seen.push(t);
+            let r = &self.modules.records[t as usize];
+            let own = r.info.local_exports.iter().map(|(e, _)| e);
+            let indirect = r.info.indirect_exports.iter().map(|ie| &ie.export);
+            for n in own.chain(indirect) {
+                if n != "default" && !names.contains(n) {
+                    names.push(n.clone());
                 }
             }
+            work.extend(self.star_targets(t));
         }
-        Ok(names)
+        names
     }
 
     /// `GetModuleNamespace`.
@@ -709,10 +760,10 @@ impl Runtime {
         if let Some(ns) = self.modules.records[m as usize].namespace {
             return Ok(ns);
         }
-        let names = self.exported_names(m, &mut Vec::new(), 0)?;
+        let names = self.exported_names(m);
         let mut entries: Vec<(Vec<u16>, NsBinding)> = Vec::new();
         for n in names {
-            let b = match self.resolve_export(m, &n, &mut Vec::new(), 0)? {
+            let b = match self.resolve_export(m, &n)? {
                 Resolution::Binding(t, slot) => NsBinding::Slot(t, slot),
                 Resolution::Namespace(t) => NsBinding::Namespace(t),
                 _ => continue,

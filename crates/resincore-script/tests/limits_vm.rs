@@ -354,11 +354,11 @@ fn module_chain(n: usize, star: bool) -> String {
 #[test]
 fn b3_values_and_module_graphs_are_bounded() {
     small_stack(|| {
-        // Linking and evaluation use work lists, so a long import chain needs no native
-        // stack; `export *` resolution recurses and stops at its depth limit.
+        // Linking, export resolution and evaluation use work lists, so long chains need no
+        // native stack; an `export *` chain past the depth limit is an error.
         assert_eq!(module_chain(2_000, false), "1");
-        assert_eq!(module_chain(200, true), "1");
-        let deep = module_chain(300, true);
+        assert_eq!(module_chain(900, true), "1");
+        let deep = module_chain(1_200, true);
         assert!(deep.starts_with("throws RangeError"), "{deep}");
         let got = outcome("2n ** 100000000n", RuntimeLimits::default());
         assert!(got.starts_with("throws RangeError"), "{got}");
