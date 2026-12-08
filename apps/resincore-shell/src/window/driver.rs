@@ -214,6 +214,8 @@ pub(crate) struct WindowOps {
     pub(crate) redraw: bool,
     /// Close the window.
     pub(crate) exit: bool,
+    /// Move, minimise, maximise or restore the window.
+    pub(crate) window: Vec<resincore_browser::WindowOp>,
 }
 
 /// What the browser starts on: the runtime, the profile and the system requests' host.
@@ -289,6 +291,11 @@ impl Driver {
     #[cfg(test)]
     pub(crate) fn browser(&self) -> &Browser {
         &self.browser
+    }
+
+    /// The chrome's header for the OS (the Windows caption hook).
+    pub(crate) fn caption_regions(&self) -> resincore_browser::CaptionRegions {
+        self.browser.caption_regions()
     }
 
     /// Give the runtime the waker of the window's event loop.
@@ -516,6 +523,7 @@ impl Driver {
             }
             ShellEffect::SetTitle(t) => self.ops.title = Some(self.window_title(&t)),
             ShellEffect::Exit => self.ops.exit = true,
+            ShellEffect::Window(op) => self.ops.window.push(op),
             // Renderer and network effects belong to the runtime; one that comes back has no
             // other place to go.
             ShellEffect::SpawnRenderer { .. }
