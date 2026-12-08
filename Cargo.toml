@@ -26,6 +26,8 @@ members = [
     "crates/resincore-sandbox",
     "crates/resincore-image",
     "crates/resincore-svg",
+    "crates/resincore-vector",
+    "crates/resincore-pdf",
     "crates/resincore-store",
     "crates/resincore-browser",
     "apps/resincore-shell",
@@ -72,6 +74,8 @@ windows-sys = { version = "0.61", default-features = false }
 libc = { version = "0.2.191", default-features = false }
 resincore-image = { path = "crates/resincore-image" }
 resincore-svg = { path = "crates/resincore-svg" }
+resincore-vector = { path = "crates/resincore-vector" }
+resincore-pdf = { path = "crates/resincore-pdf" }
 png = { version = "0.18.1", default-features = false }
 zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
 image-webp = { version = "0.2.5", default-features = false }

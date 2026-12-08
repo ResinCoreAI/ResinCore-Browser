@@ -41,6 +41,7 @@ use resincore_url::Url;
 use crate::media;
 use crate::output::PageOutput;
 use crate::page::{Page, PxRect, Viewport};
+use crate::pdfview::{self, PdfView};
 use crate::sheets::{self, ResourceLoader};
 use crate::{LoadOptions, MAX_SIDE};
 
@@ -179,6 +180,8 @@ struct Loading {
     sheets: Vec<Sheet>,
     /// The body of an image document, given to the page at commit (it is the page's image).
     image: Option<Vec<u8>>,
+    /// An opened PDF (the document is its synthesized view).
+    pdf: Option<PdfView>,
 }
 
 /// Records the `href` of every linked style sheet [`sheets::collect`] asks for.
@@ -234,6 +237,10 @@ pub struct RendererHost {
     next_req: u32,
     requests: BTreeMap<ReqId, Pending>,
     stats: HostStats,
+    /// The committed page is a PDF view.
+    pdf: Option<PdfView>,
+    /// The PDF view wants more pages rendered (keeps frames coming, like an animation).
+    pdf_more: bool,
 }
 
 impl std::fmt::Debug for RendererHost {
@@ -270,6 +277,8 @@ impl RendererHost {
             next_req: 1,
             requests: BTreeMap::new(),
             stats: HostStats::default(),
+            pdf: None,
+            pdf_more: false,
         }
     }
 
@@ -330,6 +339,7 @@ impl RendererHost {
                     doc: None,
                     sheets: Vec::new(),
                     image: None,
+                    pdf: None,
                 });
             }
             ToRenderer::BodyChunk { body, bytes } => {
@@ -365,11 +375,20 @@ impl RendererHost {
             ToRenderer::Resize { width, height, .. } => {
                 let vp = Viewport::new(width, height);
                 if vp != self.viewport {
+                    let width_changed = vp.width != self.viewport.width;
                     self.viewport = vp;
                     if let Some(p) = self.page.as_mut() {
                         p.resize(vp);
                         p.set_root_scroll(p.root_scroll());
                     }
+                    if width_changed
+                        && let Some(v) = self.pdf.as_mut()
+                        && v.fits_width()
+                        && v.fit_width(vp.width)
+                    {
+                        self.rebuild_pdf_page();
+                    }
+                    self.pdf_more = self.pdf.is_some();
                     self.invalidate();
                 }
             }
@@ -426,8 +445,8 @@ impl RendererHost {
         }
         self.maybe_frame(mem, &mut out);
         // Every `BeginFrame` is answered, so the browser knows when to send the next one.
-        let animating =
-            self.page.as_ref().is_some_and(Page::animating) && self.lifecycle == Lifecycle::Active;
+        let animating = (self.pdf_more || self.page.as_ref().is_some_and(Page::animating))
+            && self.lifecycle == Lifecycle::Active;
         if begin_frame || animating != self.animating {
             self.animating = animating;
             out.push(FromRenderer::Animating(animating));
@@ -442,7 +461,19 @@ impl RendererHost {
         };
         let bytes = std::mem::take(&mut l.bytes);
         let url = Url::parse(l.meta.url.as_str()).ok();
-        let doc = parse_document(&bytes, &l.meta, url.as_ref());
+        let doc = if is_pdf(l.meta.mime.as_str()) {
+            let html = match PdfView::open(bytes.clone(), url.as_ref(), self.viewport.width) {
+                Ok(v) => {
+                    let html = v.html();
+                    l.pdf = Some(v);
+                    html
+                }
+                Err(e) => pdfview::error_html(e),
+            };
+            resincore_html::parse_str(&html, &ParseOptions::default()).document
+        } else {
+            parse_document(&bytes, &l.meta, url.as_ref())
+        };
         if media::is_image_document(l.meta.mime.as_str()) {
             l.image = Some(bytes);
         }
@@ -556,6 +587,11 @@ impl RendererHost {
         if let Some(bytes) = l.image.take() {
             page.provide_image(l.meta.url.as_str(), &bytes);
         }
+        if let Some(v) = &l.pdf {
+            v.attach(&mut page);
+        }
+        self.pdf = l.pdf.take();
+        self.pdf_more = self.pdf.is_some();
         self.page = Some(page);
         self.url = Url::parse(l.meta.url.as_str()).ok();
         self.invalidate();
@@ -607,6 +643,9 @@ impl RendererHost {
     }
 
     fn input(&mut self, event: &InputEvent, out: &mut Vec<FromRenderer>) {
+        if self.pdf.is_some() && self.pdf_zoom(event) {
+            return;
+        }
         let Some(p) = self.page.as_mut() else {
             return;
         };
@@ -651,6 +690,64 @@ impl RendererHost {
         if let Some(t) = target {
             self.scroll_to(t.clamp(0, i64::from(i32::MAX)) as i32);
         }
+    }
+
+    /// Ctrl + `=` / `+` / `-` / `0` and Ctrl + wheel on a PDF view; `true` if the event was
+    /// a zoom gesture.
+    fn pdf_zoom(&mut self, event: &InputEvent) -> bool {
+        use resincore_ipc::types::Modifiers;
+        let dir = match event {
+            InputEvent::KeyDown {
+                key: Key::Character(c),
+                mods,
+                ..
+            } if mods.has(Modifiers::CTRL) || mods.has(Modifiers::META) => match c.as_str() {
+                "=" | "+" => 1,
+                "-" | "_" => -1,
+                "0" => 0,
+                _ => return false,
+            },
+            InputEvent::Wheel { delta_y, mods, .. } if mods.has(Modifiers::CTRL) => {
+                if *delta_y == 0 {
+                    return true;
+                }
+                -delta_y.signum()
+            }
+            _ => return false,
+        };
+        let Some(v) = self.pdf.as_mut() else {
+            return false;
+        };
+        if v.step_zoom(dir) {
+            self.rebuild_pdf_page();
+        }
+        true
+    }
+
+    /// Lays the PDF view out again at its new zoom, keeping the relative scroll position.
+    fn rebuild_pdf_page(&mut self) {
+        let Some(v) = self.pdf.as_ref() else {
+            return;
+        };
+        let ratio = self.page.as_ref().map_or(0.0, |p| {
+            f64::from(p.root_scroll()) / f64::from(p.content_height().max(1))
+        });
+        let doc = resincore_html::parse_str(&v.html(), &ParseOptions::default()).document;
+        let base = self.url.as_ref().map(|u| u.as_str().to_owned());
+        let opts = LoadOptions {
+            base_url: base.as_deref(),
+            ..LoadOptions::default()
+        };
+        let mut page = Page::from_document_with(doc, self.viewport, &opts);
+        page.set_lifecycle(self.lifecycle);
+        v.attach(&mut page);
+        // Scans the document; local page images request nothing.
+        let _ = page.pending_resources();
+        let y = (ratio * f64::from(page.content_height())).round() as i32;
+        self.page = Some(page);
+        self.scroll_to(y);
+        self.pdf_more = true;
+        self.invalidate();
     }
 
     /// The page's pixels changed: every tile is stale and the next frame repaints the
@@ -714,6 +811,15 @@ impl RendererHost {
 
     /// Draw the tiles that are missing or stale and send a `Frame` if anything changed.
     fn maybe_frame(&mut self, mem: &dyn HostMemory, out: &mut Vec<FromRenderer>) {
+        if self.lifecycle == Lifecycle::Active
+            && let (Some(v), Some(p)) = (self.pdf.as_mut(), self.page.as_mut())
+        {
+            let (changed, more) = v.update(p, p.root_scroll(), self.viewport.height);
+            self.pdf_more = more;
+            if changed {
+                self.invalidate();
+            }
+        }
         if !self.frame_owed {
             return;
         }
@@ -913,6 +1019,11 @@ pub fn convert_output(output: PageOutput) -> Option<FromRenderer> {
             return None;
         }
     })
+}
+
+/// Whether a document of type `mime` opens in the PDF viewer.
+pub fn is_pdf(mime: &str) -> bool {
+    mime == "application/pdf"
 }
 
 /// Parse a document body by its MIME type: HTML (with the transport charset), images as an
@@ -1446,6 +1557,181 @@ mod tests {
         let px = resincore_layout::PX;
         assert_eq!((dest.x / px, dest.y / px), (149, 99), "{dest:?}");
         assert_eq!((dest.width / px, dest.height / px), (2, 2));
+    }
+
+    /// A PDF with `pages` pages of 240 × 120 pt, each with a black square at its corner.
+    fn pdf_file(pages: usize) -> Vec<u8> {
+        let content = b"0 g 0 0 60 60 re f";
+        let mut objs: Vec<Vec<u8>> = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            format!(
+                "<< /Type /Pages /Count {pages} /MediaBox [0 0 240 120] /Kids [{}] >>",
+                (0..pages)
+                    .map(|i| format!("{} 0 R", 4 + i))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )
+            .into_bytes(),
+        ];
+        let mut c = format!(
+            "<< /Length {} >>
+stream
+",
+            content.len()
+        )
+        .into_bytes();
+        c.extend_from_slice(content);
+        c.extend_from_slice(
+            b"
+endstream",
+        );
+        objs.push(c);
+        for _ in 0..pages {
+            objs.push(b"<< /Type /Page /Parent 2 0 R /Contents 3 0 R >>".to_vec());
+        }
+        let mut out = b"%PDF-1.4
+"
+        .to_vec();
+        let mut offs = Vec::new();
+        for (i, o) in objs.iter().enumerate() {
+            offs.push(out.len());
+            out.extend(
+                format!(
+                    "{} 0 obj
+",
+                    i + 1
+                )
+                .into_bytes(),
+            );
+            out.extend_from_slice(o);
+            out.extend_from_slice(
+                b"
+endobj
+",
+            );
+        }
+        let xref = out.len();
+        out.extend(
+            format!(
+                "xref
+0 {}
+0000000000 65535 f 
+",
+                objs.len() + 1
+            )
+            .into_bytes(),
+        );
+        for o in offs {
+            out.extend(
+                format!(
+                    "{o:010} 00000 n 
+"
+                )
+                .into_bytes(),
+            );
+        }
+        out.extend(
+            format!(
+                "trailer
+<< /Size {} /Root 1 0 R >>
+startxref
+{xref}
+%%EOF
+",
+                objs.len() + 1
+            )
+            .into_bytes(),
+        );
+        out
+    }
+
+    fn open_pdf(host: &mut RendererHost, mem: &Mem, bytes: &[u8]) -> Vec<FromRenderer> {
+        let mut m = meta("https://a.test/docs/report.pdf");
+        m.mime = BoundedString::truncated("application/pdf");
+        host.handle(
+            ToRenderer::Navigate {
+                nav: NavId(3),
+                meta: m,
+                body: BodyId(4),
+            },
+            mem,
+        );
+        host.handle(chunk(4, bytes), mem);
+        host.handle(ToRenderer::BodyEnd { body: BodyId(4) }, mem)
+    }
+
+    #[test]
+    fn a_pdf_opens_as_pages_rendered_near_the_viewport() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let out = open_pdf(&mut host, &mem, &pdf_file(6));
+        assert!(
+            !out.iter()
+                .any(|m| matches!(m, FromRenderer::RequestResource { .. })),
+            "{out:?}"
+        );
+        let Some(FromRenderer::DidCommitNavigation { title, .. }) = out.first() else {
+            panic!("{out:?}");
+        };
+        assert_eq!(title.as_str(), "report.pdf");
+        // Fit width in a 300 px viewport: pages 276 × 138 px, 12 px apart.
+        let page = host.page().expect("page");
+        assert_eq!(page.content_height(), 12 + 6 * (138 + 12));
+        // Two pages per frame; more wanted, so frames keep coming.
+        assert_eq!(page.images().decoded_bytes(), 2 * 276 * 138 * 4);
+        assert!(out.contains(&FromRenderer::Animating(true)), "{out:?}");
+        let out = host.handle(ToRenderer::BeginFrame { time_ms: 16 }, &mem);
+        // Pages 1–3 are within a screen of the viewport (0..400 px); 4–6 are not.
+        let page = host.page().expect("page");
+        assert_eq!(page.images().decoded_bytes(), 3 * 276 * 138 * 4);
+        assert!(out.contains(&FromRenderer::Animating(false)), "{out:?}");
+        let items = page.image_items(0, 0);
+        assert_eq!(items.len(), 3, "{items:?}");
+        let resincore_paint::Item::Image { dest, .. } = &items[0] else {
+            panic!("{items:?}");
+        };
+        let px = resincore_layout::PX;
+        assert_eq!((dest.x / px, dest.y / px), (12, 12), "{dest:?}");
+        assert_eq!((dest.width / px, dest.height / px), (276, 138));
+        // Scrolling to the end renders the last pages and drops the first.
+        host.handle(ToRenderer::ScrollTo(IpcPoint { x: 0, y: 700 * 64 }), &mem);
+        host.handle(ToRenderer::BeginFrame { time_ms: 32 }, &mem);
+        let page = host.page().expect("page");
+        assert!(page.local_image_ready("resincore-pdf-page:6"));
+        assert!(!page.local_image_ready("resincore-pdf-page:1"));
+    }
+
+    #[test]
+    fn ctrl_plus_zooms_a_pdf_and_bad_pdfs_show_a_notice() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        open_pdf(&mut host, &mem, &pdf_file(2));
+        let before = host.page().expect("page").content_height();
+        let key = |c: &str| {
+            ToRenderer::Input(InputEvent::KeyDown {
+                key: Key::Character(BoundedString::truncated(c)),
+                repeat: false,
+                mods: resincore_ipc::types::Modifiers(resincore_ipc::types::Modifiers::CTRL),
+            })
+        };
+        host.handle(key("="), &mem);
+        let zoomed = host.page().expect("page").content_height();
+        assert!(zoomed > before, "{before} {zoomed}");
+        host.handle(key("0"), &mem);
+        // 100 %: 240 pt = 320 px wide, 160 px tall.
+        assert_eq!(
+            host.page().expect("page").content_height(),
+            12 + 2 * (160 + 12)
+        );
+        // A body that is not a PDF commits a notice instead.
+        let out = open_pdf(&mut host, &mem, b"not a pdf at all");
+        assert!(
+            matches!(out.first(), Some(FromRenderer::DidCommitNavigation { .. })),
+            "{out:?}"
+        );
+        assert_eq!(host.page().expect("page").images().decoded_bytes(), 0);
     }
 
     #[test]

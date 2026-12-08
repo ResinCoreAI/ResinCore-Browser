@@ -304,6 +304,67 @@ fn an_image_address_opens_in_the_tab() {
 }
 
 #[test]
+fn a_pdf_address_opens_in_the_tab() {
+    // One empty 100 × 100 pt page.
+    let mut pdf = b"%PDF-1.4
+"
+    .to_vec();
+    let mut offs = Vec::new();
+    for body in [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>",
+        "<< /Title (Annual report) >>",
+    ] {
+        offs.push(pdf.len());
+        pdf.extend(
+            format!(
+                "{} 0 obj {body} endobj
+",
+                offs.len()
+            )
+            .into_bytes(),
+        );
+    }
+    let xref = pdf.len();
+    pdf.extend(
+        b"xref
+0 5
+0000000000 65535 f 
+",
+    );
+    for o in offs {
+        pdf.extend(
+            format!(
+                "{o:010} 00000 n 
+"
+            )
+            .into_bytes(),
+        );
+    }
+    pdf.extend(
+        format!(
+            "trailer << /Size 5 /Root 1 0 R /Info 4 0 R >>
+startxref
+{xref}
+%%EOF"
+        )
+        .into_bytes(),
+    );
+    let n = net();
+    n.add(
+        "https://docs.test/a.pdf",
+        FakeResponse::file("application/pdf", &pdf, None),
+    );
+    let mut h = harness(&n);
+    go(&mut h, "https://docs.test/a.pdf");
+    let t = active(&h);
+    assert_eq!(t.content, TabContent::Page);
+    assert_eq!(t.title, "Annual report");
+    assert!(h.browser().downloads().is_empty());
+}
+
+#[test]
 fn downloads_go_to_the_bar_the_folder_and_the_downloads_page() {
     let dir = TempDir::new("downloads");
     let n = net();

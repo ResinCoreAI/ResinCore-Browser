@@ -69,6 +69,8 @@ struct Entry {
     status: Status,
     /// Displayed size in image pixels (after EXIF orientation), once the headers are read.
     natural: Option<(u32, u32)>,
+    /// Supplied by the host ([`Page::set_local_image`]), never requested.
+    local: bool,
 }
 
 /// Image requests and decoded bitmaps of one page.
@@ -85,9 +87,14 @@ pub struct ImageState {
     /// `url()` background layers: (element, layer index) → image key.
     by_background: HashMap<(NodeId, usize), u32>,
     by_req: HashMap<ReqId, u32>,
+    /// Local images by their literal `src` ([`Page::add_local_image`]).
+    by_local: HashMap<String, u32>,
     next_req: u32,
     decoded_bytes: usize,
 }
+
+/// Most local images one page has.
+pub const MAX_LOCAL_IMAGES: usize = 16_384;
 
 impl ImageState {
     /// The image key (`Item::Image::image`) of `<img>` element `node`, if it has a bitmap to
@@ -138,7 +145,7 @@ impl ImageState {
     pub fn outstanding(&self) -> usize {
         self.entries
             .iter()
-            .filter(|e| matches!(e.status, Status::Pending | Status::Requested))
+            .filter(|e| !e.local && matches!(e.status, Status::Pending | Status::Requested))
             .count()
     }
 
@@ -186,6 +193,10 @@ impl ImageState {
                 continue;
             };
             if src.is_empty() {
+                continue;
+            }
+            if let Some(&key) = self.by_local.get(src) {
+                self.by_node.insert(node.id(), key);
                 continue;
             }
             let Some(key) = self.entry_for(base.as_ref(), src) else {
@@ -250,6 +261,7 @@ impl ImageState {
             req,
             status: Status::Pending,
             natural: None,
+            local: false,
         });
         self.by_url.insert(url, k);
         self.by_req.insert(req, k);
@@ -275,17 +287,63 @@ impl ImageState {
             req,
             status: Status::Requested,
             natural: None,
+            local: false,
         });
         self.by_url.insert(url, key);
         self.by_req.insert(req, key);
         self.arrived(req, Ok(bytes));
     }
 
+    fn add_local(&mut self, name: &str) -> bool {
+        if self.by_local.contains_key(name) || self.by_local.len() >= MAX_LOCAL_IMAGES {
+            return false;
+        }
+        let key = self.entries.len() as u32;
+        self.entries.push(Entry {
+            url: name.to_owned(),
+            req: ReqId(0),
+            status: Status::Pending,
+            natural: None,
+            local: true,
+        });
+        self.by_local.insert(name.to_owned(), key);
+        self.scanned = false;
+        true
+    }
+
+    fn set_local(&mut self, name: &str, bitmap: Option<Bitmap>) -> bool {
+        let Some(&key) = self.by_local.get(name) else {
+            return false;
+        };
+        let Some(e) = self.entries.get_mut(key as usize) else {
+            return false;
+        };
+        if let Status::Ready(old) = &e.status {
+            self.decoded_bytes -= old.byte_len();
+        }
+        e.status = match bitmap {
+            Some(b) if self.decoded_bytes + b.byte_len() <= MAX_PAGE_DECODED_BYTES => {
+                self.decoded_bytes += b.byte_len();
+                Status::Ready(b)
+            }
+            Some(_) => Status::Failed,
+            None => Status::Pending,
+        };
+        true
+    }
+
+    fn local_ready(&self, name: &str) -> bool {
+        self.by_local
+            .get(name)
+            .and_then(|&k| self.entries.get(k as usize))
+            .is_some_and(|e| matches!(e.status, Status::Ready(_) | Status::Failed))
+    }
+
     /// `RequestResource` for every entry not yet requested.
     fn take_requests(&mut self) -> Vec<PageOutput> {
         let mut out = Vec::new();
         for e in &mut self.entries {
-            if matches!(e.status, Status::Pending) {
+            if !e.local && matches!(e.status, Status::Pending) {
                 e.status = Status::Requested;
                 out.push(PageOutput::RequestResource {
                     req: e.req,
@@ -447,6 +505,25 @@ impl Page {
     /// bitmap is dropped later (a frozen page) it is requested again like any other image.
     pub fn provide_image(&mut self, url: &str, bytes: &[u8]) {
         self.images.seed(url, bytes);
+    }
+
+    /// Adds an image the host supplies itself: `<img>` elements whose `src` is exactly
+    /// `name` show it once [`Page::set_local_image`] gives its pixels. It is never requested.
+    /// Call before [`Page::pending_resources`]. At most [`MAX_LOCAL_IMAGES`].
+    pub fn add_local_image(&mut self, name: &str) -> bool {
+        self.images.add_local(name)
+    }
+
+    /// Gives local image `name` its premultiplied RGBA pixels, or takes them away (`None`:
+    /// the `<img>` boxes keep their size and draw nothing). A bitmap over the page's decoded
+    /// budget marks the image failed. Returns whether `name` is a local image.
+    pub fn set_local_image(&mut self, name: &str, bitmap: Option<Bitmap>) -> bool {
+        self.images.set_local(name, bitmap)
+    }
+
+    /// Whether local image `name` has pixels (or failed to get them).
+    pub fn local_image_ready(&self, name: &str) -> bool {
+        self.images.local_ready(name)
     }
 
     /// The page's images (for layout's `ReplacedSource` and the rasterizer's `ImageSource`).
