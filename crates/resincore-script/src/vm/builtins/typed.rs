@@ -693,13 +693,7 @@ fn typed_ctor(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
                     Some(s) => decode(st.kind, s),
                     None => break,
                 };
-                let raw = match raw {
-                    Raw::Num(n) => Raw::Num(n),
-                    Raw::Big(u) => {
-                        // Signedness only matters through the 64 bits, which are kept.
-                        Raw::Big(u)
-                    }
-                };
+                // BigInt elements keep all 64 bits, so signedness carries over unchanged.
                 rt.ta_put(&t, i, raw);
             }
         }
@@ -969,7 +963,7 @@ fn ta_values(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
 enum Each {
     Every,
     Some,
-    ForEach,
+    All,
     Find,
     FindIndex,
     FindLast,
@@ -1011,7 +1005,7 @@ fn ta_some(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     each(rt, ci, Each::Some)
 }
 fn ta_for_each(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
-    each(rt, ci, Each::ForEach)
+    each(rt, ci, Each::All)
 }
 fn ta_find(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     each(rt, ci, Each::Find)

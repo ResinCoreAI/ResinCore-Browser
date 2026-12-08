@@ -120,3 +120,34 @@ Files already vendored are left as they are.
 Total: 2,037 files, 3,216,008 bytes. The directory is now about 15 MiB, under the ~20 MiB review
 point of ADR 0023.
 
+
+## Additions for BigInt, binary data and modules (phase 4, WP-B3; ADR 0023)
+
+Same upstream commit and byte-exact source. WP-B3 takes `TypedArray.prototype.at` out of the
+runners' `tests/common/post_es2020.rs` list, and the runtime runner now runs `flags: [module]`
+tests and `import()` through a file-backed module host (`FileModules` in `test262_run.rs`).
+
+Candidates: every in-scope file under `test/built-ins/{ArrayBuffer,DataView,BigInt,TypedArray,TypedArrayConstructors}`;
+elsewhere in `test/built-ins/**`, files whose `features:` name `BigInt`, `TypedArray`,
+`ArrayBuffer`, `DataView`, `dynamic-import` or `import.meta`; in `test/language/**` and
+`test/annexB/language/**`, files with one of those features or the `module` flag. Files already
+vendored are left as they are.
+
+- Dropped: files whose `features:` name `SharedArrayBuffer` or `Atomics`, and `test/built-ins/Atomics/**`
+  (331 files; out of scope for WP-B3), files larger than 32 KiB, files whose upstream path is
+  longer than 140 characters. No file matched the banned-word check.
+- `test/built-ins/**`: 2,396 files, 2,990,932 bytes (`TypedArray` 1,121, `TypedArrayConstructors`
+  672, `DataView` 438, `ArrayBuffer` 81, `BigInt` 77, others 7).
+- `test/language/**`: positive tests per directory, every 7th or all when a directory has at most
+  3 (40 files, 69,400 bytes); every parse/early negative was already vendored.
+- Module fixtures (`*_FIXTURE.js`) imported by the new tests, followed transitively: 11 files,
+  2,587 bytes.
+- `harness/byteConversionValues.js` (20,501 bytes); every other harness file the new tests name
+  was already vendored.
+
+- Module fixtures that tests vendored earlier import but that were never vendored (the runner did
+  not load modules before WP-B3): 35 files, 7,808 bytes, under `test/language/` (mostly
+  `expressions/dynamic-import/` and `module-code/`).
+
+Total: 2,483 files, 3,091,228 bytes. The directory is now about 20.8 MB (19.8 MiB) with
+`MANIFEST.sha256`, just under the ~20 MiB review point of ADR 0023.

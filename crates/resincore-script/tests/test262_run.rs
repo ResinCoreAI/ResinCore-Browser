@@ -182,7 +182,8 @@ fn describe(rt: &Runtime, e: &EvalError) -> String {
 }
 
 /// Module host for the runner: specifiers resolve against the importing file's directory
-/// (the test's directory for scripts); keys are file paths; loads read the file.
+/// (the test's directory for scripts); keys are paths relative to the test's directory;
+/// loads read the file.
 struct FileModules {
     dir: PathBuf,
 }
@@ -202,27 +203,29 @@ impl HostState for FileModules {
         specifier: &str,
         referrer: Option<&str>,
     ) -> Result<String, String> {
-        let base = match referrer {
-            Some(r) => Path::new(r)
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_default(),
-            None => self.dir.clone(),
+        // Keys are `/`-separated paths relative to the test's directory (`../x` allowed), so
+        // that messages naming a module do not depend on where the checkout lives.
+        let mut out: Vec<&str> = match referrer {
+            Some(r) => {
+                let mut v: Vec<&str> = r.split('/').collect();
+                v.pop();
+                v
+            }
+            None => Vec::new(),
         };
-        let mut out = base;
         for part in specifier.split('/') {
             match part {
                 "" | "." => {}
-                ".." => {
+                ".." if out.last().is_some_and(|l| *l != "..") => {
                     out.pop();
                 }
                 p => out.push(p),
             }
         }
-        Ok(out.to_string_lossy().into_owned())
+        Ok(out.join("/"))
     }
     fn load_module(&mut self, key: &str) -> ModuleSource {
-        match std::fs::read_to_string(key) {
+        match std::fs::read_to_string(self.dir.join(key)) {
             Ok(s) => ModuleSource::Ready(s),
             Err(e) => ModuleSource::Failed(e.to_string()),
         }
@@ -266,7 +269,11 @@ fn run_mode(h: &Harness, path: &Path, src: &str, meta: &Meta, strict: bool) -> O
         src.to_string()
     };
     let result = if module {
-        rt.eval_module(&path.to_string_lossy(), src)
+        let key = path
+            .file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_default();
+        rt.eval_module(&key, src)
             .map(|()| resincore_script::vm::Value::UNDEFINED)
     } else {
         rt.eval_script(&text)

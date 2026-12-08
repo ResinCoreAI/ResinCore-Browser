@@ -307,3 +307,64 @@ fn mutation_smoke() {
         }
     });
 }
+
+/// A module host whose module `m<i>` imports `m<i+1>`, up to `m<n>`.
+struct Chain(usize);
+
+impl resincore_script::vm::HostState for Chain {
+    fn group(&self, _id: resincore_script::vm::HostId) -> resincore_script::vm::HostGroup {
+        resincore_script::vm::HostGroup::Free
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn resolve_module(&mut self, spec: &str, _referrer: Option<&str>) -> Result<String, String> {
+        Ok(spec.to_string())
+    }
+    fn load_module(&mut self, key: &str) -> resincore_script::vm::ModuleSource {
+        let i: usize = key[1..].parse().unwrap_or(0);
+        let src = if i >= self.0 {
+            "export var v = 1;".to_string()
+        } else {
+            format!("import {{ v }} from 'm{}'; export {{ v }};", i + 1)
+        };
+        resincore_script::vm::ModuleSource::Ready(src)
+    }
+}
+
+fn module_chain(n: usize) -> String {
+    let mut rt = Runtime::new(RuntimeLimits::default());
+    rt.set_host_state(Box::new(Chain(n)));
+    match rt.eval_module("main", "import { v } from 'm0'; globalThis.out = v;") {
+        Ok(()) => {
+            let v = rt.eval_script("out").expect("out");
+            rt.display(v)
+        }
+        Err(EvalError::Thrown { message, .. }) => format!("throws {message}"),
+        Err(e) => format!("{e:?}"),
+    }
+}
+
+#[test]
+fn b3_values_and_module_graphs_are_bounded() {
+    small_stack(|| {
+        // A long import chain links and evaluates; a deeper one is an error, not an overflow.
+        assert_eq!(module_chain(500), "1");
+        let deep = module_chain(5_000);
+        assert!(deep.starts_with("throws RangeError"), "{deep}");
+        let got = outcome("2n ** 100000000n", RuntimeLimits::default());
+        assert!(got.starts_with("throws RangeError"), "{got}");
+        let got = outcome("1n << 100000000n", RuntimeLimits::default());
+        assert!(got.starts_with("throws RangeError"), "{got}");
+        let got = outcome("new ArrayBuffer(2 ** 40)", RuntimeLimits::default());
+        assert!(got.starts_with("throws RangeError"), "{got}");
+        let got = outcome(
+            "BigInt('9'.repeat(1000000)).toString().length",
+            RuntimeLimits::default(),
+        );
+        assert!(!got.starts_with("terminated"), "{got}");
+    });
+}
