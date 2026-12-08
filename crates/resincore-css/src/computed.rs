@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::grid::{GridAreas, GridAutoFlow, GridLine, TrackEntry, TrackSize};
 use crate::values::{Length, PX, Rgba};
 
 /// Per-side values in CSS order (top, right, bottom, left).
@@ -220,6 +221,20 @@ impl TextDecorationLine {
     pub const fn is_none(self) -> bool {
         self.0 == 0
     }
+}
+
+/// `text-transform` (modern-css design §6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum TextTransform {
+    /// `none`.
+    #[default]
+    None,
+    /// `uppercase`.
+    Uppercase,
+    /// `lowercase`.
+    Lowercase,
+    /// `capitalize`.
+    Capitalize,
 }
 
 /// `white-space`.
@@ -864,6 +879,45 @@ pub struct ComputedStyle {
     /// An absolutely positioned box whose `display` before blockification was block-level:
     /// its static position is that of a block box (CSS 2.1 §10.3.7), not of an inline one.
     pub static_block_level: bool,
+
+    // ---------------------------------------------------------------- modern CSS (grid)
+    /// `grid-template-columns` (empty = `none`), lengths computed.
+    pub grid_template_columns: Arc<[TrackEntry]>,
+    /// `grid-template-rows` (empty = `none`).
+    pub grid_template_rows: Arc<[TrackEntry]>,
+    /// `grid-template-areas` (`None` = `none`).
+    pub grid_template_areas: Option<Arc<GridAreas>>,
+    /// `grid-auto-columns`.
+    pub grid_auto_columns: Arc<[TrackSize]>,
+    /// `grid-auto-rows`.
+    pub grid_auto_rows: Arc<[TrackSize]>,
+    /// `grid-auto-flow`.
+    pub grid_auto_flow: GridAutoFlow,
+    /// `grid-row-start`, `grid-row-end`.
+    pub grid_row: (GridLine, GridLine),
+    /// `grid-column-start`, `grid-column-end`.
+    pub grid_column: (GridLine, GridLine),
+    /// `justify-items` (`legacy` is not supported; `left`/`right` compute to `start`/`end`).
+    pub justify_items: AlignItems,
+    /// `justify-self`: `None` is `auto` (use the parent's `justify-items`).
+    pub justify_self: Option<AlignItems>,
+
+    // ---------------------------------------------------------------- modern CSS (decorations)
+    /// `background-image` layers, top first (`None` = `none`, an image or an unsupported
+    /// gradient), colors computed.
+    pub background_image: Arc<[Option<crate::decor::Gradient>]>,
+    /// `box-shadow`, first on top.
+    pub box_shadow: Arc<[crate::decor::Shadow]>,
+    /// `border-*-radius` (top-left, top-right, bottom-right, bottom-left), horizontal and
+    /// vertical radius each.
+    pub border_radius: [[Length; 2]; 4],
+    /// `transform`, `translate`, `rotate` and `scale` (in that order: the used transform is
+    /// `translate · rotate · scale · transform`).
+    pub transforms: [crate::transform::Transform; 4],
+    /// `text-transform` (inherited).
+    pub text_transform: TextTransform,
+    /// `letter-spacing` in 1/64 px (`normal` = 0; inherited).
+    pub letter_spacing: i32,
 }
 
 /// Initial `font-size` (`medium`) in 1/64 px.
@@ -945,6 +999,22 @@ impl ComputedStyle {
             pointer_events: PointerEvents::Auto,
             size_keywords: SizeKeywords::default(),
             static_block_level: false,
+            grid_template_columns: crate::grid::no_tracks(),
+            grid_template_rows: crate::grid::no_tracks(),
+            grid_template_areas: None,
+            grid_auto_columns: crate::grid::auto_tracks(),
+            grid_auto_rows: crate::grid::auto_tracks(),
+            grid_auto_flow: GridAutoFlow::default(),
+            grid_row: (GridLine::Auto, GridLine::Auto),
+            grid_column: (GridLine::Auto, GridLine::Auto),
+            justify_items: AlignItems::Normal,
+            justify_self: None,
+            background_image: crate::decor::no_images(),
+            box_shadow: crate::decor::no_shadows(),
+            border_radius: [[Length::Px(0); 2]; 4],
+            text_transform: TextTransform::None,
+            letter_spacing: 0,
+            transforms: [crate::transform::Transform::IDENTITY; 4],
         }
     }
 
@@ -969,6 +1039,8 @@ impl ComputedStyle {
         self.text_align = parent.text_align;
         self.text_indent = parent.text_indent;
         self.white_space = parent.white_space;
+        self.text_transform = parent.text_transform;
+        self.letter_spacing = parent.letter_spacing;
         self.word_break = parent.word_break;
         self.overflow_wrap = parent.overflow_wrap;
         self.line_break = parent.line_break;

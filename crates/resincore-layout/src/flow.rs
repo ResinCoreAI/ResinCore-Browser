@@ -235,6 +235,8 @@ pub(crate) enum Phase {
     Done,
     /// A flex container lays out its items (`flex`, WP-L2).
     Flex,
+    /// A grid container lays out its items (`grid`, modern-css design §4).
+    Grid,
     /// A table waiting for its cells and captions (`table::step`, WP-L3).
     Table,
     /// An anonymous table cell around a run of sibling boxes (`table::step_anon`, WP-L3).
@@ -255,6 +257,8 @@ pub(crate) enum Waiting {
     },
     /// A flex item of the container in this frame (`flex`, WP-L2).
     Flex,
+    /// A grid item of the container in this frame (`grid`).
+    Grid,
 }
 
 #[derive(Clone, Debug)]
@@ -343,6 +347,8 @@ pub(crate) struct Engine<'s> {
     pub abs_by_cb: HashMap<u32, Vec<u32>>,
     /// State of the flex containers being laid out (WP-L2).
     pub flex: crate::flex::FlexData,
+    /// State of the grid containers being laid out (modern-css design §4).
+    pub grid: crate::grid::GridData,
     /// Tables being laid out, innermost last (WP-L3).
     pub tables: Vec<crate::table::Run>,
     /// Positioned, overflow, replaced and stacking data of this pass (WP-L1).
@@ -395,6 +401,7 @@ pub(crate) fn run<'s>(
         top_walk: Vec::new(),
         abs_by_cb: HashMap::new(),
         flex: Default::default(),
+        grid: Default::default(),
         tables: Vec::new(),
         ext: crate::positioned::Ext::new(scroll),
         inc: crate::incremental::Pass::new(inc, st, vw, vh),
@@ -506,6 +513,7 @@ impl Engine<'_> {
                 Phase::Abs => self.step_abs(fi),
                 Phase::Done => self.pop_frame(),
                 Phase::Flex => crate::flex::step(self, fi),
+                Phase::Grid => crate::grid::step(self, fi),
                 Phase::Table => crate::table::step(self, fi),
                 Phase::TableAnon => crate::table::step_anon(self, fi),
             }
@@ -542,6 +550,11 @@ impl Engine<'_> {
             Route::Flex => {
                 note_dispatch(DISPATCH_FLEX);
                 if crate::flex::layout(self, fi) {
+                    return;
+                }
+            }
+            Route::Grid => {
+                if crate::grid::layout(self, fi) {
                     return;
                 }
             }
@@ -1077,7 +1090,13 @@ impl Engine<'_> {
                 content_h = content_h.max(measured);
             }
         } else {
-            content_h = clamp_height(&s, content_h.max(0), f.cb_h, pb_v);
+            let measured = content_h.max(0);
+            content_h = clamp_height(&s, measured, f.cb_h, pb_v);
+            // An intrinsic size keyword in `min-height` is the content height, which wins
+            // over a smaller `max-height` (CSS Sizing 3 §3.2).
+            if s.size_keywords.min_height.is_some() {
+                content_h = content_h.max(measured);
+            }
         }
         if b.kind == BoxKind::Viewport {
             content_h = self.vh;
@@ -1100,6 +1119,12 @@ impl Engine<'_> {
             (0, 0)
         };
         let rel = crate::positioned::add_inline_rel(st, bx, rel, cb_w, cb_h);
+        let rel = if s.transformed {
+            let (dx, dy) = s.translation.resolve(w, h);
+            (add(rel.0, dx), add(rel.1, dy))
+        } else {
+            rel
+        };
         {
             let fr = &mut self.frags[frag as usize];
             fr.w = w;
@@ -1304,6 +1329,7 @@ impl Engine<'_> {
             }
             Waiting::Abs { entry } => self.place_abs(pi, entry, &f, fr_h),
             Waiting::Flex => crate::flex::item_done(self, pi, &f),
+            Waiting::Grid => crate::grid::item_done(self, pi, &f),
             Waiting::None => {}
         }
         if f.own_bfc {
@@ -1515,12 +1541,23 @@ impl Engine<'_> {
         let mut styles = styles;
         styles.sort_by_key(|s| s.0);
         styles.dedup_by_key(|s| s.0);
+        let mut decor: Vec<_> = used_styles
+            .iter()
+            .filter_map(|&s| {
+                let id = *st.style_ids.get(s as usize)?;
+                let d = st.decors.get(&s)?;
+                (id != StyleId::ANONYMOUS).then(|| (id, d.clone()))
+            })
+            .collect();
+        decor.sort_by_key(|s| s.0);
+        decor.dedup_by_key(|s| s.0);
         FragmentTree {
             fragments: out,
             root: 0,
             content_height: content_h,
             truncated: self.truncated,
             styles,
+            decor,
         }
     }
 
@@ -1597,6 +1634,8 @@ pub(crate) enum Route {
     Flow,
     /// A flex container (`flex`, WP-L2).
     Flex,
+    /// A grid container (`grid`, modern-css design §4).
+    Grid,
     /// A table (`table`, WP-L3).
     Table,
 }
@@ -1609,6 +1648,7 @@ pub(crate) fn route(s: &LayoutStyle) -> Route {
     }
     match s.display_inside {
         DisplayInside::Flex => Route::Flex,
+        DisplayInside::Grid => Route::Grid,
         DisplayInside::Table => Route::Table,
         _ => Route::Flow,
     }

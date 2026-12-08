@@ -231,3 +231,6 @@ nesw-resize
 nwse-resize
 zoom-in
 zoom-out
+uppercase
+lowercase
+capitalize

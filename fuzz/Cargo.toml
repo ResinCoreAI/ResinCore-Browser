@@ -315,3 +315,10 @@ path = "fuzz_targets/form_encode.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "css_modern_values"
+path = "fuzz_targets/css_modern_values.rs"
+test = false
+doc = false
+bench = false

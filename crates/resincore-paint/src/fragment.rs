@@ -218,7 +218,7 @@ impl DecorationMetrics {
 }
 
 /// The paint-relevant part of a computed style.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct BoxStyle {
     /// `background-color` (transparent paints nothing).
     pub background: Rgba,
@@ -232,6 +232,8 @@ pub struct BoxStyle {
     /// `visibility: visible`. A hidden box paints no background or border; its children are
     /// still visited.
     pub visible: bool,
+    /// Background images, box shadows and corner radii (modern-css design §5).
+    pub decor: Option<std::sync::Arc<resincore_css::decor::BoxDecor>>,
 }
 
 /// Computed styles, looked up by id.

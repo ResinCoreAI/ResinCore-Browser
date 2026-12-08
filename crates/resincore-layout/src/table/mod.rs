@@ -458,7 +458,7 @@ pub(crate) fn layout(e: &mut Engine<'_>, fi: usize) -> bool {
     let border_box = s.box_sizing == BoxSizing::BorderBox;
     let to_bb = |v: i32| if border_box { v } else { add(v, layout_pb) };
     // A flex item takes the width flex layout gave it, already clamped (WP-L2).
-    let flex_item = crate::flex::is_sized_item(e, f.bx);
+    let flex_item = crate::flex::is_sized_item(e, f.bx) || crate::grid::is_sized_item(e, f.bx);
     let mut used = match s.width.resolve(f.cb_w) {
         _ if flex_item => add(f.w, style_pb),
         Some(v) => to_bb(v),

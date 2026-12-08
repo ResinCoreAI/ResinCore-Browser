@@ -59,7 +59,7 @@ mod intrinsic;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use intrinsic::{intrinsic_content, is_flex_container};
+pub(crate) use intrinsic::{intrinsic_content, is_flex_container, is_item};
 
 use crate::boxtree::{BoxKind, ItemKind, NONE, Placement, State};
 use crate::flow::{AbsEntry, Engine, Frame, IKind, Phase, Waiting};
@@ -198,11 +198,8 @@ pub(crate) fn layout(engine: &mut Engine<'_>, fi: usize) -> bool {
     if !intrinsic::is_flex_container(st, bx) {
         return false;
     }
-    if engine.flex.dep.len() != st.boxes.len() {
-        let (dep, size) = dependencies(st);
-        engine.flex.dep = dep;
-        engine.flex.size = size;
-    }
+    ensure_deps(engine);
+    let f = &engine.frames[fi];
     let s = *st.style(bx);
     let row = matches!(
         s.flex_direction,
@@ -340,6 +337,17 @@ pub(crate) fn item_done(engine: &mut Engine<'_>, pi: usize, f: &Frame) {
 
 // ------------------------------------------------------------------ collecting items
 
+/// Compute [`FlexData::dep`] / [`FlexData::size`] for this pass if not done yet (grid layout
+/// shares them and the second-layout budget).
+pub(crate) fn ensure_deps(engine: &mut Engine<'_>) {
+    let st = engine.st;
+    if engine.flex.dep.len() != st.boxes.len() {
+        let (dep, size) = dependencies(st);
+        engine.flex.dep = dep;
+        engine.flex.size = size;
+    }
+}
+
 /// Per box: whether its layout reads its own definite height, and its subtree size. One
 /// reverse pass (children have larger indices than their parents).
 fn dependencies(st: &State) -> (Vec<bool>, Vec<u32>) {
@@ -358,6 +366,7 @@ fn dependencies(st: &State) -> (Vec<bool>, Vec<u32>) {
             || (s.position == crate::style::Position::Relative
                 && (pct(s.inset[0]) || pct(s.inset[2])))
             || (s.display_inside == DisplayInside::Flex && flex_reads_height(st, i as u32))
+            || s.display_inside == DisplayInside::Grid
             || matches!(b.placement, Placement::Absolute | Placement::Fixed);
         let mut sz = 1u32;
         let mut visit = |c: u32| {
@@ -1338,13 +1347,13 @@ fn abs_static_offset(c: &Container, s: &LayoutStyle) -> (i32, i32) {
 /// when that height is below the height its content took. [`flex_reads_height`] assumes
 /// a height at least as tall as the content, so a flex container made shorter is always
 /// laid out again (its items may shrink).
-fn reads_height(engine: &Engine<'_>, bx: u32, shorter: bool) -> bool {
+pub(crate) fn reads_height(engine: &Engine<'_>, bx: u32, shorter: bool) -> bool {
     engine.flex.dep.get(bx as usize).copied().unwrap_or(true)
         || (shorter && intrinsic::is_flex_container(engine.st, bx))
 }
 
 /// Allow one more second layout of `bx` (and its subtree) in this pass?
-fn may_relayout(engine: &mut Engine<'_>, bx: u32) -> bool {
+pub(crate) fn may_relayout(engine: &mut Engine<'_>, bx: u32) -> bool {
     let n = engine.st.boxes.len() as u64;
     let cost = u64::from(engine.flex.size.get(bx as usize).copied().unwrap_or(1));
     if engine.flex.extra.saturating_add(cost) > n.saturating_mul(2).saturating_add(1024) {

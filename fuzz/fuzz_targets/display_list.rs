@@ -8,7 +8,12 @@
 //!   boxes and text runs taken from the bytes. Invariants: no panic or hang, and the list
 //!   `build_display_list_with` returns always passes `validate_with` for the same limits.
 
+use std::sync::Arc;
+
 use libfuzzer_sys::fuzz_target;
+use resincore_css as css;
+use resincore_css::Length;
+use resincore_css::decor::{BoxDecor, ColorStop, Gradient, LinearDir, RadialSize, Shadow};
 use resincore_paint::fixture::{FixtureFragment, FixtureKind, FixtureStyles, FixtureText, FixtureTree};
 use resincore_paint::{
     BoxStyle, Decoration, DisplayList, FontId, PaintLimits, Point, Rect, Rgba, StyleId,
@@ -45,6 +50,76 @@ impl Bytes<'_> {
     }
 }
 
+/// Box decorations (modern-css design §5) for one style, or none.
+fn decor(b: &mut Bytes<'_>) -> Option<Arc<BoxDecor>> {
+    if b.u8() % 4 != 0 {
+        return None;
+    }
+    let len = |b: &mut Bytes<'_>| match b.u8() % 3 {
+        0 => Length::Px(b.small()),
+        1 => Length::Percent(b.small()),
+        _ => Length::Calc(b.small(), b.small()),
+    };
+    let css_rgba = |b: &mut Bytes<'_>| css::Rgba::new(b.u8(), b.u8(), b.u8(), b.u8());
+    let mut stops = Vec::new();
+    for _ in 0..(b.u8() % 6) {
+        let pos = if b.u8() & 1 == 0 { None } else { Some(len(b)) };
+        stops.push(ColorStop {
+            color: css_rgba(b),
+            pos,
+        });
+    }
+    let stops: Arc<[ColorStop]> = Arc::from(stops);
+    let mut images = Vec::new();
+    for _ in 0..(b.u8() % 3) {
+        let repeating = b.u8() & 1 != 0;
+        images.push(match b.u8() % 3 {
+            0 => None,
+            1 => Some(Gradient::Linear {
+                dir: if b.u8() & 1 == 0 {
+                    LinearDir::Angle(b.i32())
+                } else {
+                    LinearDir::Corner {
+                        right: b.u8() & 1 != 0,
+                        bottom: b.u8() & 1 != 0,
+                    }
+                },
+                stops: stops.clone(),
+                repeating,
+            }),
+            _ => Some(Gradient::Radial {
+                circle: b.u8() & 1 != 0,
+                size: match b.u8() % 5 {
+                    0 => RadialSize::ClosestSide,
+                    1 => RadialSize::FarthestSide,
+                    2 => RadialSize::ClosestCorner,
+                    3 => RadialSize::FarthestCorner,
+                    _ => RadialSize::Radii(len(b), len(b)),
+                },
+                at: [len(b), len(b)],
+                stops: stops.clone(),
+                repeating,
+            }),
+        });
+    }
+    let mut shadows = Vec::new();
+    for _ in 0..(b.u8() % 3) {
+        shadows.push(Shadow {
+            offset: [b.small(), b.small()],
+            blur: b.small(),
+            spread: b.small(),
+            color: css_rgba(b),
+            inset: b.u8() & 1 != 0,
+        });
+    }
+    let radii = [[len(b), len(b)], [len(b), len(b)], [len(b), len(b)], [len(b), len(b)]];
+    Some(Arc::new(BoxDecor {
+        images: Arc::from(images),
+        shadows: Arc::from(shadows),
+        radii,
+    }))
+}
+
 fn tree_case(data: &[u8]) {
     let mut b = Bytes(data);
     let limits = PaintLimits {
@@ -60,6 +135,7 @@ fn tree_case(data: &[u8]) {
             border_colors: [b.rgba(), b.rgba(), b.rgba(), b.rgba()],
             border_solid: [b.u8() & 1 != 0, b.u8() & 1 != 0, true, b.u8() & 1 != 0],
             visible: b.u8() & 3 != 0,
+            decor: decor(&mut b),
         });
     }
     let n = b.u8() as u32 % 64;
