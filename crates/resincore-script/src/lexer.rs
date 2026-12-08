@@ -510,6 +510,7 @@ impl<'s> Lexer<'s> {
                 's' => 8,
                 'u' => 16,
                 'y' => 32,
+                'd' => 64,
                 _ => return Err(self.error("invalid regular expression flag", self.pos)),
             };
             if flags & bit != 0 {

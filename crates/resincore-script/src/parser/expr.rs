@@ -812,6 +812,7 @@ impl Parser<'_> {
             _ => {
                 self.rescan_regex()?;
                 let r = self.tok;
+                self.check_regexp(r.name(), r.aux as u8, start)?;
                 self.next()?;
                 Ok(self.node(
                     NodeKind::RegExp {
@@ -821,6 +822,25 @@ impl Parser<'_> {
                     start,
                 ))
             }
+        }
+    }
+
+    /// Early errors of a regular expression literal (pattern grammar).
+    #[inline(never)]
+    fn check_regexp(&mut self, pattern: crate::ast::Name, flags: u8, at: u32) -> PResult<()> {
+        let p: Vec<u16> = self.lx.names.get(pattern).encode_utf16().collect();
+        let f = crate::regexp::Flags {
+            global: flags & RegExpFlags::GLOBAL != 0,
+            ignore_case: flags & RegExpFlags::IGNORE_CASE != 0,
+            multiline: flags & RegExpFlags::MULTILINE != 0,
+            dot_all: flags & RegExpFlags::DOT_ALL != 0,
+            unicode: flags & RegExpFlags::UNICODE != 0,
+            sticky: flags & RegExpFlags::STICKY != 0,
+            has_indices: flags & RegExpFlags::HAS_INDICES != 0,
+        };
+        match crate::regexp::Regex::check(&p, f) {
+            Ok(()) => Ok(()),
+            Err(_) => self.err("invalid regular expression", at),
         }
     }
 

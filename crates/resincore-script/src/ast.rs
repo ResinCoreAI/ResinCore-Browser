@@ -248,7 +248,7 @@ pub enum MetaKind {
     ImportMeta,
 }
 
-/// Validated regular expression flags (ES2020: `g i m s u y`).
+/// Validated regular expression flags (`d g i m s u y`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct RegExpFlags(pub(crate) u8);
 
@@ -265,6 +265,8 @@ impl RegExpFlags {
     pub const UNICODE: u8 = 16;
     /// `y`
     pub const STICKY: u8 = 32;
+    /// `d`
+    pub const HAS_INDICES: u8 = 64;
 
     /// Raw bit set of the constants above.
     pub fn bits(self) -> u8 {
@@ -1240,6 +1242,7 @@ impl Ast {
             NodeKind::RegExp { pattern, flags } => {
                 let _ = write!(out, "regexp /{}/", self.name(*pattern));
                 for (bit, c) in [
+                    (RegExpFlags::HAS_INDICES, 'd'),
                     (RegExpFlags::GLOBAL, 'g'),
                     (RegExpFlags::IGNORE_CASE, 'i'),
                     (RegExpFlags::MULTILINE, 'm'),
