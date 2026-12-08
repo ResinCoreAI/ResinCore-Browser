@@ -418,6 +418,8 @@ pub enum CookieRejected {
     Prefix,
     /// Already expired: the cookie was removed (if present) and not stored.
     Expired,
+    /// Script set an `HttpOnly` cookie or tried to replace one (§5.7 steps 9 and 12).
+    HttpOnly,
 }
 
 /// How a request relates to the cookies it may carry (RFC 6265bis §5.2, §5.8).
@@ -570,6 +572,51 @@ impl CookieJar {
         sc: SetCookie,
         now: u64,
     ) -> Result<(), CookieRejected> {
+        self.store_from(ctx, sc, now, false)
+    }
+
+    /// `document.cookie = header` of the top-level document at `url` (a "non-HTTP" API,
+    /// RFC 6265bis §5.7: no `HttpOnly`, and an `HttpOnly` cookie is never replaced).
+    pub fn set_from_script(
+        &mut self,
+        url: &Url,
+        header: &str,
+        now: u64,
+    ) -> Result<(), CookieRejected> {
+        let parsed = parse_set_cookie(header, now).ok_or(CookieRejected::Syntax)?;
+        let ctx = CookieContext {
+            url,
+            same_site: true,
+            top_level_navigation: false,
+            safe_method: true,
+            partition: None,
+        };
+        self.store_from(&ctx, parsed, now, true)
+    }
+
+    /// The cookies the top-level document at `url` reads with `document.cookie` (no
+    /// `HttpOnly`).
+    pub fn script_cookies(&mut self, url: &Url, now: u64) -> String {
+        let ctx = CookieContext {
+            url,
+            same_site: true,
+            top_level_navigation: true,
+            safe_method: true,
+            partition: None,
+        };
+        self.cookie_string(&ctx, now, true).unwrap_or_default()
+    }
+
+    fn store_from(
+        &mut self,
+        ctx: &CookieContext<'_>,
+        sc: SetCookie,
+        now: u64,
+        script: bool,
+    ) -> Result<(), CookieRejected> {
+        if script && sc.http_only {
+            return Err(CookieRejected::HttpOnly);
+        }
         let (host, host_is_ip) = cookie_host(ctx.url).ok_or(CookieRejected::NoHost)?;
         let secure_request = is_secure_scheme(ctx.url);
 
@@ -664,6 +711,9 @@ impl CookieJar {
         let mut creation = now;
         if let Some(list) = self.sites.get_mut(&key) {
             if let Some(i) = list.iter().position(|c| c.same_key(&cookie)) {
+                if script && list[i].http_only {
+                    return Err(CookieRejected::HttpOnly);
+                }
                 let old = list.swap_remove(i);
                 self.total -= 1;
                 creation = old.creation;
@@ -755,6 +805,10 @@ impl CookieJar {
     /// The `Cookie` header for a request (RFC 6265bis §5.8), or `None` if no cookie applies.
     /// Updates the last-access time of the cookies sent.
     pub fn cookie_header(&mut self, ctx: &CookieContext<'_>, now: u64) -> Option<String> {
+        self.cookie_string(ctx, now, false)
+    }
+
+    fn cookie_string(&mut self, ctx: &CookieContext<'_>, now: u64, script: bool) -> Option<String> {
         let (host, host_is_ip) = cookie_host(ctx.url)?;
         let secure_request = is_secure_scheme(ctx.url);
         let path = ctx.url.path();
@@ -762,7 +816,10 @@ impl CookieJar {
         let list = self.sites.get_mut(&key)?;
         let mut chosen: Vec<usize> = Vec::new();
         for (i, c) in list.iter().enumerate() {
-            if c.is_expired(now) || c.partition.as_deref() != ctx.partition {
+            if c.is_expired(now)
+                || c.partition.as_deref() != ctx.partition
+                || (script && c.http_only)
+            {
                 continue;
             }
             let domain_ok = if c.host_only {
@@ -895,6 +952,38 @@ pub fn fuzz_cookie_parse(data: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn script_cookies_never_touch_http_only() {
+        let url = Url::parse("https://a.example/p/x").unwrap();
+        let ctx = CookieContext {
+            url: &url,
+            same_site: true,
+            top_level_navigation: true,
+            safe_method: true,
+            partition: None,
+        };
+        let mut jar = CookieJar::new();
+        jar.set_from_header(&ctx, "sid=1; HttpOnly; Path=/", 10)
+            .unwrap();
+        jar.set_from_header(&ctx, "theme=dark; Path=/", 10).unwrap();
+        assert_eq!(jar.script_cookies(&url, 11), "theme=dark");
+        // Script may neither set nor replace an `HttpOnly` cookie.
+        assert_eq!(
+            jar.set_from_script(&url, "x=1; HttpOnly", 12),
+            Err(CookieRejected::HttpOnly)
+        );
+        assert_eq!(
+            jar.set_from_script(&url, "sid=2; Path=/", 12),
+            Err(CookieRejected::HttpOnly)
+        );
+        jar.set_from_script(&url, "lang=th; Path=/", 12).unwrap();
+        assert_eq!(jar.script_cookies(&url, 13), "theme=dark; lang=th");
+        assert_eq!(
+            jar.cookie_header(&ctx, 13).as_deref(),
+            Some("sid=1; theme=dark; lang=th")
+        );
+    }
 
     #[test]
     fn cookie_dates() {

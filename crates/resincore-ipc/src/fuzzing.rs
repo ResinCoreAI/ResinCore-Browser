@@ -18,8 +18,8 @@
 use crate::codec::{BoundedString, BoundedVec};
 use crate::net::{Credentials, DataKind, Destination, FromNet, Header, NetError, NetMethod, ToNet};
 use crate::renderer::{
-    Bytes, FindOptions, FromRenderer, ResourceError, ResponseMeta, SandboxReport, TileUpdate,
-    ToRenderer,
+    Bytes, FetchMode, FindOptions, FromRenderer, ResourceError, ResponseMeta, SandboxReport,
+    StorageEdit, TileUpdate, ToRenderer,
 };
 use crate::state::{NetChannelState, RendererChannelState};
 use crate::transport::{Frame, FrameRef, Interface, Message, decode_frame, encode_frame};
@@ -221,6 +221,23 @@ pub fn sample_to_renderer() -> Vec<ToRenderer> {
         ToRenderer::BeginFrame { time_ms: 0 },
         ToRenderer::BeginFrame { time_ms: u64::MAX },
         ToRenderer::Wake,
+        ToRenderer::FetchHead {
+            req: ReqId(9),
+            status: 200,
+            status_text: s("OK"),
+            headers: bv(vec![(s("content-type"), s("application/json"))]),
+            redirected: true,
+            opaque: false,
+        },
+        ToRenderer::Cookies(s("a=1; b=2")),
+        ToRenderer::Storage {
+            session: false,
+            items: Bytes::Inline(bv(crate::renderer::encode_storage(&[(
+                "k".to_owned(),
+                "v".to_owned(),
+            )]))),
+        },
+        ToRenderer::HistoryLength(3),
     ];
     for error in [
         ResourceError::Network,
@@ -334,7 +351,47 @@ pub fn sample_from_renderer() -> Vec<FromRenderer> {
         FromRenderer::WakeAfter(Some(0)),
         FromRenderer::WakeAfter(Some(u32::MAX)),
         FromRenderer::WakeAfter(None),
+        FromRenderer::AbortFetch(ReqId(40)),
+        FromRenderer::SetCookie(s("a=1; Path=/")),
+        FromRenderer::StorageChanged {
+            session: true,
+            edit: StorageEdit::Set {
+                key: s("k"),
+                value: s("v"),
+            },
+        },
+        FromRenderer::StorageChanged {
+            session: false,
+            edit: StorageEdit::Remove(s("k")),
+        },
+        FromRenderer::StorageChanged {
+            session: false,
+            edit: StorageEdit::Clear,
+        },
+        FromRenderer::UrlChanged {
+            url: s("https://example.com/next"),
+            replace: true,
+        },
+        FromRenderer::HistoryGo(-1),
     ];
+    for (i, mode) in [FetchMode::Cors, FetchMode::NoCors, FetchMode::SameOrigin]
+        .into_iter()
+        .enumerate()
+    {
+        v.push(FromRenderer::Fetch {
+            req: ReqId(41 + i as u32),
+            url: s("https://example.com/api"),
+            method: NetMethod::Post,
+            headers: bv(vec![(s("content-type"), s("application/json"))]),
+            body: (i == 0).then(|| bv(b"{}".to_vec())),
+            mode,
+            credentials: [
+                Credentials::Omit,
+                Credentials::SameOrigin,
+                Credentials::Include,
+            ][i],
+        });
+    }
     for (i, kind) in [
         ResourceKind::Stylesheet,
         ResourceKind::Image,
@@ -369,7 +426,15 @@ fn header(name: &str, value: &str) -> Header {
 /// Every [`ToNet`] variant (and every nested variant) at least once.
 pub fn sample_to_net() -> Vec<ToNet> {
     let mut v = Vec::new();
-    let methods = [NetMethod::Get, NetMethod::Head, NetMethod::Post];
+    let methods = [
+        NetMethod::Get,
+        NetMethod::Head,
+        NetMethod::Post,
+        NetMethod::Put,
+        NetMethod::Delete,
+        NetMethod::Patch,
+        NetMethod::Options,
+    ];
     let creds = [
         Credentials::Omit,
         Credentials::SameOrigin,
@@ -382,6 +447,7 @@ pub fn sample_to_net() -> Vec<ToNet> {
         Destination::Font,
         Destination::Download,
         Destination::Script,
+        Destination::Fetch,
     ]
     .into_iter()
     .enumerate()
@@ -389,7 +455,7 @@ pub fn sample_to_net() -> Vec<ToNet> {
         v.push(ToNet::Fetch {
             req: ReqId(50 + i as u32),
             url: s("https://example.com/r"),
-            method: methods[i % 3],
+            method: methods[i % methods.len()],
             headers: bv(vec![
                 header("accept", "text/html"),
                 header("accept-language", "th,en;q=0.5"),
@@ -408,6 +474,10 @@ pub fn sample_to_net() -> Vec<ToNet> {
     v.push(ToNet::ClearData {
         kind: DataKind::Cache,
         since: u64::MAX,
+    });
+    v.push(ToNet::SetDocumentCookie {
+        url: s("https://example.com/"),
+        value: s("a=1; Path=/"),
     });
     v
 }
@@ -463,6 +533,10 @@ pub fn sample_from_net() -> Vec<FromNet> {
         FromNet::SiteCookies {
             req: ReqId(2),
             has_cookies: false,
+        },
+        FromNet::DocumentCookies {
+            req: ReqId(1),
+            cookies: s("a=1; b=2"),
         },
     ];
     for error in [

@@ -137,6 +137,8 @@ pub struct WebState {
     pub(crate) activations: Vec<NodeId>,
     /// `document.visibilityState` is `visible`.
     pub(crate) visible: bool,
+    /// The WP-W3 library's state (bodies, storage, random generator).
+    pub(crate) w3: crate::w3::W3State,
 }
 
 /// Index into [`WebState::singletons`].
@@ -170,6 +172,7 @@ impl WebState {
             dirty_controls: Vec::new(),
             activations: Vec::new(),
             visible: true,
+            w3: crate::w3::W3State::default(),
         }
     }
 

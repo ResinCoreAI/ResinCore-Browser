@@ -26,7 +26,9 @@ use std::fmt;
 
 use crate::codec::DecodeError;
 use crate::net::{Destination, FromNet, MAX_SHARED_CHUNK, ToNet};
-use crate::renderer::{Bytes, FromRenderer, MAX_SELECTION, MAX_TILES, ToRenderer};
+use crate::renderer::{
+    Bytes, FromRenderer, MAX_SELECTION, MAX_STORAGE_SNAPSHOT, MAX_TILES, ToRenderer,
+};
 use crate::transport::{Frame, FrameRef};
 use crate::types::{BodyId, BuildId, EditCommand, NavId, NavMethod, ReqId, ShmId, TileId};
 
@@ -310,6 +312,16 @@ impl RendererChannelState {
                     return Err(SendRefused("answer to a request that is not pending"));
                 }
             }
+            ToRenderer::FetchHead { req, .. } => {
+                if !self.requests.contains(req) {
+                    return Err(SendRefused("fetch head for a request that is not pending"));
+                }
+            }
+            ToRenderer::Storage { items, .. } => {
+                if items.len() > MAX_STORAGE_SNAPSHOT as u64 {
+                    return Err(SendRefused("storage snapshot too large"));
+                }
+            }
             ToRenderer::Edit(EditCommand::Copy | EditCommand::Cut) => {
                 self.pending_copies = self.pending_copies.saturating_add(1);
             }
@@ -323,7 +335,9 @@ impl RendererChannelState {
             | ToRenderer::ImeSetComposition { .. }
             | ToRenderer::ImeCommit(_)
             | ToRenderer::BeginFrame { .. }
-            | ToRenderer::Wake => {}
+            | ToRenderer::Wake
+            | ToRenderer::Cookies(_)
+            | ToRenderer::HistoryLength(_) => {}
         }
         Ok(())
     }
@@ -413,7 +427,7 @@ impl RendererChannelState {
                 }
                 Ok(())
             }
-            FromRenderer::RequestResource { req, .. } => {
+            FromRenderer::RequestResource { req, .. } | FromRenderer::Fetch { req, .. } => {
                 if self.requests.contains(req) {
                     return Err(BadMessage::WrongState("request id reused while pending"));
                 }
@@ -452,7 +466,12 @@ impl RendererChannelState {
             | FromRenderer::FormState(_)
             | FromRenderer::SandboxStatus(_)
             | FromRenderer::Animating(_)
-            | FromRenderer::WakeAfter(_) => Ok(()),
+            | FromRenderer::WakeAfter(_)
+            | FromRenderer::AbortFetch(_)
+            | FromRenderer::SetCookie(_)
+            | FromRenderer::StorageChanged { .. }
+            | FromRenderer::UrlChanged { .. }
+            | FromRenderer::HistoryGo(_) => Ok(()),
         }
     }
 
@@ -667,7 +686,7 @@ impl NetChannelState {
                     f.cancelled = true;
                 }
             }
-            ToNet::ClearData { .. } => {}
+            ToNet::ClearData { .. } | ToNet::SetDocumentCookie { .. } => {}
         }
         Ok(())
     }
@@ -745,7 +764,7 @@ impl NetChannelState {
             }
             // A report about the process, not about a request: shown, never trusted.
             FromNet::SandboxStatus(_) => Ok(()),
-            FromNet::SiteCookies { req, .. } => {
+            FromNet::SiteCookies { req, .. } | FromNet::DocumentCookies { req, .. } => {
                 let Some(f) = self.fetches.get(req) else {
                     return Err(BadMessage::NotOwned("request"));
                 };

@@ -303,6 +303,12 @@ fn wait_all(svc: &NetService, ids: &[ReqId]) -> HashMap<ReqId, Outcome> {
                     "twice for {req:?}"
                 );
             }
+            FromNet::DocumentCookies { req, .. } => {
+                assert!(
+                    cookies.contains_key(&req) && !partial.contains_key(&req),
+                    "document cookies of {req:?} out of order"
+                );
+            }
         }
     }
     done

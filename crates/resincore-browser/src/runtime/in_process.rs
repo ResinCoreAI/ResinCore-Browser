@@ -448,7 +448,8 @@ impl InFlight {
             FromNet::BodyChunk { .. }
             | FromNet::DownloadProgress { .. }
             | FromNet::SandboxStatus(_)
-            | FromNet::SiteCookies { .. } => {}
+            | FromNet::SiteCookies { .. }
+            | FromNet::DocumentCookies { .. } => {}
         }
     }
 }

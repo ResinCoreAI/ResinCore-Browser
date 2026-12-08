@@ -24,13 +24,15 @@ mod generated;
 mod hooks;
 mod impls;
 mod state;
+mod w3;
 
 use resincore_dom::{Document, NodeId};
 use resincore_script::vm::{EvalError, Runtime, RuntimeLimits, Value};
 
 pub use generated::InterfaceId;
 pub use hooks::{
-    ConsoleLevel, HostHooks, ModuleLoadError, ModuleRequest, NullHooks, TaskId, TaskSource, TimerId,
+    ConsoleLevel, FetchCredentials, FetchMode, FetchRequest, FetchResponse, HostHooks,
+    ModuleLoadError, ModuleRequest, NullHooks, StorageChange, TaskId, TaskSource, TimerId,
 };
 pub use state::{ControlState, DocumentInfo, NavigatorInfo, WebState};
 
@@ -188,6 +190,9 @@ impl WebRealm {
         }
         if let Some(s) = rt.host_state_mut::<WebState>() {
             s.set_protos(protos);
+        }
+        if let Err(e) = w3::install(&mut rt) {
+            return Err(rt.describe(e));
         }
         rt.release_temporaries();
         Ok(WebRealm { rt })
@@ -379,6 +384,39 @@ impl WebRealm {
         self.state_mut()
             .map(|s| std::mem::take(&mut s.activations))
             .unwrap_or_default()
+    }
+
+    /// The host's answer to `fetch` request `id` ([`HostHooks::fetch`]). A body past the
+    /// realm's limit fails the request instead.
+    pub fn deliver_fetch(&mut self, id: u32, response: FetchResponse) -> Result<(), EvalError> {
+        let FetchResponse { body, .. } = &response;
+        let stored = self.state_mut().and_then(|s| s.w3.add_body(body.clone()));
+        let Some(body_id) = stored else {
+            return self.fail_fetch(id);
+        };
+        let head = FetchResponse {
+            body: Vec::new(),
+            ..response
+        };
+        let args = w3::response_args(&mut self.rt, id, &head, body_id);
+        let r = w3::dispatch(&mut self.rt, &args);
+        self.finish(r)
+    }
+
+    /// Request `id` failed (network error, CORS, refused).
+    pub fn fail_fetch(&mut self, id: u32) -> Result<(), EvalError> {
+        let r = w3::dispatch(
+            &mut self.rt,
+            &[Value::number(f64::from(id)), Value::bool(false)],
+        );
+        self.finish(r)
+    }
+
+    /// `history.length` of the document's session history when it loaded.
+    pub fn set_history_length(&mut self, n: u32) {
+        if let Some(s) = self.state_mut() {
+            s.w3.history_length = n;
+        }
     }
 
     /// Set `document.visibilityState`.

@@ -39,6 +39,7 @@ pub(crate) use crate::profile::Profile;
 use crate::profile::Visited;
 
 mod sandbox;
+mod script;
 
 /// Most tabs open at once.
 pub const MAX_TABS: usize = 500;
@@ -282,6 +283,8 @@ struct Tab {
     lifecycle: Lifecycle,
     /// When the tab was last shown (made active, or hidden): the oldest is discarded first.
     shown_at: Monotonic,
+    /// `sessionStorage` by origin (WP-W3).
+    session_storage: BTreeMap<String, script::StorageItems>,
 }
 
 impl Tab {
@@ -302,6 +305,7 @@ impl Tab {
             find: (0, 0),
             lifecycle: Lifecycle::Background,
             shown_at: Monotonic(0),
+            session_storage: BTreeMap::new(),
         }
     }
 
@@ -402,6 +406,14 @@ struct NetRequest {
     cors: Option<String>,
     /// The response failed its CORS check: delivered as `Blocked`.
     cors_blocked: bool,
+    /// A script's `fetch()` (WP-W3): how its response is checked.
+    fetch: Option<Box<script::FetchInfo>>,
+    /// The URL a `fetch()` asked for (its response is `redirected` if the final one differs).
+    fetch_url: Option<String>,
+    /// An opaque response (`no-cors`, cross-origin): its body is not delivered.
+    opaque: bool,
+    /// `FromNet::DocumentCookies` of a document, until its renderer is told.
+    script_cookies: Option<String>,
 }
 
 /// Which field has the keyboard.
@@ -496,6 +508,8 @@ pub struct Browser {
     memory: Option<MemoryReport>,
     /// Whether each site seen has cookies (design §16.5); bounded by `MAX_COOKIE_SITES`.
     cookie_sites: BTreeMap<String, bool>,
+    /// `localStorage` of every origin (WP-W3).
+    local_storage: script::LocalStorage,
     /// Tabs discarded for memory or the renderer cap.
     discards: u64,
     /// Renderer processes started past the cap (a site with cookies, nothing to discard).
@@ -748,6 +762,7 @@ impl Browser {
             policy: MemoryPolicy::for_ram(env.physical_memory()),
             memory: None,
             cookie_sites: BTreeMap::new(),
+            local_storage: script::LocalStorage::default(),
             discards: 0,
             over_cap: 0,
         };
@@ -1508,6 +1523,42 @@ impl Browser {
             FromRenderer::RequestResource { req, url, kind } => {
                 self.request_resource(id, req, url.as_str(), kind)
             }
+            FromRenderer::Fetch {
+                req,
+                url,
+                method,
+                headers,
+                body,
+                mode,
+                credentials,
+            } => self.script_fetch(
+                id,
+                script::ScriptFetch {
+                    req,
+                    url: url.into_string(),
+                    method,
+                    headers: headers.into_vec(),
+                    body,
+                    mode,
+                    credentials,
+                },
+            ),
+            FromRenderer::AbortFetch(req) => self.abort_script_fetch(id, req),
+            FromRenderer::SetCookie(value) => self.script_set_cookie(id, value.as_str()),
+            FromRenderer::StorageChanged { session, edit } => {
+                self.script_storage(id, ti, session, &edit)
+            }
+            FromRenderer::UrlChanged { url, replace } => {
+                self.script_url_changed(id, ti, url.as_str(), replace)
+            }
+            FromRenderer::HistoryGo(delta) => {
+                let current = self.tabs[ti].renderer == Some(id) && self.tabs[ti].loading.is_none();
+                if current && delta != 0 {
+                    self.go_history(ti, i64::from(delta));
+                } else if current {
+                    self.reload(ti);
+                }
+            }
             FromRenderer::CursorChanged(c) => {
                 if ti == self.active && self.pointer_in_content {
                     self.out.push(ShellEffect::SetCursor(c));
@@ -1678,6 +1729,10 @@ impl Browser {
                 cookies: None,
                 cors: None,
                 cors_blocked: false,
+                fetch: None,
+                fetch_url: None,
+                opaque: false,
+                script_cookies: None,
             },
         );
         req
@@ -1816,6 +1871,7 @@ impl Browser {
                         self.start_document(ti, req, meta);
                     }
                     NetPurpose::Resource { .. } => {
+                        let mut fetch = false;
                         if let Some(r) = self.net.get_mut(&req) {
                             if let Some(origin) = r.cors.as_deref() {
                                 r.cors_blocked = !cors_allows(
@@ -1825,6 +1881,15 @@ impl Browser {
                                 );
                             }
                             r.meta = Some(meta);
+                            fetch = r.fetch.is_some();
+                        }
+                        if fetch {
+                            self.script_fetch_response(
+                                req,
+                                final_url.as_deref().unwrap_or(""),
+                                status,
+                                headers.as_slice(),
+                            );
                         }
                     }
                     NetPurpose::Download(key) => {
@@ -1966,6 +2031,13 @@ impl Browser {
                     && matches!(r.purpose, NetPurpose::Document { .. })
                 {
                     r.cookies = Some(has_cookies);
+                }
+            }
+            FromNet::DocumentCookies { req, cookies } => {
+                if let Some(r) = self.net.get_mut(&req)
+                    && matches!(r.purpose, NetPurpose::Document { .. })
+                {
+                    r.script_cookies = Some(cookies.into_string());
                 }
             }
         }
@@ -2234,14 +2306,16 @@ impl Browser {
             let error = ResourceError::Blocked;
             return self.send_renderer(renderer, ToRenderer::ResourceFailed { req, error });
         }
+        // An opaque response's body stays in the browser.
+        let data = if r.opaque { Vec::new() } else { r.bytes };
         let msg = match (r.meta, r.too_large) {
             (Some(meta), false) => {
-                let bytes = if r.bytes.len() <= resincore_ipc::MAX_INLINE_BYTES {
-                    BoundedVec::new(r.bytes).map(Bytes::Inline)
+                let bytes = if data.len() <= resincore_ipc::MAX_INLINE_BYTES {
+                    BoundedVec::new(data).map(Bytes::Inline)
                 } else {
-                    let len = u32::try_from(r.bytes.len()).ok();
+                    let len = u32::try_from(data.len()).ok();
                     c.memory
-                        .put_blob(&r.bytes)
+                        .put_blob(&data)
                         .zip(len)
                         .map(|(shm, len)| Bytes::Shared { shm, len })
                 };
@@ -2312,7 +2386,10 @@ impl Browser {
             p.nav = Some(nav);
             p.renderer_body = Some(body);
         }
+        let url = meta.url.as_str().to_owned();
         self.send_renderer(rid, ToRenderer::Navigate { nav, meta, body });
+        let cookies = self.net.get_mut(&req).and_then(|r| r.script_cookies.take());
+        self.send_document_state(rid, ti, &url, cookies);
     }
 
     // ---- Lifecycle and memory pressure (design §16) ----------------------------------

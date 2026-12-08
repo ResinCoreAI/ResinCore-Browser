@@ -205,11 +205,12 @@ fn samples_cover_nested_variants() {
                 Destination::Font => 3,
                 Destination::Download => 4,
                 Destination::Script => 5,
+                Destination::Fetch => 6,
             }),
             _ => None,
         })
         .collect();
-    assert_eq!(dests, (0..6).collect());
+    assert_eq!(dests, (0..7).collect());
 }
 
 #[test]

@@ -97,6 +97,7 @@ interface HTMLFormElement : HTMLElement {
   attribute boolean noValidate;
   attribute DOMString target;
   undefined submit();
+  undefined requestSubmit();
   undefined reset();
 };
 

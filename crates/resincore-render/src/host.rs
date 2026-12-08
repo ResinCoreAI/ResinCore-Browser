@@ -40,9 +40,11 @@ use resincore_ipc::types::{
     ReqId, ResourceKind, ShmId, TileId, WheelMode,
 };
 use resincore_url::Url;
-use resincore_webapi::{ConsoleLevel, DocumentInfo, EventTarget, NavigatorInfo, ReadyState};
+use resincore_webapi::{
+    ConsoleLevel, DocumentInfo, EventTarget, FetchRequest, NavigatorInfo, ReadyState, StorageChange,
+};
 
-use crate::event_loop::EventLoop;
+use crate::event_loop::{EventLoop, PageRequest};
 use crate::media;
 use crate::output::PageOutput;
 use crate::page::{Page, PxRect, Viewport};
@@ -175,6 +177,8 @@ enum Pending {
     Page(ReqId),
     /// External script `index` of navigation `nav` (WP-W1).
     Script { nav: NavId, index: usize },
+    /// `fetch()` `id` of the realm of navigation `nav` (WP-W3).
+    Fetch { nav: NavId, id: u32 },
 }
 
 /// An external script being fetched.
@@ -403,6 +407,8 @@ pub struct RendererHost {
     title: String,
     /// What scripted input remembers between events (hover, press, focus value).
     dom: dom_events::DomInput,
+    /// Status and headers of fetches whose body has not arrived (`FetchHead`).
+    fetch_heads: BTreeMap<ReqId, resincore_webapi::FetchResponse>,
 }
 
 impl std::fmt::Debug for RendererHost {
@@ -443,6 +449,7 @@ impl RendererHost {
             wake_sent: None,
             title: String::new(),
             dom: dom_events::DomInput::default(),
+            fetch_heads: BTreeMap::new(),
         }
     }
 
@@ -540,6 +547,17 @@ impl RendererHost {
                     Bytes::Inline(v) => Some(v.into_vec()),
                     Bytes::Shared { shm, len } => mem.take_bytes(shm, len),
                 };
+                if let Some(Pending::Fetch { nav, id }) = self.requests.get(&req).copied() {
+                    self.requests.remove(&req);
+                    let head = self.fetch_heads.remove(&req);
+                    let answer = head.zip(data).map(|(mut r, body)| {
+                        r.url = meta.url.as_str().to_owned();
+                        r.body = body;
+                        r
+                    });
+                    self.fetch_answer(nav, id, answer, &mut out);
+                    return self.finish_handle(false, mem, out);
+                }
                 // Fetch "should response to request be blocked due to its MIME type?" for
                 // scripts (the network's ORB checks it too).
                 let mime = meta.mime.as_str().to_ascii_lowercase();
@@ -556,7 +574,59 @@ impl RendererHost {
                 });
                 self.resource(req, result, &mut out);
             }
-            ToRenderer::ResourceFailed { req, error } => self.resource(req, Err(error), &mut out),
+            ToRenderer::ResourceFailed { req, error } => {
+                if let Some(Pending::Fetch { nav, id }) = self.requests.get(&req).copied() {
+                    self.requests.remove(&req);
+                    self.fetch_heads.remove(&req);
+                    self.fetch_answer(nav, id, None, &mut out);
+                } else {
+                    self.resource(req, Err(error), &mut out);
+                }
+            }
+            ToRenderer::FetchHead {
+                req,
+                status,
+                status_text,
+                headers,
+                redirected,
+                opaque,
+            } => {
+                if matches!(self.requests.get(&req), Some(Pending::Fetch { .. })) {
+                    let head = resincore_webapi::FetchResponse {
+                        status,
+                        status_text: status_text.as_str().to_owned(),
+                        headers: headers
+                            .as_slice()
+                            .iter()
+                            .map(|(k, v)| (k.as_str().to_owned(), v.as_str().to_owned()))
+                            .collect(),
+                        redirected,
+                        opaque,
+                        ..Default::default()
+                    };
+                    self.fetch_heads.insert(req, head);
+                }
+            }
+            ToRenderer::Cookies(cookies) => {
+                if let Some(js) = self.newest_loop() {
+                    js.set_cookies(cookies.as_str());
+                }
+            }
+            ToRenderer::Storage { session, items } => {
+                let data = match items {
+                    Bytes::Inline(v) => Some(v.into_vec()),
+                    Bytes::Shared { shm, len } => mem.take_bytes(shm, len),
+                };
+                let items = data.and_then(|d| resincore_ipc::renderer::decode_storage(&d));
+                if let (Some(js), Some(items)) = (self.newest_loop(), items) {
+                    js.set_storage(session, items);
+                }
+            }
+            ToRenderer::HistoryLength(n) => {
+                if let Some(js) = self.newest_loop() {
+                    js.set_history_length(n);
+                }
+            }
             ToRenderer::Resize { width, height, .. } => {
                 let vp = Viewport::new(width, height);
                 if vp != self.viewport {
@@ -652,9 +722,21 @@ impl RendererHost {
                 self.loading = None;
                 self.js = None;
                 self.requests.clear();
+                self.fetch_heads.clear();
                 return out;
             }
         }
+        self.finish_handle(begin_frame, mem, out)
+    }
+
+    /// The steps after every message: scripts and what they asked for settle, then the
+    /// frame and the wake.
+    fn finish_handle(
+        &mut self,
+        begin_frame: bool,
+        mem: &dyn HostMemory,
+        mut out: Vec<FromRenderer>,
+    ) -> Vec<FromRenderer> {
         // Scripts that script inserted, and what script asked of the page, settle before the
         // frame (bounded: each round may insert more).
         for _ in 0..MAX_SCRIPT_ROUNDS {
@@ -663,6 +745,7 @@ impl RendererHost {
             }
         }
         self.apply_script_effects(&mut out);
+        self.forward_page_requests(&mut out);
         self.maybe_load(&mut out);
         self.maybe_frame(mem, &mut out);
         self.report_wake(&mut out);
@@ -1126,6 +1209,229 @@ impl RendererHost {
         }
     }
 
+    /// The event loop of the newest document: the one loading, else the committed one.
+    fn newest_loop(&mut self) -> Option<&mut EventLoop> {
+        match self.loading.as_mut() {
+            Some(l) => Some(&mut l.js.js),
+            None => self.js.as_mut().map(|s| &mut s.js),
+        }
+    }
+
+    /// Give fetch `id` of navigation `nav`'s realm its answer (`None`: a network error).
+    fn fetch_answer(
+        &mut self,
+        nav: NavId,
+        id: u32,
+        answer: Option<resincore_webapi::FetchResponse>,
+        out: &mut Vec<FromRenderer>,
+    ) {
+        let deliver = |s: &mut Scripting, d: &mut Document| match answer {
+            Some(r) => s.js.deliver_fetch(d, id, r),
+            None => s.js.fail_fetch(d, id),
+        };
+        if let Some((s, d)) = self
+            .loading
+            .as_mut()
+            .filter(|l| l.nav == nav)
+            .and_then(loading_parts)
+        {
+            deliver(s, d);
+        } else if self.js.as_ref().is_some_and(|s| s.nav == nav) {
+            self.on_page(out, deliver);
+        }
+    }
+
+    /// Send the browser what script asked for (fetches, cookies, storage, history) since the
+    /// last message.
+    fn forward_page_requests(&mut self, out: &mut Vec<FromRenderer>) {
+        if let Some(nav) = self.loading.as_ref().map(|l| l.nav) {
+            let requests = self
+                .loading
+                .as_mut()
+                .map(|l| l.js.js.take_page_requests())
+                .unwrap_or_default();
+            let mut failed = Vec::new();
+            for r in requests {
+                match r {
+                    // The document has no URL in the tab yet: its commit carries the new one.
+                    PageRequest::UrlChanged { url, .. } => {
+                        if let (Some(l), Some(u)) = (self.loading.as_mut(), IpcUrl::new(url)) {
+                            l.meta.url = u;
+                        }
+                    }
+                    r => self.page_request(nav, r, &mut failed, out),
+                }
+            }
+            if let Some((s, d)) = self
+                .loading
+                .as_mut()
+                .filter(|l| l.nav == nav)
+                .and_then(loading_parts)
+            {
+                for id in failed {
+                    s.js.fail_fetch(d, id);
+                }
+            }
+        }
+        let Some(nav) = self.js.as_ref().map(|s| s.nav) else {
+            return;
+        };
+        let requests = self
+            .js
+            .as_mut()
+            .map(|s| s.js.take_page_requests())
+            .unwrap_or_default();
+        let mut failed = Vec::new();
+        for r in requests {
+            if let PageRequest::UrlChanged { url, replace } = r {
+                self.url_changed(&url, replace, out);
+            } else {
+                self.page_request(nav, r, &mut failed, out);
+            }
+        }
+        if !failed.is_empty() {
+            self.on_page(out, |s, d| {
+                for id in failed {
+                    s.js.fail_fetch(d, id);
+                }
+            });
+        }
+    }
+
+    /// `history.pushState`/`replaceState` or a fragment change of the committed page.
+    fn url_changed(&mut self, url: &str, replace: bool, out: &mut Vec<FromRenderer>) {
+        let Ok(new) = Url::parse(url) else {
+            return;
+        };
+        let same_origin = self
+            .url
+            .as_ref()
+            .is_some_and(|u| u.origin().same_origin(&new.origin()));
+        let Some(ipc) = IpcUrl::new(url).filter(|_| same_origin) else {
+            return;
+        };
+        if let Some(p) = self.page.as_mut() {
+            p.set_url(url);
+            p.set_image_base_url(url);
+        }
+        self.url = Some(new);
+        out.push(FromRenderer::UrlChanged { url: ipc, replace });
+    }
+
+    /// One request of navigation `nav`'s realm; fetches that cannot be sent go to `failed`.
+    fn page_request(
+        &mut self,
+        nav: NavId,
+        r: PageRequest,
+        failed: &mut Vec<u32>,
+        out: &mut Vec<FromRenderer>,
+    ) {
+        match r {
+            PageRequest::Fetch(f) => match self.fetch_message(nav, f.id, &f) {
+                Some(m) => out.push(m),
+                None => failed.push(f.id),
+            },
+            PageRequest::Abort(id) => {
+                let req = self.requests.iter().find_map(|(r, p)| {
+                    matches!(p, Pending::Fetch { nav: n, id: i } if *n == nav && *i == id)
+                        .then_some(*r)
+                });
+                if let Some(req) = req {
+                    self.requests.remove(&req);
+                    self.fetch_heads.remove(&req);
+                    out.push(FromRenderer::AbortFetch(req));
+                }
+            }
+            PageRequest::SetCookie(c) => {
+                if let Some(c) = BoundedString::new(c) {
+                    out.push(FromRenderer::SetCookie(c));
+                }
+            }
+            PageRequest::Storage(session, change) => {
+                use resincore_ipc::renderer::StorageEdit;
+                let edit = match change {
+                    StorageChange::Set { key, value } => BoundedString::new(key)
+                        .zip(BoundedString::new(value))
+                        .map(|(key, value)| StorageEdit::Set { key, value }),
+                    StorageChange::Remove(key) => BoundedString::new(key).map(StorageEdit::Remove),
+                    StorageChange::Clear => Some(StorageEdit::Clear),
+                };
+                // A value over the contract's limit stays in this document only.
+                if let Some(edit) = edit {
+                    out.push(FromRenderer::StorageChanged { session, edit });
+                }
+            }
+            PageRequest::Navigate { url, replace: _ } => {
+                let nav = PageOutput::Navigate {
+                    url,
+                    method: resincore_ipc::types::NavMethod::Get,
+                    body: None,
+                    disposition: resincore_ipc::types::Disposition::CurrentTab,
+                    user_gesture: false,
+                };
+                if let Some(m) = convert_output(nav) {
+                    out.push(m);
+                }
+            }
+            PageRequest::UrlChanged { .. } => {}
+            PageRequest::Go(delta) => out.push(FromRenderer::HistoryGo(delta)),
+        }
+    }
+
+    /// The `Fetch` message for fetch `id`, registering its request id; `None` if it cannot
+    /// be sent (a method the network does not speak, a body or URL over the limits, too many
+    /// requests).
+    fn fetch_message(&mut self, nav: NavId, id: u32, f: &FetchRequest) -> Option<FromRenderer> {
+        use resincore_ipc::net::{Credentials, NetMethod};
+        use resincore_ipc::renderer::FetchMode as Mode;
+        let method = match f.method.as_str() {
+            "GET" => NetMethod::Get,
+            "HEAD" => NetMethod::Head,
+            "POST" => NetMethod::Post,
+            "PUT" => NetMethod::Put,
+            "DELETE" => NetMethod::Delete,
+            "PATCH" => NetMethod::Patch,
+            "OPTIONS" => NetMethod::Options,
+            _ => return None,
+        };
+        let url = IpcUrl::new(f.url.clone())?;
+        let body = match &f.body {
+            Some(b) => Some(BoundedVec::<u8, MAX_FORM_BODY>::new(b.clone())?),
+            None => None,
+        };
+        let headers = f
+            .headers
+            .iter()
+            .filter_map(|(k, v)| {
+                Some((
+                    BoundedString::new(k.clone())?,
+                    BoundedString::new(v.clone())?,
+                ))
+            })
+            .take(resincore_ipc::net::MAX_HEADERS)
+            .collect();
+        let mode = match f.mode {
+            resincore_webapi::FetchMode::Cors => Mode::Cors,
+            resincore_webapi::FetchMode::NoCors => Mode::NoCors,
+            resincore_webapi::FetchMode::SameOrigin => Mode::SameOrigin,
+        };
+        let credentials = match f.credentials {
+            resincore_webapi::FetchCredentials::Omit => Credentials::Omit,
+            resincore_webapi::FetchCredentials::SameOrigin => Credentials::SameOrigin,
+            resincore_webapi::FetchCredentials::Include => Credentials::Include,
+        };
+        let req = self.new_request(Pending::Fetch { nav, id })?;
+        Some(FromRenderer::Fetch {
+            req,
+            url,
+            method,
+            headers: BoundedVec::new(headers).unwrap_or_default(),
+            body,
+            mode,
+            credentials,
+        })
+    }
+
     fn new_request(&mut self, what: Pending) -> Option<ReqId> {
         if self.requests.len() >= MAX_OUTSTANDING {
             return None;
@@ -1186,8 +1492,14 @@ impl RendererHost {
             return;
         };
         // Requests of the previous page are answered into nothing from now on.
-        self.requests
-            .retain(|_, p| matches!(p, Pending::Sheet { .. } | Pending::Script { .. }));
+        let nav = l.nav;
+        self.requests.retain(|_, p| match p {
+            Pending::Sheet { .. } | Pending::Script { .. } => true,
+            Pending::Fetch { nav: n, .. } => *n == nav,
+            Pending::Page(_) => false,
+        });
+        let requests = &self.requests;
+        self.fetch_heads.retain(|r, _| requests.contains_key(r));
         let title = document_title(&doc);
         let opts = LoadOptions {
             loader: &Loaded(&l.sheets),
@@ -1202,7 +1514,10 @@ impl RendererHost {
             page.set_reduced_motion(true);
         }
         page.set_animations_enabled(true);
-        // Relative `<img src>` resolves against the document's final URL.
+        page.set_scripted_submit(true);
+        // Relative links, form actions and `<img src>` resolve against the document's final
+        // URL.
+        page.set_url(l.meta.url.as_str());
         page.set_image_base_url(l.meta.url.as_str());
         if let Some(bytes) = l.image.take() {
             page.provide_image(l.meta.url.as_str(), &bytes);
@@ -1236,6 +1551,8 @@ impl RendererHost {
             return;
         };
         match pending {
+            // Answered in `handle`.
+            Pending::Fetch { .. } => {}
             Pending::Sheet { nav, index } => {
                 let Some(l) = self.loading.as_mut().filter(|l| l.nav == nav) else {
                     return;
@@ -1382,6 +1699,20 @@ impl RendererHost {
                     }
                 }
                 PageOutput::ScrollTo(y) => self.scroll_to(y),
+                PageOutput::Submit { form, submitter } => {
+                    // HTML §4.10.21.3 "submit": a cancelable `submit` event first.
+                    let mut go = true;
+                    self.on_page(out, |s, d| {
+                        go =
+                            s.js.fire_event(d, EventTarget::Node(form), "submit", true, true);
+                    });
+                    if go {
+                        if let Some(p) = self.page.as_mut() {
+                            let more = p.submit_form(form, submitter);
+                            self.outputs(more, out);
+                        }
+                    }
+                }
                 PageOutput::FormStateChanged => {
                     if let Some(p) = self.page.as_ref() {
                         if let Some(v) = BoundedVec::<u8, MAX_FORM_STATE>::new(p.form_state()) {
@@ -1595,7 +1926,10 @@ pub fn convert_output(output: PageOutput) -> Option<FromRenderer> {
             url: IpcUrl::new(url)?,
             kind,
         },
-        PageOutput::Redraw(_) | PageOutput::FormStateChanged | PageOutput::ScrollTo(_) => {
+        PageOutput::Redraw(_)
+        | PageOutput::FormStateChanged
+        | PageOutput::ScrollTo(_)
+        | PageOutput::Submit { .. } => {
             return None;
         }
     })
@@ -2564,6 +2898,186 @@ mod tests {
             page_eval(&mut host, "log.join()"),
             "p:p,inline:inl,after:p,dyn:dyn,load:null,error,winload"
         );
+    }
+
+    #[test]
+    fn script_requests_reach_the_browser_and_fetch_answers_come_back() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let html = "<!doctype html><title>t</title><script>var log = [];              fetch('/api?q=1', {method: 'POST', body: 'hi', headers: {'X-A': '1'}})                .then(function (r) { log.push(r.status + ':' + r.headers.get('x-b') + ':' + r.url);                  return r.text(); })                .then(function (t) { log.push(t); }, function (e) { log.push('err:' + e.name); });              log.push(localStorage.getItem('pre') + '|' + document.cookie);              localStorage.setItem('k', 'v'); document.cookie = 'a=1';              history.pushState({n: 1}, '', '/next');</script>";
+        host.handle(
+            ToRenderer::Navigate {
+                nav: NavId(5),
+                meta: meta("https://a.test/"),
+                body: BodyId(9),
+            },
+            &mem,
+        );
+        let items = resincore_ipc::renderer::encode_storage(&[("pre".into(), "P".into())]);
+        host.handle(
+            ToRenderer::Storage {
+                session: false,
+                items: Bytes::Inline(BoundedVec::new(items).unwrap_or_default()),
+            },
+            &mem,
+        );
+        host.handle(ToRenderer::Cookies(BoundedString::truncated("c=3")), &mem);
+        host.handle(ToRenderer::HistoryLength(4), &mem);
+        host.handle(chunk(9, html.as_bytes()), &mem);
+        let out = host.handle(ToRenderer::BodyEnd { body: BodyId(9) }, &mem);
+        let fetch = out.iter().find_map(|m| match m {
+            FromRenderer::Fetch {
+                req,
+                url,
+                method,
+                headers,
+                body,
+                ..
+            } => Some((
+                *req,
+                url.as_str(),
+                *method,
+                headers.as_slice(),
+                body.as_ref(),
+            )),
+            _ => None,
+        });
+        let Some((req, url, method, headers, body)) = fetch else {
+            panic!("no fetch in {out:?}");
+        };
+        assert_eq!(url, "https://a.test/api?q=1");
+        assert_eq!(method, resincore_ipc::net::NetMethod::Post);
+        assert!(
+            headers
+                .iter()
+                .any(|(k, v)| k.as_str() == "x-a" && v.as_str() == "1")
+        );
+        assert_eq!(body.map(|b| b.as_slice()), Some(&b"hi"[..]));
+        assert!(
+            out.iter()
+                .any(|m| matches!(m, FromRenderer::SetCookie(c) if c.as_str() == "a=1"))
+        );
+        assert!(out.iter().any(|m| matches!(m,
+            FromRenderer::StorageChanged { session: false, edit: resincore_ipc::renderer::StorageEdit::Set { key, value } }
+            if key.as_str() == "k" && value.as_str() == "v")));
+        // `pushState` while loading adds an entry after the commit.
+        let commit = out
+            .iter()
+            .position(|m| matches!(m, FromRenderer::DidCommitNavigation { .. }));
+        let moved = out.iter().position(|m| matches!(m,
+            FromRenderer::UrlChanged { url, replace: false } if url.as_str() == "https://a.test/next"));
+        assert!(commit.is_some() && moved > commit, "{out:?}");
+        assert_eq!(page_eval(&mut host, "log.join()"), "P|c=3");
+        assert_eq!(
+            page_eval(&mut host, "history.length + document.cookie"),
+            "5c=3; a=1"
+        );
+        // The answer.
+        host.handle(
+            ToRenderer::FetchHead {
+                req,
+                status: 201,
+                status_text: BoundedString::truncated("Created"),
+                headers: BoundedVec::new(vec![(
+                    BoundedString::truncated("x-b"),
+                    BoundedString::truncated("yes"),
+                )])
+                .unwrap_or_default(),
+                redirected: false,
+                opaque: false,
+            },
+            &mem,
+        );
+        host.handle(
+            ToRenderer::ResourceData {
+                req,
+                meta: meta("https://a.test/api?q=1"),
+                bytes: Bytes::Inline(BoundedVec::new(b"body".to_vec()).unwrap_or_default()),
+            },
+            &mem,
+        );
+        assert_eq!(
+            page_eval(&mut host, "log.join()"),
+            "P|c=3,201:yes:https://a.test/api?q=1,body"
+        );
+        // A failed fetch rejects with a `TypeError`.
+        page_eval(
+            &mut host,
+            "fetch('/gone').catch(function (e) { log.push(e.name); })",
+        );
+        let out = host.handle(ToRenderer::Wake, &mem);
+        let req = out.iter().find_map(|m| match m {
+            FromRenderer::Fetch { req, .. } => Some(*req),
+            _ => None,
+        });
+        let req = req.unwrap_or_else(|| panic!("no fetch in {out:?}"));
+        host.handle(
+            ToRenderer::ResourceFailed {
+                req,
+                error: ResourceError::Network,
+            },
+            &mem,
+        );
+        assert!(page_eval(&mut host, "log.join()").ends_with(",body,TypeError"));
+        // `pushState` after the commit tells the browser; another origin throws.
+        page_eval(&mut host, "history.pushState(null, '', '/p2')");
+        let out = host.handle(ToRenderer::Wake, &mem);
+        assert!(out.iter().any(|m| matches!(m,
+            FromRenderer::UrlChanged { url, replace: false } if url.as_str() == "https://a.test/p2")));
+        assert_eq!(host.url(), Some("https://a.test/p2"));
+        assert_eq!(
+            page_eval(
+                &mut host,
+                "try { history.pushState(null, '', 'https://b.test/'); 'no' } catch (e) { e.name }"
+            ),
+            "SecurityError"
+        );
+    }
+
+    #[test]
+    fn submissions_fire_a_cancelable_submit_event() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let html = "<!doctype html><form id=f action=/go><input name=q value=x>            <button id=b>go</button></form><script>var log = [];            document.addEventListener('submit', function (e) {              log.push('submit:' + e.target.id + ':' + e.cancelable);              if (window.block) e.preventDefault(); });</script>";
+        navigate(&mut host, &mem, "https://a.test/", html);
+        let navigations = |out: &[FromRenderer]| -> Vec<String> {
+            out.iter()
+                .filter_map(|m| match m {
+                    FromRenderer::RequestNavigation { url, .. } => Some(url.as_str().to_owned()),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Cancelled: no navigation.
+        page_eval(
+            &mut host,
+            "window.block = true; document.getElementById('b').click()",
+        );
+        let out = host.handle(ToRenderer::Wake, &mem);
+        assert!(navigations(&out).is_empty(), "{out:?}");
+        assert_eq!(page_eval(&mut host, "log.join()"), "submit:f:true");
+        page_eval(&mut host, "document.getElementById('f').requestSubmit()");
+        let out = host.handle(ToRenderer::Wake, &mem);
+        assert!(navigations(&out).is_empty(), "{out:?}");
+        // Allowed: the form submits.
+        page_eval(
+            &mut host,
+            "window.block = false; document.getElementById('b').click()",
+        );
+        let out = host.handle(ToRenderer::Wake, &mem);
+        assert_eq!(
+            navigations(&out),
+            ["https://a.test/go?q=x"],
+            "{out:?} {}",
+            page_eval(&mut host, "log.join()")
+        );
+        // `submit()` fires no event.
+        page_eval(&mut host, "log = []; document.getElementById('f').submit()");
+        let out = host.handle(ToRenderer::Wake, &mem);
+        assert_eq!(navigations(&out), ["https://a.test/go?q=x"]);
+        assert_eq!(page_eval(&mut host, "log.length"), "0");
     }
 
     #[test]
