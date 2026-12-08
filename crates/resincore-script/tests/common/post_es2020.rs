@@ -4,11 +4,11 @@
 /// A test using any is out of scope. The ES2021–ES2023 features that production bundles
 /// ship (class fields and private names, static blocks, logical assignment, numeric
 /// separators, hashbang, `Object.hasOwn`, `.at()`, `findLast`, `Promise.any`, error `cause`,
-/// `replaceAll`, `WeakRef`) are in scope since WP-B4 (phase-4 design §21 item 3).
+/// `replaceAll`, `WeakRef`) are in scope since WP-B4 (phase-4 design §21 item 3), and
+/// `TypedArray.prototype.at` since WP-B3.
 pub const POST_ES2020_FEATURES: &[&str] = &[
     // ES2022
     "top-level-await",
-    "TypedArray.prototype.at",
     "arbitrary-module-namespace-names",
     // ES2023
     "change-array-by-copy",

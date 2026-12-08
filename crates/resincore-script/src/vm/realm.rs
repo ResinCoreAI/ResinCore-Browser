@@ -84,6 +84,8 @@ pub(crate) fn init(rt: &mut Runtime) {
     builtins::number::init(rt);
     builtins::boolean::init(rt);
     builtins::symbol::init(rt);
+    builtins::bigint::init(rt);
+    builtins::typed::init(rt);
     builtins::math::init(rt);
     builtins::json::init(rt);
     builtins::regexp::init(rt);

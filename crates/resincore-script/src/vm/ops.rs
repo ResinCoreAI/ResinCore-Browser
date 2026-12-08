@@ -101,6 +101,7 @@ impl Runtime {
             Kind::Number(n) => !(n == 0.0 || n.is_nan()),
             Kind::String(s) => !self.heap.str_units(s).is_empty(),
             Kind::Symbol(_) | Kind::Object(_) => true,
+            Kind::BigInt(b) => !self.heap.big(b).is_zero(),
         }
     }
 
@@ -151,6 +152,7 @@ impl Runtime {
             Kind::Bool(b) => Ok(if b { 1.0 } else { 0.0 }),
             Kind::String(s) => Ok(numconv::string_to_number(self.heap.str_units(s))),
             Kind::Symbol(_) => Err(self.type_error("Cannot convert a Symbol value to a number")),
+            Kind::BigInt(_) => Err(self.type_error("Cannot convert a BigInt value to a number")),
             Kind::Object(_) => {
                 let p = self.to_primitive(v, Hint::Number)?;
                 self.to_number(p)
@@ -213,6 +215,11 @@ impl Runtime {
                 let u: Vec<u16> = s.encode_utf16().collect();
                 self.new_string_units(u)
             }
+            Kind::BigInt(b) => {
+                let s = self.heap.big(b).to_string_radix(10);
+                let u: Vec<u16> = s.encode_utf16().collect();
+                self.new_string_units(u)
+            }
             Kind::String(s) => s,
             Kind::Symbol(_) | Kind::Object(_) => self.names.empty,
         }
@@ -256,6 +263,10 @@ impl Runtime {
             Kind::Symbol(s) => {
                 let p = self.intr.symbol_proto;
                 Ok(self.alloc_obj(Some(p), ObjClass::Symbol(s)))
+            }
+            Kind::BigInt(b) => {
+                let p = self.intr.b3.bigint_proto;
+                Ok(self.alloc_obj(Some(p), ObjClass::BigInt(b)))
             }
         }
     }
@@ -323,6 +334,7 @@ impl Runtime {
             Kind::Number(_) => self.names.number,
             Kind::String(_) => self.names.string,
             Kind::Symbol(_) => self.names.symbol,
+            Kind::BigInt(_) => self.names.bigint,
             Kind::Object(_) => {
                 if self.is_callable(v) {
                     self.names.function
@@ -374,6 +386,18 @@ impl Runtime {
                 (Kind::Undefined | Kind::Null, _) | (_, Kind::Undefined | Kind::Null) => {
                     return Ok(false);
                 }
+                (Kind::BigInt(x), Kind::BigInt(_) | Kind::Number(_) | Kind::String(_)) => {
+                    return Ok(self.bigint_loose_eq(x, b));
+                }
+                (Kind::Number(_) | Kind::String(_), Kind::BigInt(y)) => {
+                    return Ok(self.bigint_loose_eq(y, a));
+                }
+                (Kind::Object(_), Kind::BigInt(_)) => {
+                    a = self.to_primitive(a, Hint::Default)?;
+                }
+                (Kind::BigInt(_), Kind::Object(_)) => {
+                    b = self.to_primitive(b, Hint::Default)?;
+                }
                 (Kind::String(_), Kind::String(_))
                 | (Kind::Bool(_), Kind::Bool(_))
                 | (Kind::Symbol(_), Kind::Symbol(_))
@@ -419,6 +443,9 @@ impl Runtime {
             let ys = self.heap.str_units(y);
             return Ok(Some(xs < ys));
         }
+        if px.as_bigint().is_some() || py.as_bigint().is_some() {
+            return self.bigint_less_than(px, py);
+        }
         let nx = self.to_number(px)?;
         let ny = self.to_number(py)?;
         if nx.is_nan() || ny.is_nan() {
@@ -458,9 +485,7 @@ impl Runtime {
             let sb = self.to_string(pb)?;
             return Ok(Value::string(self.concat(sa, sb)?));
         }
-        let x = self.to_number(pa)?;
-        let y = self.to_number(pb)?;
-        Ok(Value::number(x + y))
+        self.add_numeric(pa, pb)
     }
 
     /// `InstanceofOperator`.
@@ -725,4 +750,18 @@ pub(crate) fn f64_to_int32(n: f64) -> i32 {
     let m = n.trunc() % 4_294_967_296.0;
     let m = if m < 0.0 { m + 4_294_967_296.0 } else { m };
     (m as u64 as u32) as i32
+}
+
+impl Runtime {
+    /// `ToIndex` (§7.1.22).
+    pub(crate) fn to_index(&mut self, v: Value) -> JsResult<u64> {
+        if v.is_undefined() {
+            return Ok(0);
+        }
+        let n = self.to_integer_or_infinity(v)?;
+        if !(0.0..=9_007_199_254_740_991.0).contains(&n) {
+            return Err(self.range_error("Invalid index"));
+        }
+        Ok(n as u64)
+    }
 }

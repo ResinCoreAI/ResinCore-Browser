@@ -1,6 +1,7 @@
 //! Object internal methods (ECMA-262 §10.1 ordinary, §10.4.2 Array, §10.4.3 String) and the
 //! property-descriptor machinery.
 
+use super::builtins::typed::TaKey;
 use super::heap::{CONFIGURABLE, ENUMERABLE, ObjClass, Prop, PropKey, Slot, WEC, WRITABLE};
 use super::runtime::{JsResult, Runtime};
 use super::value::{EnvRef, Kind, ObjRef, Value};
@@ -181,11 +182,20 @@ impl Runtime {
         if self.is_proxy(o) {
             return self.proxy_get_own_property(o, key);
         }
+        if let Some(k) = self.ns_key(o, key) {
+            return self.ns_get_own(o, k);
+        }
         Ok(self.ordinary_get_own_property(o, key))
     }
 
     /// `[[GetOwnProperty]]` of a non-proxy object.
     pub(crate) fn ordinary_get_own_property(&mut self, o: ObjRef, key: PropKey) -> Option<Prop> {
+        if let Some(k) = self.ta_key(o, key) {
+            return match k {
+                TaKey::Valid(_) => Some(Prop::data(self.ta_key_get(o, k), WEC)),
+                TaKey::Invalid => None,
+            };
+        }
         let len_key = self.len_key();
         let obj = self.heap.obj(o)?;
         match &obj.class {
@@ -292,6 +302,12 @@ impl Runtime {
     ) -> JsResult<bool> {
         if self.is_proxy(o) {
             return self.proxy_define_own_property(o, key, d);
+        }
+        if let Some(k) = self.ta_key(o, key) {
+            return self.ta_define(o, k, &d);
+        }
+        if let Some(k) = self.ns_key(o, key) {
+            return self.ns_define(o, k, &d);
         }
         let len_key = self.len_key();
         let is_array = matches!(
@@ -621,6 +637,12 @@ impl Runtime {
             if self.is_proxy(r) {
                 return self.proxy_has(r, key);
             }
+            if let Some(k) = self.ta_key(r, key) {
+                return Ok(matches!(k, TaKey::Valid(_)));
+            }
+            if let Some(k) = self.ns_key(r, key) {
+                return Ok(k.is_some());
+            }
             if self.get_own_property(r, key)?.is_some() {
                 return Ok(true);
             }
@@ -641,6 +663,8 @@ impl Runtime {
                         | ObjClass::String(_)
                         | ObjClass::Arguments { env: Some(_), .. }
                         | ObjClass::Proxy { .. }
+                        | ObjClass::TypedArray(_)
+                        | ObjClass::ModuleNamespace(_)
                 ) {
                     match obj.props.get(key) {
                         Some(Prop {
@@ -666,6 +690,15 @@ impl Runtime {
             }
             if self.is_proxy(r) {
                 return self.proxy_get(r, key, receiver);
+            }
+            if let Some(k) = self.ta_key(r, key) {
+                return Ok(self.ta_key_get(r, k));
+            }
+            if let Some(k) = self.ns_key(r, key) {
+                return match k {
+                    Some(i) => self.ns_get(r, i),
+                    None => Ok(Value::UNDEFINED),
+                };
             }
             match self.get_own_property(r, key)? {
                 Some(Prop {
@@ -723,6 +756,10 @@ impl Runtime {
                 let p = self.intr.symbol_proto;
                 self.get_with(p, key, v)
             }
+            Kind::BigInt(_) => {
+                let p = self.intr.b3.bigint_proto;
+                self.get_with(p, key, v)
+            }
             Kind::Undefined | Kind::Null | Kind::Empty => {
                 let what = if v == Value::NULL {
                     "null"
@@ -767,7 +804,8 @@ impl Runtime {
                     }
                     ObjClass::String(_)
                     | ObjClass::Arguments { env: Some(_), .. }
-                    | ObjClass::Proxy { .. } => {}
+                    | ObjClass::Proxy { .. }
+                    | ObjClass::TypedArray(_) => {}
                     _ => {
                         if let Some(p) = obj.props.get_mut(key) {
                             if let Slot::Data(_) = p.slot {
@@ -786,6 +824,23 @@ impl Runtime {
         while let Some(r) = cur {
             if self.is_proxy(r) {
                 return self.proxy_set(r, key, v, receiver);
+            }
+            if matches!(
+                self.heap.obj(r).map(|x| &x.class),
+                Some(ObjClass::ModuleNamespace(_))
+            ) {
+                return Ok(false);
+            }
+            if let Some(k) = self.ta_key(r, key) {
+                if receiver == Value::object(r) {
+                    self.ta_set_element(r, k, v)?;
+                    return Ok(true);
+                }
+                if matches!(k, TaKey::Invalid) {
+                    return Ok(true);
+                }
+                found = Some(Prop::data(Value::UNDEFINED, WEC));
+                break;
             }
             if let Some(p) = self.get_own_property(r, key)? {
                 found = Some(p);
@@ -865,6 +920,7 @@ impl Runtime {
                     Kind::String(_) => self.intr.string_proto,
                     Kind::Number(_) => self.intr.number_proto,
                     Kind::Bool(_) => self.intr.boolean_proto,
+                    Kind::BigInt(_) => self.intr.b3.bigint_proto,
                     _ => self.intr.symbol_proto,
                 };
                 if base.as_string().is_some() {
@@ -897,6 +953,12 @@ impl Runtime {
     pub(crate) fn delete(&mut self, o: ObjRef, key: PropKey) -> JsResult<bool> {
         if self.is_proxy(o) {
             return self.proxy_delete(o, key);
+        }
+        if let Some(k) = self.ta_key(o, key) {
+            return Ok(matches!(k, TaKey::Invalid));
+        }
+        if let Some(k) = self.ns_key(o, key) {
+            return Ok(k.is_none());
         }
         let len_key = self.len_key();
         let Some(obj) = self.heap.obj_mut(o) else {
@@ -952,6 +1014,8 @@ impl Runtime {
 
     pub(crate) fn ordinary_own_keys(&mut self, o: ObjRef) -> Vec<PropKey> {
         let len_key = self.len_key();
+        let ta_len = self.ta_data(o).map(|t| self.ta_len(&t));
+        let ns_keys = self.ns_keys(o);
         let Some(obj) = self.heap.obj(o) else {
             return Vec::new();
         };
@@ -972,6 +1036,8 @@ impl Runtime {
                 idx.extend(0..len);
                 strs.push(len_key);
             }
+            ObjClass::TypedArray(_) => idx.extend(0..ta_len.unwrap_or(0) as u32),
+            ObjClass::ModuleNamespace(_) => strs.extend(ns_keys),
             _ => {}
         }
         let dense_count = idx.len();

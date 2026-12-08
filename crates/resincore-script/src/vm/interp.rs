@@ -741,6 +741,9 @@ impl Runtime {
                     let v = self.env_slot(env, hops, slot).or_undefined();
                     self.set_reg(base, dst, v);
                 }
+                Op::GetImport { .. } | Op::ImportCall { .. } | Op::ImportMeta { .. } => {
+                    self.exec_module_op(op, base, code)?;
+                }
                 Op::GetEnvChecked {
                     dst,
                     hops,
@@ -1398,6 +1401,37 @@ impl Runtime {
                 self.scope_roots.truncate(mark);
             }
         }
+    }
+
+    /// Module ops (kept out of `exec` so its frame does not grow).
+    #[inline(never)]
+    fn exec_module_op(&mut self, op: Op, base: usize, code: CodeRef) -> JsResult<()> {
+        match op {
+            Op::GetImport {
+                dst,
+                hops,
+                slot,
+                name,
+            } => {
+                let env = self.frames.last().and_then(|f| f.env);
+                let v = self.env_slot(env, hops, slot);
+                match self.import_value(v) {
+                    Ok(v) if !v.is_empty() => self.set_reg(base, dst, v),
+                    _ => return Err(self.tdz_error(code, name)),
+                }
+            }
+            Op::ImportCall { dst, src } => {
+                let s = self.reg(base, src);
+                let p = self.import_call(s)?;
+                self.set_reg(base, dst, p);
+            }
+            Op::ImportMeta { dst } => {
+                let v = self.import_meta()?;
+                self.set_reg(base, dst, v);
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// Private-name and class-field ops (kept out of `exec` like [`Self::exec_suspend_op`]).
@@ -2180,8 +2214,10 @@ impl Runtime {
         Ok(match op {
             BinOp::Add => self.add(a, b)?,
             BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem | BinOp::Exp => {
-                let x = self.to_number(a)?;
-                let y = self.to_number(b)?;
+                let (x, y) = match self.numeric_pair(a, b)? {
+                    Ok(p) => p,
+                    Err((x, y)) => return self.bigint_binary(op, x, y),
+                };
                 Value::number(match op {
                     BinOp::Sub => x - y,
                     BinOp::Mul => x * y,
@@ -2196,8 +2232,10 @@ impl Runtime {
             | BinOp::BitAnd
             | BinOp::BitOr
             | BinOp::BitXor => {
-                let x = self.to_int32(a)?;
-                let y = self.to_int32(b)?;
+                let (x, y) = match self.numeric_pair(a, b)? {
+                    Ok((x, y)) => (super::ops::f64_to_int32(x), super::ops::f64_to_int32(y)),
+                    Err((x, y)) => return self.bigint_binary(op, x, y),
+                };
                 Value::number(match op {
                     BinOp::Shl => x.wrapping_shl(y as u32 & 31) as f64,
                     BinOp::Shr => (x >> (y as u32 & 31)) as f64,
@@ -2228,12 +2266,58 @@ impl Runtime {
         })
     }
 
+    /// `ToNumeric` of both operands (left first): two numbers, or two BigInts as `Err`;
+    /// a mix throws.
+    #[allow(clippy::type_complexity)]
+    fn numeric_pair(
+        &mut self,
+        a: Value,
+        b: Value,
+    ) -> JsResult<Result<(f64, f64), (super::value::BigRef, super::value::BigRef)>> {
+        use super::builtins::bigint::Numeric;
+        let x = self.to_numeric(a)?;
+        let y = self.to_numeric(b)?;
+        match (x, y) {
+            (Numeric::Num(x), Numeric::Num(y)) => Ok(Ok((x, y))),
+            (Numeric::Big(x), Numeric::Big(y)) => Ok(Err((x, y))),
+            _ => Err(self.mix_error()),
+        }
+    }
+
+    #[inline(never)]
+    fn unary_bigint(&mut self, op: UnOp, b: super::value::BigRef) -> JsResult<Value> {
+        use super::bignum::BigInt;
+        let v = self.heap.big(b);
+        let r = match op {
+            UnOp::Neg => Ok(v.neg()),
+            UnOp::BitNot => Ok(v.not()),
+            UnOp::Inc => v.add(&BigInt::from_u64(1)),
+            _ => v.sub(&BigInt::from_u64(1)),
+        };
+        self.bigint_result(r)
+    }
+
     fn unary(&mut self, op: UnOp, x: Value) -> JsResult<Value> {
+        if matches!(op, UnOp::Neg | UnOp::BitNot | UnOp::Inc | UnOp::Dec) && x.as_number().is_none()
+        {
+            use super::builtins::bigint::Numeric;
+            return match self.to_numeric(x)? {
+                Numeric::Big(b) => self.unary_bigint(op, b),
+                Numeric::Num(n) => self.unary(op, Value::number(n)),
+            };
+        }
         Ok(match op {
             UnOp::Neg => Value::number(-self.to_number(x)?),
-            UnOp::ToNumber | UnOp::ToNumeric => match x.as_number() {
+            UnOp::ToNumber => match x.as_number() {
                 Some(_) => x,
                 None => Value::number(self.to_number(x)?),
+            },
+            UnOp::ToNumeric => match x.as_number() {
+                Some(_) => x,
+                None => match self.to_numeric(x)? {
+                    super::builtins::bigint::Numeric::Num(n) => Value::number(n),
+                    super::builtins::bigint::Numeric::Big(b) => Value::bigint(b),
+                },
             },
             UnOp::Not => Value::bool(!self.to_boolean(x)),
             UnOp::BitNot => Value::number(!self.to_int32(x)? as f64),

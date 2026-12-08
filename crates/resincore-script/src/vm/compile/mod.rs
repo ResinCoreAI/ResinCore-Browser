@@ -4,6 +4,7 @@
 //! member/call chains, comma lists, `else if`) are emitted iteratively too.
 
 mod expr;
+pub(crate) mod module;
 mod pattern;
 pub(crate) mod scope;
 mod stmt;
@@ -150,6 +151,8 @@ pub(crate) struct Unit<'a> {
     /// The next function compiled is a class field initializer or static block: direct
     /// eval inside it may not use `arguments`.
     synth_init: bool,
+    /// The module the code belongs to ([`NONE`] for scripts).
+    module: u32,
 }
 
 /// Parse and compile `src`.
@@ -167,6 +170,7 @@ pub(crate) fn compile_with_privates(
     let limits = rt.limits.parse;
     let ast = match mode {
         Mode::Script => crate::parse_script(src, &limits)?,
+        Mode::Module => crate::parse_module(src, &limits)?,
         Mode::Eval { strict, ctx } => crate::parser::parse_eval(
             src,
             &limits,
@@ -195,8 +199,15 @@ pub(crate) fn compile_ast(
     let strict = an.funcs.first().is_some_and(|f| f.strict);
     let kind = match mode {
         Mode::Script => CodeKind::Script,
+        Mode::Module => CodeKind::Module,
         Mode::Eval { .. } => CodeKind::Eval,
     };
+    // Eval and `Function` code belong to the running script or module.
+    let module = rt
+        .frames
+        .last()
+        .and_then(|f| rt.heap.code(f.code))
+        .map_or(NONE, |c| c.module);
     let mut u = Unit {
         rt,
         ast,
@@ -208,6 +219,7 @@ pub(crate) fn compile_ast(
         derived: HashSet::new(),
         body_hint: None,
         synth_init: false,
+        module,
     };
     if let Mode::Eval { ctx, .. } = mode {
         u.fs.eval_ctx = ctx;
@@ -447,6 +459,7 @@ impl Unit<'_> {
                 BName::Id(n) => self.ast.name(n).to_string(),
                 BName::This => "this".to_string(),
                 BName::NewTarget => "new.target".to_string(),
+                BName::Default => "*default*".to_string(),
             };
             let r = self.rt.heap.intern_str(&text);
             // Keep the name alive with the code.
@@ -576,6 +589,7 @@ impl Unit<'_> {
             BName::Id(n) => self.name_const(n),
             BName::This => self.str_const("this"),
             BName::NewTarget => self.str_const("new.target"),
+            BName::Default => self.str_const("*default*"),
         }
     }
 
@@ -583,7 +597,15 @@ impl Unit<'_> {
         let check = self.needs_tdz(s, i, at);
         match self.loc(s, i) {
             Loc::Env(hops, slot) => {
-                if check {
+                if self.binding_kind(s, i) == BKind::Import {
+                    let name = self.binding_name_const(s, i);
+                    self.emit(Op::GetImport {
+                        dst,
+                        hops,
+                        slot,
+                        name,
+                    });
+                } else if check {
                     let name = self.binding_name_const(s, i);
                     self.emit(Op::GetEnvChecked {
                         dst,
@@ -873,6 +895,7 @@ impl Unit<'_> {
             mapped_args: Box::new([]),
             eval_ctx: 0,
             source: None,
+            module: self.module,
         };
         self.rt.heap.alloc_code(code)
     }
@@ -915,6 +938,7 @@ impl Unit<'_> {
             mapped_args: std::mem::take(&mut fs.mapped_args).into_boxed_slice(),
             eval_ctx: fs.eval_ctx,
             source: span.map(|(s, e)| (self.source.clone(), s, e)),
+            module: self.module,
         };
         self.rt.heap.alloc_code(code)
     }
@@ -1076,6 +1100,18 @@ impl Unit<'_> {
                 if guard > 10_000 {
                     break;
                 }
+            }
+            match self.ast.node(s).kind {
+                NodeKind::ExportNamed {
+                    declaration: Some(d),
+                    ..
+                } => s = d,
+                NodeKind::ExportDefault { value }
+                    if scope::default_binding_kind(self.ast, value).is_none() =>
+                {
+                    s = value
+                }
+                _ => {}
             }
             if let NodeKind::Function(f) = self.ast.node(s).kind {
                 if f.flags.contains(FnFlags::DECLARATION) {

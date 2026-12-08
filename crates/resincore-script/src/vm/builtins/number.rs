@@ -113,7 +113,10 @@ fn number_ctor(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
         0.0
     } else {
         let v = rt.arg(ci, 0);
-        rt.to_number(v)?
+        match rt.to_numeric(v)? {
+            super::bigint::Numeric::Num(n) => n,
+            super::bigint::Numeric::Big(b) => rt.heap.big(b).to_f64(),
+        }
     };
     if ci.new_target.is_undefined() {
         return Ok(Value::number(n));

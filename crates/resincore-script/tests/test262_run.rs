@@ -13,7 +13,7 @@
 //!   prefixes the test with `"use strict";`;
 //! - `negative: { phase: parse | early }` must fail to compile; `negative: { phase: runtime }`
 //!   must throw a value whose `constructor.name` is the named type; `async` tests must print
-//!   `Test262:AsyncTestComplete`; `module` tests are recorded as failures (no modules yet);
+//!   `Test262:AsyncTestComplete`; `module` tests run as modules whose imports resolve against the importing file;
 //! - tests whose `features` include one newer than ES2020 are out of scope and skipped.
 //!
 //! Known failures are listed with a reason in `tests/test262-run-expectations.txt`. The list is a
@@ -31,7 +31,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use resincore_script::vm::{EvalError, Runtime, RuntimeLimits};
+use resincore_script::vm::{
+    EvalError, HostGroup, HostId, HostState, ModuleSource, Runtime, RuntimeLimits,
+};
 use resincore_testutil::expect::Expectations;
 
 #[path = "common/post_es2020.rs"]
@@ -179,8 +181,59 @@ fn describe(rt: &Runtime, e: &EvalError) -> String {
     }
 }
 
+/// Module host for the runner: specifiers resolve against the importing file's directory
+/// (the test's directory for scripts); keys are paths relative to the test's directory;
+/// loads read the file.
+struct FileModules {
+    dir: PathBuf,
+}
+
+impl HostState for FileModules {
+    fn group(&self, _id: HostId) -> HostGroup {
+        HostGroup::Free
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn resolve_module(
+        &mut self,
+        specifier: &str,
+        referrer: Option<&str>,
+    ) -> Result<String, String> {
+        // Keys are `/`-separated paths relative to the test's directory (`../x` allowed), so
+        // that messages naming a module do not depend on where the checkout lives.
+        let mut out: Vec<&str> = match referrer {
+            Some(r) => {
+                let mut v: Vec<&str> = r.split('/').collect();
+                v.pop();
+                v
+            }
+            None => Vec::new(),
+        };
+        for part in specifier.split('/') {
+            match part {
+                "" | "." => {}
+                ".." if out.last().is_some_and(|l| *l != "..") => {
+                    out.pop();
+                }
+                p => out.push(p),
+            }
+        }
+        Ok(out.join("/"))
+    }
+    fn load_module(&mut self, key: &str) -> ModuleSource {
+        match std::fs::read_to_string(self.dir.join(key)) {
+            Ok(s) => ModuleSource::Ready(s),
+            Err(e) => ModuleSource::Failed(e.to_string()),
+        }
+    }
+}
+
 /// Run one test in one mode; `None` on the expected outcome.
-fn run_mode(h: &Harness, src: &str, meta: &Meta, strict: bool) -> Option<String> {
+fn run_mode(h: &Harness, path: &Path, src: &str, meta: &Meta, strict: bool) -> Option<String> {
     let mut rt = Runtime::new(RuntimeLimits {
         max_steps: Some(MAX_STEPS),
         max_heap_bytes: MAX_HEAP,
@@ -188,6 +241,10 @@ fn run_mode(h: &Harness, src: &str, meta: &Meta, strict: bool) -> Option<String>
     });
     rt.set_random_seed(262);
     rt.install_test262_host();
+    rt.set_host_state(Box::new(FileModules {
+        dir: path.parent().map(Path::to_path_buf).unwrap_or_default(),
+    }));
+    let module = meta.has_flag("module");
     let raw = meta.has_flag("raw");
     let mut prelude: Vec<String> = Vec::new();
     if !raw {
@@ -211,8 +268,28 @@ fn run_mode(h: &Harness, src: &str, meta: &Meta, strict: bool) -> Option<String>
     } else {
         src.to_string()
     };
-    let result = rt.eval_script(&text);
+    let result = if module {
+        let key = path
+            .file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_default();
+        rt.eval_module(&key, src)
+            .map(|()| resincore_script::vm::Value::UNDEFINED)
+    } else {
+        rt.eval_script(&text)
+    };
     let phase = meta.negative_phase.as_deref();
+    // Module parse and link errors surface as a thrown SyntaxError.
+    let result = match result {
+        Err(EvalError::Thrown { value, .. })
+            if module
+                && matches!(phase, Some("parse" | "early" | "resolution"))
+                && rt.constructor_name(value).as_deref() == Some("SyntaxError") =>
+        {
+            return None;
+        }
+        r => r,
+    };
     match (phase, result) {
         (Some("parse" | "early" | "resolution"), Err(EvalError::Syntax(_))) => None,
         (Some("parse" | "early" | "resolution"), Ok(_)) => {
@@ -258,11 +335,8 @@ fn run_mode(h: &Harness, src: &str, meta: &Meta, strict: bool) -> Option<String>
     }
 }
 
-fn run_one(h: &Harness, src: &str, meta: &Meta) -> Option<String> {
-    if meta.has_flag("module") {
-        return Some("modules are not implemented".into());
-    }
-    let modes: &[bool] = if meta.has_flag("onlyStrict") {
+fn run_one(h: &Harness, path: &Path, src: &str, meta: &Meta) -> Option<String> {
+    let modes: &[bool] = if meta.has_flag("onlyStrict") || meta.has_flag("module") {
         &[true]
     } else if meta.has_flag("noStrict") || meta.has_flag("raw") {
         &[false]
@@ -271,7 +345,7 @@ fn run_one(h: &Harness, src: &str, meta: &Meta) -> Option<String> {
     };
     let mut problems = Vec::new();
     for &strict in modes {
-        if let Some(p) = run_mode(h, src, meta, strict) {
+        if let Some(p) = run_mode(h, path, src, meta, strict) {
             problems.push(format!("{}: {p}", if strict { "strict" } else { "sloppy" }));
         }
     }
@@ -285,16 +359,10 @@ fn run_one(h: &Harness, src: &str, meta: &Meta) -> Option<String> {
 /// Features the engine does not implement yet: a failing test that uses one gets that as its
 /// reason in the expectations file.
 const MISSING_FEATURES: &[&str] = &[
-    "BigInt",
-    "TypedArray",
-    "ArrayBuffer",
-    "DataView",
     "SharedArrayBuffer",
     "Atomics",
     "globalThis",
     "cross-realm",
-    "dynamic-import",
-    "import.meta",
     "IsHTMLDDA",
     "caller",
     "tail-call-optimization",
@@ -304,9 +372,6 @@ const MISSING_FEATURES: &[&str] = &[
 
 /// A short reason for the expectations file.
 fn classify(meta: &Meta, failure: &str) -> String {
-    if meta.has_flag("module") {
-        return "modules are not implemented".into();
-    }
     for f in &meta.features {
         if MISSING_FEATURES.contains(&f.as_str()) && f != "globalThis" {
             return format!("feature not implemented yet: {f}");
@@ -358,7 +423,7 @@ fn run_cases(h: &Harness, cases: &[Case]) -> Vec<Outcome> {
                                 let r = if skip {
                                     None
                                 } else {
-                                    Some(run_one(h, &src, &meta))
+                                    Some(run_one(h, &case.path, &src, &meta))
                                 };
                                 (meta, r)
                             }

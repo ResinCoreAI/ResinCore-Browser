@@ -18,6 +18,11 @@ pub struct StrRef(pub(crate) u32);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct SymRef(pub(crate) u32);
 
+/// Index of a BigInt in the heap's BigInt arena (BigInts are interned: equal values share
+/// one index).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+pub struct BigRef(pub(crate) u32);
+
 /// Index of an environment record.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct EnvRef(pub(crate) u32);
@@ -31,6 +36,7 @@ const TAG_IMM: u64 = 0xFFF9;
 const TAG_OBJ: u64 = 0xFFFA;
 const TAG_STR: u64 = 0xFFFB;
 const TAG_SYM: u64 = 0xFFFC;
+const TAG_BIG: u64 = 0xFFFD;
 const CANONICAL_NAN: u64 = 0x7FF8_0000_0000_0000;
 
 const IMM_UNDEFINED: u64 = 0;
@@ -60,6 +66,8 @@ pub enum Kind {
     Symbol(SymRef),
     /// An object.
     Object(ObjRef),
+    /// A BigInt.
+    BigInt(BigRef),
     /// Internal marker (array hole, uninitialised binding); never visible to scripts.
     Empty,
 }
@@ -109,6 +117,22 @@ impl Value {
         Value((TAG_SYM << TAG_SHIFT) | r.0 as u64)
     }
 
+    /// A BigInt reference.
+    #[inline]
+    pub fn bigint(r: BigRef) -> Value {
+        Value((TAG_BIG << TAG_SHIFT) | r.0 as u64)
+    }
+
+    /// The BigInt, if this is one.
+    #[inline]
+    pub fn as_bigint(self) -> Option<BigRef> {
+        if self.tag() == TAG_BIG {
+            Some(BigRef((self.0 & 0xFFFF_FFFF) as u32))
+        } else {
+            None
+        }
+    }
+
     #[inline]
     fn tag(self) -> u64 {
         self.0 >> TAG_SHIFT
@@ -129,6 +153,7 @@ impl Value {
             TAG_OBJ => Kind::Object(ObjRef(payload)),
             TAG_STR => Kind::String(StrRef(payload)),
             TAG_SYM => Kind::Symbol(SymRef(payload)),
+            TAG_BIG => Kind::BigInt(BigRef(payload)),
             _ => Kind::Number(f64::from_bits(self.0)),
         }
     }

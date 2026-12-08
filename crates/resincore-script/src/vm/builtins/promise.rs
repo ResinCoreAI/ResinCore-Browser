@@ -407,6 +407,7 @@ impl Runtime {
                 self.scope_roots.push(thenable);
                 self.scope_roots.push(then);
             }
+            Job::Modules => {}
         }
         self.collect_garbage();
     }
@@ -478,6 +479,7 @@ impl Runtime {
                     other => other.map(|_| ()),
                 }
             }
+            Job::Modules => self.pump_modules(),
         }
     }
 }
