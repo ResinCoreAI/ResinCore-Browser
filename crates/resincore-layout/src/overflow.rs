@@ -63,7 +63,9 @@ pub(crate) fn is_scroll_container(s: &LayoutStyle) -> bool {
 /// `overflow` (a scroll container) or `display: flow-root` makes the block box of `s` a
 /// formatting context root.
 pub(crate) fn makes_bfc(s: &LayoutStyle) -> bool {
-    is_scroll_container(s) || s.display_inside == crate::style::DisplayInside::FlowRoot
+    is_scroll_container(s)
+        || s.display_inside == crate::style::DisplayInside::FlowRoot
+        || s.is_multicol()
 }
 
 /// Box `bx` clips its content (it is not one whose `overflow` went to the viewport).

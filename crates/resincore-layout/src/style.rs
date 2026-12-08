@@ -165,9 +165,12 @@ pub enum Visibility {
 /// `border-*-style` (only `solid` is drawn in phase 2; `none`/`hidden` make the width 0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum BorderStyle {
-    /// `none` or `hidden`.
+    /// `none`.
     #[default]
     None,
+    /// `hidden`: like `none`, except that in the collapsing border model it suppresses
+    /// every other border at its edge (CSS 2.1 §17.6.2.1).
+    Hidden,
     /// `solid`.
     Solid,
     /// Any other style (keeps its width; paint decides how to draw it).
@@ -599,6 +602,16 @@ pub enum BorderCollapse {
     Collapse,
 }
 
+/// `column-fill` (CSS Multi-column 1 §7.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum ColumnFill {
+    /// `balance`.
+    #[default]
+    Balance,
+    /// `auto`.
+    Auto,
+}
+
 /// `table-layout`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum TableLayout {
@@ -832,6 +845,12 @@ pub struct LayoutStyle {
     pub border_spacing: [i32; 2],
     /// `table-layout`.
     pub table_layout: TableLayout,
+    /// `column-count`: 0 is `auto`, else `1..=1000` (multi-column layout).
+    pub column_count: u32,
+    /// `column-width` in 1/64 px, `None` for `auto`.
+    pub column_width: Option<i32>,
+    /// `column-fill`.
+    pub column_fill: ColumnFill,
     /// `caption-side`.
     pub caption_side: CaptionSide,
     /// `empty-cells`.
@@ -914,6 +933,9 @@ impl Default for LayoutStyle {
             border_collapse: BorderCollapse::Separate,
             border_spacing: [0; 2],
             table_layout: TableLayout::Auto,
+            column_count: 0,
+            column_width: None,
+            column_fill: ColumnFill::Balance,
             caption_side: CaptionSide::Top,
             empty_cells: EmptyCells::Show,
             aspect_ratio: AspectRatio::default(),
@@ -953,11 +975,14 @@ impl LayoutStyle {
         }
     }
 
-    /// Used border widths: 0 where the style is `None`, never negative.
+    /// Used border widths: 0 where the style is `None` or `Hidden`, never negative.
     pub fn used_border(&self) -> [i32; 4] {
         let mut out = [0; 4];
         for (i, o) in out.iter_mut().enumerate() {
-            if self.border_style[i] != BorderStyle::None {
+            if !matches!(
+                self.border_style[i],
+                BorderStyle::None | BorderStyle::Hidden
+            ) {
                 *o = self.border_width[i].clamp(0, crate::geom::MAX_COORD);
             }
         }
@@ -980,6 +1005,12 @@ impl LayoutStyle {
     /// `true` unless `position: static`.
     pub fn is_positioned(&self) -> bool {
         self.position != Position::Static
+    }
+
+    /// `true` for a multi-column container: `column-count` or `column-width` is not `auto`
+    /// (CSS Multi-column 1 §2). Only block containers lay out as one (`multicol`).
+    pub fn is_multicol(&self) -> bool {
+        self.column_count > 0 || self.column_width.is_some()
     }
 }
 

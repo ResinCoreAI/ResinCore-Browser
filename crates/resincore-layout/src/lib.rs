@@ -59,6 +59,7 @@ mod grid;
 mod incremental;
 mod inline;
 mod measure;
+mod multicol;
 mod overflow;
 mod positioned;
 mod replaced;
@@ -81,8 +82,8 @@ pub use incremental::IncrementalStats;
 pub use replaced::{NoReplaced, ReplacedContent, ReplacedSource};
 pub use style::{
     AlignContent, AlignItems, AspectRatio, BorderCollapse, BorderStyle, BoxSizing, CaptionSide,
-    Clear, DecorationLines, Display, DisplayInside, EmptyCells, FLEX_FACTOR_SCALE, FlexBasis,
-    FlexDirection, FlexWrap, Float, FontQuery, JustifyContent, LayoutStyle, Length,
+    Clear, ColumnFill, DecorationLines, Display, DisplayInside, EmptyCells, FLEX_FACTOR_SCALE,
+    FlexBasis, FlexDirection, FlexWrap, Float, FontQuery, JustifyContent, LayoutStyle, Length,
     LineBreakStrictness, LineHeight, ListStyleType, Overflow, OverflowAxis, OverflowWrap, Position,
     Rgba, SizeKeyword, SizeKeywords, StyleId, StyleSource, TableLayout, TextAlign, TextTransform,
     Translation, VerticalAlign, Visibility, WhiteSpace, WordBreak,

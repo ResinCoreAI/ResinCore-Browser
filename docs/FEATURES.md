@@ -81,6 +81,7 @@
 | SVG แบบ static (inline + `<img>`) | 4 | P1 | `<img>`, `background-image: url()` และเปิดไฟล์ SVG ในแท็บ ทำแล้ว (`resincore-svg`) · inline `<svg>` ใน HTML, text, clip/mask/filter ยังไม่ทำ |
 | เปิด PDF ในแท็บ (viewer) | 4 | P1 | ทำแล้ว (`resincore-pdf`, [ADR 0028](decisions/0028-pdf-viewer.md)): ข้อความด้วยฟอนต์ที่ฝัง (TrueType, CFF), vector, รูป JPEG/Flate, scroll และซูม · เลือก/ค้นหาข้อความ, ลิงก์, shading/pattern, Type1/Type3, PDF ที่เข้ารหัส ยังไม่ทำ |
 | Grid, transform/transition/animation, web font | 5 | P0 | |
+| ตารางเต็มรูปแบบ, multi-column | 5 | P0 | [design/layout-m5.md](design/layout-m5.md) |
 | Canvas 2D | 5 | P1 | ใช้ software rasterizer เดิม |
 | WebSocket | 5 | P1 | client RFC 6455 บน HTTP/1.1 (`resincore_net::ws`, [ADR 0030](decisions/0030-network-io-model.md)); binding ฝั่ง JS ยังไม่มี |
 | IndexedDB, Cache API | 6 | P1 | |

@@ -26,6 +26,8 @@ mod inline;
 mod margins;
 #[path = "geometry/misc.rs"]
 mod misc;
+#[path = "geometry/multicol.rs"]
+mod multicol;
 #[path = "geometry/position.rs"]
 mod position;
 
@@ -58,6 +60,7 @@ fn all_cases() -> Vec<&'static Case> {
         position::CASES,
         inline::CASES,
         misc::CASES,
+        multicol::CASES,
     ] {
         v.extend(set.iter());
     }
