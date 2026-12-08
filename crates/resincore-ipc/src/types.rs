@@ -287,6 +287,8 @@ pub enum ResourceKind {
     Image,
     /// A web font.
     Font,
+    /// A classic `<script src>` (phase-4 design §11).
+    Script,
 }
 
 /// Editing commands the browser forwards to the page.
@@ -474,6 +476,7 @@ wire_enum!(ResourceKind: u8 {
     0 => Stylesheet,
     1 => Image,
     2 => Font,
+    3 => Script,
 });
 
 wire_enum!(EditCommand: u8 {

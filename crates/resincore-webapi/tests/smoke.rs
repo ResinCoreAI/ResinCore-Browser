@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use resincore_dom::{Document, Namespace, NodeId};
 use resincore_script::vm::{EvalError, RuntimeLimits, Value};
 use resincore_webapi::{
-    ConsoleLevel, HostHooks, NullHooks, ReadyState, TaskId, TaskSource, TimerId, WebRealm,
+    ConsoleLevel, DocumentInfo, EventTarget, HostHooks, NavigatorInfo, NullHooks, ReadyState,
+    TaskId, TaskSource, TimerId, WebRealm,
 };
 
 #[derive(Default)]
@@ -379,10 +380,96 @@ fn microtasks_and_events() {
         &mut r,
         "var f = new Event('x'); f.preventDefault(); !f.defaultPrevented && !f.bubbles",
     );
+    eval_true(&mut r, "document.addEventListener('x', null) === undefined");
+}
+
+#[test]
+fn listeners_capture_bubble_and_options() {
+    let (mut r, hooks) = realm();
     eval_true(
         &mut r,
-        "try { document.addEventListener('x', null); false } catch (e) { e instanceof TypeError }",
+        "var log = []; var p = document.getElementById('x');         function h(tag) { return function (e) { log.push(tag + ':' + e.eventPhase); }; }         window.addEventListener('go', h('wc'), true); window.addEventListener('go', h('wb'));         document.addEventListener('go', h('dc'), { capture: true });         document.body.addEventListener('go', h('bb'));         var once = h('once'); p.addEventListener('go', once, { once: true });         p.addEventListener('go', h('pt'));         p.dispatchEvent(new Event('go', { bubbles: true }));         p.dispatchEvent(new Event('go'));         true",
     );
+    assert_eq!(
+        eval_str(&mut r, "log.join()"),
+        "wc:1,dc:1,once:2,pt:2,bb:3,wb:3,wc:1,dc:1,pt:2"
+    );
+    // stopPropagation, a duplicate add, removal, handleEvent and preventDefault.
+    eval_true(
+        &mut r,
+        "var n = 0; function inc() { n++; } var b = document.body;         b.addEventListener('t', inc); b.addEventListener('t', inc);         b.addEventListener('t', { handleEvent: function (e) { n += 10; e.stopImmediatePropagation(); } });         b.addEventListener('t', inc);         b.addEventListener('t', function (e) { e.preventDefault(); }, { passive: true });         var ok = b.dispatchEvent(new Event('t', { cancelable: true }));         b.removeEventListener('t', inc);         b.dispatchEvent(new Event('t'));         ok && n === 21",
+    );
+    // A listener that throws is reported and the others still run.
+    eval_true(
+        &mut r,
+        "var ran = false; var q = document.createElement('i');         q.addEventListener('z', function () { throw new Error('boom'); });         q.addEventListener('z', function (e) { ran = e.target === q && e.isTrusted === false; });         q.dispatchEvent(new Event('z')) && ran",
+    );
+    assert!(
+        hooks
+            .log()
+            .console
+            .iter()
+            .any(|(l, m)| *l == ConsoleLevel::Error && m == "Uncaught Error: boom")
+    );
+    eval_true(
+        &mut r,
+        "var e2 = new Event('w'); document.body.dispatchEvent(e2);         e2.eventPhase === 0 && e2.currentTarget === null && e2.target === document.body",
+    );
+}
+
+#[test]
+fn host_fired_events() {
+    let (mut r, _) = realm();
+    eval_true(
+        &mut r,
+        "var seen = []; document.addEventListener('DOMContentLoaded', function (e) {           seen.push('dcl:' + e.isTrusted + ':' + (e.target === document)); });         window.onload = function (e) { seen.push('load:' + (e.target === document)); return false; };         window.addEventListener('beforeunload', function (e) { e.preventDefault(); });         true",
+    );
+    assert!(matches!(
+        r.fire_event(EventTarget::Document, "DOMContentLoaded", true, false),
+        Ok(true)
+    ));
+    assert!(matches!(
+        r.fire_event(EventTarget::Window, "load", false, false),
+        Ok(true)
+    ));
+    assert!(matches!(
+        r.fire_event(EventTarget::Window, "beforeunload", false, true),
+        Ok(false)
+    ));
+    assert_eq!(eval_str(&mut r, "seen.join()"), "dcl:true:true,load:false");
+}
+
+#[test]
+fn location_navigator_performance() {
+    let (mut r, _) = realm();
+    r.set_document_info(DocumentInfo {
+        url: "https://example.com:8443/a/b?q=1#frag".into(),
+        charset: "windows-1252".into(),
+        content_type: "text/html".into(),
+    });
+    r.set_navigator(NavigatorInfo {
+        user_agent: "UA/1".into(),
+        platform: "Win32".into(),
+        languages: vec!["fr-FR".into(), "en".into()],
+        hardware_concurrency: 8,
+    });
+    for src in [
+        "location === window.location && location instanceof Location",
+        "location.href === 'https://example.com:8443/a/b?q=1#frag' && String(location) === location.href",
+        "location.origin === 'https://example.com:8443' && location.protocol === 'https:'",
+        "location.host === 'example.com:8443' && location.hostname === 'example.com'",
+        "location.port === '8443' && location.pathname === '/a/b'",
+        "location.search === '?q=1' && location.hash === '#frag'",
+        "document.URL === location.href && document.documentURI === document.URL",
+        "document.characterSet === 'windows-1252' && document.contentType === 'text/html'",
+        "navigator.userAgent === 'UA/1' && navigator.platform === 'Win32'",
+        "navigator.language === 'fr-FR' && navigator.languages.join() === 'fr-FR,en'",
+        "navigator.hardwareConcurrency === 8 && navigator === window.navigator",
+        "performance.now() === 1234.5 && typeof performance.timeOrigin === 'number'",
+        "performance instanceof EventTarget",
+    ] {
+        eval_true(&mut r, src);
+    }
 }
 
 #[test]

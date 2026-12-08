@@ -3,15 +3,18 @@
 //! checked `this` and converted the arguments.
 //!
 //! WP-W0 implements the read side of the node tree, simple tree mutation, `Event` objects,
-//! console, timers and animation-frame registration. Event dispatch and listeners are
-//! WP-W2 (`event_target.rs` throws until then).
+//! console, timers and animation-frame registration. WP-W1 adds event listeners and
+//! dispatch, `location` (read), `navigator`, `performance` and the document's URL fields.
 
 pub(crate) mod console;
 pub(crate) mod document;
 pub(crate) mod element;
 pub(crate) mod event;
 pub(crate) mod event_target;
+pub(crate) mod location;
+pub(crate) mod navigator;
 pub(crate) mod node;
+pub(crate) mod performance;
 pub(crate) mod timers;
 pub(crate) mod window;
 
@@ -68,9 +71,4 @@ pub(crate) fn mutate<R>(
             Err(rt.throw_type_error(&format!("{name}: {e}")))
         }
     }
-}
-
-/// The thrower of a member that a later work package implements.
-pub(crate) fn not_yet(rt: &mut Runtime, member: &str, wp: &str) -> Exception {
-    rt.throw_type_error(&format!("{member} is not implemented yet ({wp})"))
 }

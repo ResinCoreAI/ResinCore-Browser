@@ -97,8 +97,9 @@ fn req<'a>(args: &'a [String], name: &str) -> Result<&'a str> {
     opt(args, name).ok_or_else(|| format!("missing {name}"))
 }
 
-/// Release binary size budget (phase-3 design §17: `binary.size` < 12 MB, measured on Linux).
-const MAX_BINARY_BYTES: u64 = 12 * 1024 * 1024;
+/// Release binary size budget, measured on Linux (phase-4 design §21 item 8: 14 MiB with the
+/// JS engine; phase 3 was 12 MiB).
+const MAX_BINARY_BYTES: u64 = 14 * 1024 * 1024;
 
 fn ci() -> Result<()> {
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".into());

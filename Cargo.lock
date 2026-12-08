@@ -1334,10 +1334,12 @@ dependencies = [
  "resincore-ipc",
  "resincore-layout",
  "resincore-paint",
+ "resincore-script",
  "resincore-svg",
  "resincore-testutil",
  "resincore-text",
  "resincore-url",
+ "resincore-webapi",
 ]
 
 [[package]]
@@ -1424,6 +1426,7 @@ dependencies = [
  "resincore-common",
  "resincore-dom",
  "resincore-script",
+ "resincore-url",
 ]
 
 [[package]]

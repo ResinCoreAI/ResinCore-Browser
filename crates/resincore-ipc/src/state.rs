@@ -322,7 +322,8 @@ impl RendererChannelState {
             | ToRenderer::SetLifecycle(_)
             | ToRenderer::ImeSetComposition { .. }
             | ToRenderer::ImeCommit(_)
-            | ToRenderer::BeginFrame { .. } => {}
+            | ToRenderer::BeginFrame { .. }
+            | ToRenderer::Wake => {}
         }
         Ok(())
     }
@@ -450,7 +451,8 @@ impl RendererChannelState {
             | FromRenderer::ImeCaret(_)
             | FromRenderer::FormState(_)
             | FromRenderer::SandboxStatus(_)
-            | FromRenderer::Animating(_) => Ok(()),
+            | FromRenderer::Animating(_)
+            | FromRenderer::WakeAfter(_) => Ok(()),
         }
     }
 

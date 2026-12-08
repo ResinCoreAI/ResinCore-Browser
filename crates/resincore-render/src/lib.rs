@@ -26,6 +26,7 @@
 //! `<img>` is a box (design §1).
 
 mod anim;
+pub mod event_loop;
 mod fonts;
 pub mod host;
 pub mod images;

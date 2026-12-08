@@ -94,6 +94,14 @@ panic = "abort"
 strip = "symbols"
 debug = false
 
+# Size over speed for the script engine and its Web API glue (owner decision, phase-4
+# design §21 item 8: the binary gate is 14 MiB in phase 4 and the engine is built for size).
+[profile.release.package.resincore-script]
+opt-level = "s"
+
+[profile.release.package.resincore-webapi]
+opt-level = "s"
+
 # Fast-to-build profile for CI benchmarks and local iteration.
 [profile.dev.package."*"]
 opt-level = 2
