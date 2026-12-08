@@ -1312,6 +1312,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "resincore-pdf"
+version = "0.2.0-beta.1"
+dependencies = [
+ "resincore-image",
+ "resincore-inflate",
+ "resincore-text",
+ "resincore-vector",
+]
+
+[[package]]
 name = "resincore-platform"
 version = "0.2.0-beta.1"
 dependencies = [
@@ -1334,6 +1344,7 @@ dependencies = [
  "resincore-ipc",
  "resincore-layout",
  "resincore-paint",
+ "resincore-pdf",
  "resincore-svg",
  "resincore-testutil",
  "resincore-text",
@@ -1386,6 +1397,9 @@ version = "0.2.0-beta.1"
 [[package]]
 name = "resincore-svg"
 version = "0.2.0-beta.1"
+dependencies = [
+ "resincore-vector",
+]
 
 [[package]]
 name = "resincore-testutil"
@@ -1415,6 +1429,10 @@ dependencies = [
 
 [[package]]
 name = "resincore-url"
+version = "0.2.0-beta.1"
+
+[[package]]
+name = "resincore-vector"
 version = "0.2.0-beta.1"
 
 [[package]]

@@ -623,6 +623,7 @@ fn cors_allows(origin: &str, final_url: &str, allow: Option<&str>) -> bool {
 fn renderable(mime: &str) -> bool {
     mime.is_empty()
         || resincore_render::media::is_image_document(mime)
+        || resincore_render::host::is_pdf(mime)
         || mime.eq_ignore_ascii_case("text/html")
         || mime.eq_ignore_ascii_case("application/xhtml+xml")
         || mime

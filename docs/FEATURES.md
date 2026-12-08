@@ -79,6 +79,7 @@
 | JavaScript (ES2020+) | 4 | P0 | ResinCoreScript |
 | DOM/CSSOM API, `fetch`, XHR, timer, `localStorage` | 4 | P0 | |
 | SVG แบบ static (inline + `<img>`) | 4 | P1 | `<img>`, `background-image: url()` และเปิดไฟล์ SVG ในแท็บ ทำแล้ว (`resincore-svg`) · inline `<svg>` ใน HTML, text, clip/mask/filter ยังไม่ทำ |
+| เปิด PDF ในแท็บ (viewer) | 4 | P1 | ทำแล้ว (`resincore-pdf`, [ADR 0028](decisions/0028-pdf-viewer.md)): ข้อความด้วยฟอนต์ที่ฝัง (TrueType, CFF), vector, รูป JPEG/Flate, scroll และซูม · เลือก/ค้นหาข้อความ, ลิงก์, shading/pattern, Type1/Type3, PDF ที่เข้ารหัส ยังไม่ทำ |
 | Grid, transform/transition/animation, web font | 5 | P0 | |
 | Canvas 2D | 5 | P1 | ใช้ software rasterizer เดิม |
 | WebSocket | 5 | P1 | |

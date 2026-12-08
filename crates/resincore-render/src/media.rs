@@ -85,7 +85,7 @@ fn format_name(f: Format) -> &'static str {
 
 /// The last path segment of `url`, percent-decoded where that gives UTF-8, at most
 /// [`MAX_NAME`] bytes; the host for a URL without one.
-fn file_name(url: &Url) -> String {
+pub(crate) fn file_name(url: &Url) -> String {
     let path = url.path();
     let seg = path.rsplit('/').next().unwrap_or("");
     let name = if seg.is_empty() {

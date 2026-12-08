@@ -33,6 +33,7 @@ pub mod interact;
 pub mod media;
 mod output;
 mod page;
+pub mod pdfview;
 mod replaced;
 pub mod sheets;
 mod ui;

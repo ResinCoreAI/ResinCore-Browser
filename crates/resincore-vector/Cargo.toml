@@ -1,0 +1,15 @@
+[package]
+name = "resincore-vector"
+description = "2D vector geometry, stroking and scanline rasterization for ResinCore (SVG and PDF)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

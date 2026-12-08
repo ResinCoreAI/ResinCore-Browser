@@ -24,10 +24,10 @@
 pub mod fuzzing;
 mod geom;
 mod parse;
-mod raster;
 mod render;
-mod stroke;
 mod xml;
+
+use resincore_vector::{raster, stroke};
 
 use std::fmt;
 
