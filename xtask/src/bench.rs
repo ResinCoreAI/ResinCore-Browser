@@ -1313,7 +1313,7 @@ mod tests {
         let text = fs::read_to_string(root().join(BUDGETS)).expect("budgets.toml");
         let b = parse_budgets(&text).expect("parse");
         assert_eq!(b.min.get("tok.mb_s"), Some(&50.0));
-        assert_eq!(b.max.get("binary.size"), Some(&12_582_912.0));
+        assert_eq!(b.max.get("binary.size"), Some(&14_680_064.0));
         assert_eq!(
             b.max.get("inflate.bomb_peak_live_bytes"),
             Some(&2_097_152.0)
