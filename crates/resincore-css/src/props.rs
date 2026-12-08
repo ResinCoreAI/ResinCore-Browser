@@ -511,6 +511,10 @@ pub(crate) fn parse_longhand(
                 return Some(v);
             }
         }
+        p if crate::anim::is_motion_prop(p) => {
+            return crate::anim::valid_longhand(p, items, s, e)
+                .then(|| Value::Tokens(data.push_items(items, s, e)));
+        }
         _ => {}
     }
     let k = single(items, s, e)?;
@@ -709,7 +713,19 @@ fn longhand_component(
         | P::Transform
         | P::Translate
         | P::Rotate
-        | P::Scale => None,
+        | P::Scale
+        | P::AnimationName
+        | P::AnimationDuration
+        | P::AnimationTimingFunction
+        | P::AnimationDelay
+        | P::AnimationIterationCount
+        | P::AnimationDirection
+        | P::AnimationFillMode
+        | P::AnimationPlayState
+        | P::TransitionProperty
+        | P::TransitionDuration
+        | P::TransitionTimingFunction
+        | P::TransitionDelay => None,
     }
 }
 
@@ -1224,6 +1240,18 @@ pub(crate) fn parse_shorthand(
             true
         }
         Sh::Flex => flex_shorthand(data, items, s, e, out),
+        Sh::Animation | Sh::Transition => {
+            let Some(lists) = crate::anim::split_shorthand(sh, items, s, e) else {
+                return false;
+            };
+            for (&p, list) in longs.iter().zip(lists) {
+                if !crate::anim::valid_longhand(p, &list, 0, list.len()) {
+                    return false;
+                }
+                out.push((p, Value::Tokens(data.push_items(&list, 0, list.len()))));
+            }
+            true
+        }
         Sh::GridRow | Sh::GridColumn | Sh::GridArea => {
             let max = if sh == Sh::GridArea { 4 } else { 2 };
             let Some(parts) = crate::grid::slash_parts(items, s, e, max) else {

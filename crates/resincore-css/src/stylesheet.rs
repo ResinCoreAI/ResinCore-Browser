@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::media::parse_media_list;
 use crate::props;
 use crate::selector::{IndexKey, SelectorParser, index_key};
-use crate::sheet::{R32, Rule, SheetData, SheetView};
+use crate::sheet::{KeyframesRule, R32, Rule, SheetData, SheetView};
 use crate::syntax::{self, Item, Node};
 
 /// Cascade origin of a stylesheet.
@@ -260,6 +260,11 @@ pub fn parse_stylesheet(
                         let (bs, be) = syntax::block_contents(&items, b as usize);
                         stack.push((syntax::rule_list(&items, bs, be, false), 0, m));
                     }
+                } else if name.eq_ignore_ascii_case("keyframes") {
+                    match block {
+                        Some(b) => ctx.keyframes(prelude, b as usize, media, &mut err),
+                        None => err.push(CssErrorKind::InvalidRule, 0),
+                    }
                 } else {
                     err.push(CssErrorKind::UnsupportedAtRule, 0);
                 }
@@ -286,6 +291,59 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// `@keyframes <name> { <selectors> { <declarations> } ... }` (css-animations design §2).
+    fn keyframes(&mut self, prelude: (u32, u32), block: usize, media: R32, err: &mut Errors<'_>) {
+        let items = self.items;
+        if self.data.keyframes.len() >= crate::anim::MAX_KEYFRAMES_RULES {
+            err.push(CssErrorKind::LimitExceeded, 0);
+            return;
+        }
+        let Some(name) = crate::anim::keyframes_name(items, prelude.0 as usize, prelude.1 as usize)
+        else {
+            err.push(CssErrorKind::InvalidRule, 0);
+            return;
+        };
+        let mut frames = Vec::new();
+        let (bs, be) = syntax::block_contents(items, block);
+        for node in syntax::rule_list(items, bs, be, false) {
+            let Node::QualifiedRule { prelude, block } = node else {
+                err.push(CssErrorKind::InvalidRule, 0);
+                continue;
+            };
+            let Some(offsets) =
+                crate::anim::keyframe_selectors(items, prelude.0 as usize, prelude.1 as usize)
+            else {
+                err.push(CssErrorKind::InvalidSelector, 0);
+                continue;
+            };
+            let d0 = self.data.decls.len() as u32;
+            let (s, e) = syntax::block_contents(items, block as usize);
+            parse_declarations(self.data, items, s, e, err);
+            // `!important` in a keyframe makes the declaration ignored (CSS Animations 1 §3).
+            let mut k = d0 as usize;
+            while k < self.data.decls.len() {
+                if self.data.decls[k].important {
+                    self.data.decls.remove(k);
+                } else {
+                    k += 1;
+                }
+            }
+            let d1 = self.data.decls.len() as u32;
+            for off in offsets {
+                if frames.len() >= crate::anim::MAX_KEYFRAMES {
+                    err.push(CssErrorKind::LimitExceeded, 0);
+                    break;
+                }
+                frames.push((off, R32::new(d0, d1)));
+            }
+        }
+        self.data.keyframes.push(KeyframesRule {
+            name,
+            media,
+            frames,
+        });
+    }
+
     fn style_rule(&mut self, prelude: (u32, u32), block: usize, media: R32, err: &mut Errors<'_>) {
         if self.data.rules.len() >= self.limits.max_rules {
             if !self.rules_full {

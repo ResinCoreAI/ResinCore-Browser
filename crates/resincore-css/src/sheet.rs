@@ -308,6 +308,17 @@ pub(crate) struct SheetData {
     pub tokens: Vec<Item>,
     pub media_refs: Vec<u32>,
     pub media: Vec<MediaQueryList>,
+    /// `@keyframes` rules in source order (css-animations design §2).
+    pub keyframes: Vec<KeyframesRule>,
+}
+
+/// One `@keyframes` rule: its name, the `@media` lists around it, and per keyframe selector
+/// the offset (`0.0..=1.0`) and the declarations (in [`SheetData::decls`]).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct KeyframesRule {
+    pub name: Box<str>,
+    pub media: R32,
+    pub frames: Vec<(f64, R32)>,
 }
 
 impl SheetData {
@@ -386,5 +397,6 @@ impl SheetData {
         self.tokens.clear();
         self.media_refs.clear();
         self.media.clear();
+        self.keyframes.clear();
     }
 }
