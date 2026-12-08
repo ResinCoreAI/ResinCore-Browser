@@ -114,6 +114,19 @@ const VARIANTS: &[(&str, bool, Level)] = &[
         (if i % 2 == 0 { atoms::UL } else { atoms::LI }, "")
     }),
     ("overflow", false, |_| (atoms::DIV, "overflow:hidden")),
+    ("multicol", true, |_| {
+        (atoms::DIV, "column-count:2;column-gap:1px")
+    }),
+    ("multicol-slices", true, |i| {
+        (
+            atoms::DIV,
+            if i == 0 {
+                "column-count:3;column-gap:0"
+            } else {
+                "border-top:1px solid"
+            },
+        )
+    }),
     ("mixed", true, |i| match i % 6 {
         0 => (atoms::DIV, "margin-top:1px"),
         1 => (atoms::SPAN, "padding-left:1px"),
@@ -540,6 +553,48 @@ fn wide_inputs() {
             tree.fragments.len(),
             t0.elapsed()
         );
+        assert!(tree.fragments.len() > 1, "{name}");
+    }
+}
+
+/// Many lines in many columns, and a zero column width (the largest column count): the
+/// column cutting stays linear-ish and bounded.
+#[test]
+fn multicol_is_bounded() {
+    let n = 4000;
+    let variants = [
+        (
+            "count",
+            format!(
+                "<div style=\"column-count:1000;column-gap:0\">{}</div>",
+                "ab ".repeat(n)
+            ),
+        ),
+        (
+            "zero-width",
+            format!(
+                "<div style=\"column-width:0;column-gap:0\">{}</div>",
+                "<p>ab</p>".repeat(n)
+            ),
+        ),
+        (
+            "fill-auto",
+            format!(
+                "<div style=\"column-count:2;column-fill:auto;height:1px\">{}</div>",
+                "<div>ab<br>cd</div>".repeat(n)
+            ),
+        ),
+    ];
+    for (name, body) in variants {
+        let doc = common::parse(&format!("<!DOCTYPE html><body>{body}"));
+        let t0 = Instant::now();
+        let tree = lay_with(&doc, 800, &LayoutLimits::default());
+        eprintln!(
+            "multicol {name}: {} fragments, {:?}",
+            tree.fragments.len(),
+            t0.elapsed()
+        );
+        assert!(tree.validate().is_ok(), "{name}");
         assert!(tree.fragments.len() > 1, "{name}");
     }
 }

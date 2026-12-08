@@ -6,9 +6,10 @@
 //! units, math functions). The parser here does both: [`parse_tracks`] and friends take a
 //! length converter, and validation at parse time passes one that accepts every length.
 //!
-//! Not supported (the declaration is invalid and dropped): `subgrid`, `masonry`, the
-//! `grid` shorthand, named lines in placement other than area names (`[a] 1fr [b]` names are
-//! accepted in track lists and ignored), and `grid-template` with areas.
+//! Line names (`[a] 1fr [b]`, also inside `repeat()`) are kept in the track list and
+//! placement refers to them by name (`a`, `2 a`, `span a`; layout-m5 design §2).
+//!
+//! Not supported (the declaration is invalid and dropped): `subgrid` and `masonry`.
 
 use std::sync::{Arc, OnceLock};
 
@@ -66,13 +67,22 @@ pub enum RepeatCount {
     AutoFit,
 }
 
+/// Line names of one line (`[a b]`).
+pub type LineNames = Arc<[Arc<str>]>;
+
 /// One entry of a track list.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum TrackEntry {
     /// One track.
     Single(TrackSize),
-    /// `repeat(count, tracks)`.
+    /// `repeat(count, tracks)` without line names.
     Repeat(RepeatCount, Arc<[TrackSize]>),
+    /// Names of the line at this position (`[a b]`).
+    Names(LineNames),
+    /// `repeat(count, [names] track [names] track … [names])`: the names of the
+    /// `tracks.len() + 1` lines of one repetition (the last ones and the first ones of the
+    /// next repetition name the same line).
+    NamedRepeat(RepeatCount, Arc<[TrackSize]>, Arc<[LineNames]>),
 }
 
 /// `grid-template-areas` (CSS Grid 1 §7.3): the implicit size and each named area as
@@ -106,8 +116,14 @@ pub enum GridLine {
     Line(i32),
     /// `span <integer>` (1..=[`MAX_LINE`]).
     Span(u16),
-    /// `<custom-ident>`: an area name (`name-start` / `name-end` lines).
+    /// `<custom-ident>`: an area name (`name-start` / `name-end` lines), else the first
+    /// line of that name.
     Area(Arc<str>),
+    /// `<integer> <custom-ident>`: the nth line of that name (negative: from the end; never
+    /// 0, clamped to ±[`MAX_LINE`]).
+    Named(Arc<str>, i32),
+    /// `span <integer>? <custom-ident>`: span to the nth line of that name (1..=[`MAX_LINE`]).
+    SpanNamed(Arc<str>, u16),
 }
 
 /// The empty track list (`none`), shared.
@@ -272,6 +288,47 @@ fn repeat_count(items: &[Item], k: usize) -> Option<RepeatCount> {
         .then_some(RepeatCount::Count(v as u16))
 }
 
+/// Most line names in one track list.
+const MAX_NAMES: usize = MAX_TRACKS as usize;
+
+/// A `<custom-ident>` usable as a line name or in placement: not `span`, `auto` or a
+/// CSS-wide keyword.
+fn custom_ident(it: &Item) -> Option<Arc<str>> {
+    ident(it)
+        .filter(|n| {
+            ![
+                "auto", "span", "inherit", "initial", "unset", "default", "revert",
+            ]
+            .iter()
+            .any(|r| n.eq_ignore_ascii_case(r))
+        })
+        .map(Arc::<str>::from)
+}
+
+/// `[ <custom-ident>* ]` at `items[k]`: `None` if it is not a bracket block, `Some(Err)` if
+/// it is an invalid one.
+fn line_names(items: &[Item], k: usize, total: &mut usize) -> Option<Result<Vec<Arc<str>>, ()>> {
+    let Some(Item::Block {
+        kind: BlockKind::Bracket,
+        end,
+    }) = items.get(k)
+    else {
+        return None;
+    };
+    let mut out = Vec::new();
+    for n in comps(items, k + 1, (*end as usize).min(items.len())) {
+        let Some(name) = custom_ident(&items[n]) else {
+            return Some(Err(()));
+        };
+        *total += 1;
+        if *total > MAX_NAMES {
+            return Some(Err(()));
+        }
+        out.push(name);
+    }
+    Some(Ok(out))
+}
+
 /// `none | <track-list> | <auto-track-list>` over `s..e` (CSS Grid 1 §7.2). `Some(empty)`
 /// is `none`. At most one auto repeat, and then only fixed sizes (§7.2.3.2).
 pub(crate) fn parse_tracks(
@@ -289,16 +346,17 @@ pub(crate) fn parse_tracks(
     let mut out: Vec<TrackEntry> = Vec::new();
     let mut count: u32 = 0;
     let mut auto_repeat = false;
+    let mut names_total = 0usize;
     for &k in &c {
-        // Line names are accepted and ignored.
-        if matches!(
-            items.get(k),
-            Some(Item::Block {
-                kind: BlockKind::Bracket,
-                ..
-            })
-        ) {
-            continue;
+        match line_names(items, k, &mut names_total) {
+            Some(Err(())) => return None,
+            Some(Ok(names)) => {
+                if !names.is_empty() {
+                    out.push(TrackEntry::Names(Arc::from(names)));
+                }
+                continue;
+            }
+            None => {}
         }
         if let Some((name, fs, fe)) = function(items, k) {
             if name.eq_ignore_ascii_case("repeat") {
@@ -310,17 +368,21 @@ pub(crate) fn parse_tracks(
                 let [ck] = cc.as_slice() else { return None };
                 let n = repeat_count(items, *ck)?;
                 let mut sizes = Vec::new();
+                // Names of line i of one repetition (before track i; the last after all).
+                let mut names: Vec<Vec<Arc<str>>> = vec![Vec::new()];
                 for k2 in comps(items, *s2, *e2) {
-                    if matches!(
-                        items.get(k2),
-                        Some(Item::Block {
-                            kind: BlockKind::Bracket,
-                            ..
-                        })
-                    ) {
-                        continue;
+                    match line_names(items, k2, &mut names_total) {
+                        Some(Err(())) => return None,
+                        Some(Ok(v)) => {
+                            if let Some(last) = names.last_mut() {
+                                last.extend(v);
+                            }
+                            continue;
+                        }
+                        None => {}
                     }
                     sizes.push(track_size(items, k2, len)?);
+                    names.push(Vec::new());
                 }
                 if sizes.is_empty() {
                     return None;
@@ -336,7 +398,16 @@ pub(crate) fn parse_tracks(
                     }
                 };
                 count = count.saturating_add(reps.saturating_mul(sizes.len() as u32));
-                out.push(TrackEntry::Repeat(n, Arc::from(sizes)));
+                if names.iter().all(Vec::is_empty) {
+                    out.push(TrackEntry::Repeat(n, Arc::from(sizes)));
+                } else {
+                    let names: Vec<LineNames> = names.into_iter().map(Arc::from).collect();
+                    out.push(TrackEntry::NamedRepeat(
+                        n,
+                        Arc::from(sizes),
+                        Arc::from(names),
+                    ));
+                }
                 if count > MAX_TRACKS {
                     return None;
                 }
@@ -349,7 +420,7 @@ pub(crate) fn parse_tracks(
             return None;
         }
     }
-    if out.is_empty() {
+    if !out.iter().any(|e| !matches!(e, TrackEntry::Names(_))) {
         return None;
     }
     if auto_repeat {
@@ -359,7 +430,8 @@ pub(crate) fn parse_tracks(
         };
         let ok = out.iter().all(|e| match e {
             TrackEntry::Single(t) => fixed(t),
-            TrackEntry::Repeat(_, v) => v.iter().all(fixed),
+            TrackEntry::Repeat(_, v) | TrackEntry::NamedRepeat(_, v, _) => v.iter().all(fixed),
+            TrackEntry::Names(_) => true,
         });
         if !ok {
             return None;
@@ -524,41 +596,42 @@ pub(crate) fn parse_line(items: &[Item], s: usize, e: usize) -> Option<GridLine>
         }
         _ => None,
     };
-    let name = |k: usize| {
-        ident(items.get(k)?)
-            .filter(|n| {
-                !["auto", "span", "inherit", "initial", "unset", "default"]
-                    .iter()
-                    .any(|r| n.eq_ignore_ascii_case(r))
-            })
-            .map(Arc::<str>::from)
-    };
-    match c.as_slice() {
-        [k] if is_ident(&items[*k], "auto") => Some(GridLine::Auto),
-        [k] => match int(*k) {
+    let name = |k: usize| custom_ident(items.get(k)?);
+    if let [k] = c.as_slice() {
+        if is_ident(&items[*k], "auto") {
+            return Some(GridLine::Auto);
+        }
+        return match int(*k) {
             Some(0) => None,
             Some(n) => Some(GridLine::Line(n)),
             None => name(*k).map(GridLine::Area),
+        };
+    }
+    if c.is_empty() || c.len() > 3 {
+        return None;
+    }
+    // `span && [ <integer> || <custom-ident> ]` or `<integer> && <custom-ident>`, in any
+    // order, each at most once.
+    let (mut span, mut n, mut id) = (false, None, None);
+    for &k in &c {
+        if is_ident(&items[k], "span") && !span {
+            span = true;
+        } else if let (Some(v), None) = (int(k), n) {
+            n = Some(v);
+        } else if let (Some(v), None) = (name(k), &id) {
+            id = Some(v);
+        } else {
+            return None;
+        }
+    }
+    match (span, n, id) {
+        (true, Some(n), None) if n > 0 => Some(GridLine::Span(n as u16)),
+        (true, n, Some(id)) => match n {
+            None => Some(GridLine::SpanNamed(id, 1)),
+            Some(n) if n > 0 => Some(GridLine::SpanNamed(id, n as u16)),
+            Some(_) => None,
         },
-        [a, b] if is_ident(&items[*a], "span") || is_ident(&items[*b], "span") => {
-            let other = if is_ident(&items[*a], "span") { *b } else { *a };
-            match int(other) {
-                Some(n) if n > 0 => Some(GridLine::Span(n as u16)),
-                Some(_) => None,
-                // `span <name>`: named lines are not supported; span one track.
-                None => name(other).map(|_| GridLine::Span(1)),
-            }
-        }
-        // `<integer> <name>`: the nth line named `name`; approximated as the integer.
-        [a, b] => {
-            let n = int(*a)
-                .filter(|_| name(*b).is_some())
-                .or_else(|| int(*b).filter(|_| name(*a).is_some()));
-            match n {
-                Some(n) if n != 0 => Some(GridLine::Line(n)),
-                _ => None,
-            }
-        }
+        (false, Some(n), Some(id)) if n != 0 => Some(GridLine::Named(id, n)),
         _ => None,
     }
 }
@@ -620,9 +693,9 @@ mod tests {
             )]
         );
         let t = tracks("[a] 56px [b] 1fr auto fit-content(40%)").expect("valid");
-        assert_eq!(t.len(), 4);
+        assert_eq!(t.len(), 6);
         assert_eq!(
-            t[1],
+            t[3],
             TrackEntry::Single(TrackSize {
                 min: TrackBreadth::Auto,
                 max: TrackBreadth::Fr(1024)
@@ -631,6 +704,22 @@ mod tests {
         assert!(tracks("repeat(auto-fit, minmax(220px, 1fr))").is_some());
         assert_eq!(tracks("none").map(|t| t.len()), Some(0));
         assert!(tracks("repeat(min(4, 3), 1fr)").is_some());
+        let t = tracks("[full-start] 1fr [main-start] repeat(2, [c] 10px) [main-end full-end]")
+            .expect("valid");
+        assert_eq!(t.len(), 5);
+        assert_eq!(
+            t[0],
+            TrackEntry::Names(Arc::from(vec![Arc::from("full-start")]))
+        );
+        match &t[3] {
+            TrackEntry::NamedRepeat(RepeatCount::Count(2), sizes, names) => {
+                assert_eq!(sizes.len(), 1);
+                assert_eq!(names.len(), 2);
+                assert_eq!(&*names[0], &[Arc::<str>::from("c")][..]);
+                assert!(names[1].is_empty());
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -645,6 +734,9 @@ mod tests {
             "repeat(5000, 1px)",
             "subgrid",
             "1px foo",
+            "[a]",
+            "[span] 1px",
+            "[1] 1px",
         ] {
             assert!(tracks(s).is_none(), "{s}");
         }
@@ -679,5 +771,23 @@ mod tests {
         assert_eq!(line("0"), None);
         assert_eq!(line("span 0"), None);
         assert_eq!(line("span auto"), None);
+        assert_eq!(line("2 a"), Some(GridLine::Named(Arc::from("a"), 2)));
+        assert_eq!(line("a -1"), Some(GridLine::Named(Arc::from("a"), -1)));
+        assert_eq!(line("span a"), Some(GridLine::SpanNamed(Arc::from("a"), 1)));
+        assert_eq!(
+            line("a 3 span"),
+            Some(GridLine::SpanNamed(Arc::from("a"), 3))
+        );
+        for bad in [
+            "0 a",
+            "span -1 a",
+            "span span",
+            "1 2",
+            "a b",
+            "span 1 a b",
+            "auto a",
+        ] {
+            assert_eq!(line(bad), None, "{bad}");
+        }
     }
 }
