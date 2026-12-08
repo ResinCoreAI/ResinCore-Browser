@@ -5,12 +5,18 @@
 //! URL. The host hands the body it already received to the page
 //! ([`crate::Page::provide_image`]), so the image is decoded once and never fetched again;
 //! the usual image limits apply (`resincore_image::Limits`, the page decode budget).
+//!
+//! An SVG document (`image/svg+xml`) is shown the same way, as a static image drawn by
+//! `resincore_svg` (no script, no external references), on white like SVG documents in other
+//! browsers.
 
 use resincore_image::{Format, probe};
 use resincore_url::Url;
 
-/// MIME types shown as an image document (the formats `resincore_image` decodes).
-const IMAGE_TYPES: [&str; 5] = [
+/// MIME types shown as an image document (the formats `resincore_image` and `resincore_svg`
+/// decode).
+const IMAGE_TYPES: [&str; 6] = [
+    "image/svg+xml",
     "image/png",
     "image/jpeg",
     "image/gif",
@@ -30,23 +36,39 @@ const MAX_NAME: usize = 200;
 /// format and size when the headers can be read ("cat.png (PNG image, 640 × 480 pixels)").
 pub fn image_document(bytes: &[u8], url: Option<&Url>) -> String {
     let name = url.map(file_name).unwrap_or_default();
-    let title = match probe(bytes) {
-        Ok(info) => format!(
+    let svg = resincore_svg::sniff(bytes)
+        .then(|| resincore_svg::Svg::parse(bytes, &resincore_svg::Limits::default()).ok())
+        .flatten();
+    let title = match (&svg, probe(bytes)) {
+        (Some(svg), _) => match svg.title() {
+            Some(t) => t.to_owned(),
+            None => {
+                let (w, h) = svg.size();
+                format!(
+                    "{name} (SVG image, {} \u{d7} {} pixels)",
+                    w.round(),
+                    h.round()
+                )
+            }
+        },
+        (None, Ok(info)) => format!(
             "{name} ({} image, {} \u{d7} {} pixels)",
             format_name(info.format),
             info.width,
             info.height
         ),
-        Err(_) => name.clone(),
+        (None, Err(_)) => name.clone(),
     };
+    let background = if svg.is_some() { "#fff" } else { "#222" };
     let src = url.map(|u| u.as_str()).unwrap_or("");
     format!(
         "<!DOCTYPE html><html><head><title>{}</title><style>\
-         html{{background:#222}}\
+         html{{background:{}}}\
          body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center}}\
          img{{display:block;max-width:100vw;max-height:100vh}}\
          </style></head><body><img src=\"{}\" alt=\"{}\"></body></html>",
         escape(title.trim()),
+        background,
         escape(src),
         escape(&name)
     )
@@ -121,9 +143,22 @@ mod tests {
         assert!(is_image_document("image/png"));
         assert!(is_image_document("IMAGE/JPEG"));
         assert!(is_image_document("image/webp"));
-        assert!(!is_image_document("image/svg+xml"));
+        assert!(is_image_document("image/svg+xml"));
         assert!(!is_image_document("image/x-icon"));
         assert!(!is_image_document("text/html"));
+    }
+
+    #[test]
+    fn svg_titles() {
+        let u = Url::parse("https://example.com/logo.svg").unwrap();
+        let html = image_document(b"<svg width='20' height='10.4'/>", Some(&u));
+        assert!(
+            html.contains("<title>logo.svg (SVG image, 20 \u{d7} 10 pixels)</title>"),
+            "{html}"
+        );
+        assert!(html.contains("background:#fff"));
+        let html = image_document(b"<svg><title>A &amp; B</title></svg>", Some(&u));
+        assert!(html.contains("<title>A &amp; B</title>"), "{html}");
     }
 
     #[test]

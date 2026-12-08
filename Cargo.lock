@@ -1334,6 +1334,7 @@ dependencies = [
  "resincore-ipc",
  "resincore-layout",
  "resincore-paint",
+ "resincore-svg",
  "resincore-testutil",
  "resincore-text",
  "resincore-url",
@@ -1380,6 +1381,10 @@ dependencies = [
 
 [[package]]
 name = "resincore-store"
+version = "0.2.0-beta.1"
+
+[[package]]
+name = "resincore-svg"
 version = "0.2.0-beta.1"
 
 [[package]]

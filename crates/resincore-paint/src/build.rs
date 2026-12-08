@@ -28,6 +28,7 @@ use crate::fragment::{
 };
 use crate::list::{DisplayList, GlyphInstance, Item, MAX_GLYPH_SIZE_PX, PaintLimits};
 use crate::types::{Rect, Rgba};
+use resincore_css::decor::Gradient;
 
 /// Most fragments the builder tracks. Fragments with a higher index are skipped.
 pub const MAX_FRAGMENTS: usize = 1 << 26;
@@ -825,7 +826,12 @@ where
         }
         if let Some(d) = decor {
             // The bottom layer first.
-            for g in d.images.iter().rev().flatten() {
+            for (layer, g) in d.images.iter().enumerate().rev() {
+                let Some(g) = g else { continue };
+                if let Gradient::Image(bg) = g {
+                    self.paint_background_image(f, layer, bg, &pad, &rect);
+                    continue;
+                }
                 let (ox, oy) = (pad.x - rect.x, pad.y - rect.y);
                 if let Some(gradient) = crate::decor::gradient(g, pad.width, pad.height, ox, oy) {
                     self.push(
@@ -860,6 +866,33 @@ where
             };
             self.push(item, rect);
         }
+    }
+
+    /// A `url()` background layer: its tiles inside the border box `area` (square corners),
+    /// positioned in the padding box `pad`.
+    fn paint_background_image(
+        &mut self,
+        f: u32,
+        layer: usize,
+        bg: &resincore_css::decor::BgImage,
+        pad: &Rect,
+        area: &Rect,
+    ) {
+        let Some((image, natural)) = self.images.background(f, layer) else {
+            return;
+        };
+        let tiles = crate::decor::background_tiles(bg, natural, pad, area);
+        if tiles.is_empty() || self.open.len() >= self.limits.max_clip_depth {
+            return;
+        }
+        if !self.room(tiles.len() + 2) {
+            return;
+        }
+        self.push(Item::PushClip { rect: *area }, *area);
+        for dest in tiles {
+            self.push(Item::Image { image, dest }, *area);
+        }
+        self.push(Item::PopClip, *area);
     }
 
     fn paint_image(&mut self, f: u32, v: &FragmentView<'_>) {

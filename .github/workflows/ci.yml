@@ -125,6 +125,8 @@ jobs:
           # web fonts (ADR 0027)
           - brotli
           - woff2
+          # static SVG (crates/resincore-svg)
+          - svg_render
           # HTTP/2 + WebSocket (ADR 0030)
           - h2_frame
           - hpack_decode
