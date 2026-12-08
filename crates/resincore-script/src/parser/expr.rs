@@ -37,6 +37,9 @@ fn assign_op(t: Tok) -> Option<AssignOp> {
         Tok::PipeEq => AssignOp::BitOr,
         Tok::CaretEq => AssignOp::BitXor,
         Tok::AmpEq => AssignOp::BitAnd,
+        Tok::PipePipeEq => AssignOp::LogicalOr,
+        Tok::AmpAmpEq => AssignOp::LogicalAnd,
+        Tok::QuestionQuestionEq => AssignOp::Coalesce,
         _ => return None,
     })
 }
@@ -143,7 +146,7 @@ impl Parser<'_> {
             if let Some((at, msg)) = self.pending_cover {
                 return self.err(msg, at);
             }
-            self.check_simple_target(lhs)?;
+            self.check_assign_target(op, lhs, start)?;
         }
         self.pending_cover = saved;
         self.next()?;
@@ -156,6 +159,22 @@ impl Parser<'_> {
             },
             start,
         ))
+    }
+
+    /// Early errors of a non-pattern assignment target. Out of line to keep the frame of
+    /// `parse_assign_inner`, which every nesting level passes through, small.
+    #[inline(never)]
+    fn check_assign_target(&mut self, op: AssignOp, lhs: NodeId, start: u32) -> PResult<()> {
+        self.check_simple_target(lhs)?;
+        // Annex B's call-expression targets do not extend to logical assignment.
+        if matches!(
+            op,
+            AssignOp::LogicalOr | AssignOp::LogicalAnd | AssignOp::Coalesce
+        ) && matches!(self.kind(lhs), NodeKind::Call { .. })
+        {
+            return self.err("invalid assignment target", start);
+        }
+        Ok(())
     }
 
     /// An arrow function that was not parenthesized: nothing may follow it in an operator.
@@ -266,6 +285,12 @@ impl Parser<'_> {
         right: NodeId,
         start: u32,
     ) -> PResult<NodeId> {
+        if matches!(self.kind(right), NodeKind::PrivateName { .. })
+            || (matches!(self.kind(left), NodeKind::PrivateName { .. })
+                && op != BinOp::Bin(BinaryOp::In))
+        {
+            return self.err("unexpected private name", start);
+        }
         match op {
             BinOp::Bin(op) => Ok(self.node(NodeKind::Binary { op, left, right }, start)),
             BinOp::Logic(op) => {
@@ -346,8 +371,36 @@ impl Parser<'_> {
         Ok(left)
     }
 
+    /// A binary operand starting with a private name: `#x` directly before `in`. Kept out of
+    /// line: the parser's recursion runs through `parse_unary`, whose frame should not grow.
+    #[inline(never)]
+    fn private_in_operand(&mut self) -> PResult<NodeId> {
+        let t = self.tok;
+        let p = self.peek()?;
+        if p.kind == Tok::Ident && p.name() == kw::IN && !self.no_in {
+            self.next()?;
+            self.note_private_ref(t.name(), t.start)?;
+            return Ok(self.node(NodeKind::PrivateName { name: t.name() }, t.start));
+        }
+        self.unexpected()
+    }
+
+    /// Whether `id` is `a.#x` (possibly in an optional chain).
+    fn is_private_member(&self, id: NodeId) -> bool {
+        let id = match self.kind(id) {
+            NodeKind::Chain { expression } => expression,
+            _ => id,
+        };
+        matches!(self.kind(id), NodeKind::Member { property, computed: false, .. }
+            if matches!(self.kind(property), NodeKind::PrivateName { .. }))
+    }
+
     /// Prefix operators collected in a loop, then applied innermost first.
     fn parse_unary(&mut self) -> PResult<NodeId> {
+        // Only `parse_binary` calls this, so a private name here is a binary operand.
+        if self.at(Tok::PrivateName) {
+            return self.private_in_operand();
+        }
         let base = self.unary_stack.len();
         loop {
             let start = self.tok.start;
@@ -404,6 +457,9 @@ impl Parser<'_> {
                     {
                         return self
                             .err("delete of an unqualified identifier in strict mode", start);
+                    }
+                    if op == UnaryOp::Delete && self.is_private_member(operand) {
+                        return self.err("private fields cannot be deleted", start);
                     }
                     self.node(
                         NodeKind::Unary {
@@ -496,6 +552,9 @@ impl Parser<'_> {
     fn tail_dot(&mut self, object: NodeId, start: u32) -> PResult<NodeId> {
         self.check_no_pending()?;
         self.next()?;
+        if self.at(Tok::PrivateName) && matches!(self.kind(object), NodeKind::Super) {
+            return self.err("unexpected private name after super", self.tok.start);
+        }
         let property = self.parse_member_name()?;
         Ok(self.node(
             NodeKind::Member {
@@ -577,6 +636,12 @@ impl Parser<'_> {
 
     fn parse_member_name(&mut self) -> PResult<NodeId> {
         let start = self.tok.start;
+        if self.at(Tok::PrivateName) {
+            let name = self.tok.name();
+            self.note_private_ref(name, start)?;
+            self.next()?;
+            return Ok(self.node(NodeKind::PrivateName { name }, start));
+        }
         let name = self.parse_ident_name()?;
         Ok(self.node(NodeKind::Identifier { name }, start))
     }

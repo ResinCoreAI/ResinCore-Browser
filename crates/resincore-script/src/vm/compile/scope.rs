@@ -195,6 +195,8 @@ pub(crate) const EVAL_NEW_TARGET: u8 = 1;
 pub(crate) const EVAL_SUPER_PROP: u8 = 2;
 /// `super()` is allowed.
 pub(crate) const EVAL_SUPER_CALL: u8 = 4;
+/// `arguments` is an early error (class field initializers and static blocks).
+pub(crate) const EVAL_NO_ARGUMENTS: u8 = 8;
 
 struct Builder<'a> {
     ast: &'a Ast,
@@ -386,7 +388,7 @@ impl Builder<'_> {
         let ast = self.ast;
         let node = ast.node(n);
         match node.kind {
-            NodeKind::Identifier { name } => self.refs.push(Ref {
+            NodeKind::Identifier { name } | NodeKind::PrivateName { name } => self.refs.push(Ref {
                 node: n,
                 scope: self.scope,
                 name,
@@ -435,6 +437,17 @@ impl Builder<'_> {
                         self.declare(s, BName::Id(name), BKind::ClassInner, node.span.end);
                     }
                 }
+                // Private names: immutable bindings initialised before anything runs.
+                for &m in ast.list(c.body) {
+                    let key = match ast.node(m).kind {
+                        NodeKind::Method { key, .. } | NodeKind::Field { key, .. } => key,
+                        _ => continue,
+                    };
+                    if let NodeKind::PrivateName { name } = ast.node(key).kind {
+                        let s = self.scope;
+                        self.declare(s, BName::Id(name), BKind::Const, 0);
+                    }
+                }
                 for &m in ast.list(c.body).iter().rev() {
                     self.tasks.push(Task::Visit(m));
                 }
@@ -449,7 +462,20 @@ impl Builder<'_> {
                 ..
             } => {
                 self.tasks.push(Task::Visit(value));
-                if computed {
+                if computed || matches!(ast.node(key).kind, NodeKind::PrivateName { .. }) {
+                    self.tasks.push(Task::Visit(key));
+                }
+            }
+            NodeKind::Field {
+                key,
+                value,
+                computed,
+                ..
+            } => {
+                if let Some(v) = value {
+                    self.tasks.push(Task::Visit(v));
+                }
+                if computed || matches!(ast.node(key).kind, NodeKind::PrivateName { .. }) {
                     self.tasks.push(Task::Visit(key));
                 }
             }
@@ -470,7 +496,7 @@ impl Builder<'_> {
                 computed,
                 ..
             } => {
-                if computed {
+                if computed || matches!(ast.node(property).kind, NodeKind::PrivateName { .. }) {
                     self.tasks.push(Task::Visit(property));
                 }
                 self.tasks.push(Task::Visit(object));

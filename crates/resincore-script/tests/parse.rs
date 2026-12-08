@@ -281,19 +281,23 @@ fn early_errors() {
 }
 
 #[test]
-fn features_newer_than_es2020_are_rejected() {
+fn es2022_syntax_parses() {
+    // WP-B4 (phase-4 design §21 item 3): the ES2021–ES2023 syntax production bundles ship.
     for src in [
         "class A { x = 1; }",
         "class A { #x() {} }",
         "class A { static {} }",
+        "class A { #x; m(o) { return #x in o; } }",
         "a ||= b;",
         "a &&= b;",
         "a ??= b;",
         "1_000;",
-        "#!/usr/bin/env node\n1;",
+        "#!/usr/bin/env node
+1;",
     ] {
-        assert_eq!(script_err(src).kind, ErrorKind::Syntax, "{src}");
+        script(src);
     }
+    // Still out of scope: top-level await.
     assert_eq!(module_err("await x;").kind, ErrorKind::Syntax);
 }
 

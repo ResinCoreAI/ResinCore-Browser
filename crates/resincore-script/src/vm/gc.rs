@@ -262,7 +262,8 @@ pub(crate) fn collect(rt: &mut Runtime) {
                             if let Some(h) = c.home {
                                 m.work.push(Cell::Obj(h.0));
                             }
-                            m.value(c.this_value);
+                            m.value(c.fields);
+                            m.value(c.lexical);
                         }
                         ObjClass::Native(n) => m.value(n.data),
                         ObjClass::Bound { target, this, args } => {
@@ -323,6 +324,13 @@ pub(crate) fn collect(rt: &mut Runtime) {
                             }
                         }
                         ObjClass::WeakMap(_) => weakmaps.push(i),
+                        ObjClass::WeakRef(t) => m.value(*t),
+                        ObjClass::FinalizationRegistry(d) => {
+                            m.value(d.0);
+                            for &v in &d.1 {
+                                m.value(v);
+                            }
+                        }
                         ObjClass::Proxy {
                             target, handler, ..
                         } => {

@@ -16,13 +16,31 @@ impl Runtime {
         compile::compile(self, src, Mode::Script)
     }
 
-    fn compile_eval(&mut self, src: Value, strict: bool, ctx: u8) -> JsResult<Option<CodeRef>> {
+    /// Compile eval code; its private names must be declared by a class around `env`.
+    fn compile_eval(
+        &mut self,
+        src: Value,
+        strict: bool,
+        ctx: u8,
+        env: Option<EnvRef>,
+    ) -> JsResult<Option<CodeRef>> {
         let Some(s) = src.as_string() else {
             return Ok(None);
         };
         let text = self.rust_string(s);
-        match compile::compile(self, &text, Mode::Eval { strict, ctx }) {
-            Ok(c) => Ok(Some(c)),
+        match compile::compile_with_privates(self, &text, Mode::Eval { strict, ctx }) {
+            Ok((c, privates)) => {
+                for p in privates {
+                    let n = self.heap.intern_str(&p);
+                    if self.lookup_pseudo(env, n).is_none() {
+                        return Err(self.throw(
+                            ErrorType::Syntax,
+                            &format!("Private field '{p}' must be declared in an enclosing class"),
+                        ));
+                    }
+                }
+                Ok(Some(c))
+            }
             Err(e) => Err(self.throw(ErrorType::Syntax, &e.message)),
         }
     }
@@ -42,7 +60,7 @@ impl Runtime {
             caller.code,
         );
         let ctx = self.heap.code(caller_code).map_or(0, |c| c.eval_ctx);
-        let Some(code) = self.compile_eval(src, strict, ctx)? else {
+        let Some(code) = self.compile_eval(src, strict, ctx, env)? else {
             return Ok(src);
         };
         let (this, nt) = if kind == CodeKind::Arrow {
@@ -62,7 +80,7 @@ impl Runtime {
 
     /// Indirect (global) eval.
     pub(crate) fn indirect_eval(&mut self, src: Value) -> JsResult<Value> {
-        let Some(code) = self.compile_eval(src, false, 0)? else {
+        let Some(code) = self.compile_eval(src, false, 0, None)? else {
             return Ok(src);
         };
         let g = Value::object(self.intr.global);

@@ -16,6 +16,7 @@ enum MemberRef {
     Prop { obj: Reg, name: u32 },
     Elem { obj: Reg, key: Reg },
     Super { this: Reg, key: Reg },
+    Private { obj: Reg, key: Reg },
 }
 
 impl Unit<'_> {
@@ -117,6 +118,11 @@ impl Unit<'_> {
         }
         let obj = self.reg();
         self.expr(object, obj);
+        if let NodeKind::PrivateName { name } = self.ast.node(property).kind {
+            let key = self.reg();
+            self.ident_read(property, name, key);
+            return Some(MemberRefOut(MemberRef::Private { obj, key }));
+        }
         if computed {
             let key = self.reg();
             self.expr(property, key);
@@ -147,6 +153,7 @@ impl Unit<'_> {
             MemberRef::Prop { obj, name } => self.emit(Op::GetProp { dst, obj, name }),
             MemberRef::Elem { obj, key } => self.emit(Op::GetElem { dst, obj, key }),
             MemberRef::Super { this, key } => self.emit(Op::GetSuper { dst, key, this }),
+            MemberRef::Private { obj, key } => self.emit(Op::PrivateGet { dst, obj, key }),
         }
     }
 
@@ -166,6 +173,7 @@ impl Unit<'_> {
                 strict,
             }),
             MemberRef::Super { this, key } => self.emit(Op::SetSuper { key, src, this }),
+            MemberRef::Private { obj, key } => self.emit(Op::PrivateSet { obj, key, src }),
         }
     }
 

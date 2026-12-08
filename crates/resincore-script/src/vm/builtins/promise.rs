@@ -15,6 +15,7 @@ pub(crate) fn init(rt: &mut Runtime) {
     rt.set_global_prop("Promise", Value::object(ctor));
     rt.define_method(ctor, "all", 1, promise_all);
     rt.define_method(ctor, "allSettled", 1, promise_all_settled);
+    rt.define_method(ctor, "any", 1, promise_any);
     rt.define_method(ctor, "race", 1, promise_race);
     rt.define_method(ctor, "reject", 1, promise_reject);
     rt.define_method(ctor, "resolve", 1, promise_resolve_static);
@@ -578,7 +579,33 @@ fn reject_with(rt: &mut Runtime, cap: &Capability, r: JsResult<Value>) -> JsResu
 enum Combinator {
     All,
     AllSettled,
+    Any,
     Race,
+}
+
+fn promise_any(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    combinator(rt, ci, Combinator::Any)
+}
+
+/// `Promise.any` reject element: collect the reason; reject once every element failed.
+fn any_reject_element(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    let rec = rt.native_data(ci.callee);
+    if rt.record_get(rec, 0) == Value::TRUE {
+        return Ok(Value::UNDEFINED);
+    }
+    rt.record_set(rec, 0, Value::TRUE);
+    let x = rt.arg(ci, 0);
+    let index = rt.record_get(rec, 1).as_number().unwrap_or(0.0) as usize;
+    let errors = rt.record_get(rec, 2);
+    let reject = rt.record_get(rec, 3);
+    let remaining = rt.record_get(rec, 4);
+    rt.record_set(errors, index, x);
+    if decrement(rt, remaining) {
+        let items = rt.record_items(errors);
+        let e = rt.new_aggregate_error(items, "All promises were rejected");
+        rt.call(reject, Value::UNDEFINED, &[e])?;
+    }
+    Ok(Value::UNDEFINED)
 }
 
 fn promise_all(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
@@ -658,8 +685,13 @@ fn combinator_loop(
             *done = true;
             if which != Combinator::Race && decrement(rt, remaining) {
                 let items = rt.record_items(values);
-                let arr = rt.new_array(items);
-                rt.call(cap.resolve, Value::UNDEFINED, &[Value::object(arr)])?;
+                if which == Combinator::Any {
+                    let e = rt.new_aggregate_error(items, "All promises were rejected");
+                    rt.call(cap.reject, Value::UNDEFINED, &[e])?;
+                } else {
+                    let arr = rt.new_array(items);
+                    rt.call(cap.resolve, Value::UNDEFINED, &[Value::object(arr)])?;
+                }
             }
             return Ok(cap.promise);
         };
@@ -670,7 +702,11 @@ fn combinator_loop(
         }
         rt.record_push(values, Value::UNDEFINED);
         let idx = Value::number(index as f64);
-        let (on_ful, on_rej) = if which == Combinator::All {
+        let (on_ful, on_rej) = if which == Combinator::Any {
+            let rec = rt.new_record(vec![Value::FALSE, idx, values, cap.reject, remaining]);
+            let g = rt.native_with_data("", 1, any_reject_element, Value::object(rec));
+            (cap.resolve, Value::object(g))
+        } else if which == Combinator::All {
             let rec = rt.new_record(vec![Value::FALSE, idx, values, cap.resolve, remaining]);
             let f = rt.native_with_data("", 1, all_resolve_element, Value::object(rec));
             (Value::object(f), cap.reject)

@@ -94,3 +94,29 @@ WP-VM1 additions.
   length or banned words.
 - `harness/promiseHelper.js` (2,411 bytes), named by `includes:` of the new files; every other
   harness file they name was already vendored.
+
+## Additions for the ES2021–ES2023 syntax and library (phase 4, WP-B4; ADR 0023)
+
+Same upstream commit and byte-exact `git archive` source. WP-B4 takes the features below out of
+the runners' `tests/common/post_es2020.rs` list: `logical-assignment-operators`,
+`numeric-separator-literal`, `Promise.any`, `AggregateError`, `WeakRef`,
+`FinalizationRegistry`, `String.prototype.replaceAll`, `class-fields-public`,
+`class-fields-private`, `class-methods-private`, `class-static-fields-public`,
+`class-static-fields-private`, `class-static-methods-private`, `class-static-block`,
+`class-fields-private-in`, `error-cause`, `Object.hasOwn`, `Array.prototype.at`,
+`String.prototype.at`, `hashbang`, `array-find-from-last`.
+
+Candidates: files that name at least one of those features and no feature still on the list.
+Files already vendored are left as they are.
+
+- `test/language/**` and `test/annexB/language/**`: every negative test with `phase: parse` or
+  `phase: early` (904 files, 1,138,160 bytes); positive tests per directory, sorted by file name,
+  every 7th or all when a directory has at most 3 (653 files, 1,535,795 bytes).
+- `test/built-ins/**` and `test/annexB/built-ins/**`: every candidate (480 files, 542,053 bytes).
+- Excluded: 83 files whose upstream path is longer than 140 characters (generated
+  `class/elements/` and `class/subclass` names), 2 positive files larger than 32 KiB, none for
+  banned words. No new harness file is needed.
+
+Total: 2,037 files, 3,216,008 bytes. The directory is now about 15 MiB, under the ~20 MiB review
+point of ADR 0023.
+

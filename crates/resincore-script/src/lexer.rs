@@ -139,6 +139,14 @@ pub enum Tok {
     CaretEq,
     /// `=>`
     Arrow,
+    /// `&&=`
+    AmpAmpEq,
+    /// `||=`
+    PipePipeEq,
+    /// `??=`
+    QuestionQuestionEq,
+    /// `#name` (the name, `#` included, is interned).
+    PrivateName,
 }
 
 /// The identifier contained a `\u` escape / the string contained an escape.
@@ -273,6 +281,9 @@ impl<'s> Lexer<'s> {
     fn skip_trivia(&mut self) -> Result<bool, SyntaxError> {
         let mut nl = false;
         let at_start = self.pos == 0;
+        if at_start && self.starts(0, b"#!") {
+            self.skip_line_comment();
+        }
         loop {
             let Some(b) = self.byte(self.pos) else {
                 return Ok(nl);
@@ -367,6 +378,7 @@ impl<'s> Lexer<'s> {
                 _ => p(self, Tok::Dot, 1),
             },
             b'?' => match next {
+                Some(b'?') if next2 == Some(b'=') => p(self, Tok::QuestionQuestionEq, 3),
                 Some(b'?') => p(self, Tok::QuestionQuestion, 2),
                 Some(b'.') if !matches!(next2, Some(b'0'..=b'9')) => p(self, Tok::QuestionDot, 2),
                 _ => p(self, Tok::Question, 1),
@@ -428,11 +440,13 @@ impl<'s> Lexer<'s> {
                 _ => p(self, Tok::Percent, 1),
             },
             b'&' => match next {
+                Some(b'&') if next2 == Some(b'=') => p(self, Tok::AmpAmpEq, 3),
                 Some(b'&') => p(self, Tok::AmpAmp, 2),
                 Some(b'=') => p(self, Tok::AmpEq, 2),
                 _ => p(self, Tok::Amp, 1),
             },
             b'|' => match next {
+                Some(b'|') if next2 == Some(b'=') => p(self, Tok::PipePipeEq, 3),
                 Some(b'|') => p(self, Tok::PipePipe, 2),
                 Some(b'=') => p(self, Tok::PipeEq, 2),
                 _ => p(self, Tok::Pipe, 1),
@@ -442,6 +456,14 @@ impl<'s> Lexer<'s> {
                 _ => p(self, Tok::Caret, 1),
             },
             b'0'..=b'9' => self.scan_number(start, nl),
+            b'#' => {
+                let mut t = self.scan_ident(start + 1, nl)?;
+                let text = format!("#{}", self.names.get(t.name()));
+                t.value = self.names.intern(&text).0;
+                t.kind = Tok::PrivateName;
+                t.start = start as u32;
+                Ok(t)
+            }
             b'"' | b'\'' => self.scan_string(start, nl),
             b'`' => self.scan_template(start, nl),
             _ => self.scan_ident(start, nl),
@@ -766,10 +788,18 @@ impl<'s> Lexer<'s> {
             let mut int: u64 = 0;
             let mut big = false;
             value = 0.0;
-            while let Some(d) = self
-                .byte(self.pos)
-                .and_then(|b| (b as char).to_digit(radix))
-            {
+            self.scan_digits(radix, start)?;
+            let digits_end = self.pos;
+            self.pos = digits_start;
+            while self.pos < digits_end {
+                let Some(d) = self
+                    .byte(self.pos)
+                    .and_then(|b| (b as char).to_digit(radix))
+                else {
+                    // A numeric separator.
+                    self.pos += 1;
+                    continue;
+                };
                 if !big {
                     match int
                         .checked_mul(radix as u64)
@@ -804,6 +834,7 @@ impl<'s> Lexer<'s> {
             self.pos += 1;
             let digits_start = self.pos;
             let mut octal = true;
+            // Numeric separators are not allowed in legacy octal-like literals.
             while let Some(d @ b'0'..=b'9') = self.byte(self.pos) {
                 if d >= b'8' {
                     octal = false;
@@ -823,13 +854,14 @@ impl<'s> Lexer<'s> {
                     .and_then(|s| s.parse::<f64>().ok())
                     .unwrap_or(f64::NAN);
             }
-            if self.byte(self.pos) == Some(b'n') {
-                return Err(self.error("invalid BigInt literal", start));
+            if matches!(self.byte(self.pos), Some(b'n' | b'_')) {
+                return Err(self.error("invalid numeric literal", start));
             }
         } else {
-            while let Some(b'0'..=b'9') = self.byte(self.pos) {
-                self.pos += 1;
+            if b0 == b'0' && b1 == Some(b'_') {
+                return Err(self.error("numeric separator after leading zero", start));
             }
+            self.scan_digits(10, start)?;
             let int_end = self.pos;
             let is_int = self.scan_fraction_exponent(start)? && int_end > start;
             if is_int && self.byte(self.pos) == Some(b'n') {
@@ -841,6 +873,7 @@ impl<'s> Lexer<'s> {
                 value = self
                     .src
                     .get(start..self.pos)
+                    .map(|s| s.replace('_', ""))
                     .and_then(|s| s.parse::<f64>().ok())
                     .unwrap_or(f64::NAN);
             }
@@ -856,7 +889,8 @@ impl<'s> Lexer<'s> {
         t.flags = flags;
         t.num = value;
         if let Some((a, b)) = bigint_digits {
-            t.value = self.names.intern(self.src.get(a..b).unwrap_or("0")).0;
+            let digits = self.src.get(a..b).unwrap_or("0").replace('_', "");
+            t.value = self.names.intern(&digits).0;
         }
         Ok(t)
     }
@@ -868,9 +902,10 @@ impl<'s> Lexer<'s> {
         if self.byte(self.pos) == Some(b'.') {
             is_int = false;
             self.pos += 1;
-            while let Some(b'0'..=b'9') = self.byte(self.pos) {
-                self.pos += 1;
+            if self.byte(self.pos) == Some(b'_') {
+                return Err(self.error("numeric separator must be between digits", start));
             }
+            self.scan_digits(10, start)?;
         }
         if matches!(self.byte(self.pos), Some(b'e' | b'E')) {
             is_int = false;
@@ -879,14 +914,38 @@ impl<'s> Lexer<'s> {
                 self.pos += 1;
             }
             let digits = self.pos;
-            while let Some(b'0'..=b'9') = self.byte(self.pos) {
-                self.pos += 1;
+            if self.byte(self.pos) == Some(b'_') {
+                return Err(self.error("numeric separator must be between digits", start));
             }
+            self.scan_digits(10, start)?;
             if self.pos == digits {
                 return Err(self.error("missing exponent digits", start));
             }
         }
         Ok(is_int)
+    }
+
+    /// Digits of `radix` with numeric separators (`1_000`): a `_` must sit between digits.
+    fn scan_digits(&mut self, radix: u32, start: usize) -> Result<(), SyntaxError> {
+        let begin = self.pos;
+        let mut prev_digit = false;
+        loop {
+            match self.byte(self.pos) {
+                Some(b'_') => {
+                    if !prev_digit {
+                        return Err(self.error("numeric separator must be between digits", start));
+                    }
+                    prev_digit = false;
+                }
+                Some(b) if (b as char).is_digit(radix) => prev_digit = true,
+                _ => break,
+            }
+            self.pos += 1;
+        }
+        if self.pos > begin && !prev_digit {
+            return Err(self.error("numeric separator must be between digits", start));
+        }
+        Ok(())
     }
 
     fn scan_ident(&mut self, start: usize, nl: bool) -> Result<Token, SyntaxError> {
@@ -962,7 +1021,9 @@ impl<'s> Lexer<'s> {
     /// Text of an interned name produced by this lexer.
     pub fn name_text(&self, token: &Token) -> &str {
         match token.kind {
-            Tok::Ident | Tok::BigInt | Tok::RegExp | Tok::Template => self.names.get(token.name()),
+            Tok::Ident | Tok::BigInt | Tok::RegExp | Tok::Template | Tok::PrivateName => {
+                self.names.get(token.name())
+            }
             _ => "",
         }
     }

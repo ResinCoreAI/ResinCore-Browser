@@ -547,7 +547,7 @@ impl Parser<'_> {
         let mut label: Option<Name> = None;
         if self.at(Tok::Ident) && !self.tok.newline_before {
             let t = self.tok;
-            self.check_ident_ref(t.name(), t.start)?;
+            self.check_label(t.name(), t.start)?;
             label = Some(t.name());
             self.next()?;
         }
@@ -742,7 +742,7 @@ impl Parser<'_> {
     fn parse_labeled(&mut self, pos: Pos) -> PResult<NodeId> {
         let start = self.tok.start;
         let t = self.tok;
-        self.check_ident_ref(t.name(), t.start)?;
+        self.check_label(t.name(), t.start)?;
         let name = t.name();
         if self.labels.iter().any(|l| l.name == Some(name)) {
             return self.err("duplicate label", start);

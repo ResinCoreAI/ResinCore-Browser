@@ -72,7 +72,7 @@ fn literals_and_operators() {
         ("var c = 5; c-- + --c", "8"),
         ("let o = {a: {b: 1}}; o?.a?.b", "1"),
         ("let p = null; p?.a.b.c", "undefined"),
-        ("let q; q ??= 1", "early unexpected token"),
+        ("let q; q ??= 1; q", "1"),
     ]);
 }
 

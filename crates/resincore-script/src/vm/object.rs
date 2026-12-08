@@ -979,7 +979,11 @@ impl Runtime {
             match k {
                 PropKey::Index(i) => idx.push(*i),
                 PropKey::Str(_) => strs.push(*k),
-                PropKey::Sym(_) => syms.push(*k),
+                PropKey::Sym(s) => {
+                    if !self.heap.is_private(*s) {
+                        syms.push(*k);
+                    }
+                }
             }
         }
         if idx.len() > dense_count || !matches!(obj.class, ObjClass::Array { .. }) {

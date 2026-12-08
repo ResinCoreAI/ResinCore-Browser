@@ -1,35 +1,17 @@
-//! Shared by the test262 runners: the features that are out of scope for ES2020.
+//! Shared by the test262 runners: the features that are out of scope.
 
-/// Features newer than ES2020 (test262 `features.txt`). A test using any is out of scope.
+/// Features newer than ES2020 (test262 `features.txt`) that the engine does not take on yet.
+/// A test using any is out of scope. The ES2021–ES2023 features that production bundles
+/// ship (class fields and private names, static blocks, logical assignment, numeric
+/// separators, hashbang, `Object.hasOwn`, `.at()`, `findLast`, `Promise.any`, error `cause`,
+/// `replaceAll`, `WeakRef`) are in scope since WP-B4 (phase-4 design §21 item 3).
 pub const POST_ES2020_FEATURES: &[&str] = &[
-    // ES2021
-    "logical-assignment-operators",
-    "numeric-separator-literal",
-    "Promise.any",
-    "AggregateError",
-    "WeakRef",
-    "FinalizationRegistry",
-    "String.prototype.replaceAll",
     // ES2022
-    "class-fields-public",
-    "class-fields-private",
-    "class-methods-private",
-    "class-static-fields-public",
-    "class-static-fields-private",
-    "class-static-methods-private",
-    "class-static-block",
-    "class-fields-private-in",
     "top-level-await",
-    "error-cause",
-    "Object.hasOwn",
-    "Array.prototype.at",
-    "String.prototype.at",
     "TypedArray.prototype.at",
     "regexp-match-indices",
     "arbitrary-module-namespace-names",
     // ES2023
-    "hashbang",
-    "array-find-from-last",
     "change-array-by-copy",
     "symbols-as-weakmap-keys",
     // ES2024

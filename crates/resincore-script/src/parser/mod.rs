@@ -167,7 +167,27 @@ pub(crate) struct Ctx {
     new_target: bool,
     super_prop: bool,
     super_call: bool,
+    /// Inside a class field initializer or static block (`arguments` is an error).
+    no_arguments: bool,
+    /// Inside a class static block (`await` is reserved, `return` is an error).
+    static_block: bool,
+    /// Direct eval code: private names may refer to the calling code's classes.
+    eval_private: bool,
 }
+
+/// The private names of one class body (`AllPrivateNamesValid`).
+#[derive(Default)]
+pub(crate) struct PrivScope {
+    /// Name â†’ kinds declared (`PRIV_*` bits).
+    declared: std::collections::HashMap<Name, u8>,
+    /// References not yet checked.
+    refs: Vec<(Name, u32)>,
+}
+
+pub(crate) const PRIV_GET: u8 = 1;
+pub(crate) const PRIV_SET: u8 = 2;
+pub(crate) const PRIV_OTHER: u8 = 4;
+pub(crate) const PRIV_STATIC: u8 = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum LabelKind {
@@ -212,6 +232,7 @@ pub(crate) struct Parser<'s> {
     export_locals: Vec<(Name, u32)>,
     bin_stack: Vec<(NodeId, expr::BinOp, u8, u32)>,
     unary_stack: Vec<(expr::Prefix, u32)>,
+    privates: Vec<PrivScope>,
 }
 
 /// Parse direct-eval code: strictness and `new.target`/`super` come from the calling code.
@@ -222,12 +243,15 @@ pub(crate) fn parse_eval(
     new_target: bool,
     super_prop: bool,
     super_call: bool,
+    no_arguments: bool,
 ) -> Result<Ast, SyntaxError> {
     let ctx = Ctx {
         strict,
         new_target,
         super_prop,
         super_call,
+        no_arguments,
+        eval_private: true,
         ..Ctx::default()
     };
     parse_with(src, limits, false, ctx)
@@ -296,6 +320,7 @@ fn parse_with(src: &str, limits: &ParseLimits, module: bool, ctx: Ctx) -> Result
         export_locals: Vec::new(),
         bin_stack: Vec::new(),
         unary_stack: Vec::new(),
+        privates: Vec::new(),
     };
     p.next().and_then(|()| p.parse_program()).map_err(|e| *e)?;
     p.ast.names = std::mem::take(&mut p.lx.names);
@@ -484,13 +509,28 @@ impl<'s> Parser<'s> {
         if name == kw::YIELD && (self.ctx.yield_ || self.ctx.gen_params) {
             return self.err("yield is reserved in generators", at);
         }
+        if name == kw::ARGUMENTS && self.ctx.no_arguments {
+            return self.err(
+                "arguments is not allowed in class field initializer or static initialization block",
+                at,
+            );
+        }
         if name == kw::AWAIT {
-            if self.ctx.await_ || self.ctx.async_params || self.module {
+            if self.ctx.await_ || self.ctx.async_params || self.module || self.ctx.static_block {
                 return self.err("await is reserved here", at);
             }
             self.await_ident_pos.get_or_insert(at);
         }
         Ok(())
+    }
+
+    /// Early errors of `LabelIdentifier` (`arguments` is a valid label everywhere).
+    fn check_label(&mut self, name: Name, at: u32) -> PResult<()> {
+        let saved = self.ctx.no_arguments;
+        self.ctx.no_arguments = false;
+        let r = self.check_ident_ref(name, at);
+        self.ctx.no_arguments = saved;
+        r
     }
 
     /// Early errors of `BindingIdentifier`.
@@ -506,6 +546,65 @@ impl<'s> Parser<'s> {
     fn check_binding_strict(&self, name: Name, at: u32) -> PResult<()> {
         if is_strict_reserved(name) || name == kw::EVAL || name == kw::ARGUMENTS {
             return self.err("invalid binding name in strict mode", at);
+        }
+        Ok(())
+    }
+
+    /// Record a use of the private name `name`; checked when its class body ends.
+    fn note_private_ref(&mut self, name: Name, at: u32) -> PResult<()> {
+        match self.privates.last_mut() {
+            Some(p) => {
+                p.refs.push((name, at));
+                Ok(())
+            }
+            None if self.ctx.eval_private => {
+                if !self.ast.outer_privates.contains(&name) && self.ast.outer_privates.len() < 4096
+                {
+                    self.ast.outer_privates.push(name);
+                }
+                Ok(())
+            }
+            None => self.err("reference to an undeclared private name", at),
+        }
+    }
+
+    /// Declare a private class element; `kind` is `PRIV_*` bits.
+    fn declare_private(&mut self, name: Name, kind: u8, at: u32) -> PResult<()> {
+        if self.lx.names.get(name) == "#constructor" {
+            return self.err("#constructor is not a valid private name", at);
+        }
+        let Some(p) = self.privates.last_mut() else {
+            return Ok(());
+        };
+        match p.declared.get(&name).copied() {
+            None => {
+                p.declared.insert(name, kind);
+                Ok(())
+            }
+            Some(old) => {
+                let accessors = (old | kind) & PRIV_OTHER == 0
+                    && old & kind & (PRIV_GET | PRIV_SET) == 0
+                    && (old & PRIV_STATIC) == (kind & PRIV_STATIC);
+                if accessors {
+                    p.declared.insert(name, old | kind);
+                    Ok(())
+                } else {
+                    self.err("duplicate private name", at)
+                }
+            }
+        }
+    }
+
+    /// End of a class body: unresolved private references move to the enclosing class, or
+    /// are errors at the outermost class.
+    fn close_private_scope(&mut self) -> PResult<()> {
+        let Some(p) = self.privates.pop() else {
+            return Ok(());
+        };
+        for (name, at) in p.refs {
+            if !p.declared.contains_key(&name) {
+                self.note_private_ref(name, at)?;
+            }
         }
         Ok(())
     }

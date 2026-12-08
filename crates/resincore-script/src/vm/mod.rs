@@ -21,6 +21,7 @@ mod interp;
 mod numconv;
 mod object;
 mod ops;
+pub(crate) mod private;
 mod realm;
 mod runtime;
 mod value;

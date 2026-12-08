@@ -644,17 +644,7 @@ impl Runtime {
                 Op::SetThis { src } => {
                     // `super()` in an arrow function binds the enclosing constructor's `this`.
                     let v = self.reg(base, src);
-                    let mut idx = self.frames.len();
-                    while idx > 1 {
-                        if self
-                            .frames
-                            .get(idx - 1)
-                            .is_some_and(|f| f.kind != CodeKind::Arrow)
-                        {
-                            break;
-                        }
-                        idx -= 1;
-                    }
+                    let idx = self.function_frame().map_or(0, |i| i + 1);
                     let cur = self
                         .frames
                         .get(idx.saturating_sub(1))
@@ -1391,11 +1381,95 @@ impl Runtime {
                         return Ok(v);
                     }
                 }
+                Op::NewPrivateName { .. }
+                | Op::PrivateGet { .. }
+                | Op::PrivateSet { .. }
+                | Op::PrivateIn { .. }
+                | Op::DefineField { .. }
+                | Op::PrivateMethod { .. }
+                | Op::SetFields { .. }
+                | Op::SetHome { .. }
+                | Op::InitFields { .. } => {
+                    self.safepoint(mark)?;
+                    self.exec_class_op(op, base, code)?;
+                }
             }
             if self.scope_roots.len() > mark + 4096 {
                 self.scope_roots.truncate(mark);
             }
         }
+    }
+
+    /// Private-name and class-field ops (kept out of `exec` like [`Self::exec_suspend_op`]).
+    #[inline(never)]
+    fn exec_class_op(&mut self, op: Op, base: usize, code: CodeRef) -> JsResult<()> {
+        match op {
+            Op::NewPrivateName { dst, name } => {
+                let d = self.const_value(code, name);
+                let s = self.heap.alloc_private_name(d);
+                self.set_reg(base, dst, Value::symbol(s));
+            }
+            Op::PrivateGet { dst, obj, key } => {
+                let (o, k) = (self.reg(base, obj), self.reg(base, key));
+                let v = self.private_get(o, k)?;
+                self.set_reg(base, dst, v);
+            }
+            Op::PrivateSet { obj, key, src } => {
+                let (o, k, v) = (
+                    self.reg(base, obj),
+                    self.reg(base, key),
+                    self.reg(base, src),
+                );
+                self.private_set(o, k, v)?;
+            }
+            Op::PrivateIn { dst, key, obj } => {
+                let (k, o) = (self.reg(base, key), self.reg(base, obj));
+                let r = self.private_in(k, o)?;
+                self.set_reg(base, dst, Value::bool(r));
+            }
+            Op::DefineField { obj, key, src } => {
+                let (o, k, v) = (
+                    self.reg(base, obj),
+                    self.reg(base, key),
+                    self.reg(base, src),
+                );
+                self.define_field(o, k, v)?;
+            }
+            Op::PrivateMethod {
+                obj,
+                key,
+                get,
+                accessor,
+            } => {
+                let (o, k, g) = (
+                    self.reg(base, obj),
+                    self.reg(base, key),
+                    self.reg(base, get),
+                );
+                let s = if accessor {
+                    self.reg(base, get + 1)
+                } else {
+                    Value::UNDEFINED
+                };
+                self.private_method(o, k, g, s, accessor)?;
+            }
+            Op::SetFields { ctor, list } => {
+                let (c, l) = (self.reg(base, ctor), self.reg(base, list));
+                self.set_fields(c, l);
+            }
+            Op::InitFields { this } => {
+                let t = self.reg(base, this);
+                self.init_fields(t)?;
+            }
+            Op::SetHome { func, obj } => {
+                let (f, o) = (self.reg(base, func), self.reg(base, obj));
+                if let Some(o) = o.as_object() {
+                    self.set_home(f, o);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// The generator/async ops, kept out of `exec` so that its stack frame (paid once per
@@ -1532,7 +1606,7 @@ impl Runtime {
         Err(e)
     }
 
-    fn dense_values(&self, a: Value) -> Vec<Value> {
+    pub(crate) fn dense_values(&self, a: Value) -> Vec<Value> {
         match a
             .as_object()
             .and_then(|o| self.heap.obj(o))
@@ -1641,19 +1715,8 @@ impl Runtime {
 
     /// For `super(...)`: the parent constructor and `new.target`.
     fn super_constructor(&mut self) -> JsResult<(Value, Value)> {
-        // Arrow functions inside a derived constructor use the constructor's frame values;
-        // walk out to the nearest non-arrow frame.
-        let mut idx = self.frames.len();
-        while idx > 0 {
-            idx -= 1;
-            if self
-                .frames
-                .get(idx)
-                .is_some_and(|f| f.kind != CodeKind::Arrow)
-            {
-                break;
-            }
-        }
+        // Arrow functions inside a derived constructor use the constructor's frame values.
+        let idx = self.function_frame().unwrap_or(0);
         let (callee, nt) = self
             .frames
             .get(idx)
@@ -1670,7 +1733,7 @@ impl Runtime {
         Ok((parent, nt))
     }
 
-    fn set_function_name(&mut self, f: Value, key: Value, prefix: u8) -> JsResult<()> {
+    pub(crate) fn set_function_name(&mut self, f: Value, key: Value, prefix: u8) -> JsResult<()> {
         let Some(fo) = f.as_object() else {
             return Ok(());
         };
@@ -1746,6 +1809,45 @@ impl Runtime {
         Ok(())
     }
 
+    /// An arrow closure's enclosing function ([`Closure::lexical`]), or undefined.
+    #[inline(never)]
+    fn closure_lexical(&self, f: Value) -> Value {
+        match f
+            .as_object()
+            .and_then(|o| self.heap.obj(o))
+            .map(|o| &o.class)
+        {
+            Some(ObjClass::Closure(c)) => c.lexical,
+            _ => Value::UNDEFINED,
+        }
+    }
+
+    /// The frame whose `this` / `super()` / class fields the current code uses: the current
+    /// frame, or for an arrow function the live activation of its enclosing function (an
+    /// arrow may be called from anywhere, e.g. `assert.throws(() => super())`).
+    #[inline(never)]
+    pub(crate) fn function_frame(&self) -> Option<usize> {
+        let top = self.frames.len().checked_sub(1)?;
+        let f = self.frames.get(top)?;
+        if f.kind != CodeKind::Arrow {
+            return Some(top);
+        }
+        let target = self.closure_lexical(f.callee);
+        if target.is_object() {
+            if let Some(i) = self
+                .frames
+                .iter()
+                .rposition(|fr| fr.kind != CodeKind::Arrow && fr.callee == target)
+            {
+                return Some(i);
+            }
+        }
+        // Fallback: the nearest non-arrow frame.
+        self.frames
+            .iter()
+            .rposition(|fr| fr.kind != CodeKind::Arrow)
+    }
+
     fn make_closure(&mut self, code: CodeRef, idx: u32) -> JsResult<Value> {
         let child = self
             .heap
@@ -1759,6 +1861,15 @@ impl Runtime {
             None => return Err(self.type_error("invalid function")),
         };
         let env = self.frames.last().and_then(|f| f.env);
+        let lexical = if kind == CodeKind::Arrow {
+            match self.frames.last() {
+                Some(f) if f.kind == CodeKind::Arrow => self.closure_lexical(f.callee),
+                Some(f) => f.callee,
+                None => Value::UNDEFINED,
+            }
+        } else {
+            Value::UNDEFINED
+        };
         let home = if kind == CodeKind::Arrow {
             let callee = self
                 .frames
@@ -1787,7 +1898,8 @@ impl Runtime {
                 code: child,
                 env,
                 home,
-                this_value: Value::UNDEFINED,
+                fields: Value::UNDEFINED,
+                lexical,
             }),
         );
         let lk = PropKey::Str(self.names.length);

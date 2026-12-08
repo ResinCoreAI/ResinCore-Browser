@@ -70,6 +70,8 @@ pub(crate) struct JsStr {
 /// A symbol.
 pub(crate) struct Symbol {
     pub(crate) description: Value,
+    /// A class private name: never an own key that reflection can see.
+    pub(crate) private: bool,
 }
 
 /// A property key: an array index, an (interned) string, or a symbol.
@@ -210,9 +212,11 @@ pub(crate) struct Closure {
     pub(crate) code: CodeRef,
     pub(crate) env: Option<EnvRef>,
     pub(crate) home: Option<ObjRef>,
-    /// For class constructors: the class's field initialiser function, if any (unused before
-    /// class fields land).
-    pub(crate) this_value: Value,
+    /// For class constructors: the instance element list (`Op::SetFields`), or undefined.
+    pub(crate) fields: Value,
+    /// For arrow functions: the function object whose `this`, `super()` and class fields
+    /// the arrow uses (the nearest enclosing non-arrow function), or undefined.
+    pub(crate) lexical: Value,
 }
 
 /// A builtin implemented in Rust.
@@ -414,6 +418,11 @@ pub(crate) enum ObjClass {
     WeakMap(Box<HashMap<u32, Value>>),
     #[allow(clippy::box_collection)]
     WeakSet(Box<HashSet<u32>>),
+    /// A `WeakRef`: its target (held strongly).
+    WeakRef(Value),
+    /// A `FinalizationRegistry`: the cleanup callback and the registered unregister tokens.
+    #[allow(clippy::type_complexity)]
+    FinalizationRegistry(Box<(Value, Vec<Value>)>),
     /// A `Map` or `Set` iterator (`map` is `None` once exhausted).
     MapIter {
         map: Option<ObjRef>,
@@ -575,7 +584,23 @@ impl Heap {
 
     pub(crate) fn alloc_symbol(&mut self, description: Value) -> SymRef {
         self.charge(32);
-        SymRef(self.symbols.alloc(Symbol { description }))
+        SymRef(self.symbols.alloc(Symbol {
+            description,
+            private: false,
+        }))
+    }
+
+    /// A fresh private name (`#x`) of one class evaluation.
+    pub(crate) fn alloc_private_name(&mut self, description: Value) -> SymRef {
+        self.charge(32);
+        SymRef(self.symbols.alloc(Symbol {
+            description,
+            private: true,
+        }))
+    }
+
+    pub(crate) fn is_private(&self, s: SymRef) -> bool {
+        self.symbols.get(s.0).is_some_and(|x| x.private)
     }
 
     /// A symbol's `[[Description]]` (a string or undefined).

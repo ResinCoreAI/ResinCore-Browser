@@ -20,6 +20,7 @@ pub(crate) mod reflect;
 pub(crate) mod regexp;
 pub(crate) mod string;
 pub(crate) mod symbol;
+pub(crate) mod weakref;
 
 use super::heap::{PropKey, WC};
 use super::interp::{CallInfo, NativeFn};

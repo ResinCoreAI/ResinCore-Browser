@@ -231,6 +231,12 @@ pub enum AssignOp {
     BitXor,
     /// `&=`
     BitAnd,
+    /// `||=`
+    LogicalOr,
+    /// `&&=`
+    LogicalAnd,
+    /// `??=`
+    Coalesce,
 }
 
 /// `new.target` or `import.meta`.
@@ -372,6 +378,29 @@ pub enum NodeKind {
     Function(Function),
     /// Class declaration or expression.
     Class(Class),
+    /// A class field. `value` is a method-like `Function` node (flags `METHOD |
+    /// EXPRESSION_BODY`) whose body is the initializer expression; `None` without one.
+    Field {
+        /// Key: identifier, literal, computed expression or `PrivateName`.
+        key: NodeId,
+        /// Initializer function.
+        value: Option<NodeId>,
+        /// `static`
+        is_static: bool,
+        /// `[key]`
+        computed: bool,
+    },
+    /// `static { ... }`: `body` is a method-like `Function` node holding the block.
+    StaticBlock {
+        /// The block as a function.
+        body: NodeId,
+    },
+    /// `#name` (the name includes `#`): a class element key, the property of a member
+    /// expression, or the left operand of `in`.
+    PrivateName {
+        /// Name.
+        name: Name,
+    },
     /// A class element.
     Method {
         /// Key expression (identifier, literal or computed expression).
@@ -834,6 +863,9 @@ pub struct Ast {
     pub(crate) root: Option<NodeId>,
     pub(crate) module: bool,
     pub(crate) strict: bool,
+    /// Eval code: private names used outside any class of the eval code, which the
+    /// calling code's classes must declare (`AllPrivateIdentifiersValid`).
+    pub(crate) outer_privates: Vec<Name>,
 }
 
 impl Ast {
@@ -846,6 +878,7 @@ impl Ast {
             root: None,
             module,
             strict: module,
+            outer_privates: Vec::new(),
         }
     }
 
@@ -940,6 +973,7 @@ impl Ast {
             | NodeKind::Break { .. }
             | NodeKind::ExportSpecifier { .. }
             | NodeKind::Identifier { .. }
+            | NodeKind::PrivateName { .. }
             | NodeKind::Null
             | NodeKind::Bool(_)
             | NodeKind::Number(_)
@@ -970,6 +1004,11 @@ impl Ast {
                 opt(out, Some(key));
                 opt(out, Some(value));
             }
+            NodeKind::Field { key, value, .. } => {
+                opt(out, Some(key));
+                opt(out, value);
+            }
+            NodeKind::StaticBlock { body } => opt(out, Some(body)),
             NodeKind::If {
                 test,
                 consequent,
@@ -1167,6 +1206,23 @@ impl Ast {
         let s = match kind {
             NodeKind::Identifier { name } => {
                 let _ = write!(out, "id {}", self.name(*name));
+                ""
+            }
+            NodeKind::PrivateName { name } => {
+                let _ = write!(out, "private {}", self.name(*name));
+                ""
+            }
+            NodeKind::Field {
+                is_static,
+                computed,
+                ..
+            } => {
+                let _ = write!(
+                    out,
+                    "field{}{}",
+                    if *is_static { " static" } else { "" },
+                    if *computed { " computed" } else { "" }
+                );
                 ""
             }
             NodeKind::Number(v) => {
@@ -1418,6 +1474,7 @@ impl Ast {
             NodeKind::ObjectPattern { .. } => "object-pattern",
             NodeKind::AssignPattern { .. } => "assign-pattern",
             NodeKind::Rest { .. } => "rest",
+            NodeKind::StaticBlock { .. } => "static-block",
         };
         out.push_str(s);
         if node.parenthesized {

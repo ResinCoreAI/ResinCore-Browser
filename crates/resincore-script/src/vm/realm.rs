@@ -51,6 +51,7 @@ pub(crate) fn init(rt: &mut Runtime) {
     rt.intr.syntax_error_proto = raw(rt, Some(ep), ObjClass::Ordinary);
     rt.intr.eval_error_proto = raw(rt, Some(ep), ObjClass::Ordinary);
     rt.intr.uri_error_proto = raw(rt, Some(ep), ObjClass::Ordinary);
+    rt.intr.aggregate_error_proto = raw(rt, Some(ep), ObjClass::Ordinary);
     let ip = raw(rt, Some(op), ObjClass::Ordinary);
     rt.intr.iterator_proto = ip;
     rt.intr.array_iter_proto = raw(rt, Some(ip), ObjClass::Ordinary);
@@ -87,6 +88,7 @@ pub(crate) fn init(rt: &mut Runtime) {
     builtins::regexp::init(rt);
     builtins::promise::init(rt);
     builtins::collections::init(rt);
+    builtins::weakref::init(rt);
     builtins::proxy::init(rt);
     builtins::reflect::init(rt);
     super::generator::init(rt);
