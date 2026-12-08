@@ -57,6 +57,21 @@ pub(crate) fn init(rt: &mut Runtime) {
     rt.intr.string_iter_proto = raw(rt, Some(ip), ObjClass::Ordinary);
     rt.intr.regexp_proto = raw(rt, Some(op), ObjClass::Ordinary);
     rt.intr.global = raw(rt, Some(op), ObjClass::Ordinary);
+    rt.intr.generator_function_proto = raw(rt, Some(fp), ObjClass::Ordinary);
+    rt.intr.async_function_proto = raw(rt, Some(fp), ObjClass::Ordinary);
+    rt.intr.async_generator_function_proto = raw(rt, Some(fp), ObjClass::Ordinary);
+    rt.intr.generator_proto = raw(rt, Some(ip), ObjClass::Ordinary);
+    let aip = raw(rt, Some(op), ObjClass::Ordinary);
+    rt.intr.async_iterator_proto = aip;
+    rt.intr.async_generator_proto = raw(rt, Some(aip), ObjClass::Ordinary);
+    rt.intr.async_from_sync_iter_proto = raw(rt, Some(aip), ObjClass::Ordinary);
+    rt.intr.promise_proto = raw(rt, Some(op), ObjClass::Ordinary);
+    rt.intr.map_proto = raw(rt, Some(op), ObjClass::Ordinary);
+    rt.intr.set_proto = raw(rt, Some(op), ObjClass::Ordinary);
+    rt.intr.weakmap_proto = raw(rt, Some(op), ObjClass::Ordinary);
+    rt.intr.weakset_proto = raw(rt, Some(op), ObjClass::Ordinary);
+    rt.intr.map_iter_proto = raw(rt, Some(ip), ObjClass::Ordinary);
+    rt.intr.set_iter_proto = raw(rt, Some(ip), ObjClass::Ordinary);
 
     builtins::function::init(rt);
     builtins::object::init(rt);
@@ -70,6 +85,11 @@ pub(crate) fn init(rt: &mut Runtime) {
     builtins::math::init(rt);
     builtins::json::init(rt);
     builtins::regexp::init(rt);
+    builtins::promise::init(rt);
+    builtins::collections::init(rt);
+    builtins::proxy::init(rt);
+    builtins::reflect::init(rt);
+    super::generator::init(rt);
     builtins::global::init(rt);
     rt.scope_roots.clear();
 }

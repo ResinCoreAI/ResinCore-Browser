@@ -3,7 +3,7 @@
 use super::scope::{Res, SKind};
 use super::{CK_NORMAL, CK_RETURN, CK_THROW, Ctl, Jump, Label, Unit};
 use crate::ast::{DeclKind, FnFlags, Name, NodeId, NodeKind};
-use crate::vm::bytecode::{BinOp, Handler, Op, Reg};
+use crate::vm::bytecode::{BinOp, Flavor, Handler, Op, Reg};
 
 /// Breakable kinds.
 const BRK_LABEL: u8 = 0;
@@ -32,10 +32,15 @@ impl Unit<'_> {
                 update,
                 body,
             } => self.for_stmt(n, init, test, update, body),
-            NodeKind::ForIn { left, right, body } => self.for_in_of(n, left, right, body, false),
+            NodeKind::ForIn { left, right, body } => {
+                self.for_in_of(n, left, right, body, false, false)
+            }
             NodeKind::ForOf {
-                left, right, body, ..
-            } => self.for_in_of(n, left, right, body, true),
+                left,
+                right,
+                body,
+                is_await,
+            } => self.for_in_of(n, left, right, body, true, is_await),
             NodeKind::Break { label } => self.break_stmt(label, false),
             NodeKind::Continue { label } => self.break_stmt(label, true),
             NodeKind::Throw { argument } => {
@@ -165,13 +170,172 @@ impl Unit<'_> {
     }
 
     fn return_stmt(&mut self, argument: Option<NodeId>) {
-        let t = self.reg();
+        let t = self.regs(2);
         match argument {
-            Some(a) => self.expr(a, t),
+            Some(a) => {
+                self.expr(a, t);
+                // `return x` in an async generator awaits `x`.
+                if self.fs.flavor == Flavor::AsyncGenerator {
+                    self.emit(Op::Await { dst: t, src: t });
+                }
+            }
             None => self.emit(Op::Undef { dst: t }),
         }
         let from = self.fs.ctl.len();
         self.emit_jump(Jump::Return, from, Some(t));
+    }
+
+    /// `yield argument` (not `yield*`): the sent value lands in `dst`.
+    pub(super) fn yield_expr(&mut self, argument: Option<NodeId>, dst: Reg) {
+        let is_async = self.fs.flavor == Flavor::AsyncGenerator;
+        let m = self.mark();
+        let v = self.reg();
+        match argument {
+            Some(a) => self.expr(a, v),
+            None => self.emit(Op::Undef { dst: v }),
+        }
+        if is_async {
+            self.emit(Op::Await { dst: v, src: v });
+        }
+        let r = self.regs(2);
+        self.emit(Op::Yield {
+            dst: r,
+            src: v,
+            raw: false,
+        });
+        let cont = self.label();
+        self.emit_jump_op(
+            Op::ResumeJump {
+                val: r,
+                to: crate::vm::bytecode::NONE,
+                throws: true,
+            },
+            cont,
+        );
+        // A `return` resumption: (awaited in async generators) return through `finally`.
+        if is_async {
+            self.emit(Op::Await { dst: r, src: r });
+        }
+        let from = self.fs.ctl.len();
+        self.emit_jump(Jump::Return, from, Some(r));
+        self.place(cont);
+        self.emit(Op::Mov { dst, src: r });
+        self.release(m);
+    }
+
+    /// `yield* iterable`: the inner iterator's final value lands in `dst`.
+    pub(super) fn yield_star(&mut self, argument: NodeId, dst: Reg) {
+        let is_async = self.fs.flavor == Flavor::AsyncGenerator;
+        let m = self.mark();
+        let it = self.regs(2);
+        let src = self.reg();
+        self.expr(argument, src);
+        if is_async {
+            self.emit(Op::GetAsyncIter { dst: it, src });
+        } else {
+            self.emit(Op::GetIter { dst: it, src });
+        }
+        // `received` (value, kind) starts as a normal completion with undefined.
+        let recv = self.regs(2);
+        self.emit(Op::Undef { dst: recv });
+        self.int(recv + 1, crate::vm::bytecode::RESUME_NEXT);
+        let res = self.reg();
+        let t = self.reg();
+        let cmp = self.reg();
+        let top = self.label();
+        let no_return = self.label();
+        let out = self.label();
+        self.place(top);
+        self.emit_jump_op(
+            Op::DelegateCall {
+                dst: res,
+                iter: it,
+                val: recv,
+                to: crate::vm::bytecode::NONE,
+            },
+            no_return,
+        );
+        if is_async {
+            self.emit(Op::Await { dst: res, src: res });
+        }
+        self.emit(Op::CheckObject { src: res });
+        let done_k = self.str_const("done");
+        let value_k = self.str_const("value");
+        self.emit(Op::GetProp {
+            dst: t,
+            obj: res,
+            name: done_k,
+        });
+        let not_done = self.label();
+        self.jmp_false(t, not_done);
+        // Done: the value is the result of `yield*`, or returned for a `return` resumption.
+        self.emit(Op::GetProp {
+            dst: t,
+            obj: res,
+            name: value_k,
+        });
+        self.int(cmp, crate::vm::bytecode::RESUME_RETURN);
+        self.emit(Op::Bin {
+            op: BinOp::StrictEq,
+            dst: cmp,
+            a: recv + 1,
+            b: cmp,
+        });
+        self.jmp_false(cmp, out);
+        if is_async {
+            self.emit(Op::Await { dst: t, src: t });
+        }
+        let from = self.fs.ctl.len();
+        self.emit_jump(Jump::Return, from, Some(t));
+        self.place(not_done);
+        if is_async {
+            self.emit(Op::GetProp {
+                dst: t,
+                obj: res,
+                name: value_k,
+            });
+            self.emit(Op::Yield {
+                dst: recv,
+                src: t,
+                raw: false,
+            });
+            // A `return` resumption is awaited before it reaches the inner iterator.
+            let fwd = self.label();
+            self.emit_jump_op(
+                Op::ResumeJump {
+                    val: recv,
+                    to: crate::vm::bytecode::NONE,
+                    throws: false,
+                },
+                fwd,
+            );
+            self.emit(Op::Await {
+                dst: recv,
+                src: recv,
+            });
+            self.int(recv + 1, crate::vm::bytecode::RESUME_RETURN);
+            self.place(fwd);
+        } else {
+            self.emit(Op::Yield {
+                dst: recv,
+                src: res,
+                raw: true,
+            });
+        }
+        self.jmp(top);
+        // A `return` resumption and no `return` method: return the received value.
+        self.place(no_return);
+        if is_async {
+            self.emit(Op::Await {
+                dst: recv,
+                src: recv,
+            });
+        }
+        let from = self.fs.ctl.len();
+        self.emit_jump(Jump::Return, from, Some(recv));
+        self.place(out);
+        self.emit(Op::Mov { dst, src: t });
+        self.release(m);
     }
 
     fn if_stmt(&mut self, n: NodeId) {
@@ -228,7 +392,31 @@ impl Unit<'_> {
             cont,
             env_depth,
             iter,
+            async_iter: false,
         });
+    }
+
+    /// `IteratorClose` / `AsyncIteratorClose` for a normal completion.
+    pub(super) fn emit_iter_close(&mut self, it: Reg, is_async: bool) {
+        if !is_async {
+            self.emit(Op::IterClose { iter: it });
+            return;
+        }
+        let m = self.mark();
+        let t = self.reg();
+        let done = self.label();
+        self.emit_jump_op(
+            Op::AsyncIterClose {
+                dst: t,
+                iter: it,
+                to: crate::vm::bytecode::NONE,
+            },
+            done,
+        );
+        self.emit(Op::Await { dst: t, src: t });
+        self.emit(Op::CheckObject { src: t });
+        self.place(done);
+        self.release(m);
     }
 
     fn pop_ctl(&mut self) -> Option<Ctl> {
@@ -327,7 +515,15 @@ impl Unit<'_> {
         }
     }
 
-    fn for_in_of(&mut self, n: NodeId, left: NodeId, right: NodeId, body: NodeId, of: bool) {
+    fn for_in_of(
+        &mut self,
+        n: NodeId,
+        left: NodeId,
+        right: NodeId,
+        body: NodeId,
+        of: bool,
+        is_await: bool,
+    ) {
         self.reset_completion();
         // Annex B: `for (var x = init in o)`.
         if let NodeKind::VarDecl {
@@ -353,7 +549,9 @@ impl Unit<'_> {
         let it = self.regs(2);
         let r = self.reg();
         self.expr(right, r);
-        if of {
+        if is_await {
+            self.emit(Op::GetAsyncIter { dst: it, src: r });
+        } else if of {
             self.emit(Op::GetIter { dst: it, src: r });
         } else {
             self.emit(Op::ForInStart { dst: it, src: r });
@@ -361,9 +559,39 @@ impl Unit<'_> {
         let brk = self.label();
         let cont = self.label();
         self.push_breakable(BRK_LOOP, brk, Some(cont), if of { Some(it) } else { None });
+        if let Some(Ctl::Breakable { async_iter, .. }) = self.fs.ctl.last_mut() {
+            *async_iter = is_await;
+        }
         self.place(cont);
         let v = self.reg();
-        if of {
+        if is_await {
+            // `next()`, awaited; done → leave; otherwise its value.
+            self.emit(Op::Call {
+                dst: v,
+                callee: it + 1,
+                this: it,
+                args: v,
+                argc: 0,
+            });
+            self.emit(Op::Await { dst: v, src: v });
+            self.emit(Op::CheckObject { src: v });
+            let m = self.mark();
+            let d = self.reg();
+            let done_k = self.str_const("done");
+            self.emit(Op::GetProp {
+                dst: d,
+                obj: v,
+                name: done_k,
+            });
+            self.jmp_true(d, brk);
+            self.release(m);
+            let value_k = self.str_const("value");
+            self.emit(Op::GetProp {
+                dst: v,
+                obj: v,
+                name: value_k,
+            });
+        } else if of {
             self.emit_jump_op(
                 Op::IterNext {
                     dst: v,
@@ -414,7 +642,36 @@ impl Unit<'_> {
                 reg: exc,
                 env_depth: depth,
             });
-            self.emit(Op::IterCloseQuiet { iter: it });
+            if is_await {
+                // AsyncIteratorClose for a throw completion: errors of `return` and of its
+                // awaited result are ignored.
+                let t = self.reg();
+                let ignored = self.reg();
+                let after = self.label();
+                let start = self.pc();
+                self.emit_jump_op(
+                    Op::AsyncIterClose {
+                        dst: t,
+                        iter: it,
+                        to: crate::vm::bytecode::NONE,
+                    },
+                    after,
+                );
+                self.emit(Op::Await { dst: t, src: t });
+                let end = self.pc();
+                self.jmp(after);
+                let pad2 = self.pc();
+                self.fs.handlers.push(Handler {
+                    start,
+                    end,
+                    target: pad2,
+                    reg: ignored,
+                    env_depth: depth,
+                });
+                self.place(after);
+            } else {
+                self.emit(Op::IterCloseQuiet { iter: it });
+            }
             self.emit(Op::Throw { src: exc });
         }
         self.place(brk);
@@ -485,8 +742,17 @@ impl Unit<'_> {
                     cont,
                     env_depth,
                     iter,
+                    async_iter,
                     ..
-                }) => (true, *brk, *cont, *env_depth, *iter, 0, 0),
+                }) => (
+                    true,
+                    *brk,
+                    *cont,
+                    *env_depth,
+                    iter.map(|r| (r, *async_iter)),
+                    0,
+                    0,
+                ),
                 Some(Ctl::Finally {
                     ck,
                     cv,
@@ -504,8 +770,8 @@ impl Unit<'_> {
                 };
                 if target {
                     if let Jump::Break(_) = jump {
-                        if let Some(it) = iter {
-                            self.emit(Op::IterClose { iter: it });
+                        if let Some((it, a)) = iter {
+                            self.emit_iter_close(it, a);
                         }
                     }
                     self.pop_envs_to(env_depth);
@@ -519,8 +785,8 @@ impl Unit<'_> {
                     }
                     return;
                 }
-                if let Some(it) = iter {
-                    self.emit(Op::IterClose { iter: it });
+                if let Some((it, a)) = iter {
+                    self.emit_iter_close(it, a);
                 }
             } else {
                 let code = self.pending_code(i, jump);

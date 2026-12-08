@@ -90,8 +90,8 @@ fn assign(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
             continue;
         }
         let from = rt.to_object(src)?;
-        for k in rt.own_keys(from) {
-            if let Some(p) = rt.get_own_property(from, k) {
+        for k in rt.own_keys(from)? {
+            if let Some(p) = rt.get_own_property(from, k)? {
                 if p.enumerable() {
                     let v = rt.get(from, k)?;
                     rt.set(to, k, v, true)?;
@@ -131,8 +131,8 @@ fn define_property(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
 fn define_properties_from(rt: &mut Runtime, o: ObjRef, props: Value) -> JsResult<()> {
     let p = rt.to_object(props)?;
     let mut descs: Vec<(PropKey, Desc)> = Vec::new();
-    for k in rt.own_keys(p) {
-        if let Some(pr) = rt.get_own_property(p, k) {
+    for k in rt.own_keys(p)? {
+        if let Some(pr) = rt.get_own_property(p, k)? {
             if pr.enumerable() {
                 let dv = rt.get(p, k)?;
                 rt.root(dv);
@@ -160,11 +160,11 @@ fn define_properties(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
 /// `EnumerableOwnPropertyNames(O, kind)`: 0 keys, 1 values, 2 entries.
 pub(crate) fn enumerable_own(rt: &mut Runtime, o: ObjRef, kind: u8) -> JsResult<Vec<Value>> {
     let mut out = Vec::new();
-    for k in rt.own_keys(o) {
+    for k in rt.own_keys(o)? {
         if matches!(k, PropKey::Sym(_)) {
             continue;
         }
-        let Some(p) = rt.get_own_property(o, k) else {
+        let Some(p) = rt.get_own_property(o, k)? else {
             continue;
         };
         if !p.enumerable() {
@@ -231,7 +231,7 @@ fn seal(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
 fn is_frozen(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let v = rt.arg(ci, 0);
     Ok(Value::bool(match v.as_object() {
-        Some(o) => rt.test_integrity_level(o, true),
+        Some(o) => rt.test_integrity_level(o, true)?,
         None => true,
     }))
 }
@@ -239,7 +239,7 @@ fn is_frozen(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
 fn is_sealed(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let v = rt.arg(ci, 0);
     Ok(Value::bool(match v.as_object() {
-        Some(o) => rt.test_integrity_level(o, false),
+        Some(o) => rt.test_integrity_level(o, false)?,
         None => true,
     }))
 }
@@ -276,7 +276,7 @@ fn get_own_property_descriptor(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Valu
     let o = rt.to_object(v)?;
     let k = rt.arg(ci, 1);
     let key = rt.to_property_key(k)?;
-    let p = rt.get_own_property(o, key);
+    let p = rt.get_own_property(o, key)?;
     Ok(rt.property_descriptor_object(p))
 }
 
@@ -284,8 +284,8 @@ fn get_own_property_descriptors(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Val
     let v = rt.arg(ci, 0);
     let o = rt.to_object(v)?;
     let out = rt.new_object();
-    for k in rt.own_keys(o) {
-        let p = rt.get_own_property(o, k);
+    for k in rt.own_keys(o)? {
+        let p = rt.get_own_property(o, k)?;
         if p.is_some() {
             let d = rt.property_descriptor_object(p);
             rt.create_data_property_or_throw(out, k, d)?;
@@ -298,7 +298,7 @@ fn own_names(rt: &mut Runtime, ci: &CallInfo, symbols: bool) -> JsResult<Value> 
     let v = rt.arg(ci, 0);
     let o = rt.to_object(v)?;
     let mut list = Vec::new();
-    for k in rt.own_keys(o) {
+    for k in rt.own_keys(o)? {
         if matches!(k, PropKey::Sym(_)) == symbols {
             let kv = rt.key_to_value(k);
             rt.root(kv);
@@ -320,7 +320,7 @@ fn get_prototype_of(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let v = rt.arg(ci, 0);
     let o = rt.to_object(v)?;
     Ok(rt
-        .get_prototype_of(o)
+        .get_prototype_of(o)?
         .map(Value::object)
         .unwrap_or(Value::NULL))
 }
@@ -335,7 +335,7 @@ fn set_prototype_of(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
         return Err(rt.type_error("Object prototype may only be an Object or null"));
     }
     if let Some(o) = v.as_object() {
-        if !rt.set_prototype_of(o, p.as_object()) {
+        if !rt.set_prototype_of(o, p.as_object())? {
             return Err(rt.type_error("Cannot set the prototype of this object"));
         }
     }
@@ -350,15 +350,18 @@ fn is(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
 
 fn is_extensible(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let v = rt.arg(ci, 0);
-    Ok(Value::bool(
-        v.as_object().is_some_and(|o| rt.is_extensible(o)),
-    ))
+    Ok(Value::bool(match v.as_object() {
+        Some(o) => rt.is_extensible(o)?,
+        None => false,
+    }))
 }
 
 fn prevent_extensions(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let v = rt.arg(ci, 0);
     if let Some(o) = v.as_object() {
-        rt.prevent_extensions(o);
+        if !rt.prevent_extensions(o)? {
+            return Err(rt.type_error("Cannot prevent extensions"));
+        }
     }
     Ok(v)
 }
@@ -377,7 +380,7 @@ fn is_prototype_of(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     };
     let o = rt.this_obj(ci)?;
     for _ in 0..1_000_000 {
-        match rt.get_prototype_of(cur) {
+        match rt.get_prototype_of(cur)? {
             Some(p) if p == o => return Ok(Value::TRUE),
             Some(p) => cur = p,
             None => return Ok(Value::FALSE),
@@ -391,7 +394,7 @@ fn property_is_enumerable(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let key = rt.to_property_key(k)?;
     let o = rt.this_obj(ci)?;
     Ok(Value::bool(
-        rt.get_own_property(o, key).is_some_and(|p| p.enumerable()),
+        rt.get_own_property(o, key)?.is_some_and(|p| p.enumerable()),
     ))
 }
 
@@ -408,14 +411,17 @@ pub(crate) fn to_string(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
         Kind::Null => return Ok(rt.new_str("[object Null]")),
         _ => {
             let o = rt.to_object(ci.this)?;
-            let builtin = if rt.is_array(Value::object(o)) {
+            let builtin = if rt.is_array_checked(Value::object(o))? {
                 "Array"
             } else {
                 match rt.heap.obj(o).map(|x| &x.class) {
                     Some(ObjClass::Arguments { .. }) => "Arguments",
-                    Some(ObjClass::Closure(_) | ObjClass::Native(_) | ObjClass::Bound { .. }) => {
-                        "Function"
-                    }
+                    Some(
+                        ObjClass::Closure(_)
+                        | ObjClass::Native(_)
+                        | ObjClass::Bound { .. }
+                        | ObjClass::Proxy { callable: true, .. },
+                    ) => "Function",
                     Some(ObjClass::Error) => "Error",
                     Some(ObjClass::Boolean(_)) => "Boolean",
                     Some(ObjClass::Number(_)) => "Number",
@@ -442,7 +448,7 @@ fn value_of(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
 fn proto_get(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let o = rt.this_obj(ci)?;
     Ok(rt
-        .get_prototype_of(o)
+        .get_prototype_of(o)?
         .map(Value::object)
         .unwrap_or(Value::NULL))
 }
@@ -456,7 +462,7 @@ fn proto_set(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
         return Ok(Value::UNDEFINED);
     }
     if let Some(o) = ci.this.as_object() {
-        if !rt.set_prototype_of(o, p.as_object()) {
+        if !rt.set_prototype_of(o, p.as_object())? {
             return Err(rt.type_error("Cyclic __proto__ value"));
         }
     }
@@ -495,7 +501,7 @@ fn lookup_accessor(rt: &mut Runtime, ci: &CallInfo, setter: bool) -> JsResult<Va
     let k = rt.arg(ci, 0);
     let key = rt.to_property_key(k)?;
     for _ in 0..1_000_000 {
-        if let Some(p) = rt.get_own_property(o, key) {
+        if let Some(p) = rt.get_own_property(o, key)? {
             return Ok(match p.slot {
                 Slot::Accessor(g, s) => {
                     if setter {
@@ -507,7 +513,7 @@ fn lookup_accessor(rt: &mut Runtime, ci: &CallInfo, setter: bool) -> JsResult<Va
                 Slot::Data(_) => Value::UNDEFINED,
             });
         }
-        match rt.get_prototype_of(o) {
+        match rt.get_prototype_of(o)? {
             Some(p) => o = p,
             None => break,
         }

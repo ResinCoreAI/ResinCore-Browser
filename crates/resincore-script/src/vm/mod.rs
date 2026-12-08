@@ -14,6 +14,7 @@ mod bytecode;
 mod compile;
 mod eval;
 mod gc;
+mod generator;
 mod heap;
 mod host;
 mod interp;

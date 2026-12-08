@@ -43,7 +43,11 @@ pub(crate) const MAX_DENSE: u32 = 1 << 24;
 
 /// `ValidateAndApplyPropertyDescriptor` (§10.1.6.3) without the storage: the property to
 /// store, or `None` when the definition is rejected.
-fn validate_and_apply(current: Option<Prop>, extensible: bool, d: &Desc) -> Option<Prop> {
+pub(crate) fn validate_and_apply(
+    current: Option<Prop>,
+    extensible: bool,
+    d: &Desc,
+) -> Option<Prop> {
     let Some(cur) = current else {
         if !extensible {
             return None;
@@ -173,7 +177,15 @@ impl Runtime {
     }
 
     /// `[[GetOwnProperty]]`.
-    pub(crate) fn get_own_property(&mut self, o: ObjRef, key: PropKey) -> Option<Prop> {
+    pub(crate) fn get_own_property(&mut self, o: ObjRef, key: PropKey) -> JsResult<Option<Prop>> {
+        if self.is_proxy(o) {
+            return self.proxy_get_own_property(o, key);
+        }
+        Ok(self.ordinary_get_own_property(o, key))
+    }
+
+    /// `[[GetOwnProperty]]` of a non-proxy object.
+    pub(crate) fn ordinary_get_own_property(&mut self, o: ObjRef, key: PropKey) -> Option<Prop> {
         let len_key = self.len_key();
         let obj = self.heap.obj(o)?;
         match &obj.class {
@@ -278,6 +290,9 @@ impl Runtime {
         key: PropKey,
         d: Desc,
     ) -> JsResult<bool> {
+        if self.is_proxy(o) {
+            return self.proxy_define_own_property(o, key, d);
+        }
         let len_key = self.len_key();
         let is_array = matches!(
             self.heap.obj(o).map(|x| &x.class),
@@ -298,7 +313,7 @@ impl Runtime {
                 k => k == len_key,
             };
             if virtual_prop {
-                let cur = self.get_own_property(o, key);
+                let cur = self.ordinary_get_own_property(o, key);
                 // Non-configurable, non-writable: only compatible definitions succeed.
                 return Ok(validate_and_apply(cur, false, &d).is_some());
             }
@@ -527,12 +542,29 @@ impl Runtime {
     }
 
     /// `[[GetPrototypeOf]]`.
-    pub(crate) fn get_prototype_of(&self, o: ObjRef) -> Option<ObjRef> {
-        self.heap.obj(o).and_then(|x| x.proto)
+    pub(crate) fn get_prototype_of(&mut self, o: ObjRef) -> JsResult<Option<ObjRef>> {
+        if self.is_proxy(o) {
+            return self.proxy_get_prototype_of(o);
+        }
+        Ok(self.heap.obj(o).and_then(|x| x.proto))
+    }
+
+    pub(crate) fn is_proxy(&self, o: ObjRef) -> bool {
+        matches!(
+            self.heap.obj(o).map(|x| &x.class),
+            Some(ObjClass::Proxy { .. })
+        )
     }
 
     /// `[[SetPrototypeOf]]`.
-    pub(crate) fn set_prototype_of(&mut self, o: ObjRef, proto: Option<ObjRef>) -> bool {
+    pub(crate) fn set_prototype_of(&mut self, o: ObjRef, proto: Option<ObjRef>) -> JsResult<bool> {
+        if self.is_proxy(o) {
+            return self.proxy_set_prototype_of(o, proto);
+        }
+        Ok(self.ordinary_set_prototype_of(o, proto))
+    }
+
+    fn ordinary_set_prototype_of(&mut self, o: ObjRef, proto: Option<ObjRef>) -> bool {
         let Some(obj) = self.heap.obj(o) else {
             return false;
         };
@@ -548,6 +580,10 @@ impl Runtime {
             if r == o {
                 return false;
             }
+            // A proxy ends the loop check (its [[GetPrototypeOf]] is not ordinary).
+            if self.is_proxy(r) {
+                break;
+            }
             p = self.heap.obj(r).and_then(|x| x.proto);
             hops += 1;
             if hops > 1_000_000 {
@@ -560,26 +596,35 @@ impl Runtime {
         true
     }
 
-    pub(crate) fn is_extensible(&self, o: ObjRef) -> bool {
-        self.heap.obj(o).is_some_and(|x| x.extensible)
+    pub(crate) fn is_extensible(&mut self, o: ObjRef) -> JsResult<bool> {
+        if self.is_proxy(o) {
+            return self.proxy_is_extensible(o);
+        }
+        Ok(self.heap.obj(o).is_some_and(|x| x.extensible))
     }
 
-    pub(crate) fn prevent_extensions(&mut self, o: ObjRef) -> bool {
+    pub(crate) fn prevent_extensions(&mut self, o: ObjRef) -> JsResult<bool> {
+        if self.is_proxy(o) {
+            return self.proxy_prevent_extensions(o);
+        }
         // Arrays keep their dense storage: new indices are refused by `extensible`.
         if let Some(obj) = self.heap.obj_mut(o) {
             obj.extensible = false;
         }
-        true
+        Ok(true)
     }
 
     /// `[[HasProperty]]`.
     pub(crate) fn has_property(&mut self, o: ObjRef, key: PropKey) -> JsResult<bool> {
         let mut cur = Some(o);
         while let Some(r) = cur {
-            if self.get_own_property(r, key).is_some() {
+            if self.is_proxy(r) {
+                return self.proxy_has(r, key);
+            }
+            if self.get_own_property(r, key)?.is_some() {
                 return Ok(true);
             }
-            cur = self.get_prototype_of(r);
+            cur = self.get_prototype_of(r)?;
         }
         Ok(false)
     }
@@ -595,6 +640,7 @@ impl Runtime {
                     ObjClass::Array { .. }
                         | ObjClass::String(_)
                         | ObjClass::Arguments { env: Some(_), .. }
+                        | ObjClass::Proxy { .. }
                 ) {
                     match obj.props.get(key) {
                         Some(Prop {
@@ -618,7 +664,10 @@ impl Runtime {
                     }
                 }
             }
-            match self.get_own_property(r, key) {
+            if self.is_proxy(r) {
+                return self.proxy_get(r, key, receiver);
+            }
+            match self.get_own_property(r, key)? {
                 Some(Prop {
                     slot: Slot::Data(v),
                     ..
@@ -632,7 +681,7 @@ impl Runtime {
                     }
                     return self.call(g, receiver, &[]);
                 }
-                None => cur = self.get_prototype_of(r),
+                None => cur = self.get_prototype_of(r)?,
             }
         }
         Ok(Value::UNDEFINED)
@@ -716,7 +765,9 @@ impl Runtime {
                             }
                         }
                     }
-                    ObjClass::String(_) | ObjClass::Arguments { env: Some(_), .. } => {}
+                    ObjClass::String(_)
+                    | ObjClass::Arguments { env: Some(_), .. }
+                    | ObjClass::Proxy { .. } => {}
                     _ => {
                         if let Some(p) = obj.props.get_mut(key) {
                             if let Slot::Data(_) = p.slot {
@@ -733,11 +784,14 @@ impl Runtime {
         let mut cur = Some(o);
         let mut found: Option<Prop> = None;
         while let Some(r) = cur {
-            if let Some(p) = self.get_own_property(r, key) {
+            if self.is_proxy(r) {
+                return self.proxy_set(r, key, v, receiver);
+            }
+            if let Some(p) = self.get_own_property(r, key)? {
                 found = Some(p);
                 break;
             }
-            cur = self.get_prototype_of(r);
+            cur = self.get_prototype_of(r)?;
         }
         match found {
             Some(Prop {
@@ -755,7 +809,7 @@ impl Runtime {
                 let Some(recv) = receiver.as_object() else {
                     return Ok(false);
                 };
-                match self.get_own_property(recv, key) {
+                match self.get_own_property(recv, key)? {
                     Some(existing) => {
                         if matches!(existing.slot, Slot::Accessor(..)) || !existing.writable() {
                             return Ok(false);
@@ -841,6 +895,9 @@ impl Runtime {
 
     /// `[[Delete]]`.
     pub(crate) fn delete(&mut self, o: ObjRef, key: PropKey) -> JsResult<bool> {
+        if self.is_proxy(o) {
+            return self.proxy_delete(o, key);
+        }
         let len_key = self.len_key();
         let Some(obj) = self.heap.obj_mut(o) else {
             return Ok(true);
@@ -886,7 +943,14 @@ impl Runtime {
     }
 
     /// `[[OwnPropertyKeys]]` in spec order.
-    pub(crate) fn own_keys(&mut self, o: ObjRef) -> Vec<PropKey> {
+    pub(crate) fn own_keys(&mut self, o: ObjRef) -> JsResult<Vec<PropKey>> {
+        if self.is_proxy(o) {
+            return self.proxy_own_keys(o);
+        }
+        Ok(self.ordinary_own_keys(o))
+    }
+
+    pub(crate) fn ordinary_own_keys(&mut self, o: ObjRef) -> Vec<PropKey> {
         let len_key = self.len_key();
         let Some(obj) = self.heap.obj(o) else {
             return Vec::new();
@@ -965,18 +1029,18 @@ impl Runtime {
 
     /// `HasOwnProperty`.
     pub(crate) fn has_own_property(&mut self, o: ObjRef, key: PropKey) -> JsResult<bool> {
-        Ok(self.get_own_property(o, key).is_some())
+        Ok(self.get_own_property(o, key)?.is_some())
     }
 
     /// `SetIntegrityLevel` (`sealed` or `frozen`).
     pub(crate) fn set_integrity_level(&mut self, o: ObjRef, frozen: bool) -> JsResult<bool> {
-        if !self.prevent_extensions(o) {
+        if !self.prevent_extensions(o)? {
             return Ok(false);
         }
-        let keys = self.own_keys(o);
+        let keys = self.own_keys(o)?;
         for k in keys {
             let d = if frozen {
-                match self.get_own_property(o, k) {
+                match self.get_own_property(o, k)? {
                     Some(Prop {
                         slot: Slot::Accessor(..),
                         ..
@@ -1003,22 +1067,22 @@ impl Runtime {
     }
 
     /// `TestIntegrityLevel`.
-    pub(crate) fn test_integrity_level(&mut self, o: ObjRef, frozen: bool) -> bool {
-        if self.is_extensible(o) {
-            return false;
+    pub(crate) fn test_integrity_level(&mut self, o: ObjRef, frozen: bool) -> JsResult<bool> {
+        if self.is_extensible(o)? {
+            return Ok(false);
         }
-        let keys = self.own_keys(o);
+        let keys = self.own_keys(o)?;
         for k in keys {
-            if let Some(p) = self.get_own_property(o, k) {
+            if let Some(p) = self.get_own_property(o, k)? {
                 if p.configurable() {
-                    return false;
+                    return Ok(false);
                 }
                 if frozen && matches!(p.slot, Slot::Data(_)) && p.writable() {
-                    return false;
+                    return Ok(false);
                 }
             }
         }
-        true
+        Ok(true)
     }
 
     /// `ToPropertyDescriptor`.

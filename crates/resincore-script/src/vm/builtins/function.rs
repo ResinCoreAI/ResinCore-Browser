@@ -1,5 +1,6 @@
 //! `Function` and `Function.prototype`.
 
+use crate::vm::bytecode::Flavor;
 use crate::vm::heap::{CONFIGURABLE, ObjClass, Prop, PropKey, Slot};
 use crate::vm::interp::CallInfo;
 use crate::vm::runtime::{JsResult, Runtime};
@@ -53,6 +54,12 @@ pub(crate) fn init(rt: &mut Runtime) {
 }
 
 fn function_ctor(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    dynamic_function(rt, ci, Flavor::Normal)
+}
+
+/// `CreateDynamicFunction` for `Function`, `GeneratorFunction`, `AsyncFunction` and
+/// `AsyncGeneratorFunction`.
+pub(crate) fn dynamic_function(rt: &mut Runtime, ci: &CallInfo, flavor: Flavor) -> JsResult<Value> {
     let n = ci.argc;
     let mut params = String::new();
     for i in 0..n.saturating_sub(1) {
@@ -70,13 +77,18 @@ fn function_ctor(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     } else {
         String::new()
     };
-    let f = rt.create_dynamic_function(&params, &body)?;
-    // `new Function` with a subclass new.target uses its prototype.
+    let f = rt.create_dynamic_function(&params, &body, flavor)?;
+    let (fallback, own_ctor) = match flavor {
+        Flavor::Normal => (rt.intr.function_proto, rt.intr.function_ctor),
+        Flavor::Generator => (rt.intr.generator_function_proto, ci.callee),
+        Flavor::Async => (rt.intr.async_function_proto, ci.callee),
+        Flavor::AsyncGenerator => (rt.intr.async_generator_function_proto, ci.callee),
+    };
+    // A subclass new.target supplies the prototype.
     if let (Some(nt), Some(fo)) = (ci.new_target.as_object(), f.as_object()) {
-        if Value::object(nt) != Value::object(rt.intr.function_ctor) {
-            let fp = rt.intr.function_proto;
-            let p = rt.proto_from_ctor(Value::object(nt), fp)?;
-            rt.set_prototype_of(fo, Some(p));
+        if nt != own_ctor {
+            let p = rt.proto_from_ctor(Value::object(nt), fallback)?;
+            rt.set_prototype_of(fo, Some(p))?;
         }
     }
     Ok(f)
@@ -120,7 +132,7 @@ fn bind(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
         Box::new([])
     };
     let nargs = args.len() as f64;
-    let proto = rt.get_prototype_of(target);
+    let proto = rt.get_prototype_of(target)?;
     let b = rt.alloc_obj(proto, ObjClass::Bound { target, this, args });
     // length
     let lk = PropKey::Str(rt.names.length);

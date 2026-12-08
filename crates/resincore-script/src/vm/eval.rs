@@ -141,18 +141,32 @@ impl Runtime {
             entry: true,
             kind: CodeKind::Eval,
             strict,
+            flavor: super::bytecode::Flavor::Normal,
+            owner: None,
         });
         self.native_depth += 1;
         let r = self.run();
+        self.suspended = None;
         self.native_depth -= 1;
         self.stack.truncate(base);
         r.map(|v| self.root(v))
     }
 
     /// `CreateDynamicFunction` for `Function(...)`: parameters and body source.
-    pub(crate) fn create_dynamic_function(&mut self, params: &str, body: &str) -> JsResult<Value> {
+    pub(crate) fn create_dynamic_function(
+        &mut self,
+        params: &str,
+        body: &str,
+        flavor: super::bytecode::Flavor,
+    ) -> JsResult<Value> {
+        let prefix = match flavor {
+            super::bytecode::Flavor::Normal => "function",
+            super::bytecode::Flavor::Generator => "function*",
+            super::bytecode::Flavor::Async => "async function",
+            super::bytecode::Flavor::AsyncGenerator => "async function*",
+        };
         let src = format!(
-            "(function anonymous({params}
+            "({prefix} anonymous({params}
 ) {{
 {body}
 }})"

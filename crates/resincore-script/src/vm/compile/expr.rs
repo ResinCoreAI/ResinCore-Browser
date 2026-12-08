@@ -178,10 +178,21 @@ impl Unit<'_> {
                 Some(MetaRes::Binding(s, i)) => self.read_binding(s, i, None, dst),
                 _ => self.emit(Op::NewTarget { dst }),
             },
-            NodeKind::Yield { .. } | NodeKind::Await { .. } => self.throw_error(
-                ErrKind::Syntax,
-                "generators and async functions are not supported yet",
-            ),
+            NodeKind::Yield { argument, delegate } => {
+                if delegate {
+                    if let Some(a) = argument {
+                        self.yield_star(a, dst);
+                    }
+                } else {
+                    self.yield_expr(argument, dst);
+                }
+            }
+            NodeKind::Await { argument } => {
+                let t = self.regs(2);
+                self.expr(argument, t);
+                self.emit(Op::Await { dst: t, src: t });
+                self.emit(Op::Mov { dst, src: t });
+            }
             NodeKind::ImportCall { .. } => {
                 self.throw_error(ErrKind::Syntax, "import() is not supported yet")
             }
@@ -893,6 +904,7 @@ impl Unit<'_> {
             length: 0,
             name: name_v,
             kind,
+            flavor: crate::vm::bytecode::Flavor::Normal,
             strict: true,
             keeps_args: derived,
             mapped_args: Box::new([]),

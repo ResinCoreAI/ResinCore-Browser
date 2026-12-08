@@ -73,13 +73,13 @@ impl Runtime {
             };
             match &obj.class {
                 ObjClass::Closure(c) => {
-                    return self
-                        .heap
-                        .code(c.code)
-                        .is_some_and(|code| code.kind.is_constructor());
+                    return self.heap.code(c.code).is_some_and(|code| {
+                        code.kind.is_constructor() && code.flavor == super::bytecode::Flavor::Normal
+                    });
                 }
                 ObjClass::Native(n) => return n.ctor,
                 ObjClass::Bound { target, .. } => o = *target,
+                ObjClass::Proxy { ctor, .. } => return *ctor,
                 _ => return false,
             }
         }
@@ -504,7 +504,7 @@ impl Runtime {
             return Err(self.type_error("Function has non-object prototype in instanceof check"));
         };
         loop {
-            match self.get_prototype_of(o) {
+            match self.get_prototype_of(o)? {
                 None => return Ok(false),
                 Some(p) if p == proto => return Ok(true),
                 Some(p) => o = p,
