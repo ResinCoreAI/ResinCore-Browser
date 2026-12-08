@@ -1,4 +1,4 @@
-# เฟส 3 — สถานะและแผนส่งต่องาน (2026-12-07, อัปเดตหลัง merge wave A + B เข้า `main`)
+# เฟส 3 — สถานะและแผนส่งต่องาน (2026-12-08, อัปเดตหลัง merge wave C, Modern CSS และ JS WP-VM1 เข้า `main`)
 
 เอกสารนี้สรุปทุกอย่างที่คนรับช่วงต้องรู้เพื่อทำเฟส 3 ต่อจนปิดเฟส อ่านคู่กับ [phase-3.md](phase-3.md) (design เต็ม) — โดยเฉพาะ §20 (work package), §23 + §23.1 (คำถามและคำตัดสินของเจ้าของ) และ §24 (สถานะรายงานจริงของทุก WP พร้อมช่องว่างที่ยังเหลือ)
 
@@ -11,8 +11,12 @@
 | Wave A (P0, P0.1, IP, NE, PL, ST, L0, IM, BR, IX, FT, L1, L3, L2, L4, L2b) | PR #4 (`feat/phase-3`) | merge แล้ว · CI เขียวครบ 3 OS บน `9a28342` (run 47799398638) |
 | Wave B (P1, SH, MP, SB, MW, SF, SI, SW) + rename | PR #5 (`feat/phase-3b`) | merge แล้ว · CI เขียวครบ 3 OS บน head `bd623db` (run 47852608475) · การ merge SI เคยทำให้ compile ไม่ผ่าน (run 47837241303 — `TabContent::Error` ขาด `kind`) แก้ใน `dd813cf` |
 | Branch ของแต่ละ WP | `wp-mp`, `wp-sb`, `wp-sh`, `wp-mw`, `wp-sf`, `wp-si`, `wp-sw`, `rename-resincore`, `feat/phase-3`, `feat/phase-3b` บน origin | merge หมดแล้ว เก็บไว้อ้างอิง |
-| Wave C — LC (tab lifecycle + memory pressure) | branch ที่ชื่อมี `wp-lc` (แตกจาก `bd623db`) | กำลังทำ: design ใน phase-3.md, implementation, CI · ยังไม่ merge |
-| Wave C — BN (benchmark ปิดเฟส + perf) | branch ที่ชื่อมี `wp-bn` (แตกจาก `bd623db`) | กำลังทำ · ยังไม่ merge · LC และ BN แก้ `phase-3.md` คนละหัวข้อ อาจต้องแก้ conflict ตอน merge |
+| Wave C — LC (tab lifecycle + memory pressure) | PR #6 (`claude/wp-lc-7a7184`) | merge แล้ว เป็น `efe7873` |
+| Wave C — BN (benchmark ปิดเฟส + perf) | PR #8 (`claude/wp-bn-f11c7b`) | merge แล้ว เป็น `2237212` · การรันบนเครื่อง R1 ยังต้องเป็นคน (§5 ข้อ 4) |
+| Release ทุก OS/สถาปัตยกรรม + ชื่อไฟล์ package | PR #7, PR #9 | merge แล้ว · ออก `v0.2.0-beta.1` (pre-release) |
+| Modern CSS (Grid, `color-mix`, decoration, logical property, `text-transform`, `letter-spacing`, transform) | PR #10 (`merge-css`) | merge แล้ว เป็น `575e8b3` · ตอน merge ทาง ASCII ของ BN ใน text building ข้าม `text-transform` — แก้ใน merge commit แล้ว |
+| JS engine เฟส 4 WP-VM1 | PR #11 (`merge-js`) | merge แล้ว เป็น `f2602f3` · ยังไม่ผูกกับหน้าเว็บ (รอ B1 และ W0–W4 ใน phase-4.md §19) |
+| UI rework (chrome ใหม่ + title bar ของหน้าต่างเอง) | PR #12 (`ui-rework`) | เปิดอยู่ รอ CI |
 | Pre-review ของ `unsafe` | branch ที่ชื่อมี `unsafe-review` → `docs/reviews/unsafe-pre-review.md` | กำลังทำ · เป็นแค่ pre-review ไม่แทน review ของคนตาม ADR 0011 C.3 |
 
 **ระวัง:** `feat/phase-3` และ branch ของ wave A ยังใช้ชื่อ `patina-*` · อย่าแตก branch ใหม่จากตรงนั้น
