@@ -263,7 +263,7 @@ fn compute_content(st: &State, cache: &mut [Option<(i32, i32)>], b: u32) -> (i32
         min = min.max(lo);
         max = max.max(hi);
     }
-    (min, max)
+    crate::multicol::intrinsic(st.style_at(lb.style), (min, max))
 }
 
 /// Inline content: min-content = widest unbreakable segment, max-content = widest line between

@@ -188,3 +188,110 @@ fn place_shorthands() {
     let c = child("justify-items: right");
     assert_eq!(c.justify_items, AlignItems::End);
 }
+
+#[test]
+fn multicol_properties() {
+    use resincore_css::{ColumnFill, MAX_COLUMN_COUNT};
+    assert_eq!(child("column-count: 3").column_count, Some(3));
+    assert_eq!(child("column-count: 0").column_count, None);
+    assert_eq!(child("column-count: -2").column_count, None);
+    assert_eq!(child("column-count: 2.5").column_count, None);
+    assert_eq!(
+        child("column-count: 99999999").column_count,
+        Some(MAX_COLUMN_COUNT)
+    );
+    assert_eq!(child("column-width: 10em").column_width, px(200.0));
+    assert_eq!(child("column-width: -1px").column_width, Length::Auto);
+    assert_eq!(child("column-width: 50%").column_width, Length::Auto);
+    assert_eq!(child("column-fill: auto").column_fill, ColumnFill::Auto);
+    assert_eq!(
+        child("column-fill: balance-all").column_fill,
+        ColumnFill::Balance
+    );
+    // `columns`: width || count, `auto` fills the other slot.
+    let s = child("columns: 12em 2");
+    assert_eq!((s.column_width, s.column_count), (px(240.0), Some(2)));
+    let s = child("columns: 3 auto");
+    assert_eq!((s.column_width, s.column_count), (Length::Auto, Some(3)));
+    let s = child("columns: 100px");
+    assert_eq!((s.column_width, s.column_count), (px(100.0), None));
+    let s = child("columns: 0");
+    assert_eq!((s.column_width, s.column_count), (px(0.0), None));
+    // Invalid: two counts, two widths, three values; the declaration is dropped.
+    for bad in ["columns: 2 3", "columns: 1px 2px", "columns: 1 2px auto"] {
+        let s = child(&format!("columns: 5 7px; {bad}"));
+        assert_eq!(
+            (s.column_width, s.column_count),
+            (px(7.0), Some(5)),
+            "{bad}"
+        );
+    }
+    // Not inherited.
+    let (d, s) = styled("#p { column-count: 2 }");
+    assert_eq!(s.get(by_id(&d, "c")).expect("style").column_count, None);
+}
+
+#[test]
+fn grid_named_lines_and_shorthands() {
+    use std::sync::Arc;
+    let c =
+        child("grid-template-columns: [full-start] 1fr [content-start] 2fr [content-end full-end]");
+    assert_eq!(c.grid_template_columns.len(), 5);
+    assert!(matches!(&c.grid_template_columns[4], TrackEntry::Names(n) if n.len() == 2));
+    let c = child("grid-column: 2 col / span col");
+    assert_eq!(
+        c.grid_column,
+        (
+            GridLine::Named(Arc::from("col"), 2),
+            GridLine::SpanNamed(Arc::from("col"), 1)
+        )
+    );
+
+    // `grid-template` with areas: one row size per string (`auto` when omitted).
+    let c = child(r#"grid-template: [top] "a a" 40px [mid] "b c" / 1fr 2fr"#);
+    let areas = c.grid_template_areas.clone().expect("areas");
+    assert_eq!((areas.rows, areas.columns), (2, 2));
+    let rows: Vec<_> = c
+        .grid_template_rows
+        .iter()
+        .filter(|e| !matches!(e, TrackEntry::Names(_)))
+        .cloned()
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            TrackEntry::Single(TrackSize {
+                min: TrackBreadth::Length(px(40.0)),
+                max: TrackBreadth::Length(px(40.0))
+            }),
+            TrackEntry::Single(TrackSize::AUTO),
+        ]
+    );
+    assert_eq!(c.grid_template_columns.len(), 2);
+
+    // `grid`: a template, or auto-flow on one side.
+    let c = child("grid-auto-flow: column; grid: 'x y' / 10px 20px");
+    assert!(c.grid_template_areas.is_some());
+    assert!(!c.grid_auto_flow.column, "grid resets the flow");
+    let c = child("grid: auto-flow dense 30px / repeat(3, 1fr)");
+    assert!(!c.grid_auto_flow.column && c.grid_auto_flow.dense);
+    assert_eq!(c.grid_auto_rows.len(), 1);
+    assert!(c.grid_template_rows.is_empty());
+    assert_eq!(c.grid_template_columns.len(), 1);
+    let c = child("grid: 100px 1fr / auto-flow");
+    assert!(c.grid_auto_flow.column && !c.grid_auto_flow.dense);
+    assert_eq!(c.grid_template_rows.len(), 2);
+    let c = child("grid: none");
+    assert!(c.grid_template_rows.is_empty() && c.grid_template_areas.is_none());
+    // Invalid values drop the declaration.
+    for bad in [
+        "grid: auto-flow / auto-flow",
+        "grid: 1px / dense",
+        "grid: 'a' 'b c'",
+        "grid-template: 'a' 10px 20px",
+        "grid-template: [a] 'x' [b] [c]",
+    ] {
+        let c = child(&format!("grid-template-columns: 7px; {bad}"));
+        assert_eq!(c.grid_template_columns.len(), 1, "{bad}");
+    }
+}

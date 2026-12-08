@@ -37,7 +37,6 @@
 //!
 //! - `visibility: collapse` removes rows and columns from the grid, but cells spanning into a
 //!   collapsed track are only clipped, not re-laid out at the smaller size.
-//! - `border-style: hidden` is `none` in layout's style, so it does not win conflicts.
 //! - Percentage heights inside cells resolve against the cell's own fixed `height`; in a
 //!   cell whose height comes from the row they resolve as `auto`.
 //! - In the collapsing model, cell backgrounds at the table edge are not inset by the widest

@@ -234,3 +234,7 @@ zoom-out
 uppercase
 lowercase
 capitalize
+
+# column-fill (multi-column layout)
+balance
+balance-all

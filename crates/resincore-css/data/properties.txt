@@ -141,6 +141,10 @@ longhand transition-property        no  tokens
 longhand transition-duration        no  tokens
 longhand transition-timing-function no  tokens
 longhand transition-delay           no  tokens
+# Multi-column layout (layout-m5 design §3)
+longhand column-count          no  int
+longhand column-width          no  len
+longhand column-fill           no  kw
 
 shorthand margin        margin-top margin-right margin-bottom margin-left
 shorthand padding       padding-top padding-right padding-bottom padding-left
@@ -165,6 +169,7 @@ shorthand grid-row      grid-row-start grid-row-end
 shorthand grid-column   grid-column-start grid-column-end
 shorthand grid-area     grid-row-start grid-column-start grid-row-end grid-column-end
 shorthand grid-template grid-template-rows grid-template-columns grid-template-areas
+shorthand grid          grid-template-rows grid-template-columns grid-template-areas grid-auto-rows grid-auto-columns grid-auto-flow
 shorthand place-items   align-items justify-items
 shorthand place-self    align-self justify-self
 shorthand place-content align-content justify-content
@@ -179,6 +184,7 @@ shorthand border-block  border-top-width border-bottom-width border-top-style bo
 shorthand border-radius border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius
 shorthand animation     animation-name animation-duration animation-timing-function animation-delay animation-iteration-count animation-direction animation-fill-mode animation-play-state
 shorthand transition    transition-property transition-duration transition-timing-function transition-delay
+shorthand columns       column-width column-count
 
 alias word-wrap overflow-wrap
 alias grid-row-gap row-gap

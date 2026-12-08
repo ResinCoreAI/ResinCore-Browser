@@ -586,6 +586,20 @@ pub enum BorderCollapse {
     Collapse,
 }
 
+/// `column-fill` (CSS Multi-column 1 §7.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum ColumnFill {
+    /// `balance` (also `balance-all`).
+    #[default]
+    Balance,
+    /// `auto`.
+    Auto,
+}
+
+/// Largest used `column-count` (larger values are clamped; CSS Multi-column 1 lets UAs
+/// limit it).
+pub const MAX_COLUMN_COUNT: u32 = 1000;
+
 /// `table-layout`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum TableLayout {
@@ -863,6 +877,12 @@ pub struct ComputedStyle {
     pub border_spacing: (i32, i32),
     /// `table-layout`.
     pub table_layout: TableLayout,
+    /// `column-count`: `None` is `auto`, else `1..=MAX_COLUMN_COUNT`.
+    pub column_count: Option<u32>,
+    /// `column-width`: `Auto` or a non-negative `Px`.
+    pub column_width: Length,
+    /// `column-fill`.
+    pub column_fill: ColumnFill,
     /// `caption-side`.
     pub caption_side: CaptionSide,
     /// `empty-cells`.
@@ -997,6 +1017,9 @@ impl ComputedStyle {
             border_collapse: BorderCollapse::Separate,
             border_spacing: (0, 0),
             table_layout: TableLayout::Auto,
+            column_count: None,
+            column_width: Length::Auto,
+            column_fill: ColumnFill::Balance,
             caption_side: CaptionSide::Top,
             empty_cells: EmptyCells::Show,
             aspect_ratio: AspectRatio::AUTO,
