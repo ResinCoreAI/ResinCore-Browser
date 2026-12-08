@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>ResinCore chrome rework — 5 directions</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.55 'Segoe UI', 'Leelawadee UI', 'Noto Sans', 'Noto Sans Thai', sans-serif; background: #E9ECEF; color: #1B1F23; }
+header { padding: 22px 32px 6px; max-width: 1100px; }
+h1 { font-size: 21px; font-weight: 600; margin: 0 0 6px; }
+header p { margin: 0 0 6px; color: #444C55; }
+.row { display: flex; gap: 20px; overflow-x: auto; padding: 14px 32px 28px; scroll-snap-type: x mandatory; }
+.card { flex: none; width: 720px; background: #fff; border: 1px solid #D3D8DD; border-radius: 8px; overflow: hidden; scroll-snap-align: start; }
+.card a img { display: block; width: 720px; height: 450px; border-bottom: 1px solid #E1E5E8; }
+.card h2 { margin: 0; padding: 14px 18px 2px; font-size: 16px; font-weight: 600; }
+.card .sub { padding: 0 18px; color: #555E68; font-size: 13px; }
+.card dl { margin: 0; padding: 8px 18px 16px; display: grid; grid-template-columns: 92px 1fr; gap: 5px 12px; font-size: 13px; }
+.card dt { color: #4A5560; font-weight: 600; }
+.card dd { margin: 0; }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; border: 1px solid rgba(0,0,0,.18); margin-right: 3px; }
+.cost { display: inline-block; padding: 0 7px; border-radius: 4px; font-size: 12px; font-weight: 600; margin-right: 4px; }
+.lo { background: #DDEFD9; color: #275A22; } .md { background: #F5E8C8; color: #6B4A0A; } .hi { background: #F4D9D3; color: #74281B; }
+table { border-collapse: collapse; margin: 0 32px 36px; background: #fff; font-size: 13px; }
+td, th { border: 1px solid #D8DDE2; padding: 7px 11px; text-align: left; }
+th { background: #F3F5F7; font-weight: 600; }
+code { font-size: 12px; background: #F1F3F5; padding: 0 4px; border-radius: 3px; }
+</style></head>
+<body>
+<header>
+<h1>ResinCore Browser: chrome rework, 5 directions</h1>
+<p>Each mockup is a full 1440×900 Windows window with the same page, two pinned tabs, a loading tab, Thai and English text, and a download or update state, so only the chrome differs.
+Windows 11 conventions throughout (caption buttons right, 4 px controls, 8 px flyouts), no macOS styling.
+Each direction takes only colour, type, density and one signature idea from its source; controls stay standard.</p>
+<p>Drawable by our own rasterizer: flat fills, 1–2 px borders, alpha, anti-aliased rounded shapes, Noto Sans / Noto Sans Thai / Sarabun Regular. No shadows, gradients or blur.
+Click a picture for full size. Details in <a href="README.md">README.md</a>.</p>
+</header>
+
+<h1 style="font-size:19px;margin:8px 32px 4px">Built: phase 1 in the real chrome</h1>
+<p style="margin:0 32px;color:#444C55;max-width:1100px">Drawn by the engine's own rasterizer (<code>chrome.rs</code>), not HTML: the Fusion <b>tabs on top</b> layout. Amber toolbar with a centred address pill, tab strip under it on a transit line, resin pouring through loading tabs. The custom title bar, side tabs, rail and workspaces come in later phases (see README).</p>
+<div class="row">
+<div class="card"><a href="built-phase1-tabs.png"><img src="built-phase1-tabs.png" alt="Built: golden test scene"></a><h2>Golden test scene</h2><dl><dt>Shows</dt><dd>800 × 500: pinned tab on the blue line, two tabs on the green line, the active tab a white card with a ringed station; <i>Secure</i> chip and the host centred in the pill.</dd></dl></div>
+<div class="card"><a href="built-phase1-suggest.png"><img src="built-phase1-suggest.png" alt="Built: editing the address"></a><h2>Editing the address</h2><dl><dt>Shows</dt><dd>1280 × 720: gold focus ring, the suggestion panel, a Thai tab title (<i>ข่าวไทยวันนี้</i>), the warm new-tab page.</dd></dl></div>
+</div>
+
+<h1 style="font-size:19px;margin:8px 32px 4px">Fusion: Resin + Transit + Opera + Safari</h1>
+<p style="margin:0 32px;color:#444C55;max-width:1100px">One design with two tab layouts. People pick <b>tabs on top</b> or <b>tabs on the side</b> with the switch in the window (<i>แท็บ: ด้านบน | ด้านข้าง</i>). Ideas taken: <b>Resin</b> amber title bar and loading that pours into the tab; <b>Transit</b> tab groups drawn as coloured lines with stations; <b>Opera</b> a left rail for workspaces and pinned sites, plus a speed-dial new tab; <b>Safari</b> one unified bar with the site centred in the address field. Windows window buttons and standard controls throughout.
+User-friendly first: every rail icon has a Thai label, rows are 52 px and buttons 40 px, the security state is a word (<i>ปลอดภัย</i>), actions say what they do (<i>อัปเดตเลย</i>, <i>เปิดไฟล์</i>), and a compact mode serves power users.</p>
+<div class="row">
+<div class="card"><a href="6-fusion-side-tabs.png"><img src="6-fusion-side-tabs.png" alt="Fusion: Tabs on the side"></a><h2>Tabs on the side</h2><dl><dt>Shows</dt><dd>Rail with labels (workspaces, pinned sites, downloads, history, bookmarks, settings); tab list as a skytrain line with Thai title over the host; switch at the top of the panel; update sign; download toast with an <i>Open file</i> button.</dd></dl></div>
+<div class="card"><a href="7-fusion-top-tabs.png"><img src="7-fusion-top-tabs.png" alt="Fusion: Tabs on top"></a><h2>Tabs on top</h2><dl><dt>Shows</dt><dd>Same rail; tabs in a row, each workspace a coloured line with a station dot under every tab; the loading tab pours amber; big <i>แท็บใหม่</i> button; the same switch on the right; update bar under the page.</dd></dl></div>
+<div class="card"><a href="8-fusion-newtab.png"><img src="8-fusion-newtab.png" alt="Fusion: New tab"></a><h2>New tab</h2><dl><dt>Shows</dt><dd>Address field focused with a plain prompt (<i>พิมพ์ชื่อเว็บหรือคำที่อยากค้นหา</i>); greeting and Buddhist-era date; speed-dial tiles with big Thai initials and a <i>เพิ่มเว็บโปรด</i> tile; a one-line hint that teaches workspaces.</dd></dl></div>
+<div class="card"><a href="9-fusion-compact.png"><img src="9-fusion-compact.png" alt="Fusion: Compact (power users)"></a><h2>Compact (power users)</h2><dl><dt>Shows</dt><dd>Rail and panel hidden; one 44 px amber row: pinned sites, workspace colour marks between tab groups, the active tab is the address field, tab count. Same colours and pour.</dd></dl></div>
+</div>
+<h1 style="font-size:17px;margin:8px 32px 4px">Round 2 directions</h1>
+<div class="row">
+
+<div class="card"><a href="1-resin.png"><img src="1-resin.png" alt="Mockup 1: Resin"></a>
+<h2>1 · Resin</h2><div class="sub">Deep amber title bar; loading pours into the tab.</div>
+<dl>
+<dt>Signature</dt><dd>Progress is a lighter amber layer filling the tab and the download chip; a finished download stays lit until seen. Amber appears only on what you can press or what changed.</dd>
+<dt>Layout</dt><dd>Tabs in a coloured caption (like Office on Windows), toolbar with a "ปลอดภัย" site chip, download bar.</dd>
+<dt>Sizes</dt><dd>Caption+tabs 44, toolbar 48 (page +16 px), bar 48. Power: one 40 px row (page +52 px).</dd>
+<dt>Colours</dt><dd><span class="sw" style="background:#9A560C"></span>#9A560C <span class="sw" style="background:#FFFAF3"></span>#FFFAF3 <span class="sw" style="background:#B4680F"></span>#B4680F</dd>
+<dt>Round 1</dt><dd><i>Refined</i> (joined tab, host dark / path dim, chips); <i>Compact</i> as the power mode: one 40 px row, active tab = address field.</dd>
+<dt>Cost</dt><dd><span class="cost md">medium · 3–5 d</span>Pour = one alpha fill. The work is the custom caption (drag, resize, Snap Layouts needs a Win32 hook).</dd>
+</dl></div>
+
+<div class="card"><a href="2-transit.png"><img src="2-transit.png" alt="Mockup 2: Transit"></a>
+<h2>2 · Transit</h2><div class="sub">Vertical tabs as a skytrain line; Thai over English like station signs.</div>
+<dl>
+<dt>Signature</dt><dd>Each tab group is a coloured line with stations; the active tab is the filled station; download progress is a train between stations.</dd>
+<dt>Layout</dt><dd>Sidebar (pinned tiles, grouped lines, new tab, downloads), toolbar over the page, navy update sign.</dd>
+<dt>Sizes</dt><dd>Sidebar 288 (220–360, 56 px rail), rows 46, toolbar 48. Page +24 px, 288 px narrower. Power: 32 px single-line rows.</dd>
+<dt>Colours</dt><dd><span class="sw" style="background:#1F7A35"></span>#1F7A35 <span class="sw" style="background:#1F5FAE"></span>#1F5FAE <span class="sw" style="background:#10305A"></span>#10305A <span class="sw" style="background:#F4F6F7"></span>#F4F6F7</dd>
+<dt>Round 1</dt><dd><i>Vertical tabs</i>: sidebar, pinned tiles, groups, downloads in the sidebar, collapsible rail.</dd>
+<dt>Cost</dt><dd><span class="cost hi">medium–high · 4–6 d</span>Page origin x≠0 (tiles, input, damage, IME); scrolling list; groups need new state in <code>browser.rs</code> (later).</dd>
+</dl></div>
+
+<div class="card"><a href="3-official-thai.png"><img src="3-official-thai.png" alt="Mockup 3: Official Thai"></a>
+<h2>3 · Official Thai</h2><div class="sub">Sarabun UI, tall rows, labelled buttons, security in words.</div>
+<dl>
+<dt>Signature</dt><dd>Thai-first typography: stacked marks never clipped, Thai labels, decoded Thai domain, Thai digits and BE date; the address starts with "เชื่อมต่อปลอดภัย".</dd>
+<dt>Layout</dt><dd>Tabs in the caption, labelled toolbar, identity block + address, status bubble, update bar.</dd>
+<dt>Sizes</dt><dd>Caption+tabs 50, toolbar 60 (≈ today's page height), text 15 px. Power: icon-only, toolbar 44.</dd>
+<dt>Colours</dt><dd><span class="sw" style="background:#E9EDF4"></span>#E9EDF4 <span class="sw" style="background:#13284B"></span>#13284B <span class="sw" style="background:#2445A8"></span>#2445A8 <span class="sw" style="background:#EEF5EE"></span>#EEF5EE</dd>
+<dt>Round 1</dt><dd><i>Thai-first</i>: Sarabun, tall rows, labelled buttons, decoded Thai domain, status bubble.</dd>
+<dt>Cost</dt><dd><span class="cost lo">low–medium · 2–4 d</span>Embed Sarabun (+90 KB, ADR note), row height from font metrics, IDN display needs a spoofing rule. Can be layered on 1, 2 or 5.</dd>
+</dl></div>
+
+<div class="card"><a href="4-lacquer.png"><img src="4-lacquer.png" alt="Mockup 4: Lacquer and gold"></a>
+<h2>4 · Lacquer &amp; gold</h2><div class="sub">Dark, one dense row, command-first (power users).</div>
+<dl>
+<dt>Signature</dt><dd>The address is a command field: results, open tabs, bookmarks and commands with shortcuts in one panel. Gold marks only focus and selection.</dd>
+<dt>Layout</dt><dd>Everything in one 44 px row incl. caption buttons; download toast instead of a bar.</dd>
+<dt>Sizes</dt><dd>Row 44 (page +64 px), tabs ≤168, panel rows 38. Everyday: tabs get their own row.</dd>
+<dt>Colours</dt><dd><span class="sw" style="background:#121110"></span>#121110 <span class="sw" style="background:#1B1917"></span>#1B1917 <span class="sw" style="background:#C9A24A"></span>#C9A24A <span class="sw" style="background:#EDE7DC"></span>#EDE7DC</dd>
+<dt>Round 1</dt><dd><i>Dark command bar</i> (panel, dimmed page) and <i>Compact</i> (one row, tab count, toast).</dd>
+<dt>Cost</dt><dd><span class="cost hi">high · 5–7 d</span><code>Theme</code> struct, panel from <code>draw_suggestions</code>, overlay layer over page tiles, custom caption, glyph gamma check.</dd>
+</dl></div>
+
+<div class="card"><a href="5-fluent.png"><img src="5-fluent.png" alt="Mockup 5: Fluent"></a>
+<h2>5 · Fluent</h2><div class="sub">Windows 11 played straight (the familiar choice).</div>
+<dl>
+<dt>Signature</dt><dd>Windows parts: downloads flyout from the toolbar, update InfoBar with inline actions, rounded inset page view, accent follows the Windows accent colour.</dd>
+<dt>Layout</dt><dd>Tabs in the caption, toolbar, InfoBar only when needed, flyout over the page.</dd>
+<dt>Sizes</dt><dd>Caption+tabs 42, toolbar 46 (page +20 px), InfoBar 48, flyout 380. Power: compact sizing.</dd>
+<dt>Colours</dt><dd><span class="sw" style="background:#EEF0F3"></span>#EEF0F3 <span class="sw" style="background:#FAFAFA"></span>#FAFAFA <span class="sw" style="background:#005FB8"></span>#005FB8 <span class="sw" style="background:#EFF4F9"></span>#EFF4F9</dd>
+<dt>Round 1</dt><dd><i>Refined</i> (tabs in caption, own window buttons) and <i>Compact</i> (downloads over the page, here a flyout).</dd>
+<dt>Cost</dt><dd><span class="cost md">medium · 4–5 d</span>Custom caption, overlay layer for the flyout, rounded page corners via <code>fill_path</code> masks, accent via Win32.</dd>
+</dl></div>
+
+</div>
+
+<table>
+<tr><th></th><th>Layout</th><th>Page vs today</th><th>Thai titles</th><th>Main new engine work</th><th>Estimate</th></tr>
+<tr><td>1 Resin</td><td>tabs in coloured caption</td><td>+16 px</td><td>232 px tabs</td><td>custom caption</td><td>3–5 d</td></tr>
+<tr><td>2 Transit</td><td>vertical tabs</td><td>+24 px, 288 px narrower</td><td>full rows, best</td><td>page x offset, scrolling list</td><td>4–6 d</td></tr>
+<tr><td>3 Official Thai</td><td>tall, labelled</td><td>≈ same</td><td>tall rows, looped face</td><td>embed Sarabun, IDN display</td><td>2–4 d</td></tr>
+<tr><td>4 Lacquer &amp; gold</td><td>one row, command panel</td><td>+64 px</td><td>168 px, short</td><td>theme, overlay layer, caption</td><td>5–7 d</td></tr>
+<tr><td>5 Fluent</td><td>Windows 11 standard</td><td>+20 px</td><td>228 px tabs</td><td>caption, overlay, rounded clip</td><td>4–5 d</td></tr>
+</table>
+<h1 style="font-size:17px;margin:0 32px 4px">Round 1 (kept for comparison)</h1>
+<p style="margin:0 32px;color:#444C55">1280×800, same rules. Each one's ideas live on in the round-2 direction named under it.</p>
+<div class="row r1">
+<div class="card" style="width:420px"><a href="round-1/1-refined.png"><img src="round-1/1-refined.png" alt="Round 1: 1 · Refined" style="width:420px;height:263px"></a><h2 style="font-size:14px">1 · Refined</h2><div class="sub" style="padding-bottom:12px">→ 1 Resin, 5 Fluent</div></div>
+<div class="card" style="width:420px"><a href="round-1/2-compact.png"><img src="round-1/2-compact.png" alt="Round 1: 2 · Compact" style="width:420px;height:263px"></a><h2 style="font-size:14px">2 · Compact</h2><div class="sub" style="padding-bottom:12px">→ 1 Resin power mode, 4 Lacquer, 5 Fluent</div></div>
+<div class="card" style="width:420px"><a href="round-1/3-vertical-tabs.png"><img src="round-1/3-vertical-tabs.png" alt="Round 1: 3 · Vertical tabs" style="width:420px;height:263px"></a><h2 style="font-size:14px">3 · Vertical tabs</h2><div class="sub" style="padding-bottom:12px">→ 2 Transit</div></div>
+<div class="card" style="width:420px"><a href="round-1/4-thai-first.png"><img src="round-1/4-thai-first.png" alt="Round 1: 4 · Thai-first" style="width:420px;height:263px"></a><h2 style="font-size:14px">4 · Thai-first</h2><div class="sub" style="padding-bottom:12px">→ 3 Official Thai</div></div>
+<div class="card" style="width:420px"><a href="round-1/5-dark-command.png"><img src="round-1/5-dark-command.png" alt="Round 1: 5 · Dark command bar" style="width:420px;height:263px"></a><h2 style="font-size:14px">5 · Dark command bar</h2><div class="sub" style="padding-bottom:12px">→ 4 Lacquer & gold</div></div>
+</div>
+</body></html>
