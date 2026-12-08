@@ -10,6 +10,7 @@ static ALLOC: AllocCounter = AllocCounter::new();
 
 #[test]
 fn static_atoms_do_not_allocate() {
+    ALLOC.count_only_this_thread(); // the harness allocates on other threads
     let path = resincore_testutil::data_path("crates/resincore-common/data/atoms.txt");
     let text = std::fs::read_to_string(path).expect("atoms.txt");
     let names: Vec<&str> = text

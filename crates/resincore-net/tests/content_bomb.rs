@@ -18,6 +18,7 @@ static BOMB: &[u8] = include_bytes!("../../resincore-inflate/tests/data/bomb.gz"
 
 #[test]
 fn bomb_is_rejected_with_bounded_heap() {
+    ALLOC.count_only_this_thread(); // the harness allocates on other threads
     assert!(BOMB.len() < 12 * 1024);
     let response = ok_with("Content-Encoding: gzip\r\n", BOMB);
     let server = Server::start(move |_| Reply::Send(response.clone()));
