@@ -483,6 +483,21 @@ impl Runtime {
         Exception(self.type_error(msg))
     }
 
+    /// A new Array holding `items`.
+    pub fn create_array(&mut self, items: Vec<Value>) -> ObjRef {
+        self.new_array(items)
+    }
+
+    /// Run `src` as a classic script in the global scope from inside a host function (HTML:
+    /// a script element that script inserts runs at once). There is no microtask checkpoint:
+    /// the task around it performs one. A syntax error is thrown as a `SyntaxError`.
+    pub fn run_nested_script(&mut self, src: &str) -> Result<Value, Exception> {
+        match self.compile_script(src) {
+            Ok(code) => self.run_script_code(code).map_err(Exception),
+            Err(e) => Err(Exception(self.throw(ErrorType::Syntax, &e.message))),
+        }
+    }
+
     /// A new `RangeError` to throw.
     pub fn throw_range_error(&mut self, msg: &str) -> Exception {
         Exception(self.range_error(msg))

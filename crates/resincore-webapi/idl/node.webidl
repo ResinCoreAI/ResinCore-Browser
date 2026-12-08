@@ -14,11 +14,16 @@ interface Node : EventTarget {
   readonly attribute unsigned short nodeType;
   readonly attribute DOMString nodeName;
 
+  readonly attribute USVString baseURI;
+
   readonly attribute boolean isConnected;
   readonly attribute Document? ownerDocument;
   readonly attribute Node? parentNode;
   readonly attribute Element? parentElement;
+  Node getRootNode(optional any options);
   boolean hasChildNodes();
+  // Simplified: a static Array instead of a live NodeList.
+  readonly attribute any childNodes;
   readonly attribute Node? firstChild;
   readonly attribute Node? lastChild;
   readonly attribute Node? previousSibling;
@@ -27,9 +32,21 @@ interface Node : EventTarget {
   attribute DOMString? nodeValue;
   attribute DOMString? textContent;
 
+  Node cloneNode(optional boolean deep = false);
+  boolean isSameNode(Node? otherNode);
+  boolean isEqualNode(Node? otherNode);
+
+  const unsigned short DOCUMENT_POSITION_DISCONNECTED = 0x01;
+  const unsigned short DOCUMENT_POSITION_PRECEDING = 0x02;
+  const unsigned short DOCUMENT_POSITION_FOLLOWING = 0x04;
+  const unsigned short DOCUMENT_POSITION_CONTAINS = 0x08;
+  const unsigned short DOCUMENT_POSITION_CONTAINED_BY = 0x10;
+  const unsigned short DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC = 0x20;
+  unsigned short compareDocumentPosition(Node other);
   boolean contains(Node? other);
 
   Node insertBefore(Node node, Node? child);
   Node appendChild(Node node);
+  Node replaceChild(Node node, Node child);
   Node removeChild(Node child);
 };

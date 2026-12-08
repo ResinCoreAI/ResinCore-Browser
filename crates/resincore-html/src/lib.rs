@@ -18,6 +18,7 @@
 //! is parsed.
 
 mod script;
+mod serialize;
 pub mod tokenizer;
 mod tree;
 
@@ -28,6 +29,7 @@ pub use script::{
     DocumentParser, MAX_PRELOADS, ParseStep, Preload, ScriptKind, is_js_mime, preload_scan,
     script_kind,
 };
+pub use serialize::{MAX_SERIALIZED_BYTES, serialize_children, serialize_node};
 pub use tokenizer::ParseError;
 use tokenizer::{SourcePos, Tokenizer};
 use tree::{BuilderOptions, FragmentSetup, TreeBuilder};

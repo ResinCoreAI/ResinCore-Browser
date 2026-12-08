@@ -62,6 +62,44 @@ pub(crate) fn new_trusted(
     Ok(e)
 }
 
+/// A new event object of interface `iface` (its prototype from `new_target` when that is a
+/// subclass constructor), initialized with `type_` and the flags.
+pub(crate) fn create(
+    rt: &mut Runtime,
+    iface: InterfaceId,
+    new_target: Value,
+    type_: &str,
+    init: (bool, bool, bool),
+) -> Result<ObjRef, Exception> {
+    let mut proto = None;
+    if let Some(nt) = new_target.as_object() {
+        proto = rt.get_property(nt, "prototype")?.as_object();
+    }
+    let proto = match proto {
+        Some(p) => p,
+        None => match with_state(rt, |s| s.proto(iface))? {
+            Some(p) => p,
+            None => rt.object_prototype(),
+        },
+    };
+    let now = with_state(rt, |s: &mut WebState| s.hooks.now())?;
+    let o = rt.create_host_object(Some(proto), iface.tag(), 0);
+    let mut f = 0;
+    for (on, bit) in [(init.0, BUBBLES), (init.1, CANCELABLE), (init.2, COMPOSED)] {
+        if on {
+            f |= bit;
+        }
+    }
+    let t = rt.create_string(type_);
+    rt.set_host_slot(o, TYPE, t);
+    rt.set_host_slot(o, FLAGS, Value::number(f64::from(f)));
+    rt.set_host_slot(o, TIME_STAMP, Value::number(now));
+    rt.set_host_slot(o, TARGET, Value::NULL);
+    rt.set_host_slot(o, CURRENT_TARGET, Value::NULL);
+    rt.set_host_slot(o, PHASE, Value::number(0.0));
+    Ok(o)
+}
+
 pub(crate) fn is_dispatching(rt: &Runtime, e: ObjRef) -> bool {
     flags(rt, e) & DISPATCH != 0
 }
@@ -129,38 +167,13 @@ pub(crate) fn constructor(
     type_: String,
     init: EventInit,
 ) -> Result<ObjRef, Exception> {
-    // The prototype from new.target (subclasses), else Event.prototype.
-    let mut proto = None;
-    if let Some(nt) = new_target.as_object() {
-        proto = rt.get_property(nt, "prototype")?.as_object();
-    }
-    let proto = match proto {
-        Some(p) => p,
-        None => match with_state(rt, |s| s.proto(InterfaceId::Event))? {
-            Some(p) => p,
-            None => rt.object_prototype(),
-        },
-    };
-    let now = with_state(rt, |s: &mut WebState| s.hooks.now())?;
-    let o = rt.create_host_object(Some(proto), InterfaceId::Event.tag(), 0);
-    let mut f = 0;
-    for (on, bit) in [
-        (init.bubbles, BUBBLES),
-        (init.cancelable, CANCELABLE),
-        (init.composed, COMPOSED),
-    ] {
-        if on {
-            f |= bit;
-        }
-    }
-    let t = rt.create_string(&type_);
-    rt.set_host_slot(o, TYPE, t);
-    rt.set_host_slot(o, FLAGS, Value::number(f64::from(f)));
-    rt.set_host_slot(o, TIME_STAMP, Value::number(now));
-    rt.set_host_slot(o, TARGET, Value::NULL);
-    rt.set_host_slot(o, CURRENT_TARGET, Value::NULL);
-    rt.set_host_slot(o, PHASE, Value::number(0.0));
-    Ok(o)
+    create(
+        rt,
+        InterfaceId::Event,
+        new_target,
+        &type_,
+        (init.bubbles, init.cancelable, init.composed),
+    )
 }
 
 pub(crate) fn type_(rt: &mut Runtime, this: ObjRef) -> Result<String, Exception> {
@@ -217,4 +230,89 @@ pub(crate) fn is_trusted(rt: &mut Runtime, this: ObjRef) -> Result<bool, Excepti
 
 pub(crate) fn time_stamp(rt: &mut Runtime, this: ObjRef) -> Result<f64, Exception> {
     Ok(rt.host_slot(this, TIME_STAMP).as_number().unwrap_or(0.0))
+}
+
+pub(crate) fn src_element(rt: &mut Runtime, this: ObjRef) -> Result<Option<ObjRef>, Exception> {
+    target(rt, this)
+}
+
+/// `composedPath()`: the event path while it is dispatched, else empty.
+pub(crate) fn composed_path(rt: &mut Runtime, this: ObjRef) -> Result<Value, Exception> {
+    let mut items = Vec::new();
+    if is_dispatching(rt, this) {
+        let t = rt.host_slot(this, TARGET);
+        let ty = type_(rt, this)?;
+        if let Some(o) = t.as_object() {
+            let target = if o == rt.global_object() {
+                super::event_target::Target::Window
+            } else {
+                super::event_target::Target::Object(o)
+            };
+            for p in super::event_target::path(rt, target, &ty)? {
+                items.push(match p {
+                    super::event_target::Target::Window => Value::object(rt.global_object()),
+                    super::event_target::Target::Object(o) => Value::object(o),
+                });
+            }
+        }
+    }
+    Ok(Value::object(rt.create_array(items)))
+}
+
+pub(crate) fn cancel_bubble(rt: &mut Runtime, this: ObjRef) -> Result<bool, Exception> {
+    Ok(propagation_stopped(rt, this))
+}
+
+pub(crate) fn set_cancel_bubble(rt: &mut Runtime, this: ObjRef, v: bool) -> Result<(), Exception> {
+    if v {
+        set_flag(rt, this, STOP);
+    }
+    Ok(())
+}
+
+pub(crate) fn return_value(rt: &mut Runtime, this: ObjRef) -> Result<bool, Exception> {
+    Ok(flags(rt, this) & CANCELED == 0)
+}
+
+pub(crate) fn set_return_value(rt: &mut Runtime, this: ObjRef, v: bool) -> Result<(), Exception> {
+    if !v {
+        cancel(rt, this);
+    }
+    Ok(())
+}
+
+/// `initEvent()` (legacy): re-initialize an event that is not being dispatched.
+pub(crate) fn init_event(
+    rt: &mut Runtime,
+    this: ObjRef,
+    type_: String,
+    bubbles: bool,
+    cancelable: bool,
+) -> Result<(), Exception> {
+    if is_dispatching(rt, this) {
+        return Ok(());
+    }
+    let keep = flags(rt, this) & (TRUSTED | COMPOSED);
+    let mut f = keep;
+    if bubbles {
+        f |= BUBBLES;
+    }
+    if cancelable {
+        f |= CANCELABLE;
+    }
+    rt.set_host_slot(this, FLAGS, Value::number(f64::from(f)));
+    let t = rt.create_string(&type_);
+    rt.set_host_slot(this, TYPE, t);
+    rt.set_host_slot(this, TARGET, Value::NULL);
+    Ok(())
+}
+
+/// An event `document.createEvent` makes: not initialized until `initEvent`.
+pub(crate) fn create_uninitialized(
+    rt: &mut Runtime,
+    iface: InterfaceId,
+) -> Result<ObjRef, Exception> {
+    let e = create(rt, iface, Value::UNDEFINED, "", (false, false, false))?;
+    rt.set_host_slot(e, TYPE, Value::UNDEFINED);
+    Ok(e)
 }

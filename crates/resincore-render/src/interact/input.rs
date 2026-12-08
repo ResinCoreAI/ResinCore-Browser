@@ -82,6 +82,26 @@ impl Page {
         }
     }
 
+    /// The element under viewport point `pos` (1/64 CSS px) at root scroll `scroll_y` (CSS
+    /// px), for script events.
+    pub fn element_at(&mut self, x: i32, y: i32, scroll_y: i32) -> Option<NodeId> {
+        self.refresh_indexes();
+        let y = y.saturating_add(scroll_y.saturating_mul(PX));
+        let hit = self.hit_at(x, y);
+        hit.node
+            .and_then(|n| element_of(&self.doc, n))
+            .map(|n| n.id())
+    }
+
+    /// Script canceled the `click` of the press in progress: end it without its default
+    /// action.
+    pub fn cancel_press(&mut self) {
+        self.interact.pointer.down = None;
+        if self.interact.active.take().is_some() {
+            self.update_css_state(dynamic::ACTIVE);
+        }
+    }
+
     /// The whole viewport, for redraws.
     fn full_redraw(&self) -> PageOutput {
         PageOutput::Redraw(PxRect::new(0, 0, self.viewport.width, self.viewport.height))
@@ -224,7 +244,7 @@ impl Page {
     }
 
     /// Move focus to `node` (or clear it); returns the outputs.
-    fn set_focus(&mut self, node: Option<NodeId>, keyboard: bool) -> Vec<PageOutput> {
+    pub(crate) fn set_focus(&mut self, node: Option<NodeId>, keyboard: bool) -> Vec<PageOutput> {
         if self.interact.focus == node && self.interact.forms.focus_visible == keyboard {
             return Vec::new();
         }
@@ -392,7 +412,7 @@ impl Page {
     }
 
     /// A navigation for link `link` to `url`.
-    fn link_navigation(&self, link: NodeId, url: String, new_tab: bool) -> PageOutput {
+    pub(crate) fn link_navigation(&self, link: NodeId, url: String, new_tab: bool) -> PageOutput {
         let el = self.doc.get(link);
         let blank = el
             .and_then(|n| n.attr(atoms::TARGET))
@@ -415,7 +435,7 @@ impl Page {
     }
 
     /// Activation behaviour of control or label `node` (click, Space, Enter).
-    fn activate(&mut self, node: NodeId) -> Vec<PageOutput> {
+    pub(crate) fn activate(&mut self, node: NodeId) -> Vec<PageOutput> {
         if is_disabled_node(&self.doc, node) {
             return Vec::new();
         }

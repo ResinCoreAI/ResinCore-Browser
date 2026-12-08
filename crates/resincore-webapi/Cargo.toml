@@ -11,7 +11,9 @@ publish.workspace = true
 
 [dependencies]
 resincore-common.workspace = true
+resincore-css.workspace = true
 resincore-dom.workspace = true
+resincore-html.workspace = true
 resincore-script.workspace = true
 resincore-url.workspace = true
 

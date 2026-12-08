@@ -54,6 +54,7 @@ pub mod grid;
 mod media;
 mod presentational;
 mod props;
+mod query;
 mod selector;
 mod sheet;
 mod stylesheet;
@@ -75,6 +76,13 @@ pub use computed::{
     SizeKeywords, TableLayout, TextAlign, TextDecorationLine, TextTransform, VerticalAlign,
     Visibility, WhiteSpace, WordBreak,
 };
+pub use query::{MAX_QUERY_BYTES, SelectorQuery};
+
+/// The names of the CSS properties the style engine knows (longhands and shorthands), for
+/// the CSSOM property attributes of `CSSStyleDeclaration`.
+pub fn property_names() -> impl Iterator<Item = &'static str> {
+    generated::PROPERTY_LOOKUP.iter().map(|(n, _)| *n)
+}
 pub use selector::{ElementState, dynamic};
 pub use sheet::CompiledSheet;
 pub use stylesheet::{
