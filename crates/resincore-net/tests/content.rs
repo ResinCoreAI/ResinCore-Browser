@@ -28,7 +28,7 @@ fn accept_encoding_follows_accept_compressed() {
     assert!(
         seen[0]
             .head
-            .contains("\r\nAccept-Encoding: gzip, deflate\r\n"),
+            .contains("\r\nAccept-Encoding: gzip, deflate, br\r\n"),
         "{}",
         seen[0].head
     );
@@ -65,6 +65,17 @@ fn every_supported_coding_is_decoded() {
 }
 
 #[test]
+fn brotli_is_decoded() {
+    const ALICE: &[u8] = include_bytes!("../../resincore-brotli/tests/data/alice29.txt");
+    const ALICE_BR: &[u8] =
+        include_bytes!("../../resincore-brotli/tests/data/alice29.txt.compressed");
+    let server = serve_encoded("br", ALICE_BR);
+    let response = client().get(&server.url("/")).unwrap();
+    assert!(response.content_decoded);
+    assert!(response.body == ALICE);
+}
+
+#[test]
 fn identity_and_absent_codings_are_untouched() {
     for headers in ["", "Content-Encoding: identity\r\n"] {
         let server = Server::start(move |_| Reply::Send(ok_with(headers, b"plain")));
@@ -76,7 +87,7 @@ fn identity_and_absent_codings_are_untouched() {
 
 #[test]
 fn unsupported_or_stacked_codings_are_errors() {
-    for encoding in ["br", "zstd", "gzip, gzip", "deflate, gzip"] {
+    for encoding in ["zstd", "br, gzip", "gzip, gzip", "deflate, gzip"] {
         let server = serve_encoded(encoding, TEXT_GZ);
         let err = client().get(&server.url("/")).unwrap_err();
         assert!(
@@ -104,7 +115,7 @@ fn raw_mode_returns_the_body_as_sent() {
     assert!(!response.content_decoded);
     assert_eq!(response.body, TEXT_GZ);
     // Not asked for, so not checked either: an unknown coding passes through.
-    let server = serve_encoded("br", b"opaque");
+    let server = serve_encoded("zstd", b"opaque");
     let response = client()
         .accept_compressed(false)
         .get(&server.url("/"))

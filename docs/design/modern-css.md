@@ -23,7 +23,7 @@
 
 **เป้าหมาย:** ให้ https://resincore.ai/ และ https://rscraft.resincore.tech/ (Next.js, render ฝั่ง server, CSS ภายนอก) แสดงผลใกล้ browser หลักเมื่อไม่รัน JS ทั้งสองเว็บใช้ CSS ที่ phase-3 (§1) เลื่อนไปเฟส 5 อยู่มาก (grid, gradient, transform) งานนี้จึงดึงเฉพาะส่วนที่สองหน้านี้ใช้จริงจาก M5.1 มาทำก่อน **ตามลำดับผลต่อภาพ**
 
-**ไม่ทำในงานนี้:** compositor, transition/animation ที่เคลื่อนไหวจริง, `filter`/`backdrop-filter`, SVG, `:has()`, ฟอนต์ WOFF2 (§11) และ 3D transform ส่วนนี้ยังเป็นของ M5.1 ตามเดิม
+**ไม่ทำในงานนี้:** compositor, transition/animation ที่เคลื่อนไหวจริง, `filter`/`backdrop-filter`, SVG, `:has()`, ฟอนต์ WOFF2 (ทำในงานต่อมา, §12) และ 3D transform ส่วนนี้ยังเป็นของ M5.1 ตามเดิม
 
 ## 2. หน้าทดสอบและความต่างที่วัดได้
 
@@ -47,7 +47,7 @@ snapshot ของสองหน้า (HTML ที่ลบ `<script>` ออ�
 | 5 | logical property (`margin-inline`, `padding-block`, `inset-inline`, ...) ถูกทิ้ง | ระยะห่างและการจัดกึ่งกลางผิด | ทำแล้ว (§6) |
 | 6 | `text-transform`, `letter-spacing` | หัวเรื่องตัวเล็กไม่เป็นตัวใหญ่และไม่เว้นระยะ | ทำแล้ว (§6) |
 | 7 | `transform` (`translate(-50%, -50%)` จัดกึ่งกลาง, เลื่อนตำแหน่ง) | ป้าย/ไอคอนบางตัวผิดตำแหน่ง | ทำแล้วเฉพาะส่วน translation (§7) |
-| 8 | ฟอนต์เว็บ (Lexend Zetta, Prompt, Hanken Grotesk, ... เป็น WOFF2 ทั้งหมด) | หัวเรื่อง "RESINCORE" แคบกว่าจริงมาก, ตัวอักษรไทยต่างฟอนต์ | ยังไม่ทำ — ต้องใช้ brotli (§11) |
+| 8 | ฟอนต์เว็บ (Lexend Zetta, Prompt, Hanken Grotesk, ... เป็น WOFF2 ทั้งหมด) | หัวเรื่อง "RESINCORE" แคบกว่าจริงมาก, ตัวอักษรไทยต่างฟอนต์ | ทำแล้วในงานต่อมา (§12) |
 | 9 | SVG (โลโก้, สามเหลี่ยมพื้นหลัง, ไอคอน) | โลโก้และลายพื้นหลังหาย | นอกขอบเขต (§8) |
 | 10 | `:has()`, `object-fit`, `filter`, `backdrop-filter`, `mask` | รายละเอียดเล็ก (ภาพในกรอบ, ความเบลอ) | ยังไม่ทำ (§8) |
 | 11 | animation ที่ `fill-mode: both/forwards` | ไม่เห็นผลใน snapshot: ค่าคงที่ใน style sheet คือสถานะสุดท้ายอยู่แล้ว | ไม่ต้องทำในตอนนี้ (§8) |
@@ -92,7 +92,7 @@ snapshot ของสองหน้า (HTML ที่ลบ `<script>` ออ�
 
 | เรื่อง | เหตุผล |
 |---|---|
-| `@font-face` TTF/OTF/WOFF1 | สองหน้านี้ใช้ WOFF2 อย่างเดียว (rscraft: `@font-face` 6 ชุด, WOFF2 ทั้งหมด; resincore.ai: Google Fonts ซึ่งส่ง WOFF2) งานนี้จึงไม่ได้ประโยชน์จาก TTF/WOFF1 · ต้องการ brotli สำหรับ WOFF2 (§11) · โหลดฟอนต์ผ่าน `ResourceLoader` ยังไม่มีช่องทาง |
+| `@font-face` | ทำแล้วในงานต่อมา (§12) |
 | animation/transition แสดงสถานะสุดท้าย | keyframe ของสองหน้านี้เริ่มจากสถานะซ่อน (`opacity: 0`, เลื่อนลง) แล้วจบที่ค่าคงที่ใน style sheet อยู่แล้ว การไม่รัน animation จึงได้สถานะสุดท้ายเหมือนกัน · `@keyframes` ถูกข้ามโดย parser อย่างปลอดภัย |
 | `backdrop-filter`, `filter`, `mask`, `clip-path` | property ที่ไม่รู้จักถูกข้ามทั้ง declaration ตามกติกา CSS ไม่ทำให้หน้าเสีย (ผลคือไม่มีเบลอ/มาสก์) |
 | `fit-content` | รองรับแล้วจากงานก่อนหน้า (`SizeKeyword::FitContent`) ใน `width`/`height`/min/max · `fit-content()` ใน grid track รองรับใน §4 |
@@ -117,7 +117,21 @@ test: unit test ใน `grid/`, `decor.rs` (css/paint/gfx), `transform.rs`, `col
 
 ## 11. สิ่งที่ต้องให้เจ้าของโปรเจกต์ตัดสิน
 
-1. **WOFF2 / brotli:** ฟอนต์เว็บของทั้งสองหน้าเป็น WOFF2 ซึ่งต้องใช้ brotli · [ADR 0009](../decisions/0009-compression-codecs.md) ยังเป็น Proposed · ขอให้ตัดสินว่าจะเขียน brotli decoder เอง (แบบ ADR 0013 inflate) หรือใช้ crate และจะทำ `@font-face` ใน work package ไหน — นี่คือความต่างที่เห็นชัดที่สุดที่เหลืออยู่ (หัวเรื่อง Lexend Zetta)
+1. ~~**WOFF2 / brotli**~~ — **ตัดสินแล้ว:** เขียน brotli decoder เอง ([ADR 0027](../decisions/0027-brotli-in-house.md)) และทำ `@font-face` พร้อม WOFF2/WOFF1 แล้ว ดู §12
 2. **SVG:** โลโก้และลายพื้นหลังของทั้งสองหน้าเป็น SVG ควรเปิด work package SVG (อย่างน้อย `<img src=*.svg>` แบบ static path/fill) ก่อนเฟส 5 หรือไม่
 3. **`min()`/`max()` ที่ปน % กับ px:** ตอนนี้ resolve ได้เฉพาะเมื่อรู้ค่าตอน compute ถ้าต้องการให้ถูกทุกกรณี ต้องเก็บ expression tree ไว้ถึง layout (ต้นทุนใน `LayoutStyle` ที่เป็น `Copy`) — รับได้หรือไม่
 4. **transform ที่หมุน/ย่อขยาย:** วาดจริงต้องให้ rasterizer รับ matrix ของ layer (หรือ compositor ของ M5.1) จะรอ M5.1 หรือทำแบบ software ก่อน
+
+## 12. ฟอนต์เว็บ (`@font-face`, WOFF2) — งานต่อมา
+
+ทำตามคำตัดสินของ §11 ข้อ 1 ([ADR 0027](../decisions/0027-brotli-in-house.md))
+
+- **brotli:** crate `resincore-brotli` (RFC 7932, one-shot, เพดาน output ตรวจก่อนเขียนทุก byte) · `resincore-net` รับ `Content-Encoding: br` ภายใต้เพดานเดียวกับ gzip และส่ง `Accept-Encoding: gzip, deflate, br`
+- **container:** `resincore_text::font::woff` แปลง WOFF2 (รวม transform ของ `glyf`/`loca` และ `hmtx`), WOFF1 (zlib ต่อ table) และ TTF/OTF ดิบ เป็น sfnt แล้ว parse ตามเดิม (`Font::from_web_font`) · ไม่รับ collection ใน WOFF2 · ตรวจเทียบ fontTools แล้วได้ byte ตรงกันทุก table
+- **`@font-face`** (`resincore-css/src/fontface.rs`): `font-family`, `src` (`url()` + `format()`, `local()` รับไว้แต่ข้าม), `font-weight` แบบช่วง, `font-style`, `unicode-range`, `font-display` · เพดาน 1024 rule ต่อชีต
+- **การเลือกและโหลด** (`resincore-render/src/webfonts.rs`): ดูข้อความในเอกสารที่ถูก style แล้ว ต่อ (family list, weight, style) เลือก face ตาม CSS Fonts 4 §5.2 ทีละอักขระ (family แรกที่มี face ครอบคลุมอักขระ → style → weight) ขอเฉพาะ face ที่ต้องใช้ · URL resolve กับ URL ของชีต · ขอผ่าน `Page::pending_resources` (`ResourceKind::Font`) · source ที่ล้มเหลวไปต่อ source ถัดไป · ฟอนต์ที่มาถึงถูกเพิ่มใน `FontSet` ของหน้า (`FontSet::add_web_face`, จับคู่ด้วย descriptor และ `unicode-range`) แล้ว layout ใหม่ทั้งหน้า (shape ใหม่ทั้งหมด)
+- **`font-display`:** ทุกค่าทำงานแบบ `swap` — วาดด้วยฟอนต์สำรองทันที เปลี่ยนเมื่อฟอนต์มาถึง ฟอนต์ที่ล้มเหลวคงฟอนต์สำรอง ไม่มีการรอแบบ block
+- **CORS:** ฟอนต์เป็น request แบบ CORS `anonymous` — browser ส่ง cookie เฉพาะ same-origin และส่ง `Origin` · response ข้าม origin ต้องมี `Access-Control-Allow-Origin: *` หรือ origin ของหน้า ไม่เช่นนั้นส่งให้ renderer เป็น `Blocked` (`resincore render` ตรวจแบบเดียวกัน)
+- **หน่วยความจำ:** เพดาน `MAX_PAGE_FONT_BYTES` = 32 MiB ของ sfnt ที่ decode แล้วต่อหน้า, ไฟล์ละไม่เกิน 16 MiB, ไม่เกิน 64 face ต่อหน้า · ฟอนต์อยู่ใน `FontSet` ของหน้า (copy-on-write จากชุดฝัง) จึงถูกทิ้งพร้อมหน้า
+- **test:** `resincore-render/tests/web_fonts.rs` ใช้ `LexendZetta-latin.woff2` (vendored ใน `resincore-text/data/test-fonts`, OFL) — ความกว้างข้อความเปลี่ยนจากฟอนต์สำรอง · fuzz target `brotli`, `woff2` · test vector ของ brotli v1.1.0
+- **ยังไม่ตรงกับ browser หลัก:** variable font วาดที่ instance ปริยาย (ไม่มี `gvar`/`HVAR`) — Google Fonts ส่งฟอนต์ static ให้ ResinCore จึงไม่กระทบ resincore.ai แต่ฟอนต์ variable ของ rscraft (`next/font`) จะได้น้ำหนักปริยายของไฟล์ · `local()`, `size-adjust`, `ascent-override` ฯลฯ ยังไม่ทำ · `font-display: block`/`optional` ไม่ต่างจาก `swap`

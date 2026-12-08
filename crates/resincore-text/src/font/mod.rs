@@ -323,6 +323,11 @@ impl Font {
         &self.limits
     }
 
+    /// Bytes of the font file the face reads from (the decoded sfnt of a web font).
+    pub fn byte_len(&self) -> usize {
+        self.data.bytes().len()
+    }
+
     /// Font units per em. Additive.
     pub fn units_per_em(&self) -> u16 {
         self.units_per_em

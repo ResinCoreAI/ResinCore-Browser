@@ -195,12 +195,12 @@ fn read_simple(br: &mut Bits<'_>, alphabet: u32, lengths: &mut [u8]) -> Result<(
     let nsym = br.read(2)? as usize + 1;
     let bits = alphabet_bits(alphabet);
     let mut syms = [0usize; 4];
-    for i in 0..nsym {
+    for sym in syms.iter_mut().take(nsym) {
         let s = br.read(bits)?;
         if s >= alphabet {
             return Err(BrotliError::BadHuffmanCode);
         }
-        syms[i] = s as usize;
+        *sym = s as usize;
     }
     for i in 0..nsym {
         for j in i + 1..nsym {

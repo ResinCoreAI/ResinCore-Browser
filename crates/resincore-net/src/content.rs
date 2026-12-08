@@ -1,5 +1,6 @@
-//! Content decoding (`Content-Encoding: gzip`, `x-gzip`, `deflate`) on top
-//! of `resincore-inflate` (phase-1 design §10.2).
+//! Content decoding (`Content-Encoding: gzip`, `x-gzip`, `deflate`, `br`) on
+//! top of `resincore-inflate` (phase-1 design §10.2) and `resincore-brotli`
+//! (ADR 0027).
 //!
 //! The decoded size is bounded twice while decoding, never only at the end:
 //! by [`Limits::max_body_bytes`] and, once the output passes
@@ -7,7 +8,9 @@
 //! [`Limits::max_decompression_ratio`] output bytes per input byte. The
 //! output buffer grows with what is actually produced (never sized from a
 //! value in the stream, such as the gzip `ISIZE`) and by at most half its
-//! length at a time, so a rejected bomb costs little memory.
+//! length at a time, so a rejected bomb costs little memory. Brotli decodes
+//! in one call with both bounds folded into one output limit (the whole
+//! input is known, so the ratio bound is a fixed byte count).
 
 use resincore_inflate::{Format, InflateError, Inflater, Status};
 
@@ -18,10 +21,11 @@ use crate::{Error, Headers, Limits};
 enum Coding {
     Gzip,
     Deflate,
+    Brotli,
 }
 
 /// The `Accept-Encoding` value matching what [`decode_content`] supports.
-pub(crate) const ACCEPT_COMPRESSED: &str = "gzip, deflate";
+pub(crate) const ACCEPT_COMPRESSED: &str = "gzip, deflate, br";
 
 /// Output produced per [`Inflater::inflate`] call.
 const STEP: usize = 16 * 1024;
@@ -32,11 +36,12 @@ const STEP: usize = 16 * 1024;
 /// Returns `Ok(None)` when there is nothing to remove: no
 /// `Content-Encoding`, only `identity`, or an empty body (servers send
 /// `Content-Encoding: gzip` on empty responses). Returns `Ok(Some(decoded))`
-/// for `gzip`, `x-gzip` or `deflate` (zlib-wrapped, or raw DEFLATE as some
-/// servers send it). Any other coding, or more than one coding applied in
+/// for `gzip`, `x-gzip`, `deflate` (zlib-wrapped, or raw DEFLATE as some
+/// servers send it) or `br`. Any other coding, or more than one coding applied in
 /// sequence, is `Error::Protocol("unsupported content coding")`: this
 /// client never asks for them. For gzip only the first member is decoded
-/// and bytes after it are ignored, like other browsers do.
+/// and bytes after it are ignored, like other browsers do; the same holds
+/// for bytes after the end of a brotli stream.
 ///
 /// Errors: [`Error::BodyTooLarge`] past [`Limits::max_body_bytes`] (input
 /// or output), [`Error::DecompressionLimit`] past the ratio limit, and
@@ -60,6 +65,7 @@ pub fn decode_content(
         return Err(Error::BodyTooLarge);
     }
     let format = match coding {
+        Coding::Brotli => return brotli(body, limits).map(Some),
         Coding::Gzip => Format::Gzip,
         Coding::Deflate if is_zlib_header(body) => Format::Zlib,
         Coding::Deflate => Format::RawDeflate,
@@ -81,6 +87,8 @@ fn coding(headers: &Headers) -> Result<Option<Coding>, Error> {
             Coding::Gzip
         } else if token.eq_ignore_ascii_case("deflate") {
             Coding::Deflate
+        } else if token.eq_ignore_ascii_case("br") {
+            Coding::Brotli
         } else {
             return Err(UNSUPPORTED);
         };
@@ -142,6 +150,23 @@ fn inflate(format: Format, body: &[u8], limits: &Limits) -> Result<Vec<u8>, Erro
             }
         }
     }
+}
+
+/// Decodes a `br` body: the output may reach `max_body_bytes`, and past
+/// `decompression_ratio_floor` at most `max_decompression_ratio` bytes per
+/// input byte.
+fn brotli(body: &[u8], limits: &Limits) -> Result<Vec<u8>, Error> {
+    use resincore_brotli::BrotliError as B;
+    let ratio = u64::from(limits.max_decompression_ratio).saturating_mul(body.len() as u64);
+    let ratio_cap = ratio.max(limits.decompression_ratio_floor as u64);
+    let body_cap = limits.max_body_bytes as u64;
+    let cap = usize::try_from(ratio_cap.min(body_cap)).unwrap_or(usize::MAX);
+    resincore_brotli::decompress(body, cap).map_err(|e| match e {
+        B::OutputLimit if body_cap <= ratio_cap => Error::BodyTooLarge,
+        B::OutputLimit => Error::DecompressionLimit,
+        B::UnexpectedEof => Error::Protocol("compressed body: truncated stream"),
+        _ => Error::Protocol("compressed body: invalid brotli stream"),
+    })
 }
 
 fn inflate_error(e: InflateError) -> Error {
@@ -238,12 +263,82 @@ mod tests {
         );
     }
 
+    fn brotli_fixture(name: &str) -> Vec<u8> {
+        let path = format!(
+            "{}/../resincore-brotli/tests/data/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    }
+
+    #[test]
+    fn brotli_bodies() {
+        let br = brotli_fixture("alice29.txt.compressed");
+        let plain = brotli_fixture("alice29.txt");
+        assert!(decode(&["br"], &br).unwrap().unwrap() == plain);
+        assert!(decode(&["BR"], &br).unwrap().unwrap() == plain);
+        // Bytes after the stream are ignored, like after a gzip member.
+        let mut trailing = br.clone();
+        trailing.extend_from_slice(b"junk");
+        assert!(decode(&["br"], &trailing).unwrap().unwrap() == plain);
+        assert!(matches!(
+            decode(&["br"], &br[..br.len() / 2]),
+            Err(Error::Protocol(_))
+        ));
+        assert!(matches!(
+            decode(&["br"], &[0xFF, 0xFF]),
+            Err(Error::Protocol(_))
+        ));
+        // Stacked with another coding: not supported.
+        assert!(matches!(
+            decode(&["br, gzip"], &br),
+            Err(Error::Protocol("unsupported content coding"))
+        ));
+    }
+
+    #[test]
+    fn brotli_limits() {
+        // 256 KiB of zeros from 13 bytes: past the ratio limit.
+        let zeros = brotli_fixture("zeros.compressed");
+        let n = brotli_fixture("zeros").len();
+        let ratio_hit = Limits {
+            max_body_bytes: n * 2,
+            max_decompression_ratio: 10,
+            decompression_ratio_floor: 1024,
+            ..Limits::default()
+        };
+        assert!(matches!(
+            decode_content(&headers(&["br"]), &zeros, &ratio_hit),
+            Err(Error::DecompressionLimit)
+        ));
+        let body_hit = Limits {
+            max_body_bytes: 4096,
+            max_decompression_ratio: u32::MAX,
+            ..Limits::default()
+        };
+        assert!(matches!(
+            decode_content(&headers(&["br"]), &zeros, &body_hit),
+            Err(Error::BodyTooLarge)
+        ));
+        let roomy = Limits {
+            max_body_bytes: n,
+            max_decompression_ratio: u32::MAX,
+            ..Limits::default()
+        };
+        assert_eq!(
+            decode_content(&headers(&["br"]), &zeros, &roomy)
+                .unwrap()
+                .unwrap()
+                .len(),
+            n
+        );
+    }
+
     #[test]
     fn unsupported_and_stacked_codings() {
         let gz = fixture("short.l6.gz");
         for encodings in [
-            &["br"][..],
-            &["zstd"],
+            &["zstd"][..],
             &["compress"],
             &["gzip, gzip"],
             &["gzip", "deflate"],

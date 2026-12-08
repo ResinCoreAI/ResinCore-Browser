@@ -135,7 +135,7 @@ fn write_sfnt(
     mut tables: Vec<OutTable>,
     max_bytes: usize,
 ) -> Result<Vec<u8>, FontError> {
-    tables.sort_by(|a, b| a.tag.cmp(&b.tag));
+    tables.sort_by_key(|a| a.tag);
     if tables.windows(2).any(|w| w[0].tag == w[1].tag) {
         return Err(bad("duplicate table"));
     }
@@ -745,11 +745,11 @@ fn rebuild_hmtx(
         advances.push(c.u16("woff2 hmtx advances")?);
     }
     let mut lsbs = Vec::with_capacity(num_glyphs);
-    for i in 0..num_hmetrics {
+    for &x_min in &x_mins[..num_hmetrics] {
         lsbs.push(if flags & 1 == 0 {
             c.i16("woff2 hmtx lsb")?
         } else {
-            x_mins[i]
+            x_min
         });
     }
     for &x_min in &x_mins[num_hmetrics..] {

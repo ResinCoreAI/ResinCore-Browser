@@ -391,6 +391,11 @@ struct NetRequest {
     too_large: bool,
     /// `FromNet::SiteCookies` of a document, until its response names the site.
     cookies: Option<bool>,
+    /// A CORS request (cross-origin web font): the requesting document's origin, which the
+    /// response must allow with `Access-Control-Allow-Origin`.
+    cors: Option<String>,
+    /// The response failed its CORS check: delivered as `Blocked`.
+    cors_blocked: bool,
 }
 
 /// Which field has the keyboard.
@@ -589,6 +594,20 @@ fn header<'h>(
         .iter()
         .find(|(k, _)| k.as_str().eq_ignore_ascii_case(name))
         .map(|(_, v)| v.as_str())
+}
+
+/// The CORS check of a response without credentials (Fetch §4.9): a response from the
+/// requesting `origin` itself passes; otherwise `Access-Control-Allow-Origin` must be `*` or
+/// that origin.
+fn cors_allows(origin: &str, final_url: &str, allow: Option<&str>) -> bool {
+    if origin_of(final_url).as_str() == origin {
+        return true;
+    }
+    match allow.map(str::trim) {
+        Some("*") => true,
+        Some(a) => a == origin,
+        None => false,
+    }
 }
 
 /// Whether the renderer shows a document of MIME type `mime` (empty: it sniffs).
@@ -1569,16 +1588,33 @@ impl Browser {
             ResourceKind::Image => Destination::Image,
             ResourceKind::Font => Destination::Font,
         };
+        let mut headers = BoundedVec::default();
+        let mut credentials = Credentials::Include;
+        if kind == ResourceKind::Font {
+            // Web fonts are CORS requests in `anonymous` mode (CSS Fonts 4 §4.8.2): cookies
+            // only same-origin, and a cross-origin response must allow the document's origin.
+            credentials = Credentials::SameOrigin;
+            let target_origin = origin_of(&target);
+            if target_origin.as_str() != site.as_str() {
+                let _ = headers.push((
+                    BoundedString::truncated("origin"),
+                    BoundedString::truncated(site.as_str()),
+                ));
+                if let Some(r) = self.net.get_mut(&net_req) {
+                    r.cors = Some(site.as_str().to_owned());
+                }
+            }
+        }
         self.out.push(ShellEffect::ToNet(ToNet::Fetch {
             req: net_req,
             url: BoundedString::truncated(&target),
             method: NetMethod::Get,
-            headers: BoundedVec::default(),
+            headers,
             body: None,
             destination,
             top_level_site: site.clone(),
             initiator_site: Some(site),
-            credentials: Credentials::Include,
+            credentials,
         }));
     }
 
@@ -1597,6 +1633,8 @@ impl Browser {
                 bytes: Vec::new(),
                 too_large: false,
                 cookies: None,
+                cors: None,
+                cors_blocked: false,
             },
         );
         req
@@ -1736,6 +1774,13 @@ impl Browser {
                     }
                     NetPurpose::Resource { .. } => {
                         if let Some(r) = self.net.get_mut(&req) {
+                            if let Some(origin) = r.cors.as_deref() {
+                                r.cors_blocked = !cors_allows(
+                                    origin,
+                                    final_url.as_deref().unwrap_or(""),
+                                    header(headers.as_slice(), "access-control-allow-origin"),
+                                );
+                            }
                             r.meta = Some(meta);
                         }
                     }
@@ -2142,6 +2187,10 @@ impl Browser {
             return;
         };
         c.outstanding = c.outstanding.saturating_sub(1);
+        if r.cors_blocked {
+            let error = ResourceError::Blocked;
+            return self.send_renderer(renderer, ToRenderer::ResourceFailed { req, error });
+        }
         let msg = match (r.meta, r.too_large) {
             (Some(meta), false) => {
                 let bytes = if r.bytes.len() <= resincore_ipc::MAX_INLINE_BYTES {
@@ -4234,5 +4283,18 @@ mod tests {
         assert_eq!(over(0xFF12_3456, 0), 0xFF12_3456);
         // 50% white over black.
         assert_eq!(over(0xFF00_0000, 0x8080_8080), 0xFF80_8080);
+    }
+
+    #[test]
+    fn web_font_cors() {
+        let page = origin_of("https://a.example/index.html");
+        let page = page.as_str();
+        let font = "https://fonts.example/f.woff2";
+        assert!(cors_allows(page, font, Some("*")));
+        assert!(cors_allows(page, font, Some(" https://a.example ")));
+        assert!(!cors_allows(page, font, Some("https://b.example")));
+        assert!(!cors_allows(page, font, None));
+        // Redirected back to the page's own origin: no header needed.
+        assert!(cors_allows(page, "https://a.example/f.woff2", None));
     }
 }

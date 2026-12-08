@@ -52,7 +52,7 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | [0006](decisions/0006-allocator.md) | Allocator: system เป็นค่าเริ่มต้น, ตัดสินใหม่ด้วยผลวัด | Accepted (เฟส 0–1) |
 | [0007](decisions/0007-idna-uts46-scope.md) | ขอบเขต IDNA/UTS #46 ใน `resincore-url` | Accepted |
 | [0008](decisions/0008-lean-process-model-and-software-first-rendering.md) | Lean process model และ software-first rendering | **Proposed** |
-| [0009](decisions/0009-compression-codecs.md) | Compression codec (เหลือเฉพาะ brotli/zstd) | **Proposed** |
+| [0009](decisions/0009-compression-codecs.md) | Compression codec (เหลือเฉพาะ zstd) | **Proposed** |
 | [0010](decisions/0010-resincorescript-constraints.md) | ข้อจำกัดเชิงออกแบบของ ResinCoreScript | **Proposed** |
 | [0011](decisions/0011-dependency-and-unsafe-policy.md) | นโยบาย dependency และ `unsafe` | Accepted |
 | [0012](decisions/0012-measurement-definitions.md) | นิยามการวัด startup และ RAM | **Proposed** |
@@ -66,6 +66,7 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | [0020](decisions/0020-phase-3-dependencies.md) | Dependency ภายนอกของเฟส 3 | Proposed |
 | [0021](decisions/0021-browser-renderer-contract.md) | สัญญา browser ↔ renderer และ shell core แบบ headless | Accepted |
 | [0022](decisions/0022-phase-3-test-data.md) | ข้อมูลทดสอบของเฟส 3 | Proposed |
+| [0027](decisions/0027-brotli-in-house.md) | brotli: เขียน decoder เอง สำหรับ WOFF2 และ `Content-Encoding: br` | Accepted |
 
 ADR ที่เป็น **Proposed** รอการยืนยันจากเจ้าของโปรเจกต์ เพราะเปลี่ยนจากร่างแรกของแผนหรือเป็นการตีความ non-negotiable
 
