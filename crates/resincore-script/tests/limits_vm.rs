@@ -308,8 +308,9 @@ fn mutation_smoke() {
     });
 }
 
-/// A module host whose module `m<i>` imports `m<i+1>`, up to `m<n>`.
-struct Chain(usize);
+/// A module host whose module `m<i>` re-exports `v` from `m<i+1>`, up to `m<n>`: through
+/// `import`/`export` when the flag is false, through `export *` when it is true.
+struct Chain(usize, bool);
 
 impl resincore_script::vm::HostState for Chain {
     fn group(&self, _id: resincore_script::vm::HostId) -> resincore_script::vm::HostGroup {
@@ -328,6 +329,8 @@ impl resincore_script::vm::HostState for Chain {
         let i: usize = key[1..].parse().unwrap_or(0);
         let src = if i >= self.0 {
             "export var v = 1;".to_string()
+        } else if self.1 {
+            format!("export * from 'm{}';", i + 1)
         } else {
             format!("import {{ v }} from 'm{}'; export {{ v }};", i + 1)
         };
@@ -335,9 +338,9 @@ impl resincore_script::vm::HostState for Chain {
     }
 }
 
-fn module_chain(n: usize) -> String {
+fn module_chain(n: usize, star: bool) -> String {
     let mut rt = Runtime::new(RuntimeLimits::default());
-    rt.set_host_state(Box::new(Chain(n)));
+    rt.set_host_state(Box::new(Chain(n, star)));
     match rt.eval_module("main", "import { v } from 'm0'; globalThis.out = v;") {
         Ok(()) => {
             let v = rt.eval_script("out").expect("out");
@@ -351,9 +354,11 @@ fn module_chain(n: usize) -> String {
 #[test]
 fn b3_values_and_module_graphs_are_bounded() {
     small_stack(|| {
-        // A long import chain links and evaluates; a deeper one is an error, not an overflow.
-        assert_eq!(module_chain(500), "1");
-        let deep = module_chain(5_000);
+        // Linking and evaluation use work lists, so a long import chain needs no native
+        // stack; `export *` resolution recurses and stops at its depth limit.
+        assert_eq!(module_chain(2_000, false), "1");
+        assert_eq!(module_chain(200, true), "1");
+        let deep = module_chain(300, true);
         assert!(deep.starts_with("throws RangeError"), "{deep}");
         let got = outcome("2n ** 100000000n", RuntimeLimits::default());
         assert!(got.starts_with("throws RangeError"), "{got}");

@@ -28,8 +28,9 @@ use super::value::{CodeRef, EnvRef, ObjRef, StrRef, Value};
 
 /// Most modules one runtime keeps.
 const MAX_MODULES: usize = 10_000;
-/// Deepest import chain followed while resolving exports or evaluating.
-const MAX_MODULE_DEPTH: u32 = 1_000;
+/// Deepest `export *` chain followed while resolving exports (the only recursive walk over
+/// the module graph; evaluation and linking use work lists).
+const MAX_MODULE_DEPTH: u32 = 256;
 
 /// The host's answer to [`HostState::load_module`].
 #[derive(Debug, Clone)]
@@ -606,7 +607,8 @@ impl Runtime {
         Ok(())
     }
 
-    /// `ResolveExport`.
+    /// `ResolveExport`. A chain of indirect exports (`export { x } from`) is followed in a
+    /// loop; only `export *` recurses, bounded by [`MAX_MODULE_DEPTH`].
     fn resolve_export(
         &mut self,
         m: u32,
@@ -617,36 +619,39 @@ impl Runtime {
         if depth > MAX_MODULE_DEPTH {
             return Err(self.range_error("Module export resolution too deep"));
         }
-        if set.iter().any(|(x, n)| *x == m && n == name) {
-            return Ok(Resolution::Null);
-        }
-        set.push((m, name.to_string()));
-        let r = &self.modules.records[m as usize];
-        let info = r.info.clone();
-        let resolved = r.resolved.clone();
-        if let Some(&(_, slot)) = info.local_exports.iter().find(|(e, _)| e == name) {
-            return Ok(Resolution::Binding(m, slot));
-        }
-        if let Some(ie) = info.indirect_exports.iter().find(|ie| ie.export == name) {
-            let t = resolved.get(ie.req as usize).copied().unwrap_or(NONE);
-            if t == NONE {
+        let mut m = m;
+        let mut name = name.to_string();
+        let stars = loop {
+            if set.iter().any(|(x, n)| *x == m && *n == name) {
                 return Ok(Resolution::Null);
             }
-            return match &ie.import {
-                None => Ok(Resolution::Namespace(t)),
-                Some(imp) => self.resolve_export(t, imp, set, depth + 1),
-            };
-        }
-        if name == "default" {
-            return Ok(Resolution::Null);
-        }
-        let mut star = Resolution::Null;
-        for &req in &info.star_exports {
-            let t = resolved.get(req as usize).copied().unwrap_or(NONE);
-            if t == NONE {
-                continue;
+            set.push((m, name.clone()));
+            let r = &self.modules.records[m as usize];
+            if let Some(&(_, slot)) = r.info.local_exports.iter().find(|(e, _)| *e == name) {
+                return Ok(Resolution::Binding(m, slot));
             }
-            match self.resolve_export(t, name, set, depth + 1)? {
+            if let Some(ie) = r.info.indirect_exports.iter().find(|ie| ie.export == name) {
+                let t = r.resolved.get(ie.req as usize).copied().unwrap_or(NONE);
+                if t == NONE {
+                    return Ok(Resolution::Null);
+                }
+                match &ie.import {
+                    None => return Ok(Resolution::Namespace(t)),
+                    Some(imp) => {
+                        name = imp.clone();
+                        m = t;
+                        continue;
+                    }
+                }
+            }
+            if name == "default" {
+                return Ok(Resolution::Null);
+            }
+            break self.star_targets(m);
+        };
+        let mut star = Resolution::Null;
+        for t in stars {
+            match self.resolve_export(t, &name, set, depth + 1)? {
                 Resolution::Ambiguous => return Ok(Resolution::Ambiguous),
                 Resolution::Null => {}
                 res => {
@@ -661,6 +666,17 @@ impl Runtime {
         Ok(star)
     }
 
+    /// The modules that `m` re-exports with `export *`, in request order.
+    fn star_targets(&self, m: u32) -> Vec<u32> {
+        let r = &self.modules.records[m as usize];
+        r.info
+            .star_exports
+            .iter()
+            .filter_map(|&req| r.resolved.get(req as usize).copied())
+            .filter(|&t| t != NONE)
+            .collect()
+    }
+
     /// `GetExportedNames`.
     fn exported_names(&mut self, m: u32, set: &mut Vec<u32>, depth: u32) -> JsResult<Vec<String>> {
         if depth > MAX_MODULE_DEPTH {
@@ -671,15 +687,14 @@ impl Runtime {
         }
         set.push(m);
         let r = &self.modules.records[m as usize];
-        let info = r.info.clone();
-        let resolved = r.resolved.clone();
-        let mut names: Vec<String> = info.local_exports.iter().map(|(e, _)| e.clone()).collect();
-        names.extend(info.indirect_exports.iter().map(|ie| ie.export.clone()));
-        for &req in &info.star_exports {
-            let t = resolved.get(req as usize).copied().unwrap_or(NONE);
-            if t == NONE {
-                continue;
-            }
+        let mut names: Vec<String> = r
+            .info
+            .local_exports
+            .iter()
+            .map(|(e, _)| e.clone())
+            .collect();
+        names.extend(r.info.indirect_exports.iter().map(|ie| ie.export.clone()));
+        for t in self.star_targets(m) {
             for n in self.exported_names(t, set, depth + 1)? {
                 if n != "default" && !names.contains(&n) {
                     names.push(n);
@@ -729,8 +744,8 @@ impl Runtime {
 
     fn evaluate(&mut self, root: u32) -> JsResult<()> {
         let mut stack = Vec::new();
-        match self.inner_evaluate(root, &mut stack, 0, 0) {
-            Ok(_) => Ok(()),
+        match self.inner_evaluate(root, &mut stack) {
+            Ok(()) => Ok(()),
             Err(Abrupt::Throw(e)) => {
                 for m in stack {
                     let r = &mut self.modules.records[m as usize];
@@ -743,60 +758,88 @@ impl Runtime {
         }
     }
 
-    #[inline(never)]
-    fn inner_evaluate(
-        &mut self,
-        m: u32,
-        stack: &mut Vec<u32>,
-        mut index: u32,
-        depth: u32,
-    ) -> JsResult<u32> {
-        match self.modules.records[m as usize].state {
-            State::Evaluated => {
-                return match self.modules.records[m as usize].error {
-                    Some(e) => Err(Abrupt::Throw(e)),
-                    None => Ok(index),
-                };
-            }
-            State::Evaluating => return Ok(index),
-            State::Linked => {}
-            _ => return Err(self.type_error("module is not linked")),
+    /// `InnerModuleEvaluation` (Tarjan's strongly connected components) with an explicit
+    /// work list instead of recursion, so a long import chain costs heap, not native stack.
+    /// `stack` is the spec's stack: on a throw, the caller marks every module on it.
+    fn inner_evaluate(&mut self, root: u32, stack: &mut Vec<u32>) -> JsResult<()> {
+        // (module, its resolved requests, the next request to visit)
+        let mut work: Vec<(u32, Vec<u32>, usize)> = Vec::new();
+        let mut index = 0u32;
+        match self.visit_state(root)? {
+            Some(()) => self.enter_module(root, &mut index, stack, &mut work),
+            None => return Ok(()),
         }
-        if depth > MAX_MODULE_DEPTH {
-            return Err(self.range_error("Maximum module import depth exceeded"));
-        }
-        {
-            let r = &mut self.modules.records[m as usize];
-            r.state = State::Evaluating;
-            r.dfs_index = index;
-            r.dfs_anc = index;
-        }
-        index += 1;
-        stack.push(m);
-        let deps = self.modules.records[m as usize].resolved.clone();
-        for d in deps {
-            if d == NONE {
+        while let Some(top) = work.last_mut() {
+            let m = top.0;
+            if let Some(&d) = top.1.get(top.2) {
+                top.2 += 1;
+                if d == NONE {
+                    continue;
+                }
+                match self.visit_state(d)? {
+                    Some(()) => self.enter_module(d, &mut index, stack, &mut work),
+                    None => self.after_dependency(m, d),
+                }
                 continue;
             }
-            index = self.inner_evaluate(d, stack, index, depth + 1)?;
-            let dr = &self.modules.records[d as usize];
-            if dr.state == State::Evaluating {
-                let a = dr.dfs_anc;
-                let r = &mut self.modules.records[m as usize];
-                r.dfs_anc = r.dfs_anc.min(a);
-            }
-        }
-        self.run_module_code(m, false)?;
-        let r = &self.modules.records[m as usize];
-        if r.dfs_anc == r.dfs_index {
-            while let Some(x) = stack.pop() {
-                self.modules.records[x as usize].state = State::Evaluated;
-                if x == m {
-                    break;
+            work.pop();
+            self.run_module_code(m, false)?;
+            let r = &self.modules.records[m as usize];
+            if r.dfs_anc == r.dfs_index {
+                while let Some(x) = stack.pop() {
+                    self.modules.records[x as usize].state = State::Evaluated;
+                    if x == m {
+                        break;
+                    }
                 }
             }
+            if let Some(parent) = work.last() {
+                let p = parent.0;
+                self.after_dependency(p, m);
+            }
         }
-        Ok(index)
+        Ok(())
+    }
+
+    /// `Some(())` when `m` still has to be visited, `None` when it is done or on the stack,
+    /// the cached error when it failed before.
+    fn visit_state(&mut self, m: u32) -> JsResult<Option<()>> {
+        match self.modules.records[m as usize].state {
+            State::Evaluated => match self.modules.records[m as usize].error {
+                Some(e) => Err(Abrupt::Throw(e)),
+                None => Ok(None),
+            },
+            State::Evaluating => Ok(None),
+            State::Linked => Ok(Some(())),
+            _ => Err(self.type_error("module is not linked")),
+        }
+    }
+
+    fn enter_module(
+        &mut self,
+        m: u32,
+        index: &mut u32,
+        stack: &mut Vec<u32>,
+        work: &mut Vec<(u32, Vec<u32>, usize)>,
+    ) {
+        let r = &mut self.modules.records[m as usize];
+        r.state = State::Evaluating;
+        r.dfs_index = *index;
+        r.dfs_anc = *index;
+        *index += 1;
+        stack.push(m);
+        work.push((m, r.resolved.clone(), 0));
+    }
+
+    /// After visiting dependency `d` of `m`: a dependency still on the stack is in the same
+    /// component, so `m`'s ancestor index takes its own.
+    fn after_dependency(&mut self, m: u32, d: u32) {
+        let dr = &self.modules.records[d as usize];
+        if dr.state == State::Evaluating {
+            let a = dr.dfs_anc;
+            let r = &mut self.modules.records[m as usize];
+            r.dfs_anc = r.dfs_anc.min(a);
+        }
     }
 
     /// Run the body of module `m`: instantiation when `instantiate`, else evaluation.
