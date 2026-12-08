@@ -1,4 +1,4 @@
-//! `cargo xtask gen <atoms|entities|encoding|idna|width|css-ua|linebreak|thaidict|all> [--check]` (phase-1 design §11.4).
+//! `cargo xtask gen <atoms|entities|encoding|idna|width|css-ua|linebreak|thaidict|webidl|all> [--check]` (phase-1 design §11.4).
 //!
 //! Each generator lives in its own file and returns the files it would write. `--check`
 //! compares them with the files in the repository instead of writing.
@@ -17,6 +17,7 @@ mod idna;
 mod linebreak;
 mod psl;
 mod thaidict;
+mod webidl;
 mod width;
 mod wordbreak;
 
@@ -50,6 +51,7 @@ const GENERATORS: &[(&str, GenFn)] = &[
     ("thaidict", thaidict::generate),
     ("psl", psl::generate),
     ("wordbreak", wordbreak::generate),
+    ("webidl", webidl::generate),
 ];
 
 /// Entry point for `cargo xtask gen`.
@@ -59,7 +61,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         .iter()
         .find(|a| !a.starts_with("--"))
         .map(String::as_str)
-        .ok_or("usage: cargo xtask gen <atoms|entities|encoding|idna|width|css-ua|linebreak|thaidict|all> [--check]")?;
+        .ok_or("usage: cargo xtask gen <atoms|entities|encoding|idna|width|css-ua|linebreak|thaidict|webidl|all> [--check]")?;
     let selected: Vec<&(&str, GenFn)> = if which == "all" {
         GENERATORS.iter().collect()
     } else {

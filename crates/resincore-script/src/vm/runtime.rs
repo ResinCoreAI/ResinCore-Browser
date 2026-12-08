@@ -235,6 +235,8 @@ pub struct Runtime {
     pub(crate) suspended: Option<Suspend>,
     /// The job queue (promise jobs).
     pub(crate) jobs: VecDeque<Job>,
+    /// The embedder's state, host functions, roots and wrapper table (`host.rs`).
+    pub(crate) host: super::host::HostSlot,
 }
 
 pub(crate) const MIN_GC_THRESHOLD: usize = 1 << 20;
@@ -314,6 +316,7 @@ impl Runtime {
             printed: Vec::new(),
             suspended: None,
             jobs: VecDeque::new(),
+            host: Default::default(),
         };
         super::realm::init(&mut rt);
         rt.collect_garbage();

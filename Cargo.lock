@@ -1413,6 +1413,15 @@ name = "resincore-url"
 version = "0.2.0-beta.1"
 
 [[package]]
+name = "resincore-webapi"
+version = "0.2.0-beta.1"
+dependencies = [
+ "resincore-common",
+ "resincore-dom",
+ "resincore-script",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"

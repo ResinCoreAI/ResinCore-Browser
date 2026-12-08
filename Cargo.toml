@@ -17,6 +17,7 @@ members = [
     "crates/resincore-gfx",
     "crates/resincore-render",
     "crates/resincore-script",
+    "crates/resincore-webapi",
     "crates/resincore-url",
     "crates/resincore-net",
     "crates/resincore-update",
@@ -60,6 +61,7 @@ resincore-paint = { path = "crates/resincore-paint" }
 resincore-gfx = { path = "crates/resincore-gfx" }
 resincore-render = { path = "crates/resincore-render" }
 resincore-script = { path = "crates/resincore-script" }
+resincore-webapi = { path = "crates/resincore-webapi" }
 resincore-ipc = { path = "crates/resincore-ipc" }
 resincore-platform = { path = "crates/resincore-platform" }
 resincore-sandbox = { path = "crates/resincore-sandbox" }
