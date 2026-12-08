@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="th"><head><meta charset="utf-8"><title>4 · Thai-first</title>
+<style>
+@font-face { font-family: 'Noto Sans'; src: url('../../../../crates/resincore-text/data/fonts/NotoSans-Regular.ttf'); }
+@font-face { font-family: 'Noto Sans Thai'; src: url('../../../../crates/resincore-text/data/fonts/NotoSansThai-Regular.ttf'); }
+@font-face { font-family: 'Sarabun'; src: url('../../../../crates/resincore-text/data/fonts/Sarabun-Regular.ttf'); }
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1280px; height: 800px; overflow: hidden; background: #888; }
+body { font-family: 'Noto Sans', 'Noto Sans Thai', sans-serif; font-size: 13px; color: #202124;
+       -webkit-font-smoothing: antialiased; }
+.win { position: relative; width: 1280px; height: 800px; display: flex; flex-direction: column; overflow: hidden; }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8;
+        stroke-linecap: round; stroke-linejoin: round; }
+.fav { width: 16px; height: 16px; border-radius: 4px; flex: none; color: #fff; font-size: 10px;
+       line-height: 16px; text-align: center; }
+.ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grow { flex: 1; min-width: 0; }
+/* Native Windows 11 caption, for mockups that keep the OS title bar. */
+.oscap { height: 32px; flex: none; display: flex; align-items: center; background: #EEF0F3;
+         font-size: 12px; color: #333; padding-left: 12px; gap: 8px; }
+.oscap .cb { width: 46px; height: 32px; display: flex; align-items: center; justify-content: center; }
+.oscap .cb svg { width: 10px; height: 10px; stroke-width: 1; }
+
+.pg { background: #fff; color: #1f2328; height: 100%; overflow: hidden; font-family: 'Noto Sans', 'Noto Sans Thai', sans-serif; }
+.pg .hero { background: #1F5E57; color: #fff; padding: 26px 40px 22px; }
+.pg .hero .kick { font-size: 12px; letter-spacing: .08em; opacity: .8; }
+.pg .hero h1 { font-weight: normal; font-size: 30px; line-height: 1.5; margin-top: 4px; }
+.pg .body { display: flex; gap: 28px; padding: 22px 40px; }
+.pg .col { flex: 1; min-width: 0; }
+.pg p { font-size: 15px; line-height: 1.75; margin-bottom: 12px; }
+.pg .en { color: #57606a; font-size: 14px; }
+.pg .tiles { display: flex; gap: 12px; margin-top: 6px; }
+.pg .tile { flex: 1; height: 120px; border-radius: 6px; }
+.pg .aside { width: 260px; flex: none; border-left: 1px solid #e5e7ea; padding-left: 24px; font-size: 14px; line-height: 1.9; }
+.pg .aside b { font-weight: normal; color: #1F5E57; }
+
+body { font-family: 'Sarabun', 'Noto Sans', sans-serif; }
+.strip { height: 48px; flex: none; background: #E9E4DC; display: flex; align-items: flex-end; padding-left: 10px; gap: 4px; }
+.tab { height: 40px; width: 232px; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 14px; font-size: 15px; color: #4b443b; border-radius: 10px 10px 0 0; line-height: 1.7; }
+.tab.on { background: #FFFDF8; color: #231f1a; }
+.tab.pin { width: 48px; justify-content: center; padding: 0; }
+.spin { width: 15px; height: 15px; border-radius: 8px; border: 2px solid #E6D4BC; border-top-color: #B5651D; flex: none; }
+.tab .x { color: #857c70; }
+.newt { width: 34px; height: 34px; margin-bottom: 3px; display: flex; align-items: center; justify-content: center; color: #4b443b; }
+.tb { height: 52px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px; background: #FFFDF8; border-bottom: 1px solid #E6DED2; }
+.btn { width: 36px; height: 36px; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #3b352e; }
+.btn svg { width: 18px; height: 18px; }
+.btn.off { color: #c9c0b3; }
+.addr { flex: 1; height: 38px; border-radius: 10px; background: #F3EEE6; border: 1px solid #E3D9CB; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 14px; font-size: 16px; margin: 0 6px; font-family: 'Sarabun', 'Noto Sans', sans-serif; }
+.addr .path { color: #8c8274; } .addr .lock { color: #4d7a35; }
+.addr .note { font-size: 12px; color: #8c8274; border-left: 1px solid #E3D9CB; padding-left: 10px; }
+.labbtn { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 44px; padding: 0 8px; color: #3b352e; font-size: 12.5px; line-height: 1.25; }
+.labbtn small { font-size: 10px; color: #8c8274; font-family: 'Noto Sans'; }
+.content { flex: 1; min-height: 0; }
+.content .pg, .content .pg p { font-family: 'Sarabun', 'Noto Sans', sans-serif; }
+.content .pg p { font-size: 17px; line-height: 1.8; }
+.content .pg .en { font-family: 'Noto Sans'; font-size: 14px; }
+.content .pg .hero h1 { font-size: 32px; line-height: 1.55; }
+.bar { height: 52px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 16px; background: #F6F1E9; border-top: 1px solid #E6DED2; font-size: 15px; }
+.two { display: flex; flex-direction: column; line-height: 1.35; }
+.two small { font-family: 'Noto Sans'; font-size: 11px; color: #8c8274; }
+.pb { height: 34px; padding: 0 16px; border-radius: 8px; background: #B5651D; color: #fff; display: flex; align-items: center; font-size: 15px; }
+.ghost { height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid #D9CDBC; display: flex; align-items: center; font-size: 15px; color: #4b443b; }
+.status { position: absolute; left: 0; bottom: 52px; background: #FFFDF8; border: 1px solid #E6DED2; border-left: 0; border-bottom: 0; border-radius: 0 8px 0 0; padding: 3px 12px; font-size: 13px; color: #5b5247; }
+</style></head>
+<body><div class="win"><div class="oscap"><span style="width:16px;height:16px;border-radius:4px;background:#C9782A"></span>
+<span class="grow ell">คู่มือเที่ยวตลาดน้ำอัมพวา — ResinCore</span>
+<span class="cb"><svg class="i" viewBox="0 0 24 24"><path d="M2 6h8"/></svg></span><span class="cb"><svg class="i" viewBox="0 0 24 24"><rect x="2" y="2" width="8" height="8"/></svg></span><span class="cb"><svg class="i" viewBox="0 0 24 24"><path d="M2 2l8 8M10 2l-8 8"/></svg></span></div>
+<div class="strip"><div class="tab pin"><span class="fav" style="background:#2F6FD6">M</span></div><div class="tab on"><span class="fav" style="background:#C9782A">T</span><span class="grow ell">คู่มือเที่ยวตลาดน้ำอัมพวา</span><span class="x"><svg class="i" viewBox="0 0 24 24" style="width:15px;height:15px"><path d="M7 7l10 10M17 7L7 17"/></svg></span></div><div class="tab"><span class="fav" style="background:#6B4C9A">R</span><span class="grow ell">ปุ่มกดญี่ปุ่น — คีย์บอร์ด</span><span class="x"><svg class="i" viewBox="0 0 24 24" style="width:15px;height:15px"><path d="M7 7l10 10M17 7L7 17"/></svg></span></div><div class="tab"><span class="spin"></span><span class="grow ell">สูตรต้มยำกุ้งน้ำข้น ก็ได้ไม่ยาก</span><span class="x"><svg class="i" viewBox="0 0 24 24" style="width:15px;height:15px"><path d="M7 7l10 10M17 7L7 17"/></svg></span></div><div class="tab"><span class="fav" style="background:#5F6368">H</span><span class="grow ell">ประวัติการเข้าชม</span><span class="x"><svg class="i" viewBox="0 0 24 24" style="width:15px;height:15px"><path d="M7 7l10 10M17 7L7 17"/></svg></span></div><div class="newt"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></div></div>
+<div class="tb"><span class="btn"><svg class="i" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></span><span class="btn off"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span><span class="btn"><svg class="i" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 4v4h-4"/></svg></span>
+<div class="addr"><span class="lock"><svg class="i" viewBox="0 0 24 24" style="width:15px;height:15px"><rect x="6" y="11" width="12" height="9" rx="1.5"/><path d="M9 11V8a3 3 0 0 1 6 0v3"/></svg></span><span class="grow ell">https://เที่ยวไทย.ตัวอย่าง.ไทย<span class="path">/อัมพวา/ตลาดน้ำ</span></span><span class="note">ปลอดภัย</span><span class="btn" style="color:#B5651D"><svg class="i" viewBox="0 0 24 24"><path d="M12 4l2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8z"/></svg></span></div>
+<span class="labbtn"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M6 4h12v16l-6-4-6 4z"/></svg>บุ๊กมาร์ก<small>Bookmarks</small></span>
+<span class="labbtn"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>ดาวน์โหลด<small>Downloads</small></span>
+<span class="btn"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r=".8"/><circle cx="12" cy="12" r=".8"/><circle cx="12" cy="18.5" r=".8"/></svg></span></div>
+<div class="content" style="position:relative"><div class="pg">
+<div class="hero"><div class="kick">TRAVEL.EXAMPLE · คู่มือเที่ยว</div>
+<h1>ตลาดน้ำอัมพวา: เที่ยวเย็นวันศุกร์ ชิมก๋วยเตี๋ยวเรือ</h1></div>
+<div class="body"><div class="col">
+<p>ตลาดน้ำอัมพวาเปิดเฉพาะวันศุกร์ถึงอาทิตย์ ช่วงบ่ายสามโมงถึงสองทุ่ม นั่งเรือชมหิ่งห้อยได้หลังพระอาทิตย์ตก ค่าเรือประมาณคนละ ๖๐ บาท ควรไปถึงก่อนห้าโมงเย็นเพื่อหาที่จอดรถ</p>
+<p class="en">Amphawa floating market opens Friday to Sunday afternoons. Firefly boat tours leave after sunset; arrive before 5 pm to find parking.</p>
+<div class="tiles"><div class="tile" style="background:#E3B866"></div><div class="tile" style="background:#7FB3A8"></div><div class="tile" style="background:#D97B5A"></div></div>
+</div><div class="aside"><b>ในหน้านี้</b><br>การเดินทาง · Getting there<br>ร้านอร่อย ๑๒ ร้าน<br>ล่องเรือชมหิ่งห้อย<br>ที่พักริมน้ำ · Homestays</div></div></div></div>
+<div class="status">กำลังโหลด สูตรต้มยำกุ้งน้ำข้น… ๗๐%</div>
+<div class="bar"><svg class="i" viewBox="0 0 24 24" style="width:20px;height:20px;color:#B5651D"><path d="M12 20V6M6 12l6-6 6 6"/></svg>
+<div class="two grow"><span>มีรุ่นใหม่ ๐.๔.๐ พร้อมติดตั้ง — ปิดแล้วเปิดใหม่เพื่ออัปเดต</span><small>ResinCore 0.4.0 is ready · restart to update · 7 ธ.ค. 2569</small></div>
+<span class="pb">เริ่มใหม่เดี๋ยวนี้</span><span class="ghost">ไว้ทีหลัง</span></div>
+</div></body></html>

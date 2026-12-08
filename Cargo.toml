@@ -7,6 +7,7 @@ members = [
     "crates/resincore-html",
     "crates/resincore-dump",
     "crates/resincore-inflate",
+    "crates/resincore-brotli",
     "crates/resincore-testutil",
     "crates/resincore-bench",
     "crates/resincore-css",
@@ -47,6 +48,7 @@ resincore-dom = { path = "crates/resincore-dom" }
 resincore-html = { path = "crates/resincore-html" }
 resincore-dump = { path = "crates/resincore-dump" }
 resincore-inflate = { path = "crates/resincore-inflate" }
+resincore-brotli = { path = "crates/resincore-brotli" }
 resincore-testutil = { path = "crates/resincore-testutil" }
 resincore-url = { path = "crates/resincore-url" }
 resincore-net = { path = "crates/resincore-net" }

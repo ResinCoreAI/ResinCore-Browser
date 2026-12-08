@@ -7,6 +7,8 @@ use resincore_ipc::renderer::{FromRenderer, ToRenderer};
 use resincore_ipc::types::{BuildId, CursorKind, InputEvent, RendererId};
 use resincore_render::PxRect;
 
+use crate::chrome::{CaptionStyle, Theme, WindowButton};
+
 /// Time in milliseconds on the browser's own monotonic clock (not `std::time::Instant`, so
 /// tests make it up).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -174,6 +176,35 @@ pub enum ShellEvent {
     /// The runtime measured the memory of every process (design §16.3): background tabs may
     /// be frozen or discarded.
     Memory(crate::lifecycle::MemoryReport),
+    /// The window's frame: who draws its controls, and whether it is maximised.
+    WindowState(WindowState),
+    /// The OS reports the pointer over one of the window buttons drawn in the chrome (or off
+    /// them): under Windows the maximise button belongs to the OS, for its snap layouts.
+    CaptionHover(Option<WindowButton>),
+    /// The pointer left the window.
+    PointerLeft,
+}
+
+/// The window's frame as the chrome must draw it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowState {
+    /// Who draws the window's controls.
+    pub caption: CaptionStyle,
+    /// The window is maximised.
+    pub maximized: bool,
+    /// Light or dark chrome (the system's setting).
+    pub theme: Theme,
+}
+
+/// Something only the window can do to itself, asked for by a click in the chrome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowOp {
+    /// Move the window with the pointer (the primary button is down on empty chrome).
+    Drag,
+    /// Minimise.
+    Minimize,
+    /// Maximise, or restore when maximised.
+    ToggleMaximize,
 }
 
 /// Everything the browser core asks of the outside world.
@@ -209,6 +240,8 @@ pub enum ShellEffect {
     ToNet(ToNet),
     /// The last tab closed or `Quit`: close the window.
     Exit,
+    /// Move, minimise, maximise or restore the window.
+    Window(WindowOp),
     /// A request for the embedder (update check, restart, open a folder).
     System(SystemRequest),
 }

@@ -25,12 +25,12 @@ use resincore_url::Url;
 
 use crate::address::{AddressBar, EditKey, Typed, classify};
 use crate::chrome::{
-    self, BAR_H, BarAction, BarItem, BarView, CHROME_H, ChromeView, Fonts, Hit, Layout, LineStyle,
-    PageAction, PageLine, PageView, TabView,
+    self, BAR_H, BarAction, BarItem, BarView, CHROME_H, CaptionRegions, CaptionStyle, ChromeView,
+    Fonts, Hit, Layout, LineStyle, PageAction, PageLine, PageView, TabView, WindowButton,
 };
 use crate::event::{
     Command, DamageRect, ImeEvent, Monotonic, ShellEffect, ShellEvent, Size, SystemRequest, TabId,
-    UiInput, UpdateStatus,
+    UiInput, UpdateStatus, WindowOp, WindowState,
 };
 use crate::history::SessionHistory;
 use crate::lifecycle::{FREEZE_AFTER_MS, MAX_COOKIE_SITES, MemoryPolicy, MemoryReport, Pressure};
@@ -395,6 +395,11 @@ struct NetRequest {
     too_large: bool,
     /// `FromNet::SiteCookies` of a document, until its response names the site.
     cookies: Option<bool>,
+    /// A CORS request (cross-origin web font): the requesting document's origin, which the
+    /// response must allow with `Access-Control-Allow-Origin`.
+    cors: Option<String>,
+    /// The response failed its CORS check: delivered as `Blocked`.
+    cors_blocked: bool,
 }
 
 /// Which field has the keyboard.
@@ -428,6 +433,10 @@ pub struct Browser {
     drag: Option<TabId>,
     capture: bool,
     pointer_in_content: bool,
+    /// The window's frame (who draws its controls, maximised).
+    window: WindowState,
+    /// The window button under the pointer.
+    caption_hover: Option<WindowButton>,
     /// `Copy`/`Cut` sent to a renderer and not yet answered with `SelectionText`.
     copies_pending: BTreeMap<RendererId, u32>,
     paste_target: Option<Focus>,
@@ -595,6 +604,20 @@ fn header<'h>(
         .map(|(_, v)| v.as_str())
 }
 
+/// The CORS check of a response without credentials (Fetch §4.9): a response from the
+/// requesting `origin` itself passes; otherwise `Access-Control-Allow-Origin` must be `*` or
+/// that origin.
+fn cors_allows(origin: &str, final_url: &str, allow: Option<&str>) -> bool {
+    if origin_of(final_url).as_str() == origin {
+        return true;
+    }
+    match allow.map(str::trim) {
+        Some("*") => true,
+        Some(a) => a == origin,
+        None => false,
+    }
+}
+
 /// Whether the renderer shows a document of MIME type `mime` (empty: it sniffs).
 fn renderable(mime: &str) -> bool {
     mime.is_empty()
@@ -680,6 +703,8 @@ impl Browser {
             drag: None,
             capture: false,
             pointer_in_content: false,
+            window: WindowState::default(),
+            caption_hover: None,
             copies_pending: BTreeMap::new(),
             paste_target: None,
             bad_messages: Vec::new(),
@@ -758,6 +783,9 @@ impl Browser {
                 ev,
                 ShellEvent::Resize(_)
                     | ShellEvent::Tick(_)
+                    | ShellEvent::WindowState(_)
+                    | ShellEvent::CaptionHover(_)
+                    | ShellEvent::PointerLeft
                     | ShellEvent::Input(
                         UiInput::PointerMove { .. }
                             | UiInput::KeyUp { .. }
@@ -875,6 +903,15 @@ impl Browser {
             ShellEvent::RendererGone(id) => self.renderer_gone(id),
             ShellEvent::NetRestarted => self.net_restarted(),
             ShellEvent::Memory(report) => self.on_memory(report),
+            ShellEvent::WindowState(w) => {
+                if self.window != w {
+                    self.window = w;
+                    self.caption_hover = None;
+                    self.redraw_all();
+                }
+            }
+            ShellEvent::CaptionHover(h) => self.set_caption_hover(h),
+            ShellEvent::PointerLeft => self.set_caption_hover(None),
         }
         self.after_event();
         std::mem::take(&mut self.out)
@@ -1081,7 +1118,8 @@ impl Browser {
         if self.prompt.is_some() {
             // The question box hangs below the toolbar.
             let pinned: Vec<bool> = self.tabs.iter().map(|t| t.pinned).collect();
-            let (b, _, _) = Layout::new(self.size.width, &pinned).prompt();
+            let (b, _, _) =
+                Layout::with_caption(self.size.width, &pinned, self.window.caption).prompt();
             r.height = r.height.max((b.y + b.height as i32).max(0) as u32);
         }
         if !self.suggestions.is_empty() {
@@ -1581,16 +1619,33 @@ impl Browser {
             ResourceKind::Image => Destination::Image,
             ResourceKind::Font => Destination::Font,
         };
+        let mut headers = BoundedVec::default();
+        let mut credentials = Credentials::Include;
+        if kind == ResourceKind::Font {
+            // Web fonts are CORS requests in `anonymous` mode (CSS Fonts 4 §4.8.2): cookies
+            // only same-origin, and a cross-origin response must allow the document's origin.
+            credentials = Credentials::SameOrigin;
+            let target_origin = origin_of(&target);
+            if target_origin.as_str() != site.as_str() {
+                let _ = headers.push((
+                    BoundedString::truncated("origin"),
+                    BoundedString::truncated(site.as_str()),
+                ));
+                if let Some(r) = self.net.get_mut(&net_req) {
+                    r.cors = Some(site.as_str().to_owned());
+                }
+            }
+        }
         self.out.push(ShellEffect::ToNet(ToNet::Fetch {
             req: net_req,
             url: BoundedString::truncated(&target),
             method: NetMethod::Get,
-            headers: BoundedVec::default(),
+            headers,
             body: None,
             destination,
             top_level_site: site.clone(),
             initiator_site: Some(site),
-            credentials: Credentials::Include,
+            credentials,
         }));
     }
 
@@ -1609,6 +1664,8 @@ impl Browser {
                 bytes: Vec::new(),
                 too_large: false,
                 cookies: None,
+                cors: None,
+                cors_blocked: false,
             },
         );
         req
@@ -1748,6 +1805,13 @@ impl Browser {
                     }
                     NetPurpose::Resource { .. } => {
                         if let Some(r) = self.net.get_mut(&req) {
+                            if let Some(origin) = r.cors.as_deref() {
+                                r.cors_blocked = !cors_allows(
+                                    origin,
+                                    final_url.as_deref().unwrap_or(""),
+                                    header(headers.as_slice(), "access-control-allow-origin"),
+                                );
+                            }
                             r.meta = Some(meta);
                         }
                     }
@@ -2154,6 +2218,10 @@ impl Browser {
             return;
         };
         c.outstanding = c.outstanding.saturating_sub(1);
+        if r.cors_blocked {
+            let error = ResourceError::Blocked;
+            return self.send_renderer(renderer, ToRenderer::ResourceFailed { req, error });
+        }
         let msg = match (r.meta, r.too_large) {
             (Some(meta), false) => {
                 let bytes = if r.bytes.len() <= resincore_ipc::MAX_INLINE_BYTES {
@@ -3064,7 +3132,39 @@ impl Browser {
 
     fn layout(&self) -> (Layout, Vec<bool>) {
         let pinned: Vec<bool> = self.tabs.iter().map(|t| t.pinned).collect();
-        (Layout::new(self.size.width, &pinned), pinned)
+        (
+            Layout::with_caption(self.size.width, &pinned, self.window.caption),
+            pinned,
+        )
+    }
+
+    /// Light the window button under the pointer (`None`: none).
+    fn set_caption_hover(&mut self, h: Option<WindowButton>) {
+        if self.caption_hover != h {
+            self.caption_hover = h;
+            let r = PxRect::new(0, 0, self.size.width, chrome::TOOLBAR_H);
+            self.out.push(ShellEffect::Redraw(r));
+        }
+    }
+
+    /// The window's header for the OS (Windows hit testing, design of the custom caption): the
+    /// chrome rows, the parts in them that take clicks (tabs, buttons, the address field, and
+    /// the question box or suggestions while they hang over the strip), and the window
+    /// buttons. Everything else in the header moves the window.
+    pub fn caption_regions(&self) -> CaptionRegions {
+        let (layout, _) = self.layout();
+        let mut controls = layout.controls();
+        if self.prompt.is_some() {
+            controls.push(layout.prompt().0);
+        }
+        if self.suggestions_shown() {
+            controls.extend(layout.suggestion_rows(self.suggestions.len()));
+        }
+        CaptionRegions {
+            header: PxRect::new(0, 0, self.size.width, CHROME_H),
+            controls,
+            buttons: layout.window_buttons,
+        }
     }
 
     /// `pos` translated from window to the page's viewport.
@@ -3205,7 +3305,31 @@ impl Browser {
                     Hit::Star => self.command(Command::ToggleBookmark),
                     Hit::PromptOpen => self.command(Command::AcceptPrompt),
                     Hit::PromptCancel => self.command(Command::DismissPrompt),
-                    Hit::Prompt | Hit::Chrome => {}
+                    Hit::Minimize if button == MouseButton::Primary => {
+                        self.out.push(ShellEffect::Window(WindowOp::Minimize));
+                    }
+                    Hit::Maximize if button == MouseButton::Primary => {
+                        self.out.push(ShellEffect::Window(WindowOp::ToggleMaximize));
+                    }
+                    Hit::CloseWindow if button == MouseButton::Primary => {
+                        self.command(Command::Quit);
+                    }
+                    Hit::Caption
+                        if button == MouseButton::Primary
+                            && self.window.caption != CaptionStyle::Native =>
+                    {
+                        let op = if click_count >= 2 {
+                            WindowOp::ToggleMaximize
+                        } else {
+                            WindowOp::Drag
+                        };
+                        self.out.push(ShellEffect::Window(op));
+                    }
+                    Hit::Prompt
+                    | Hit::Caption
+                    | Hit::Minimize
+                    | Hit::Maximize
+                    | Hit::CloseWindow => {}
                 }
             }
             InputEvent::PointerMove { pos, buttons, mods } => {
@@ -3221,6 +3345,10 @@ impl Browser {
                     self.drag = None;
                 }
                 let in_content = y >= CHROME_H as i32;
+                if !self.capture {
+                    let (layout, _) = self.layout();
+                    self.set_caption_hover(layout.window_button(x, y));
+                }
                 if self.capture || in_content {
                     self.pointer_in_content = true;
                     let p = self.to_page(pos);
@@ -4154,7 +4282,7 @@ impl Browser {
             for (bar, r) in self.bars.iter().zip(rects) {
                 let vis = intersect(intersect(r, area), content);
                 if !is_empty(vis) {
-                    chrome::draw_bar(out, r, bar, &mut self.fonts, vis);
+                    chrome::draw_bar(out, r, bar, &mut self.fonts, vis, self.window.theme);
                 }
             }
         }
@@ -4192,6 +4320,10 @@ impl Browser {
             suggestions: &suggestions,
             suggestion_selected: self.suggestion,
             now: self.now.0,
+            caption: self.window.caption,
+            maximized: self.window.maximized,
+            hover: self.caption_hover,
+            theme: self.window.theme,
         };
         chrome::draw_chrome(out, &view, &mut self.fonts, clip);
     }
@@ -4201,7 +4333,7 @@ impl Browser {
             return;
         };
         if let Some(p) = &self.page {
-            chrome::draw_page(out, content, p, &mut self.fonts, area);
+            chrome::draw_page(out, content, p, &mut self.fonts, area, self.window.theme);
             return;
         }
         out.fill_rect_px(
@@ -4270,5 +4402,18 @@ mod tests {
         assert_eq!(over(0xFF12_3456, 0), 0xFF12_3456);
         // 50% white over black.
         assert_eq!(over(0xFF00_0000, 0x8080_8080), 0xFF80_8080);
+    }
+
+    #[test]
+    fn web_font_cors() {
+        let page = origin_of("https://a.example/index.html");
+        let page = page.as_str();
+        let font = "https://fonts.example/f.woff2";
+        assert!(cors_allows(page, font, Some("*")));
+        assert!(cors_allows(page, font, Some(" https://a.example ")));
+        assert!(!cors_allows(page, font, Some("https://b.example")));
+        assert!(!cors_allows(page, font, None));
+        // Redirected back to the page's own origin: no header needed.
+        assert!(cors_allows(page, "https://a.example/f.woff2", None));
     }
 }

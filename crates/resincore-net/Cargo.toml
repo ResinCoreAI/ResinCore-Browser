@@ -11,6 +11,7 @@ publish.workspace = true
 
 [dependencies]
 resincore-inflate.workspace = true
+resincore-brotli.workspace = true
 resincore-url.workspace = true
 resincore-ipc.workspace = true
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }

@@ -29,6 +29,7 @@ use std::sync::Arc;
 
 use resincore_gfx::Canvas;
 use resincore_ipc::renderer::ResourceError;
+use resincore_ipc::types::ResourceKind;
 use resincore_render::{LoadOptions, Page, PageOutput, ResourceLoader, Viewport};
 use resincore_text::FontSet;
 
@@ -241,9 +242,15 @@ fn load_images(root: &Path, path: &Path, page: &mut Page) -> Vec<String> {
     let rel = rel.to_string_lossy().replace('\\', "/");
     page.set_image_base_url(&format!("{ORIGIN}{rel}"));
     for out in page.pending_resources() {
-        let PageOutput::RequestResource { req, url, .. } = out else {
+        let PageOutput::RequestResource { req, url, kind } = out else {
             continue;
         };
+        if kind == ResourceKind::Font {
+            // `support/ahem.css` names `/fonts/Ahem.ttf` in `@font-face`; the page's font set
+            // already has Ahem (as WPT expects it installed), so the web copy is not served.
+            page.resource_arrived(req, Err(ResourceError::Network));
+            continue;
+        }
         let bytes = url
             .strip_prefix(ORIGIN)
             .and_then(|p| resolve(root, root, &format!("/{p}")))
