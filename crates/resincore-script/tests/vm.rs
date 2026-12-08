@@ -203,10 +203,7 @@ fn functions_and_closures() {
             "var ev2 = 1; (function() { var ev2 = 2; return (0, eval)('ev2') })()",
             "1",
         ),
-        (
-            "function* g() {} g()",
-            "throws TypeError: generators and async functions are not supported yet",
-        ),
+        ("function* g() {} typeof g().next", "function"),
         (
             "function r(n) { return n == 0 ? 0 : 1 + r(n - 1) } r(5000)",
             "5000",

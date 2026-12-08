@@ -285,21 +285,7 @@ fn run_one(h: &Harness, src: &str, meta: &Meta) -> Option<String> {
 /// Features the engine does not implement yet: a failing test that uses one gets that as its
 /// reason in the expectations file.
 const MISSING_FEATURES: &[&str] = &[
-    "generators",
-    "async-functions",
-    "async-iteration",
     "BigInt",
-    "Proxy",
-    "Reflect",
-    "Reflect.construct",
-    "Reflect.setPrototypeOf",
-    "Promise",
-    "Promise.allSettled",
-    "Promise.prototype.finally",
-    "Map",
-    "Set",
-    "WeakMap",
-    "WeakSet",
     "TypedArray",
     "ArrayBuffer",
     "DataView",
@@ -330,9 +316,6 @@ const MISSING_FEATURES: &[&str] = &[
 fn classify(meta: &Meta, failure: &str) -> String {
     if meta.has_flag("module") {
         return "modules are not implemented".into();
-    }
-    if meta.has_flag("async") {
-        return "async tests need Promise and the job queue (WP-B1)".into();
     }
     for f in &meta.features {
         if MISSING_FEATURES.contains(&f.as_str()) && f != "globalThis" {

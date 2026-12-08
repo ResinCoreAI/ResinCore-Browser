@@ -80,3 +80,17 @@ checkout with `core.autocrlf` would turn LF into CRLF). Run by
 
 The whole directory is now 10,677,670 bytes (10.2 MiB) without `MANIFEST.sha256`, over the phase-2 ~8 MiB figure: ADR 0023 allows ~4 MiB per
 builtin work package and asks for a review past ~20 MiB.
+
+## Runtime additions (phase 4, WP-B1; ADR 0023)
+
+Same upstream commit, same byte-exact `git archive` source and selection steps 2 and 4 as the
+WP-VM1 additions.
+
+- `test/built-ins/**`: 1,754 files, 1,613,639 bytes, every in-scope file (no sampling) of the
+  directories WP-B1 implements: `Promise`, `Map`, `Set`, `WeakMap`, `WeakSet`,
+  `MapIteratorPrototype`, `SetIteratorPrototype`, `Reflect`, `Proxy`, `GeneratorPrototype`,
+  `GeneratorFunction`, `AsyncGeneratorPrototype`, `AsyncGeneratorFunction`, `AsyncFunction`,
+  `AsyncFromSyncIteratorPrototype`, `AsyncIteratorPrototype`. None was excluded by size, path
+  length or banned words.
+- `harness/promiseHelper.js` (2,411 bytes), named by `includes:` of the new files; every other
+  harness file they name was already vendored.
