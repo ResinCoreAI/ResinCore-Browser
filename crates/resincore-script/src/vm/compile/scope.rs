@@ -648,10 +648,6 @@ impl Builder<'_> {
                 });
             }
         }
-        if f.flags.contains(FnFlags::ASYNC) || f.flags.contains(FnFlags::GENERATOR) {
-            // Not compiled until WP-B1: nothing inside is analysed.
-            return;
-        }
         let arrow = f.flags.contains(FnFlags::ARROW);
         let parent = self.func;
         let strict = f.flags.contains(FnFlags::STRICT) || self.strict();

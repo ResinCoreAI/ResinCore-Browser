@@ -1,7 +1,7 @@
 //! Mark-sweep collector (phase-4 design §7): precise, stop-the-world, non-moving, iterative.
 
-use super::heap::{Env, ObjClass, PropKey, Slot};
-use super::runtime::{MIN_GC_THRESHOLD, Runtime};
+use super::heap::{Env, Handler, ObjClass, PropKey, Reaction, SavedFrame, Slot};
+use super::runtime::{Job, MIN_GC_THRESHOLD, Runtime};
 use super::value::{CodeRef, EnvRef, Kind, Value};
 
 #[derive(Clone, Copy)]
@@ -46,6 +46,40 @@ impl Marker {
     fn code(&mut self, c: CodeRef) {
         self.work.push(Cell::Code(c.0));
     }
+
+    fn saved(&mut self, f: &SavedFrame) {
+        self.code(f.code);
+        self.env(f.env);
+        for &v in &f.regs {
+            self.value(v);
+        }
+        self.value(f.this);
+        self.value(f.new_target);
+        self.value(f.callee);
+    }
+
+    fn reaction(&mut self, r: &Reaction) {
+        if let Some(c) = r.cap {
+            self.value(c.promise);
+            self.value(c.resolve);
+            self.value(c.reject);
+        }
+        match r.handler {
+            Handler::Js(v) => self.value(v),
+            Handler::Await(o) | Handler::AsyncGenReturn(o) => self.work.push(Cell::Obj(o.0)),
+            Handler::Unwrap(_) => {}
+        }
+    }
+}
+
+fn is_marked(heap: &super::heap::Heap, v: Value) -> bool {
+    let get = |marks: &Vec<bool>, i: u32| marks.get(i as usize).copied().unwrap_or(false);
+    match v.kind() {
+        Kind::Object(o) => get(&heap.objects.marks, o.0),
+        Kind::String(s) => get(&heap.strings.marks, s.0),
+        Kind::Symbol(s) => get(&heap.symbols.marks, s.0),
+        _ => true,
+    }
 }
 
 /// Collect garbage.
@@ -64,6 +98,26 @@ pub(crate) fn collect(rt: &mut Runtime) {
         m.value(f.this);
         m.value(f.new_target);
         m.value(f.callee);
+        if let Some(g) = f.owner {
+            m.work.push(Cell::Obj(g.0));
+        }
+    }
+    for job in &rt.jobs {
+        match job {
+            Job::Reaction { reaction, arg, .. } => {
+                m.reaction(reaction);
+                m.value(*arg);
+            }
+            Job::Thenable {
+                promise,
+                thenable,
+                then,
+            } => {
+                m.work.push(Cell::Obj(promise.0));
+                m.value(*thenable);
+                m.value(*then);
+            }
+        }
     }
     for s in rt.names.all_strings() {
         m.work.push(Cell::Str(s.0));
@@ -89,154 +143,238 @@ pub(crate) fn collect(rt: &mut Runtime) {
     heap.symbols.marks.iter_mut().for_each(|b| *b = false);
     heap.envs.marks.iter_mut().for_each(|b| *b = false);
     heap.codes.marks.iter_mut().for_each(|b| *b = false);
-    // Mark.
-    while let Some(c) = m.work.pop() {
-        match c {
-            Cell::Str(i) => {
-                if let Some(b) = heap.strings.marks.get_mut(i as usize) {
+    // Mark, then mark WeakMap values whose keys are reachable until nothing changes
+    // (ephemerons).
+    let mut weakmaps: Vec<u32> = Vec::new();
+    loop {
+        while let Some(c) = m.work.pop() {
+            match c {
+                Cell::Str(i) => {
+                    if let Some(b) = heap.strings.marks.get_mut(i as usize) {
+                        *b = true;
+                    }
+                }
+                Cell::Sym(i) => {
+                    let Some(b) = heap.symbols.marks.get_mut(i as usize) else {
+                        continue;
+                    };
+                    if *b {
+                        continue;
+                    }
                     *b = true;
+                    if let Some(s) = heap.symbols.get(i) {
+                        m.value(s.description);
+                    }
+                }
+                Cell::Code(i) => {
+                    let Some(b) = heap.codes.marks.get_mut(i as usize) else {
+                        continue;
+                    };
+                    if *b {
+                        continue;
+                    }
+                    *b = true;
+                    if let Some(c) = heap.codes.get(i) {
+                        for &v in &c.consts {
+                            m.value(v);
+                        }
+                        for &v in &c.template_cache {
+                            m.value(v);
+                        }
+                        for &ch in &c.children {
+                            m.code(ch);
+                        }
+                        m.value(c.name);
+                        for sd in &c.scopes {
+                            for s in &sd.slots {
+                                m.work.push(Cell::Str(s.name.0));
+                            }
+                        }
+                    }
+                }
+                Cell::Env(i) => {
+                    let Some(b) = heap.envs.marks.get_mut(i as usize) else {
+                        continue;
+                    };
+                    if *b {
+                        continue;
+                    }
+                    *b = true;
+                    match heap.envs.get(i) {
+                        Some(Env::Decl {
+                            parent,
+                            slots,
+                            desc,
+                            extra,
+                        }) => {
+                            m.env(*parent);
+                            for &v in slots {
+                                m.value(v);
+                            }
+                            if let Some(d) = desc {
+                                m.code(d.code);
+                            }
+                            for (n, v) in extra {
+                                m.work.push(Cell::Str(n.0));
+                                m.value(*v);
+                            }
+                        }
+                        Some(Env::Object { parent, obj, .. }) => {
+                            m.env(*parent);
+                            m.work.push(Cell::Obj(obj.0));
+                        }
+                        None => {}
+                    }
+                }
+                Cell::Obj(i) => {
+                    let Some(b) = heap.objects.marks.get_mut(i as usize) else {
+                        continue;
+                    };
+                    if *b {
+                        continue;
+                    }
+                    *b = true;
+                    let Some(o) = heap.objects.get(i) else {
+                        continue;
+                    };
+                    if let Some(p) = o.proto {
+                        m.work.push(Cell::Obj(p.0));
+                    }
+                    for (k, p) in &o.props.entries {
+                        m.key(*k);
+                        match p.slot {
+                            Slot::Data(v) => m.value(v),
+                            Slot::Accessor(g, s) => {
+                                m.value(g);
+                                m.value(s);
+                            }
+                        }
+                    }
+                    match &o.class {
+                        ObjClass::Array { dense, .. } => {
+                            for &v in dense {
+                                m.value(v);
+                            }
+                        }
+                        ObjClass::Closure(c) => {
+                            m.code(c.code);
+                            m.env(c.env);
+                            if let Some(h) = c.home {
+                                m.work.push(Cell::Obj(h.0));
+                            }
+                            m.value(c.this_value);
+                        }
+                        ObjClass::Native(n) => m.value(n.data),
+                        ObjClass::Bound { target, this, args } => {
+                            m.work.push(Cell::Obj(target.0));
+                            m.value(*this);
+                            for &v in args.iter() {
+                                m.value(v);
+                            }
+                        }
+                        ObjClass::String(s) => m.work.push(Cell::Str(s.0)),
+                        ObjClass::Symbol(s) => m.work.push(Cell::Sym(s.0)),
+                        ObjClass::ArrayIter { target, .. } => m.value(*target),
+                        ObjClass::StringIter { s, .. } => m.work.push(Cell::Str(s.0)),
+                        ObjClass::ForIn { keys, obj, .. } => {
+                            for &v in keys {
+                                m.value(v);
+                            }
+                            m.value(*obj);
+                        }
+                        ObjClass::RegExp { source, flags } => {
+                            m.work.push(Cell::Str(source.0));
+                            m.work.push(Cell::Str(flags.0));
+                        }
+                        ObjClass::Generator(d) => {
+                            if let Some(f) = &d.frame {
+                                m.saved(f);
+                            }
+                            for r in &d.queue {
+                                m.value(r.value);
+                                m.work.push(Cell::Obj(r.promise.0));
+                            }
+                        }
+                        ObjClass::AsyncFn { frame, promise } => {
+                            if let Some(f) = frame {
+                                m.saved(f);
+                            }
+                            m.work.push(Cell::Obj(promise.0));
+                        }
+                        ObjClass::Promise(d) => {
+                            m.value(d.result);
+                            for r in d.fulfill.iter().chain(d.reject.iter()) {
+                                m.reaction(r);
+                            }
+                        }
+                        ObjClass::Record(items) => {
+                            for &v in items {
+                                m.value(v);
+                            }
+                        }
+                        ObjClass::AsyncFromSyncIter { iter, next } => {
+                            m.value(*iter);
+                            m.value(*next);
+                        }
+                        ObjClass::Map(d) | ObjClass::Set(d) => {
+                            for (k, v) in d.entries.iter().flatten() {
+                                m.value(*k);
+                                m.value(*v);
+                            }
+                        }
+                        ObjClass::WeakMap(_) => weakmaps.push(i),
+                        ObjClass::Proxy {
+                            target, handler, ..
+                        } => {
+                            for x in [target, handler].into_iter().flatten() {
+                                m.work.push(Cell::Obj(x.0));
+                            }
+                        }
+                        ObjClass::MapIter { map, .. } => {
+                            if let Some(mp) = map {
+                                m.work.push(Cell::Obj(mp.0));
+                            }
+                        }
+                        ObjClass::Ordinary
+                        | ObjClass::WeakSet(_)
+                        | ObjClass::Error
+                        | ObjClass::Boolean(_)
+                        | ObjClass::Number(_)
+                        | ObjClass::Arguments { env: None, .. } => {}
+                        ObjClass::Arguments { env: Some(e), .. } => m.work.push(Cell::Env(e.0)),
+                    }
                 }
             }
-            Cell::Sym(i) => {
-                let Some(b) = heap.symbols.marks.get_mut(i as usize) else {
-                    continue;
-                };
-                if *b {
-                    continue;
-                }
-                *b = true;
-                if let Some(s) = heap.symbols.get(i) {
-                    m.value(s.description);
-                }
-            }
-            Cell::Code(i) => {
-                let Some(b) = heap.codes.marks.get_mut(i as usize) else {
-                    continue;
-                };
-                if *b {
-                    continue;
-                }
-                *b = true;
-                if let Some(c) = heap.codes.get(i) {
-                    for &v in &c.consts {
+        }
+        let mut more = false;
+        for &w in &weakmaps {
+            if let Some(ObjClass::WeakMap(t)) = heap.objects.get(w).map(|o| &o.class) {
+                for (&k, &v) in t.iter() {
+                    if heap.objects.marks.get(k as usize).copied().unwrap_or(false)
+                        && !is_marked(heap, v)
+                    {
                         m.value(v);
-                    }
-                    for &v in &c.template_cache {
-                        m.value(v);
-                    }
-                    for &ch in &c.children {
-                        m.code(ch);
-                    }
-                    m.value(c.name);
-                    for sd in &c.scopes {
-                        for s in &sd.slots {
-                            m.work.push(Cell::Str(s.name.0));
-                        }
+                        more = true;
                     }
                 }
             }
-            Cell::Env(i) => {
-                let Some(b) = heap.envs.marks.get_mut(i as usize) else {
-                    continue;
-                };
-                if *b {
-                    continue;
-                }
-                *b = true;
-                match heap.envs.get(i) {
-                    Some(Env::Decl {
-                        parent,
-                        slots,
-                        desc,
-                        extra,
-                    }) => {
-                        m.env(*parent);
-                        for &v in slots {
-                            m.value(v);
-                        }
-                        if let Some(d) = desc {
-                            m.code(d.code);
-                        }
-                        for (n, v) in extra {
-                            m.work.push(Cell::Str(n.0));
-                            m.value(*v);
-                        }
-                    }
-                    Some(Env::Object { parent, obj, .. }) => {
-                        m.env(*parent);
-                        m.work.push(Cell::Obj(obj.0));
-                    }
-                    None => {}
-                }
-            }
-            Cell::Obj(i) => {
-                let Some(b) = heap.objects.marks.get_mut(i as usize) else {
-                    continue;
-                };
-                if *b {
-                    continue;
-                }
-                *b = true;
-                let Some(o) = heap.objects.get(i) else {
-                    continue;
-                };
-                if let Some(p) = o.proto {
-                    m.work.push(Cell::Obj(p.0));
-                }
-                for (k, p) in &o.props.entries {
-                    m.key(*k);
-                    match p.slot {
-                        Slot::Data(v) => m.value(v),
-                        Slot::Accessor(g, s) => {
-                            m.value(g);
-                            m.value(s);
-                        }
-                    }
-                }
-                match &o.class {
-                    ObjClass::Array { dense, .. } => {
-                        for &v in dense {
-                            m.value(v);
-                        }
-                    }
-                    ObjClass::Closure(c) => {
-                        m.code(c.code);
-                        m.env(c.env);
-                        if let Some(h) = c.home {
-                            m.work.push(Cell::Obj(h.0));
-                        }
-                        m.value(c.this_value);
-                    }
-                    ObjClass::Native(n) => m.value(n.data),
-                    ObjClass::Bound { target, this, args } => {
-                        m.work.push(Cell::Obj(target.0));
-                        m.value(*this);
-                        for &v in args.iter() {
-                            m.value(v);
-                        }
-                    }
-                    ObjClass::String(s) => m.work.push(Cell::Str(s.0)),
-                    ObjClass::Symbol(s) => m.work.push(Cell::Sym(s.0)),
-                    ObjClass::ArrayIter { target, .. } => m.value(*target),
-                    ObjClass::StringIter { s, .. } => m.work.push(Cell::Str(s.0)),
-                    ObjClass::ForIn { keys, obj, .. } => {
-                        for &v in keys {
-                            m.value(v);
-                        }
-                        m.value(*obj);
-                    }
-                    ObjClass::RegExp { source, flags } => {
-                        m.work.push(Cell::Str(source.0));
-                        m.work.push(Cell::Str(flags.0));
-                    }
-                    ObjClass::Ordinary
-                    | ObjClass::Error
-                    | ObjClass::Boolean(_)
-                    | ObjClass::Number(_)
-                    | ObjClass::Arguments { env: None, .. } => {}
-                    ObjClass::Arguments { env: Some(e), .. } => m.work.push(Cell::Env(e.0)),
-                }
-            }
+        }
+        if !more {
+            break;
+        }
+    }
+    // Weak references: drop entries for unreachable keys and dead iterators.
+    let omarks = heap.objects.marks.clone();
+    let live = |k: u32| omarks.get(k as usize).copied().unwrap_or(false);
+    for i in 0..heap.objects.slots.len() as u32 {
+        if !live(i) {
+            continue;
+        }
+        match heap.objects.get_mut(i).map(|o| &mut o.class) {
+            Some(ObjClass::WeakMap(t)) => t.retain(|&k, _| live(k)),
+            Some(ObjClass::WeakSet(t)) => t.retain(|&k| live(k)),
+            Some(ObjClass::Map(d) | ObjClass::Set(d)) => d.iters.retain(|it| live(it.0)),
+            _ => {}
         }
     }
     // Sweep.
@@ -247,9 +385,13 @@ pub(crate) fn collect(rt: &mut Runtime) {
             if let Some(o) = heap.objects.get(i as u32) {
                 bytes += super::heap::OBJECT_BYTES
                     + o.props.entries.capacity() * super::heap::PROP_BYTES;
-                if let ObjClass::Array { dense, .. } = &o.class {
-                    bytes += dense.capacity() * 8;
-                }
+                bytes += match &o.class {
+                    ObjClass::Array { dense, .. } => dense.capacity() * 8,
+                    ObjClass::Map(d) | ObjClass::Set(d) => d.approx_bytes(),
+                    ObjClass::WeakMap(t) => t.capacity() * 24,
+                    ObjClass::WeakSet(t) => t.capacity() * 8,
+                    _ => 0,
+                };
             }
         } else {
             heap.objects.release(i as u32);

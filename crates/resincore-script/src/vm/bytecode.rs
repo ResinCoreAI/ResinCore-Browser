@@ -436,6 +436,75 @@ pub(crate) enum Op {
     },
 
     Debugger,
+
+    /// Generator start: after the parameters and declarations, create the generator object,
+    /// suspend this frame into it and return the object to the caller.
+    InitialYield,
+    /// Suspend a generator, producing `src` (`raw`: an iterator result passed through by
+    /// `yield*`). On resumption the sent value is in `dst` and the resumption kind
+    /// (`RESUME_*`) in `dst + 1`.
+    Yield {
+        dst: Reg,
+        src: Reg,
+        raw: bool,
+    },
+    /// `await src`: the fulfilled value lands in `dst`; a rejection is thrown here.
+    Await {
+        dst: Reg,
+        src: Reg,
+    },
+    /// After a `Yield` (kind in `val + 1`): `next` jumps to `to`; `throw` throws `val`, or
+    /// jumps to `to` when `!throws`; `return` falls through (to the return path).
+    ResumeJump {
+        val: Reg,
+        to: u32,
+        throws: bool,
+    },
+    /// `GetIterator(src, async)` into `dst` and its `next` method into `dst + 1`.
+    GetAsyncIter {
+        dst: Reg,
+        src: Reg,
+    },
+    /// TypeError unless `src` is an object (iterator results).
+    CheckObject {
+        src: Reg,
+    },
+    /// One step of `yield*`: call `next`, `throw` or `return` (by the resumption kind in
+    /// `val + 1`) of the iterator in `iter`/`iter + 1` with `val`; the result goes to `dst`,
+    /// or a jump to `to` when a `return` resumption finds no `return` method.
+    DelegateCall {
+        dst: Reg,
+        iter: Reg,
+        val: Reg,
+        to: u32,
+    },
+    /// Start of `AsyncIteratorClose`: the result of `iter.return()` in `dst`, or a jump to
+    /// `to` when there is no `return` method.
+    AsyncIterClose {
+        dst: Reg,
+        iter: Reg,
+        to: u32,
+    },
+}
+
+/// Resumption kinds of a suspended generator.
+pub(crate) const RESUME_NEXT: i32 = 0;
+pub(crate) const RESUME_THROW: i32 = 1;
+pub(crate) const RESUME_RETURN: i32 = 2;
+
+/// Whether a function body runs to completion, suspends at `yield`, at `await`, or both.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Flavor {
+    Normal,
+    Generator,
+    Async,
+    AsyncGenerator,
+}
+
+impl Flavor {
+    pub(crate) fn is_generator(self) -> bool {
+        matches!(self, Flavor::Generator | Flavor::AsyncGenerator)
+    }
 }
 
 /// One entry of the exception table: a throw in `[start, end)` jumps to `target` with the
@@ -461,7 +530,7 @@ pub(crate) enum CodeKind {
     Setter,
     ClassBase,
     ClassDerived,
-    /// Generator or async body: compiled, but calling it throws until WP-B1.
+    /// A body that could not be compiled (calling it throws).
     Unsupported,
 }
 
@@ -516,6 +585,7 @@ pub(crate) struct Code {
     pub(crate) length: u16,
     pub(crate) name: Value,
     pub(crate) kind: CodeKind,
+    pub(crate) flavor: Flavor,
     pub(crate) strict: bool,
     /// The frame keeps a copy of every argument (for `arguments` and rest parameters).
     pub(crate) keeps_args: bool,

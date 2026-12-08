@@ -5,7 +5,9 @@
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
-use super::bytecode::{BinOp, CodeKind, ErrKind, Op, Reg, UnOp};
+use super::bytecode::{
+    BinOp, CodeKind, ErrKind, Flavor, Op, RESUME_RETURN, RESUME_THROW, Reg, UnOp,
+};
 use super::heap::{CONFIGURABLE, Closure, Env, ObjClass, Prop, PropKey, Slot, WC, WEC, WRITABLE};
 use super::object::Desc;
 use super::ops::ErrorType;
@@ -44,6 +46,19 @@ pub(crate) struct Frame {
     pub(crate) entry: bool,
     pub(crate) kind: CodeKind,
     pub(crate) strict: bool,
+    pub(crate) flavor: Flavor,
+    /// The generator / async function state object this activation belongs to.
+    pub(crate) owner: Option<ObjRef>,
+}
+
+/// How an exception left the frames of a run.
+pub(crate) enum Unwound {
+    /// A handler in a frame of this run takes it.
+    Handled,
+    /// It escapes the run (the entry frame was popped).
+    Escaped,
+    /// The entry frame was an async function: its promise is the run's result.
+    Returned(Value),
 }
 
 impl Runtime {
@@ -94,6 +109,7 @@ impl Runtime {
             Ok(None) => self.run(),
             Err(e) => Err(e),
         };
+        self.suspended = None;
         self.native_depth -= 1;
         self.stack.truncate(at);
         r.map(|v| self.root(v))
@@ -121,6 +137,7 @@ impl Runtime {
             Ok(None) => self.run(),
             Err(e) => Err(e),
         };
+        self.suspended = None;
         self.native_depth -= 1;
         self.stack.truncate(at);
         r.map(|v| self.root(v))
@@ -178,18 +195,17 @@ impl Runtime {
                     let nparams = code.nparams as usize;
                     let keeps = code.keeps_args;
                     let strict = code.strict;
+                    let flavor = code.flavor;
                     let ops = code.ops.clone();
                     if kind == CodeKind::Unsupported {
-                        return Err(
-                            self.type_error("generators and async functions are not supported yet")
-                        );
+                        return Err(self.type_error("this function could not be compiled"));
                     }
                     if !construct && kind.is_class() {
                         return Err(
                             self.type_error("Class constructor cannot be invoked without 'new'")
                         );
                     }
-                    if construct && !kind.is_constructor() {
+                    if construct && (!kind.is_constructor() || flavor != Flavor::Normal) {
                         return Err(self.type_error("not a constructor"));
                     }
                     if self.frames.len() >= self.limits.max_frames {
@@ -227,6 +243,12 @@ impl Runtime {
                             *slot = v;
                         }
                     }
+                    // An async function's promise exists before its parameters are bound.
+                    let owner = if flavor == Flavor::Async {
+                        Some(self.new_async_state())
+                    } else {
+                        None
+                    };
                     let copy_at = self.stack.len();
                     if keeps {
                         for i in 0..argc {
@@ -256,6 +278,8 @@ impl Runtime {
                         entry,
                         kind,
                         strict,
+                        flavor,
+                        owner,
                     });
                     return Ok(None);
                 }
@@ -305,10 +329,43 @@ impl Runtime {
                     this = bthis;
                     f = Value::object(target);
                 }
+                ObjClass::Proxy { callable, ctor, .. } => {
+                    let (callable, is_ctor) = (*callable, *ctor);
+                    if construct && !is_ctor {
+                        return Err(self.type_error("not a constructor"));
+                    }
+                    if !construct && !callable {
+                        return Err(self.not_callable(f));
+                    }
+                    return self
+                        .call_proxy_from_stack(o, this, args_at, argc, new_target, construct)
+                        .map(Some);
+                }
                 _ => return Err(self.not_callable(f)),
             }
         }
         Err(self.range_error("Maximum call stack size exceeded"))
+    }
+
+    /// `[[Call]]`/`[[Construct]]` of a proxy whose arguments are on the register stack (kept
+    /// out of `begin_call` to keep its frame small).
+    #[inline(never)]
+    fn call_proxy_from_stack(
+        &mut self,
+        o: ObjRef,
+        this: Value,
+        args_at: usize,
+        argc: usize,
+        new_target: Value,
+        construct: bool,
+    ) -> JsResult<Value> {
+        let end = (args_at + argc).min(self.stack.len());
+        let args: Vec<Value> = self.stack.get(args_at..end).unwrap_or(&[]).to_vec();
+        if construct {
+            self.proxy_construct(o, &args, new_target)
+        } else {
+            self.proxy_call(o, this, &args)
+        }
     }
 
     fn not_callable(&mut self, f: Value) -> Abrupt {
@@ -352,9 +409,12 @@ impl Runtime {
             entry: true,
             kind,
             strict,
+            flavor: Flavor::Normal,
+            owner: None,
         });
         self.native_depth += 1;
         let r = self.run();
+        self.suspended = None;
         self.native_depth -= 1;
         self.stack.truncate(base);
         r
@@ -409,11 +469,11 @@ impl Runtime {
                     }
                     return Ok(v);
                 }
-                Err(Abrupt::Throw(exc)) => {
-                    if !self.unwind(exc) {
-                        return Err(Abrupt::Throw(exc));
-                    }
-                }
+                Err(Abrupt::Throw(exc)) => match self.unwind(exc) {
+                    Unwound::Handled => {}
+                    Unwound::Escaped => return Err(Abrupt::Throw(exc)),
+                    Unwound::Returned(v) => return Ok(v),
+                },
                 Err(t @ Abrupt::Terminate(_)) => {
                     // Pop every frame of this run, including the entry frame.
                     while let Some(f) = self.frames.pop() {
@@ -428,12 +488,12 @@ impl Runtime {
         }
     }
 
-    /// Find a handler for `exc` in the frames of this run. Returns `false` (after popping the
-    /// entry frame) when the exception escapes.
-    fn unwind(&mut self, exc: Value) -> bool {
+    /// Find a handler for `exc` in the frames of this run. An async function frame turns it
+    /// into the rejection of its promise and returns the promise to its caller.
+    pub(crate) fn unwind(&mut self, exc: Value) -> Unwound {
         loop {
             let Some(frame) = self.frames.last() else {
-                return false;
+                return Unwound::Escaped;
             };
             let pc = frame.pc.saturating_sub(1);
             let handler = self.heap.code(frame.code).and_then(|c| {
@@ -456,14 +516,27 @@ impl Runtime {
                     f.pc = h.target;
                 }
                 self.set_reg(base, h.reg, exc);
-                return true;
+                return Unwound::Handled;
             }
             let Some(f) = self.frames.pop() else {
-                return false;
+                return Unwound::Escaped;
             };
             self.stack.truncate(f.floor as usize);
+            if f.flavor == Flavor::Async {
+                if let Some(p) = f.owner.and_then(|g| self.async_state_promise(g)) {
+                    self.reject_promise(p, exc);
+                    if f.entry {
+                        return Unwound::Returned(Value::object(p));
+                    }
+                    if let Some(caller) = self.frames.last() {
+                        let b = caller.base as usize;
+                        self.set_reg(b, f.ret, Value::object(p));
+                    }
+                    return Unwound::Handled;
+                }
+            }
             if f.entry {
-                return false;
+                return Unwound::Escaped;
             }
         }
     }
@@ -906,7 +979,8 @@ impl Runtime {
                     let p = self.reg(base, src);
                     if let Some(o) = o.as_object() {
                         if p.is_object() || p == Value::NULL {
-                            self.set_prototype_of(o, p.as_object());
+                            // A fresh ordinary object: this cannot fail.
+                            let _ = self.set_prototype_of(o, p.as_object());
                         }
                     }
                 }
@@ -1305,11 +1379,92 @@ impl Runtime {
                     }
                 }
                 Op::Debugger => {}
+                Op::InitialYield
+                | Op::Yield { .. }
+                | Op::Await { .. }
+                | Op::ResumeJump { .. }
+                | Op::GetAsyncIter { .. }
+                | Op::CheckObject { .. }
+                | Op::DelegateCall { .. }
+                | Op::AsyncIterClose { .. } => {
+                    if let Some(v) = self.exec_suspend_op(op, base)? {
+                        return Ok(v);
+                    }
+                }
             }
             if self.scope_roots.len() > mark + 4096 {
                 self.scope_roots.truncate(mark);
             }
         }
+    }
+
+    /// The generator/async ops, kept out of `exec` so that its stack frame (paid once per
+    /// native→JS re-entry) stays small. `Some` when the run returns.
+    #[inline(never)]
+    fn exec_suspend_op(&mut self, op: Op, base: usize) -> JsResult<Option<Value>> {
+        match op {
+            Op::InitialYield => {
+                if let Some(v) = self.initial_yield()? {
+                    return Ok(Some(v));
+                }
+            }
+            Op::Yield { dst, src, raw } => {
+                let v = self.reg(base, src);
+                if let Some(v) = self.suspend_yield(dst, v, raw)? {
+                    return Ok(Some(v));
+                }
+            }
+            Op::Await { dst, src } => {
+                let v = self.reg(base, src);
+                if let Some(v) = self.suspend_await(dst, v)? {
+                    return Ok(Some(v));
+                }
+            }
+            Op::ResumeJump { val, to, throws } => {
+                let kind = self.reg(base, val + 1).as_number().unwrap_or(0.0) as i32;
+                if kind == RESUME_THROW && throws {
+                    return Err(Abrupt::Throw(self.reg(base, val)));
+                }
+                if kind != RESUME_RETURN {
+                    self.jump(to);
+                }
+            }
+            Op::GetAsyncIter { dst, src } => {
+                let v = self.reg(base, src);
+                let (it, next) = self.get_async_iterator(v)?;
+                self.set_reg(base, dst, it);
+                self.set_reg(base, dst + 1, next);
+            }
+            Op::CheckObject { src } => {
+                let v = self.reg(base, src);
+                if !v.is_object() {
+                    return Err(self.type_error("Iterator result is not an object"));
+                }
+            }
+            Op::DelegateCall { dst, iter, val, to } => {
+                let it = self.reg(base, iter);
+                let next = self.reg(base, iter + 1);
+                let v = self.reg(base, val);
+                let kind = self.reg(base, val + 1).as_number().unwrap_or(0.0) as i32;
+                match self.delegate_call(it, next, v, kind)? {
+                    Some(r) => self.set_reg(base, dst, r),
+                    None => self.jump(to),
+                }
+            }
+            Op::AsyncIterClose { dst, iter, to } => {
+                let it = self.reg(base, iter);
+                let rk = PropKey::Str(self.names.return_);
+                let m = self.get_method(it, rk)?;
+                if m.is_undefined() {
+                    self.jump(to);
+                } else {
+                    let r = self.call(m, it, &[])?;
+                    self.set_reg(base, dst, r);
+                }
+            }
+            _ => {}
+        }
+        Ok(None)
     }
 
     #[inline]
@@ -1341,14 +1496,30 @@ impl Runtime {
             }
         }
         self.stack.truncate(frame.floor as usize);
-        if frame.entry {
-            return Ok(Some(v));
+        if frame.flavor == Flavor::Async {
+            if let Some(p) = frame.owner.and_then(|g| self.async_state_promise(g)) {
+                self.scope_roots.push(v);
+                self.scope_roots.push(Value::object(p));
+                if let Err(e) = self.resolve_promise(p, v) {
+                    return self.return_error(frame.entry, e);
+                }
+                v = Value::object(p);
+            }
+        }
+        Ok(self.pass_to_caller(frame.entry, frame.ret, v))
+    }
+
+    /// Hand `v` to the caller of a popped frame: the run's result for an entry frame,
+    /// otherwise the caller's result register.
+    pub(crate) fn pass_to_caller(&mut self, entry: bool, ret: Reg, v: Value) -> Option<Value> {
+        if entry {
+            return Some(v);
         }
         if let Some(caller) = self.frames.last() {
             let b = caller.base as usize;
-            self.set_reg(b, frame.ret, v);
+            self.set_reg(b, ret, v);
         }
-        Ok(None)
+        None
     }
 
     /// An error raised while returning from a (popped) frame: it is thrown in the caller,
@@ -1465,7 +1636,7 @@ impl Runtime {
         let Some(home) = home else {
             return Err(self.type_error("'super' keyword unexpected here"));
         };
-        Ok(self.get_prototype_of(home))
+        self.get_prototype_of(home)
     }
 
     /// For `super(...)`: the parent constructor and `new.target`.
@@ -1488,7 +1659,10 @@ impl Runtime {
             .get(idx)
             .map(|f| (f.callee, f.new_target))
             .unwrap_or((Value::UNDEFINED, Value::UNDEFINED));
-        let parent = callee.as_object().and_then(|o| self.get_prototype_of(o));
+        let parent = match callee.as_object() {
+            Some(o) => self.get_prototype_of(o)?,
+            None => None,
+        };
         let parent = parent.map(Value::object).unwrap_or(Value::NULL);
         if !self.is_constructor(parent) {
             return Err(self.type_error("Super constructor is not a constructor"));
@@ -1557,12 +1731,12 @@ impl Runtime {
             return Ok(());
         }
         let from = self.to_object(src)?;
-        let keys = self.own_keys(from);
+        let keys = self.own_keys(from)?;
         for k in keys {
             if excluded.contains(&k) {
                 continue;
             }
-            if let Some(p) = self.get_own_property(from, k) {
+            if let Some(p) = self.get_own_property(from, k)? {
                 if p.enumerable() {
                     let v = self.get(from, k)?;
                     self.create_data_property_or_throw(target, k, v)?;
@@ -1580,8 +1754,8 @@ impl Runtime {
         let Some(child) = child else {
             return Err(self.type_error("invalid function"));
         };
-        let (kind, name, length) = match self.heap.code(child) {
-            Some(c) => (c.kind, c.name, c.length),
+        let (kind, name, length, flavor) = match self.heap.code(child) {
+            Some(c) => (c.kind, c.name, c.length, c.flavor),
             None => return Err(self.type_error("invalid function")),
         };
         let env = self.frames.last().and_then(|f| f.env);
@@ -1601,7 +1775,12 @@ impl Runtime {
         } else {
             None
         };
-        let fp = self.intr.function_proto;
+        let fp = match flavor {
+            Flavor::Normal => self.intr.function_proto,
+            Flavor::Generator => self.intr.generator_function_proto,
+            Flavor::Async => self.intr.async_function_proto,
+            Flavor::AsyncGenerator => self.intr.async_generator_function_proto,
+        };
         let f = self.alloc_obj(
             Some(fp),
             ObjClass::Closure(Closure {
@@ -1620,7 +1799,16 @@ impl Runtime {
         };
         self.put(f, lk, Value::number(length as f64), CONFIGURABLE);
         self.put(f, nk, name, CONFIGURABLE);
-        if kind == CodeKind::Normal {
+        if flavor.is_generator() {
+            let gp = if flavor == Flavor::Generator {
+                self.intr.generator_proto
+            } else {
+                self.intr.async_generator_proto
+            };
+            let proto = self.alloc_obj(Some(gp), ObjClass::Ordinary);
+            let pk = PropKey::Str(self.names.prototype);
+            self.put(f, pk, Value::object(proto), WRITABLE);
+        } else if kind == CodeKind::Normal && flavor == Flavor::Normal {
             let proto = self.new_object();
             let ck = PropKey::Str(self.names.constructor);
             self.put(proto, ck, Value::object(f), WC);
@@ -1796,21 +1984,21 @@ impl Runtime {
         let mut cur = Some(o);
         let mut hops = 0;
         while let Some(r) = cur {
-            for k in self.own_keys(r) {
+            for k in self.own_keys(r)? {
                 if matches!(k, PropKey::Sym(_)) {
                     continue;
                 }
                 if !seen.insert(k) {
                     continue;
                 }
-                if let Some(p) = self.get_own_property(r, k) {
+                if let Some(p) = self.get_own_property(r, k)? {
                     if p.enumerable() {
                         let kv = self.key_to_value(k);
                         keys.push(kv);
                     }
                 }
             }
-            cur = self.get_prototype_of(r);
+            cur = self.get_prototype_of(r)?;
             hops += 1;
             if hops > 100_000 {
                 break;
@@ -2069,7 +2257,7 @@ impl Runtime {
             }
             5 => {
                 let restricted = self
-                    .get_own_property(g, key)
+                    .get_own_property(g, key)?
                     .is_some_and(|p| !p.configurable());
                 if self.global_lex.contains_key(&n) || restricted {
                     let s = self.rust_string(n);
@@ -2081,8 +2269,8 @@ impl Runtime {
             }
             6 => {
                 // CanDeclareGlobalFunction
-                let ok = match self.get_own_property(g, key) {
-                    None => self.is_extensible(g),
+                let ok = match self.get_own_property(g, key)? {
+                    None => self.is_extensible(g)?,
                     Some(p) => {
                         p.configurable()
                             || (matches!(p.slot, Slot::Data(_)) && p.writable() && p.enumerable())
@@ -2094,7 +2282,7 @@ impl Runtime {
                 }
             }
             0 => {
-                if self.get_own_property(g, key).is_none() && self.is_extensible(g) {
+                if self.get_own_property(g, key)?.is_none() && self.is_extensible(g)? {
                     self.define_or_throw(
                         g,
                         key,
@@ -2109,7 +2297,7 @@ impl Runtime {
                 }
             }
             1 => {
-                let existing = self.get_own_property(g, key);
+                let existing = self.get_own_property(g, key)?;
                 let d = if existing.is_none_or(|p| p.configurable()) {
                     Desc::data(v, WRITABLE | super::heap::ENUMERABLE)
                 } else {
@@ -2345,7 +2533,7 @@ impl Runtime {
         let g = self.intr.global;
         let key = self.str_key(n);
         if kind == 1 {
-            let existing = self.get_own_property(g, key);
+            let existing = self.get_own_property(g, key)?;
             let d = if existing.is_none_or(|p| p.configurable()) {
                 Desc::data(v, WEC)
             } else {
@@ -2355,7 +2543,7 @@ impl Runtime {
                 }
             };
             self.define_or_throw(g, key, d)?;
-        } else if self.get_own_property(g, key).is_none() {
+        } else if self.get_own_property(g, key)?.is_none() {
             self.define_or_throw(g, key, Desc::data(Value::UNDEFINED, WEC))?;
         }
         Ok(())

@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::bytecode::{
-    Code, CodeKind, ErrKind, Handler, NONE, NamedSlot, Op, Reg, ScopeDesc, TemplateSite,
+    Code, CodeKind, ErrKind, Flavor, Handler, NONE, NamedSlot, Op, Reg, ScopeDesc, TemplateSite,
 };
 use super::runtime::Runtime;
 use super::value::{CodeRef, Value};
@@ -52,6 +52,8 @@ enum Ctl {
         env_depth: u16,
         /// `for-of` iterator to close when leaving the loop early.
         iter: Option<Reg>,
+        /// The iterator is an async iterator (`for await`).
+        async_iter: bool,
     },
     Finally {
         ck: Reg,
@@ -85,6 +87,7 @@ pub(crate) struct Fs {
     pending_labels: Vec<Name>,
     completion: Option<Reg>,
     kind: CodeKind,
+    flavor: Flavor,
     strict: bool,
     cur_scope: ScopeId,
     chain_nil: Option<Label>,
@@ -115,6 +118,7 @@ impl Fs {
             pending_labels: Vec::new(),
             completion: None,
             kind,
+            flavor: Flavor::Normal,
             strict,
             cur_scope: scope,
             chain_nil: None,
@@ -293,7 +297,10 @@ impl Unit<'_> {
                 | Op::JmpNotNullish { to: t, .. }
                 | Op::JmpNotUndef { to: t, .. }
                 | Op::IterNext { to: t, .. }
-                | Op::ForInNext { to: t, .. },
+                | Op::ForInNext { to: t, .. }
+                | Op::ResumeJump { to: t, .. }
+                | Op::DelegateCall { to: t, .. }
+                | Op::AsyncIterClose { to: t, .. },
             ) = self.fs.ops.get_mut(at)
             {
                 *t = to;
@@ -755,7 +762,6 @@ impl Unit<'_> {
         let length = param_length(self.ast, &f);
         let span = self.ast.node(node).span;
         let Some(&fid) = self.an.func_of.get(&node) else {
-            // Generators and async functions: callable stubs that throw (WP-B1).
             let c = self.stub_code(CodeKind::Unsupported, name_v, length);
             self.set_source(c, span.start, span.end);
             return c;
@@ -785,6 +791,15 @@ impl Unit<'_> {
             .count();
         let has_rest = params.len() != nparams;
         let mut fs = Fs::new(fid, kind, strict, fscope);
+        fs.flavor = match (
+            f.flags.contains(FnFlags::ASYNC),
+            f.flags.contains(FnFlags::GENERATOR),
+        ) {
+            (false, false) => Flavor::Normal,
+            (false, true) => Flavor::Generator,
+            (true, false) => Flavor::Async,
+            (true, true) => Flavor::AsyncGenerator,
+        };
         fs.eval_ctx = match kind {
             CodeKind::Arrow => self.fs.eval_ctx,
             CodeKind::Normal => scope::EVAL_NEW_TARGET,
@@ -825,6 +840,7 @@ impl Unit<'_> {
             length,
             name,
             kind,
+            flavor: Flavor::Normal,
             strict: true,
             keeps_args: false,
             mapped_args: Box::new([]),
@@ -866,6 +882,7 @@ impl Unit<'_> {
             length,
             name,
             kind: fs.kind,
+            flavor: fs.flavor,
             strict: fs.strict,
             keeps_args,
             mapped_args: std::mem::take(&mut fs.mapped_args).into_boxed_slice(),
@@ -930,6 +947,9 @@ impl Unit<'_> {
             self.release(m);
         } else {
             self.hoist_functions(&body);
+            if self.fs.flavor.is_generator() {
+                self.emit(Op::InitialYield);
+            }
             for &s in &body {
                 self.stmt(s);
             }

@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::heap::{CONFIGURABLE, Heap, Native, ObjClass, Object, Prop, PropKey, WC};
+use std::collections::VecDeque;
+
+use super::heap::{CONFIGURABLE, Heap, Native, ObjClass, Object, Prop, PropKey, Reaction, WC};
 use super::interp::{Frame, NativeFn};
 use super::value::{Kind, ObjRef, StrRef, SymRef, Value};
 use crate::{ParseLimits, SyntaxError};
@@ -63,6 +65,30 @@ pub(crate) enum Abrupt {
 }
 
 pub(crate) type JsResult<T> = Result<T, Abrupt>;
+
+/// Why the entry frame of a run stopped without returning.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Suspend {
+    Yield,
+    /// `yield*` in a generator: the inner iterator result is passed through.
+    YieldRaw,
+    Await,
+}
+
+/// A queued job (ECMA-262 §9.5): promise reactions and thenable resolution.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Job {
+    Reaction {
+        reaction: Reaction,
+        arg: Value,
+        rejected: bool,
+    },
+    Thenable {
+        promise: ObjRef,
+        thenable: Value,
+        then: Value,
+    },
+}
 
 /// The result of running a script that did not complete normally.
 #[derive(Debug, Clone)]
@@ -165,6 +191,21 @@ pub(crate) struct Intrinsics {
     pub(crate) eval_fn: ObjRef,
     pub(crate) throw_type_error: ObjRef,
     pub(crate) array_values: ObjRef,
+    pub(crate) generator_proto: ObjRef,
+    pub(crate) async_generator_proto: ObjRef,
+    pub(crate) generator_function_proto: ObjRef,
+    pub(crate) async_function_proto: ObjRef,
+    pub(crate) async_generator_function_proto: ObjRef,
+    pub(crate) async_iterator_proto: ObjRef,
+    pub(crate) async_from_sync_iter_proto: ObjRef,
+    pub(crate) promise_proto: ObjRef,
+    pub(crate) promise_ctor: ObjRef,
+    pub(crate) map_proto: ObjRef,
+    pub(crate) set_proto: ObjRef,
+    pub(crate) weakmap_proto: ObjRef,
+    pub(crate) weakset_proto: ObjRef,
+    pub(crate) map_iter_proto: ObjRef,
+    pub(crate) set_iter_proto: ObjRef,
 }
 
 /// One JavaScript runtime: heap, realm, stacks and limits.
@@ -190,6 +231,10 @@ pub struct Runtime {
     pub(crate) escaping: Option<Abrupt>,
     /// Output of the test host's `print`.
     pub(crate) printed: Vec<String>,
+    /// Set by `yield`/`await` when they suspend the entry frame of a run.
+    pub(crate) suspended: Option<Suspend>,
+    /// The job queue (promise jobs).
+    pub(crate) jobs: VecDeque<Job>,
 }
 
 pub(crate) const MIN_GC_THRESHOLD: usize = 1 << 20;
@@ -233,6 +278,21 @@ impl Runtime {
             eval_fn: z,
             throw_type_error: z,
             array_values: z,
+            generator_proto: z,
+            async_generator_proto: z,
+            generator_function_proto: z,
+            async_function_proto: z,
+            async_generator_function_proto: z,
+            async_iterator_proto: z,
+            async_from_sync_iter_proto: z,
+            promise_proto: z,
+            promise_ctor: z,
+            map_proto: z,
+            set_proto: z,
+            weakmap_proto: z,
+            weakset_proto: z,
+            map_iter_proto: z,
+            set_iter_proto: z,
         };
         let mut rt = Runtime {
             heap,
@@ -252,6 +312,8 @@ impl Runtime {
             collections: 0,
             escaping: None,
             printed: Vec::new(),
+            suspended: None,
+            jobs: VecDeque::new(),
         };
         super::realm::init(&mut rt);
         rt.collect_garbage();
@@ -286,14 +348,44 @@ impl Runtime {
             Ok(f) => self.run_script_code(f),
             Err(e) => return Err(EvalError::Syntax(e)),
         };
+        // Microtask checkpoint after the script (the completion value stays rooted).
+        let r = match r {
+            Ok(v) if self.frames.is_empty() => {
+                self.scope_roots.push(v);
+                self.run_jobs_inner().map(|()| v)
+            }
+            other => other,
+        };
         self.scope_roots.clear();
+        self.finish(r)
+    }
+
+    /// Run queued jobs (promise reactions) until the queue is empty: the microtask
+    /// checkpoint an embedder performs after each task.
+    pub fn run_jobs(&mut self) -> Result<(), EvalError> {
+        self.interrupt.store(false, Ordering::Relaxed);
+        self.steps = 0;
+        let r = self.run_jobs_inner();
+        self.scope_roots.clear();
+        self.finish(r)
+    }
+
+    /// Number of queued jobs.
+    pub fn pending_jobs(&self) -> usize {
+        self.jobs.len()
+    }
+
+    fn finish<T>(&mut self, r: JsResult<T>) -> Result<T, EvalError> {
         match r {
             Ok(v) => Ok(v),
             Err(Abrupt::Throw(v)) => {
                 let message = self.describe_exception(v);
                 Err(EvalError::Thrown { value: v, message })
             }
-            Err(Abrupt::Terminate(t)) => Err(EvalError::Terminated(t)),
+            Err(Abrupt::Terminate(t)) => {
+                self.jobs.clear();
+                Err(EvalError::Terminated(t))
+            }
         }
     }
 
@@ -676,8 +768,8 @@ impl Names {
 }
 
 impl Intrinsics {
-    pub(crate) fn all(&self) -> [ObjRef; 25] {
-        [
+    pub(crate) fn all(&self) -> Vec<ObjRef> {
+        vec![
             self.global,
             self.object_proto,
             self.function_proto,
@@ -703,6 +795,21 @@ impl Intrinsics {
             self.eval_fn,
             self.throw_type_error,
             self.array_values,
+            self.generator_proto,
+            self.async_generator_proto,
+            self.generator_function_proto,
+            self.async_function_proto,
+            self.async_generator_function_proto,
+            self.async_iterator_proto,
+            self.async_from_sync_iter_proto,
+            self.promise_proto,
+            self.promise_ctor,
+            self.map_proto,
+            self.set_proto,
+            self.weakmap_proto,
+            self.weakset_proto,
+            self.map_iter_proto,
+            self.set_iter_proto,
         ]
     }
 }

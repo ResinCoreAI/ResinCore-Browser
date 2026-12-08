@@ -164,7 +164,7 @@ fn array_ctor(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
 
 fn is_array(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let v = rt.arg(ci, 0);
-    Ok(Value::bool(rt.is_array(v)))
+    Ok(Value::bool(rt.is_array_checked(v)?))
 }
 
 /// `new C(len)` when `this` is a constructor, else an array.

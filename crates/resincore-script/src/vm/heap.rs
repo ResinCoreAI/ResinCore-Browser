@@ -3,10 +3,12 @@
 //! Nothing here allocates on the JavaScript side's behalf without counting the bytes in
 //! [`Heap::bytes`]; the garbage collector (`gc.rs`) frees slots and recomputes the count.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use super::bytecode::Code;
+use std::collections::VecDeque;
+
+use super::bytecode::{Code, CodeKind, Flavor, Reg};
 use super::interp::NativeFn;
 use super::value::{CodeRef, EnvRef, ObjRef, StrRef, SymRef, Value};
 
@@ -116,6 +118,10 @@ impl Prop {
         self.flags & CONFIGURABLE != 0
     }
 
+    pub(crate) fn is_writable_data(&self) -> bool {
+        matches!(self.slot, Slot::Data(_)) && self.writable()
+    }
+
     pub(crate) fn writable(&self) -> bool {
         self.flags & WRITABLE != 0
     }
@@ -217,6 +223,123 @@ pub(crate) struct Native {
     pub(crate) data: Value,
 }
 
+/// A suspended generator or async function activation: its registers and frame state.
+pub(crate) struct SavedFrame {
+    pub(crate) code: CodeRef,
+    pub(crate) pc: u32,
+    pub(crate) regs: Vec<Value>,
+    /// Where the copied arguments start, relative to the first register.
+    pub(crate) args_rel: u32,
+    pub(crate) argc: u32,
+    pub(crate) env: Option<EnvRef>,
+    pub(crate) env_depth: u16,
+    pub(crate) this: Value,
+    pub(crate) new_target: Value,
+    pub(crate) callee: Value,
+    pub(crate) kind: CodeKind,
+    pub(crate) flavor: Flavor,
+    pub(crate) strict: bool,
+    /// Register receiving the value sent on resumption (and, after a `yield`, the
+    /// resumption kind in the next register).
+    pub(crate) resume_reg: Reg,
+    /// Suspended at `await` (a rejection is thrown at the suspension point).
+    pub(crate) at_await: bool,
+}
+
+/// `[[GeneratorState]]` / `[[AsyncGeneratorState]]`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum GenState {
+    Start,
+    Yield,
+    Executing,
+    AwaitingReturn,
+    Completed,
+}
+
+/// One queued `next`/`throw`/`return` of an async generator: the kind (`RESUME_*`), the
+/// value, and the promise returned to the caller.
+#[derive(Clone, Copy)]
+pub(crate) struct AsyncGenRequest {
+    pub(crate) kind: i32,
+    pub(crate) value: Value,
+    pub(crate) promise: ObjRef,
+}
+
+/// A generator or async generator object's state.
+pub(crate) struct GenData {
+    pub(crate) state: GenState,
+    pub(crate) frame: Option<Box<SavedFrame>>,
+    pub(crate) is_async: bool,
+    pub(crate) queue: VecDeque<AsyncGenRequest>,
+}
+
+/// `[[PromiseState]]`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PromiseState {
+    Pending,
+    Fulfilled,
+    Rejected,
+}
+
+/// A `PromiseCapability` record.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Capability {
+    pub(crate) promise: Value,
+    pub(crate) resolve: Value,
+    pub(crate) reject: Value,
+}
+
+/// What a promise reaction runs.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Handler {
+    /// A JavaScript handler (`undefined`: pass the value or reason through).
+    Js(Value),
+    /// Resume the async function or async generator suspended at `await`.
+    Await(ObjRef),
+    /// An async generator's `return` while completed: the awaited value settles the request.
+    AsyncGenReturn(ObjRef),
+    /// `%AsyncFromSyncIteratorPrototype%`: wrap the value in an iterator result.
+    Unwrap(bool),
+}
+
+/// A `PromiseReaction` record.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reaction {
+    pub(crate) cap: Option<Capability>,
+    pub(crate) handler: Handler,
+}
+
+/// A promise's internal slots.
+pub(crate) struct PromiseData {
+    pub(crate) state: PromiseState,
+    pub(crate) result: Value,
+    pub(crate) fulfill: Vec<Reaction>,
+    pub(crate) reject: Vec<Reaction>,
+    pub(crate) handled: bool,
+}
+
+/// The entries of a `Map` or `Set` in insertion order. Deleted entries leave a hole so
+/// that live iterators keep their place; holes are compacted away (and registered iterators
+/// moved) once they outnumber the live entries.
+#[derive(Default)]
+pub(crate) struct MapData {
+    pub(crate) entries: Vec<Option<(Value, Value)>>,
+    /// Canonical key → entry index.
+    pub(crate) index: HashMap<Value, u32>,
+    /// Iterators over this map (weak: the collector drops dead ones).
+    pub(crate) iters: Vec<ObjRef>,
+}
+
+impl MapData {
+    pub(crate) fn live(&self) -> usize {
+        self.index.len()
+    }
+
+    pub(crate) fn approx_bytes(&self) -> usize {
+        self.entries.capacity() * 24 + self.index.capacity() * 16 + self.iters.capacity() * 4
+    }
+}
+
 /// Internal state of the object kinds that have some.
 pub(crate) enum ObjClass {
     Ordinary,
@@ -263,6 +386,40 @@ pub(crate) enum ObjClass {
         source: StrRef,
         flags: StrRef,
     },
+    Generator(Box<GenData>),
+    /// The state of a running async function (not visible to scripts).
+    AsyncFn {
+        frame: Option<Box<SavedFrame>>,
+        promise: ObjRef,
+    },
+    Promise(Box<PromiseData>),
+    /// Internal record of builtin closures (resolving functions, `Promise.all` elements).
+    Record(Vec<Value>),
+    AsyncFromSyncIter {
+        iter: Value,
+        next: Value,
+    },
+    /// A proxy exotic object; `target`/`handler` are `None` once revoked.
+    Proxy {
+        target: Option<ObjRef>,
+        handler: Option<ObjRef>,
+        callable: bool,
+        ctor: bool,
+    },
+    Map(Box<MapData>),
+    Set(Box<MapData>),
+    /// Keys are object indices; an entry lives while its key does (ephemeron). Boxed to
+    /// keep `ObjClass` small.
+    #[allow(clippy::box_collection)]
+    WeakMap(Box<HashMap<u32, Value>>),
+    #[allow(clippy::box_collection)]
+    WeakSet(Box<HashSet<u32>>),
+    /// A `Map` or `Set` iterator (`map` is `None` once exhausted).
+    MapIter {
+        map: Option<ObjRef>,
+        pos: u32,
+        kind: IterKind,
+    },
 }
 
 /// An object.
@@ -286,7 +443,10 @@ impl Object {
     pub(crate) fn is_callable(&self) -> bool {
         matches!(
             self.class,
-            ObjClass::Closure(_) | ObjClass::Native(_) | ObjClass::Bound { .. }
+            ObjClass::Closure(_)
+                | ObjClass::Native(_)
+                | ObjClass::Bound { .. }
+                | ObjClass::Proxy { callable: true, .. }
         )
     }
 }
