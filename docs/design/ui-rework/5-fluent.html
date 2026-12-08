@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="th"><head><meta charset="utf-8"><title>5 · Fluent</title>
+<style>
+@font-face { font-family: 'Noto Sans'; src: url('../../../crates/resincore-text/data/fonts/NotoSans-Regular.ttf'); }
+@font-face { font-family: 'Noto Sans Thai'; src: url('../../../crates/resincore-text/data/fonts/NotoSansThai-Regular.ttf'); }
+@font-face { font-family: 'Sarabun'; src: url('../../../crates/resincore-text/data/fonts/Sarabun-Regular.ttf'); }
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1440px; height: 900px; overflow: hidden; }
+body { font-family: 'Noto Sans', 'Noto Sans Thai', sans-serif; font-size: 13px; color: #1b1b1b;
+       -webkit-font-smoothing: antialiased; }
+.win { position: relative; width: 1440px; height: 900px; display: flex; flex-direction: column; overflow: hidden; }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5;
+        stroke-linecap: round; stroke-linejoin: round; }
+.fav { width: 16px; height: 16px; border-radius: 4px; flex: none; color: #fff; font-size: 10px;
+       line-height: 16px; text-align: center; }
+.ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grow { flex: 1; min-width: 0; }
+.caps { display: flex; align-self: flex-start; flex: none; }
+.caps span { width: 46px; display: flex; align-items: center; justify-content: center; }
+.caps svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; stroke-linecap: square; stroke-linejoin: miter; }
+.btn { display: flex; align-items: center; justify-content: center; flex: none; }
+
+.pg { background: #fff; color: #1f2328; height: 100%; overflow: hidden; }
+.pg .crumb { font-size: 12.5px; color: #5b636d; padding: 14px 48px 0; display: flex; gap: 8px; align-items: center; }
+.pg .crumb svg { width: 12px; height: 12px; color: #9aa1a9; }
+.pg .hero { display: flex; gap: 40px; padding: 18px 48px 26px; align-items: flex-end; }
+.pg h1 { font-weight: normal; font-size: 34px; line-height: 1.45; color: #14302c; max-width: 980px; }
+.pg .meta { font-size: 13px; color: #5b636d; margin-top: 6px; }
+.pg .photo { height: 230px; margin: 0 48px; border-radius: 8px; background: #2C6E63; position: relative; overflow: hidden; }
+.pg .photo i { position: absolute; display: block; }
+.pg .body { display: flex; gap: 48px; padding: 26px 48px; }
+.pg .col { flex: 1; min-width: 0; max-width: 760px; }
+.pg p { font-size: 16px; line-height: 1.8; margin-bottom: 14px; }
+.pg .en { color: #4f5862; font-size: 14.5px; line-height: 1.7; }
+.pg .aside { width: 300px; flex: none; font-size: 14px; line-height: 2; color: #2b3238; }
+.pg .aside b { font-weight: normal; color: #5b636d; font-size: 12.5px; display: block; margin-bottom: 2px; }
+
+.win { background: #EEF0F3; }
+.cap { height: 42px; flex: none; display: flex; align-items: flex-end; padding-left: 8px; gap: 0; }
+.tab { position: relative; height: 34px; width: 228px; display: flex; align-items: center; gap: 9px; padding: 0 8px 0 12px; font-size: 12px; color: #1B1B1B; border-radius: 8px 8px 0 0; }
+.tab + .tab::after { content: ''; position: absolute; left: 0; top: 10px; height: 14px; width: 1px; background: #C6CAD0; }
+.tab.on::after, .tab.on + .tab::after { display: none; }
+.tab.pin { width: 40px; justify-content: center; padding: 0; }
+.tab.on { background: #FAFAFA; }
+.tab .x { color: #5F6368; }
+.newt { width: 32px; height: 32px; margin: 0 0 1px 4px; display: flex; align-items: center; justify-content: center; color: #1B1B1B; border-radius: 4px; }
+.tb { height: 46px; flex: none; background: #FAFAFA; display: flex; align-items: center; gap: 2px; padding: 0 6px; }
+.b { width: 36px; height: 34px; border-radius: 4px; color: #1B1B1B; }
+.b.off { color: #A0A0A0; }
+.b.act { background: #EAEAEA; }
+.addr { flex: 1; height: 34px; margin: 0 8px; border-radius: 4px; background: #fff; border: 1px solid #E3E3E3; border-bottom-color: #8A8A8A;
+        display: flex; align-items: center; gap: 10px; padding: 0 4px 0 12px; font-size: 14px; }
+.addr .path { color: #6A6A6A; }
+.content { flex: 1; min-height: 0; position: relative; background: #FAFAFA; padding: 0 6px 6px; display: flex; flex-direction: column; gap: 6px; }
+.info { height: 48px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 16px; border-radius: 4px; background: #EFF4F9; border: 1px solid #DBE5F0; font-size: 13.5px; }
+.info b { font-weight: normal; -webkit-text-stroke: .35px currentColor; }
+.info .ic { width: 18px; height: 18px; border-radius: 9px; background: #005FB8; display: flex; align-items: center; justify-content: center; }
+.acc { height: 32px; padding: 0 14px; border-radius: 4px; background: #005FB8; color: #fff; display: flex; align-items: center; font-size: 13px; }
+.sec { height: 32px; padding: 0 14px; border-radius: 4px; background: #FBFBFB; border: 1px solid #E5E5E5; display: flex; align-items: center; font-size: 13px; }
+.view { flex: 1; min-height: 0; border-radius: 8px; border: 1px solid #E5E5E5; overflow: hidden; }
+.fly { position: absolute; right: 52px; top: 4px; width: 380px; background: #F9F9F9; border: 1px solid #D9D9D9; border-radius: 8px; padding: 12px 4px 4px; font-size: 13px; }
+.fly .hd { display: flex; align-items: center; padding: 0 12px 8px; font-size: 14px; }
+.fly .hd .i2 { color: #5F5F5F; margin-left: 10px; }
+.fi { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 4px; }
+.fi.h { background: #EDEDED; }
+.fi .f { width: 36px; height: 36px; border-radius: 4px; background: #fff; border: 1px solid #E0E0E0; display: flex; align-items: center; justify-content: center; color: #C42B1C; font-size: 11px; flex: none; }
+.fi .tt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.fi .sub { color: #5F5F5F; font-size: 12px; }
+.pr { height: 3px; border-radius: 2px; background: #D6D6D6; }
+.pr i { display: block; width: 62%; height: 100%; border-radius: 2px; background: #005FB8; }
+.fly .ft { border-top: 1px solid #E5E5E5; margin-top: 4px; padding: 10px 12px 8px; color: #005FB8; }
+</style></head>
+<body><div class="win">
+<div class="cap"><div class="tab pin"><span class="fav" style="background:#2D6BCF;width:16px;height:16px;line-height:16px;font-size:10px">M</span></div><div class="tab pin"><span class="fav" style="background:#17775E;width:16px;height:16px;line-height:16px;font-size:10px">C</span></div><div class="tab on"><span class="fav" style="background:#A65A0B;width:16px;height:16px;line-height:16px;font-size:10px">T</span><span class="grow ell">คู่มือเที่ยวตลาดน้ำอัมพวา</span><span class="x"><svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px"><path d="M7 7l10 10M17 7L7 17"/></svg></span></div><div class="tab"><span class="fav" style="background:#3F5FA8;width:16px;height:16px;line-height:16px;font-size:10px">R</span><span class="grow ell">จองตั๋วรถไฟ กรุงเทพฯ–หัวหิน</span><span class="x"><svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px"><path d="M7 7l10 10M17 7L7 17"/></svg></span></div><div class="tab"><span style="width:14px;height:14px;border-radius:50%;flex:none;border:2px solid #D3D3D3;border-top-color:#005FB8;border-right-color:#005FB8"></span><span class="grow ell">สูตรต้มยำกุ้งน้ำข้น ก็ได้ไม่ยาก</span><span class="x"><svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px"><path d="M7 7l10 10M17 7L7 17"/></svg></span></div><div class="tab"><span class="fav" style="background:#6A4C93;width:16px;height:16px;line-height:16px;font-size:10px">V</span><span class="grow ell">Vec in std::vec — Rust</span><span class="x"><svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px"><path d="M7 7l10 10M17 7L7 17"/></svg></span></div><div class="newt"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></div><span class="grow"></span><div class="caps" style="color:#1B1B1B"><span style="height:32px"><svg viewBox="0 0 10 10"><path d="M0 5.5h10"/></svg></span><span style="height:32px"><svg viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" rx="1"/></svg></span><span style="height:32px"><svg viewBox="0 0 10 10"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9"/></svg></span></div></div>
+<div class="tb"><span class="btn b"><svg class="i" viewBox="0 0 24 24" style="width:17px;height:17px"><path d="M19 12H5.5M11 6l-6 6 6 6"/></svg></span><span class="btn b off"><svg class="i" viewBox="0 0 24 24" style="width:17px;height:17px"><path d="M5 12h13.5M13 6l6 6-6 6"/></svg></span><span class="btn b"><svg class="i" viewBox="0 0 24 24" style="width:17px;height:17px"><path d="M18.5 12a6.5 6.5 0 1 1-1.9-4.6"/><path d="M18.5 4.5v4h-4"/></svg></span>
+<div class="addr"><svg class="i" viewBox="0 0 24 24" style="width:15px;height:15px;color:#1B1B1B"><rect x="6.5" y="10.5" width="11" height="9" rx="2"/><path d="M9 10.5V8a3 3 0 0 1 6 0v2.5"/></svg><span class="grow ell">https://travel.example<span class="path">/th/samut-songkhram/amphawa</span></span><span class="btn b" style="width:30px;height:28px;color:#005FB8"><svg class="i" viewBox="0 0 24 24" style="width:17px;height:17px"><path fill="currentColor" d="M12 4.5l2.3 4.7 5.2.8-3.8 3.6.9 5.1-4.6-2.4-4.6 2.4.9-5.1-3.8-3.6 5.2-.8z"/></svg></span></div>
+<span class="btn b act"><svg class="i" viewBox="0 0 24 24" style="width:17px;height:17px"><path d="M12 4.5v10M7.5 10.5l4.5 4.5 4.5-4.5M5.5 19.5h13"/></svg></span><span class="btn b"><svg class="i" viewBox="0 0 24 24" style="width:17px;height:17px"><circle cx="5.5" cy="12" r=".9"/><circle cx="12" cy="12" r=".9"/><circle cx="18.5" cy="12" r=".9"/></svg></span></div>
+<div class="content">
+<div class="info"><span class="ic"><svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px;color:#fff;stroke-width:2"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/></svg></span><b>มีอัปเดต</b><span>ResinCore 0.4.0 พร้อมติดตั้ง · Restart to finish updating</span><span class="acc">รีสตาร์ต</span><span class="sec">ภายหลัง</span><span class="grow"></span><span class="btn b" style="width:32px;height:32px"><svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px"><path d="M7 7l10 10M17 7L7 17"/></svg></span></div>
+<div class="view"><div class="pg">
+<div class="crumb">หน้าแรก <svg class="i" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg> เที่ยวภาคกลาง <svg class="i" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg> สมุทรสงคราม</div>
+<div class="hero"><div><h1>ตลาดน้ำอัมพวา: เที่ยวเย็นวันศุกร์ ชิมก๋วยเตี๋ยวเรือ ล่องเรือดูหิ่งห้อย</h1>
+<div class="meta">อ่าน ๖ นาที · ปรับปรุง ๗ ธ.ค. ๒๕๖๙ · Amphawa floating market guide</div></div></div>
+<div class="photo"><i style="left:0;right:0;bottom:0;height:86px;background:#1F5049"></i><i style="left:0;right:0;bottom:60px;height:10px;background:#3E8A7C"></i><i style="left:90px;bottom:70px;width:220px;height:70px;background:#D9A441;border-radius:4px 4px 0 0"></i><i style="left:120px;bottom:140px;width:160px;height:34px;background:#8C3B22;border-radius:40px 40px 0 0"></i><i style="left:380px;bottom:70px;width:180px;height:56px;background:#E8D2A6;border-radius:4px 4px 0 0"></i><i style="left:640px;bottom:24px;width:180px;height:22px;background:#8C3B22;border-radius:0 0 90px 90px"></i><i style="right:120px;top:34px;width:64px;height:64px;background:#F2C14E;border-radius:32px"></i></div>
+<div class="body"><div class="col">
+<p>ตลาดน้ำอัมพวาเปิดเฉพาะวันศุกร์ถึงอาทิตย์ ช่วงบ่ายสามโมงถึงสองทุ่ม นั่งเรือชมหิ่งห้อยได้หลังพระอาทิตย์ตก ค่าเรือประมาณคนละ ๖๐ บาท ควรไปถึงก่อนห้าโมงเย็นเพื่อหาที่จอดรถ</p>
+<p class="en">Amphawa floating market opens Friday to Sunday afternoons. Firefly boat tours leave after sunset; arrive before 5 pm to find parking.</p>
+</div><div class="aside"><b>ในหน้านี้ · On this page</b>การเดินทาง · Getting there<br>ร้านอร่อย ๑๒ ร้าน<br>ล่องเรือชมหิ่งห้อย<br>ที่พักริมน้ำ · Homestays</div></div></div></div>
+<div class="fly"><div class="hd"><span class="grow">ดาวน์โหลด · Downloads</span><span class="i2"><svg class="i" viewBox="0 0 24 24"><path d="M3.5 7h6l2 2h9v10h-17z"/></svg></span><span class="i2"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.6-4.6"/></svg></span><span class="i2"><svg class="i" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r=".9"/><circle cx="12" cy="12" r=".9"/><circle cx="18.5" cy="12" r=".9"/></svg></span></div>
+<div class="fi h"><span class="f">PDF</span><span class="tt"><span class="ell">รายงานประจำปี-2569.pdf</span><span class="pr"><i></i></span><span class="sub">1.5 / 2.4 MB · เหลือ ๓ วินาที</span></span><svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px;color:#5F5F5F"><path d="M7 7l10 10M17 7L7 17"/></svg></div>
+<div class="fi"><span class="f" style="color:#8A6D00">ZIP</span><span class="tt"><span class="ell">photos-amphawa.zip</span><span class="sub" style="color:#005FB8">เปิดไฟล์ · Open file</span></span><svg class="i" viewBox="0 0 24 24" style="color:#5F5F5F"><path d="M3.5 7h6l2 2h9v10h-17z"/></svg></div>
+<div class="ft">ดาวน์โหลดทั้งหมด · See all downloads</div></div>
+</div></div></body></html>

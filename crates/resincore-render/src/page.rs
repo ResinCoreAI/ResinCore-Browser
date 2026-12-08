@@ -154,12 +154,16 @@ pub struct Page {
     pub(crate) interact: crate::interact::InteractState,
     /// Images: requests, decoded bitmaps, intrinsic sizes (WP-IM).
     pub(crate) images: crate::images::ImageState,
+    /// `@font-face` web fonts: requests and the page's font byte budget.
+    pub(crate) webfonts: crate::webfonts::WebFontState,
     /// Root scroll offset and lifecycle, as the host sets them (WP-BR).
     pub(crate) host: crate::host::HostState,
     /// Shaping and line-break results kept across box-tree builds (WP-L4).
     pub(crate) shapes: ShapeCache,
     /// Incremental layout is on (WP-L4; [`Page::set_incremental_layout`]).
     pub(crate) reuse: bool,
+    /// CSS animations and transitions (css-animations design).
+    pub(crate) anim: crate::anim::PageAnim,
 }
 
 impl std::fmt::Debug for Page {
@@ -221,11 +225,13 @@ impl Page {
             presentational_hints: true,
             form_controls: true,
         });
-        let texts = sheets::collect(&doc, opts.loader);
-        let viewport_dependent = texts.iter().any(|t| depends_on_viewport(t));
+        let texts = sheets::collect_sheets(&doc, opts.loader);
+        let viewport_dependent = texts.iter().any(|t| depends_on_viewport(&t.css));
         let limits = CssLimits::default();
-        for css in &texts {
-            let (sheet, _errors) = parse_stylesheet(css, Origin::Author, &limits);
+        let mut webfonts = crate::webfonts::WebFontState::default();
+        for t in &texts {
+            let (sheet, _errors) = parse_stylesheet(&t.css, Origin::Author, &limits);
+            webfonts.add_faces(t.href.as_deref(), sheet.font_faces());
             engine.add_sheet(sheet);
         }
         let styles = engine.style_document(&doc);
@@ -250,9 +256,11 @@ impl Page {
             },
             interact: Default::default(),
             images: Default::default(),
+            webfonts,
             host: Default::default(),
             shapes,
             reuse: true,
+            anim: Default::default(),
         };
         page.update_stats(shape);
         page
@@ -283,9 +291,10 @@ impl Page {
                 viewport.height,
             ));
             // Keep hover / focus / checked state (WP-IX).
-            self.styles = self
+            let styles = self
                 .engine
                 .style_document_with_state(&self.doc, Some(&self.interact.css_state));
+            self.set_base_styles(styles);
             self.viewport = viewport;
             self.rebuild_layout();
         } else {

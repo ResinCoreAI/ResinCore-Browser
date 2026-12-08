@@ -29,6 +29,14 @@ pub fn ahem_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/test-fonts/Ahem.ttf")
 }
 
+/// Path of a file in `data/test-fonts` (Ahem and its WOFF/WOFF2 conversions, the Lexend Zetta
+/// WOFF2 subset; see `data/test-fonts/SOURCE.md`).
+pub fn test_font_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("data/test-fonts")
+        .join(name)
+}
+
 /// Reads and parses the Ahem test font (family name `Ahem`, 1000 units per em, ascent 800,
 /// descent 200).
 pub fn ahem() -> std::io::Result<Font> {

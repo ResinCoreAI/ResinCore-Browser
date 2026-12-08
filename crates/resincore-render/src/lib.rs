@@ -25,6 +25,7 @@
 //! regular ones); `font-family` does not select faces; decoration lines take the text colour;
 //! `<img>` is a box (design §1).
 
+mod anim;
 mod fonts;
 pub mod host;
 pub mod images;
@@ -34,6 +35,7 @@ mod page;
 mod replaced;
 pub mod sheets;
 mod ui;
+pub mod webfonts;
 
 pub use fonts::{FontGlyphs, embedded_fonts};
 pub use output::{HitResult, PageOutput};

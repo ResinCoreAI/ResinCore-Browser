@@ -23,6 +23,9 @@ pub const VENDORED: &[&str] = &[
     "crates/resincore-text/data/test-fonts",
     "crates/resincore-image/tests/data/images",
     "crates/resincore-render/tests/data/sites",
+    // Web fonts (ADR 0027): the brotli dictionary and the reference decoder's test vectors.
+    "crates/resincore-brotli/data",
+    "crates/resincore-brotli/tests/data",
 ];
 
 const MANIFEST: &str = "MANIFEST.sha256";

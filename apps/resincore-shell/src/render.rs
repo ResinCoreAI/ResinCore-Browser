@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! resincore render <url|path> --png <file> [--width <n>] [--height <n> | --full]
+//!                  [--animation-time <ms>] [--reduced-motion]
 //! ```
 //!
 //! Pages go through `resincore-render`, the same pipeline as the window, the reftests and the
@@ -30,8 +31,11 @@ const MAX_SHEET_BYTES: u64 = 4 << 20;
 
 const USAGE: &str = "\
   resincore render <url|path> --png <file> [--width <n>] [--height <n> | --full]
+                   [--animation-time <ms>] [--reduced-motion]
       draw the page offscreen into a PNG (default 1280x800; --full: the whole page,
-      at most 16384 pixels high)
+      at most 16384 pixels high); --animation-time: run CSS animations and draw them
+      <ms> milliseconds after they started (default: animations off);
+      --reduced-motion: match prefers-reduced-motion: reduce
 ";
 
 /// A loaded page: where it came from and the laid-out page.
@@ -160,8 +164,13 @@ fn percent_decode(s: &str) -> Option<String> {
 /// Largest image file `render` loads.
 const MAX_IMAGE_BYTES: u64 = resincore_render::images::MAX_ENCODED_BYTES as u64;
 
-/// Load the page's images (`<img>`): a URL page fetches them over HTTP(S), a local page reads
-/// them from its folder with the rules of [`read_local`]. Failed images keep their alt text.
+/// Most subresource requests `render` answers for one page (images and web fonts, with the
+/// fallback sources of `@font-face`).
+const MAX_SUBRESOURCES: usize = 4096;
+
+/// Load the page's images (`<img>`) and `@font-face` web fonts: a URL page fetches them over
+/// HTTP(S), a local page reads them from its folder with the rules of [`read_local`]. Failed
+/// images keep their alt text; failed fonts keep the fallback font.
 fn load_images(doc: &mut Document, target: &str, page_url: Option<&resincore_url::Url>) {
     let dir = match page_url {
         Some(u) => {
@@ -179,35 +188,80 @@ fn load_images(doc: &mut Document, target: &str, page_url: Option<&resincore_url
             )
         }
     };
-    // Every request is answered before the next round, so this ends after one round
-    // (images ask for nothing more); the bound is a safeguard.
+    // Every request is answered at once; an answer may ask for more (the next `src` of a
+    // font whose source failed). The bounds are safeguards.
+    let mut queue = std::collections::VecDeque::new();
+    let mut answered = 0usize;
     for _ in 0..4 {
-        let requests = doc.page.pending_resources();
-        if requests.is_empty() {
+        queue.extend(doc.page.pending_resources());
+        if queue.is_empty() {
             break;
         }
-        for out in requests {
-            let resincore_render::PageOutput::RequestResource { req, url, .. } = out else {
+        while let Some(out) = queue.pop_front() {
+            let resincore_render::PageOutput::RequestResource { req, url, kind } = out else {
                 continue;
             };
+            answered += 1;
+            if answered > MAX_SUBRESOURCES {
+                return;
+            }
             let bytes = match &dir {
                 Some(dir) => url
                     .strip_prefix("file:///page/")
                     .and_then(|rel| read_local(dir, rel, MAX_IMAGE_BYTES)),
-                None if url.starts_with("http://") || url.starts_with("https://") => {
-                    dump::load(&url, true)
-                        .ok()
-                        .filter(|l| l.bytes.len() as u64 <= MAX_IMAGE_BYTES)
-                        .map(|l| l.bytes)
-                }
-                None => None,
+                None => fetch_subresource(&url, kind, page_url),
             };
             let result = bytes
                 .as_deref()
                 .ok_or(resincore_ipc::renderer::ResourceError::Network);
-            doc.page.resource_arrived(req, result);
+            queue.extend(doc.page.resource_arrived(req, result));
         }
     }
+}
+
+/// Fetch an image or a web font of a URL page. Web fonts are CORS requests without cookies
+/// (CSS Fonts 4 §4.8.2, as the browser's network layer does them): a cross-origin font must
+/// be allowed by `Access-Control-Allow-Origin`.
+fn fetch_subresource(
+    url: &str,
+    kind: resincore_ipc::types::ResourceKind,
+    page_url: Option<&resincore_url::Url>,
+) -> Option<Vec<u8>> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return None;
+    }
+    if kind != resincore_ipc::types::ResourceKind::Font {
+        return dump::load(url, true)
+            .ok()
+            .filter(|l| l.bytes.len() as u64 <= MAX_IMAGE_BYTES)
+            .map(|l| l.bytes);
+    }
+    let target = resincore_url::Url::parse(url).ok()?;
+    let page_origin = page_url?.origin().to_string();
+    let mut request = resincore_net::Request::get(target.clone());
+    let cross_origin = target.origin().to_string() != page_origin;
+    if cross_origin {
+        request = request.header("origin", &page_origin).ok()?;
+    }
+    let response = resincore_net::Client::new().send(request).ok()?;
+    if !response.is_success() || response.body.len() as u64 > MAX_IMAGE_BYTES {
+        return None;
+    }
+    let allowed = response.url.origin().to_string() == page_origin
+        || match response
+            .headers
+            .get("access-control-allow-origin")
+            .map(str::trim)
+        {
+            Some("*") => true,
+            Some(a) => a == page_origin,
+            None => false,
+        };
+    if !allowed {
+        dump::warn(&format!("font blocked by CORS: {url}"));
+        return None;
+    }
+    Some(response.body)
 }
 
 /// Fetch or read `target` (a URL or a path), parse it and lay it out for `viewport`, with the
@@ -274,6 +328,10 @@ struct Args {
     width: u32,
     /// `None`: `--full`.
     height: Option<u32>,
+    /// `--animation-time`: run CSS animations and draw them this many ms in.
+    animation_ms: Option<u64>,
+    /// `--reduced-motion`.
+    reduced_motion: bool,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, Failure> {
@@ -290,6 +348,8 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
     let mut width = DEFAULT_WIDTH;
     let mut height = None;
     let mut full = false;
+    let mut animation_ms = None;
+    let mut reduced_motion = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -303,6 +363,15 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
             "--width" => width = size("--width", it.next())?,
             "--height" => height = Some(size("--height", it.next())?),
             "--full" => full = true,
+            "--animation-time" => {
+                let v = it
+                    .next()
+                    .ok_or_else(|| usage("--animation-time needs a value".into()))?;
+                animation_ms = Some(v.parse::<u64>().ok().filter(|n| *n <= 1 << 40).ok_or_else(
+                    || usage(format!("--animation-time needs milliseconds, not '{v}'")),
+                )?);
+            }
+            "--reduced-motion" => reduced_motion = true,
             flag if flag.starts_with('-') => return Err(usage(format!("unknown option '{flag}'"))),
             positional => {
                 if target.is_some() {
@@ -324,6 +393,8 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
         } else {
             Some(height.unwrap_or(DEFAULT_HEIGHT))
         },
+        animation_ms,
+        reduced_motion,
     })
 }
 
@@ -336,6 +407,15 @@ pub fn run(args: &[String]) -> Result<(), Failure> {
         .ok()
         .filter(|u| matches!(u.scheme(), "http" | "https"));
     load_images(&mut doc, &args.target, page_url.as_ref());
+    if args.reduced_motion {
+        doc.page.set_reduced_motion(true);
+    }
+    if let Some(ms) = args.animation_ms {
+        // Animations start at frame time 0 and are drawn at `ms` (css-animations design §6).
+        doc.page.set_animations_enabled(true);
+        doc.page.advance_animations(0);
+        doc.page.advance_animations(ms);
+    }
     let canvas = match args.height {
         None => doc.page.render_full(),
         Some(h) => doc.page.render_viewport(0, args.width, h),
@@ -367,9 +447,21 @@ mod tests {
                 target: "p.html".into(),
                 png: "o.png".into(),
                 width: 1280,
-                height: Some(800)
+                height: Some(800),
+                animation_ms: None,
+                reduced_motion: false,
             }
         );
+        let a = parse_args(&args(&[
+            "p.html",
+            "--png",
+            "o.png",
+            "--animation-time",
+            "1500",
+            "--reduced-motion",
+        ]))
+        .expect("valid");
+        assert_eq!((a.animation_ms, a.reduced_motion), (Some(1500), true));
         let a = parse_args(&args(&[
             "--full", "--width", "300", "--png", "o.png", "p.html",
         ]))
@@ -392,6 +484,9 @@ mod tests {
             &["p.html", "--png", "o.png", "--height", "9", "--full"][..],
             &["p.html", "q.html", "--png", "o.png"][..],
             &["p.html", "--png", "o.png", "--bogus"][..],
+            &["p.html", "--png", "o.png", "--animation-time"][..],
+            &["p.html", "--png", "o.png", "--animation-time", "-1"][..],
+            &["p.html", "--png", "o.png", "--animation-time", "1s"][..],
         ] {
             let e = parse_args(&args(bad)).expect_err("must fail");
             assert_eq!(e.code, EXIT_USAGE, "{bad:?}");

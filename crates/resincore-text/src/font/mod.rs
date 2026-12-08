@@ -4,7 +4,9 @@
 //! read is bounds-checked, so a hostile web font yields an error or an empty result, never a
 //! panic. Supported tables: `cmap` (formats 4, 12), `head`, `hhea`, `hmtx`, `maxp`, `loca`,
 //! `glyf` (composites with a depth limit), `OS/2`, `name`, `post`, `GDEF`, `GSUB`, `GPOS`.
-//! CFF outlines, variable fonts and WOFF are phase 5 and are rejected by [`Font::parse`].
+//! CFF outlines are rejected by [`Font::parse`]; variable fonts load as their default instance
+//! (variations are not applied). WOFF 1.0 and WOFF 2.0 files are decoded to sfnt by [`woff`]
+//! ([`Font::from_web_font`]).
 //!
 //! Conventions shared with layout and raster:
 //! - Outlines from [`Font::glyph_outline`] are in **font units, y up**, origin at the glyph's pen
@@ -27,12 +29,14 @@ mod set;
 mod tables;
 pub mod test_fonts;
 mod validate;
+pub mod woff;
 
 pub use index::{FontIndex, FontIndexEntry, FontIndexError, ScriptCoverage};
 pub use set::{
-    Family, FontId, FontSet, GenericFamily, MAX_FAMILIES_MATCHED, MAX_FONTS_IN_SET,
+    FaceDescriptor, Family, FontId, FontSet, GenericFamily, MAX_FAMILIES_MATCHED, MAX_FONTS_IN_SET,
     SYNTHETIC_BOLD_THRESHOLD,
 };
+pub use woff::{WebFontFormat, decode_web_font, sniff_web_font};
 
 use read::Bytes;
 
@@ -258,6 +262,13 @@ impl Font {
         Font::from_data(Data::Shared(data), index, limits)
     }
 
+    /// Parses face 0 of a web font file: WOFF 1.0, WOFF 2.0 (decoded to sfnt first, within
+    /// [`FontLimits::max_file_bytes`]) or a plain TrueType file. Additive.
+    pub fn from_web_font(bytes: &[u8], limits: &FontLimits) -> Result<Font, FontError> {
+        let sfnt = woff::decode_web_font(bytes, limits.max_file_bytes)?;
+        Font::parse(Arc::from(sfnt), 0, limits)
+    }
+
     /// Like [`Font::parse`] for bytes that live for the whole program (embedded fonts). Additive.
     pub fn parse_static(
         data: &'static [u8],
@@ -312,9 +323,31 @@ impl Font {
         &self.limits
     }
 
+    /// Bytes of the font file the face reads from (the decoded sfnt of a web font).
+    pub fn byte_len(&self) -> usize {
+        self.data.bytes().len()
+    }
+
     /// Font units per em. Additive.
     pub fn units_per_em(&self) -> u16 {
         self.units_per_em
+    }
+
+    /// Whether the table directory of a single-face file lists `tag` (always `false` for a
+    /// collection). Additive.
+    pub fn has_table(&self, tag: &[u8; 4]) -> bool {
+        let b = Bytes(self.data.bytes());
+        if b.tag(0) == Some(*b"ttcf") {
+            return false;
+        }
+        let n = b.u16(4).map_or(0, usize::from).min(512);
+        (0..n).any(|i| b.tag(12 + i * 16) == Some(*tag))
+    }
+
+    /// A variable font (`fvar`): drawn as its default instance, variations are not applied.
+    /// Additive.
+    pub fn is_variable(&self) -> bool {
+        self.has_table(b"fvar")
     }
 
     /// `maxp.numGlyphs`. Additive.

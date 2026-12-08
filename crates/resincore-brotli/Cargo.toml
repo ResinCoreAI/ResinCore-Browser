@@ -1,0 +1,20 @@
+[package]
+name = "resincore-brotli"
+description = "Brotli (RFC 7932) decoder for the ResinCore browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+# The built-in dictionary (data/dictionary.bin, MIT, see data/SOURCE.md) is part of the crate.
+include = ["src/**", "data/**", "Cargo.toml"]
+
+[dependencies]
+
+[dev-dependencies]
+resincore-testutil.workspace = true
+
+[lints]
+workspace = true

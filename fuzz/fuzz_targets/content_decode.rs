@@ -9,6 +9,7 @@ use resincore_net::{Error, Headers, Limits, decode_content};
 
 const CODINGS: &[&str] = &[
     "gzip", "x-gzip", "deflate", "identity", "", "br", "gzip, deflate", "GZip", "identity, deflate",
+    "zstd", "BR", "br, gzip",
 ];
 
 fuzz_target!(|data: &[u8]| {
@@ -34,14 +35,17 @@ fuzz_target!(|data: &[u8]| {
                 let ratio = u64::from(limits.max_decompression_ratio);
                 assert!(out.len() as u64 <= ratio * body.len() as u64);
             }
-            assert!(!matches!(coding, "" | "identity" | "br" | "gzip, deflate"));
+            assert!(!matches!(coding, "" | "identity" | "zstd" | "br, gzip" | "gzip, deflate"));
         }
         Ok(None) => assert!(body.is_empty() || matches!(coding, "" | "identity")),
         Err(Error::Protocol("unsupported content coding")) => {
-            assert!(matches!(coding, "br" | "gzip, deflate"));
+            assert!(matches!(coding, "zstd" | "br, gzip" | "gzip, deflate"));
         }
         Err(e) => {
-            assert!(!matches!(coding, "" | "identity" | "br" | "gzip, deflate"), "{e:?}");
+            assert!(
+                !matches!(coding, "" | "identity" | "zstd" | "br, gzip" | "gzip, deflate"),
+                "{e:?}"
+            );
             assert!(matches!(
                 e,
                 Error::Protocol(_) | Error::BodyTooLarge | Error::DecompressionLimit

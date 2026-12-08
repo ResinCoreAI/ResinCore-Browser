@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="th"><head><meta charset="utf-8"><title>6 · Fusion: tabs on the side</title>
+<style>
+@font-face { font-family: 'Noto Sans'; src: url('../../../crates/resincore-text/data/fonts/NotoSans-Regular.ttf'); }
+@font-face { font-family: 'Noto Sans Thai'; src: url('../../../crates/resincore-text/data/fonts/NotoSansThai-Regular.ttf'); }
+@font-face { font-family: 'Sarabun'; src: url('../../../crates/resincore-text/data/fonts/Sarabun-Regular.ttf'); }
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1440px; height: 900px; overflow: hidden; }
+body { font-family: 'Noto Sans', 'Noto Sans Thai', sans-serif; font-size: 13px; color: #1b1b1b;
+       -webkit-font-smoothing: antialiased; }
+.win { position: relative; width: 1440px; height: 900px; display: flex; flex-direction: column; overflow: hidden; }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5;
+        stroke-linecap: round; stroke-linejoin: round; }
+.fav { width: 16px; height: 16px; border-radius: 4px; flex: none; color: #fff; font-size: 10px;
+       line-height: 16px; text-align: center; }
+.ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grow { flex: 1; min-width: 0; }
+.caps { display: flex; align-self: flex-start; flex: none; }
+.caps span { width: 46px; display: flex; align-items: center; justify-content: center; }
+.caps svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; stroke-linecap: square; stroke-linejoin: miter; }
+.btn { display: flex; align-items: center; justify-content: center; flex: none; }
+
+.pg { background: #fff; color: #1f2328; height: 100%; overflow: hidden; }
+.pg .crumb { font-size: 12.5px; color: #5b636d; padding: 14px 48px 0; display: flex; gap: 8px; align-items: center; }
+.pg .crumb svg { width: 12px; height: 12px; color: #9aa1a9; }
+.pg .hero { display: flex; gap: 40px; padding: 18px 48px 26px; align-items: flex-end; }
+.pg h1 { font-weight: normal; font-size: 34px; line-height: 1.45; color: #14302c; max-width: 980px; }
+.pg .meta { font-size: 13px; color: #5b636d; margin-top: 6px; }
+.pg .photo { height: 230px; margin: 0 48px; border-radius: 8px; background: #2C6E63; position: relative; overflow: hidden; }
+.pg .photo i { position: absolute; display: block; }
+.pg .body { display: flex; gap: 48px; padding: 26px 48px; }
+.pg .col { flex: 1; min-width: 0; max-width: 760px; }
+.pg p { font-size: 16px; line-height: 1.8; margin-bottom: 14px; }
+.pg .en { color: #4f5862; font-size: 14.5px; line-height: 1.7; }
+.pg .aside { width: 300px; flex: none; font-size: 14px; line-height: 2; color: #2b3238; }
+.pg .aside b { font-weight: normal; color: #5b636d; font-size: 12.5px; display: block; margin-bottom: 2px; }
+
+.seg { display: flex; height: 30px; border: 1px solid #D8C4A6; border-radius: 6px; overflow: hidden; font-size: 12.5px; background: #fff; flex: none; }
+.seg span { display: flex; align-items: center; gap: 5px; padding: 0 10px; color: #4A3826; }
+.seg span.on { background: #8F4F0B; color: #fff; }
+.seg.full { margin: 0 0 14px; height: 32px; }
+.seg.full span { flex: 1; justify-content: center; }
+.top { height: 52px; flex: none; background: #8F4F0B; display: flex; align-items: center; color: #FFF1DC; position: relative; }
+.top .caps span { color: #FFF1DC; }
+.top .lft { display: flex; align-items: center; gap: 2px; padding-left: 10px; width: 330px; flex: none; }
+.mark { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: #FFC970; }
+.tb { width: 40px; height: 40px; border-radius: 6px; color: #FFF1DC; }
+.tb.off { color: rgba(255,241,220,.42); }
+.mid { flex: 1; display: flex; justify-content: center; min-width: 0; }
+.pill { position: relative; width: 600px; height: 38px; border-radius: 8px; background: rgba(40,20,0,.28); border: 1px solid rgba(255,241,220,.22);
+        display: flex; align-items: center; gap: 10px; padding: 0 6px 0 12px; font-size: 14.5px; overflow: hidden; }
+.pill > * { position: relative; }
+.pill .safe { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; background: #FFF1DC; color: #2F5E1F; font-size: 12.5px; }
+.pill .site { flex: 1; text-align: center; color: #FFFFFF; }
+.pill .site small { color: #FFE2BA; font-size: 12.5px; margin-left: 6px; }
+.pill.focus { background: #FFFDF8; border: 2px solid #FFC970; color: #2B1C0E; }
+.pill.focus .ph { color: #6E5A44; flex: 1; }
+.pill .pour { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(255,201,112,.22); }
+.rt { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
+.body { flex: 1; min-height: 0; display: flex; }
+.rail { width: 72px; flex: none; background: #2A1E14; display: flex; flex-direction: column; align-items: center; padding: 10px 0; gap: 4px; }
+.ri { width: 60px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 7px 0 6px; border-radius: 8px; color: #EADCC8; font-size: 12px; position: relative; }
+.ri .ic { width: 34px; height: 34px; border-radius: 8px; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; }
+.ri.on { background: #3E2D1E; color: #FFFFFF; }
+.ri .ws { width: 34px; height: 34px; border-radius: 17px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 18px; font-family: 'Sarabun', sans-serif; }
+.ri.on .ws { outline: 2px solid #FFC970; outline-offset: 2px; }
+.ri .badge { position: absolute; right: 8px; top: 4px; width: 9px; height: 9px; border-radius: 5px; background: #FFC970; border: 2px solid #2A1E14; }
+.ri .pf { position: absolute; left: 0; bottom: 0; right: 0; height: 62%; background: rgba(255,201,112,.30); }
+.sep { width: 40px; height: 1px; background: #4A3826; margin: 6px 0; }
+.panel { width: 258px; flex: none; background: #FBF6EE; border-right: 1px solid #E9DCC9; display: flex; flex-direction: column; padding: 12px 10px 10px; }
+.ph1 { display: flex; align-items: center; gap: 8px; padding: 0 4px 10px; }
+.ph1 .pl { height: 26px; padding: 0 12px; border-radius: 13px; background: #1F7A35; color: #fff; display: flex; align-items: center; font-size: 13px; }
+.ph1 .n { color: #5F5143; font-size: 12.5px; }
+.lineb { position: relative; padding-left: 24px; }
+.lineb .rl { position: absolute; left: 11px; top: 8px; bottom: 22px; width: 4px; border-radius: 2px; background: #1F7A35; }
+.st { position: relative; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 8px 0 10px; border-radius: 8px; overflow: hidden; }
+.st > * { position: relative; }
+.st .pour { position: absolute; left: 0; top: 0; bottom: 0; width: 64%; background: rgba(214,140,30,.16); }
+.st .dot { position: absolute; left: -19px; top: 20px; width: 12px; height: 12px; border-radius: 6px; background: #FBF6EE; border: 3px solid #1F7A35; }
+.st .tt { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.4; }
+.st .th { font-size: 14px; color: #21170D; }
+.st .en { font-size: 12px; color: #5F5143; }
+.st.on { background: #FFFFFF; border: 1px solid #E2D2BC; }
+.st.on .dot { background: #1F7A35; width: 14px; height: 14px; left: -20px; top: 18px; border-radius: 7px; }
+.st .x { color: #6E5A44; }
+.newt { display: flex; align-items: center; gap: 10px; height: 44px; margin: 6px 0 0 24px; padding: 0 12px; border-radius: 8px; border: 1px dashed #CDB797; color: #4A3826; font-size: 14px; }
+.newt .k { margin-left: auto; font-size: 12px; color: #6E5A44; }
+.sign { margin-top: auto; background: #10305A; color: #fff; border-radius: 8px; padding: 12px; font-size: 13.5px; }
+.sign small { display: block; color: #C3D1E4; font-size: 12px; margin: 2px 0 10px; }
+.sign .row2 { display: flex; gap: 8px; }
+.sign .pb { flex: 1; height: 34px; border-radius: 6px; background: #fff; color: #10305A; display: flex; align-items: center; justify-content: center; }
+.sign .gb { height: 34px; padding: 0 12px; border-radius: 6px; color: #DCE5F1; display: flex; align-items: center; border: 1px solid #3A5A84; }
+.content { flex: 1; min-width: 0; position: relative; }
+.toast { position: absolute; left: 16px; bottom: 16px; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 8px 0 14px; border-radius: 8px; background: #FFFFFF; border: 1px solid #E2D2BC; font-size: 13.5px; color: #21170D; }
+.toast .lit { width: 10px; height: 10px; border-radius: 5px; background: #B4680F; }
+.toast .act { height: 34px; padding: 0 14px; border-radius: 6px; background: #8F4F0B; color: #fff; display: flex; align-items: center; }
+.toast .sub { color: #5F5143; font-size: 12.5px; }
+</style></head>
+<body><div class="win"><div class="top"><div class="lft"><span class="mark"><svg class="i" viewBox="0 0 24 24" style="width:20px;height:20px"><path fill="currentColor" d="M12 3c3.4 3.6 5.2 6.6 5.2 9.3a5.2 5.2 0 0 1-10.4 0C6.8 9.6 8.6 6.6 12 3z"/></svg></span><span class="btn tb"><svg class="i" viewBox="0 0 24 24" style="width:19px;height:19px"><rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M9.5 5v14"/></svg></span><span class="btn tb"><svg class="i" viewBox="0 0 24 24" style="width:19px;height:19px"><path d="M19 12H5.5M11 6l-6 6 6 6"/></svg></span><span class="btn tb off"><svg class="i" viewBox="0 0 24 24" style="width:19px;height:19px"><path d="M5 12h13.5M13 6l6 6-6 6"/></svg></span><span class="btn tb"><svg class="i" viewBox="0 0 24 24" style="width:19px;height:19px"><path d="M18.5 12a6.5 6.5 0 1 1-1.9-4.6"/><path d="M18.5 4.5v4h-4"/></svg></span></div><div class="mid"><div class="pill"><span class="safe"><svg class="i" viewBox="0 0 24 24" style="width:13px;height:13px"><rect x="6.5" y="10.5" width="11" height="9" rx="2"/><path d="M9 10.5V8a3 3 0 0 1 6 0v2.5"/></svg>ปลอดภัย</span><span class="site">travel.example<small>คู่มือเที่ยวตลาดน้ำอัมพวา</small></span><span class="btn tb" style="width:30px;height:30px"><svg class="i" viewBox="0 0 24 24" style="width:16px;height:16px"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.6-4.6"/></svg></span></div></div><div class="rt"><span class="btn tb"><svg class="i" viewBox="0 0 24 24" style="width:19px;height:19px"><path d="M12 4.5l2.3 4.7 5.2.8-3.8 3.6.9 5.1-4.6-2.4-4.6 2.4.9-5.1-3.8-3.6 5.2-.8z"/></svg></span><span class="btn tb"><svg class="i" viewBox="0 0 24 24" style="width:19px;height:19px"><circle cx="5.5" cy="12" r=".9"/><circle cx="12" cy="12" r=".9"/><circle cx="18.5" cy="12" r=".9"/></svg></span></div><div class="caps" style="color:#FFF1DC"><span style="height:52px"><svg viewBox="0 0 10 10"><path d="M0 5.5h10"/></svg></span><span style="height:52px"><svg viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" rx="1"/></svg></span><span style="height:52px"><svg viewBox="0 0 10 10"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9"/></svg></span></div></div>
+<div class="body"><div class="rail"><div class="ri on"><span class="ws" style="background:#1F7A35">ท</span><span>ทริป</span></div><div class="ri "><span class="ws" style="background:#1F5FAE">ง</span><span>งาน</span></div><div class="ri "><span class="ic" style="border:1px dashed #6E5A44"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M12 5v14M5 12h14"/></svg></span><span>เพิ่ม</span></div><div class="sep"></div><div class="ri "><span class="ic" style="background:#2D6BCF;color:#fff;font-size:15px">M</span><span>อีเมล</span></div><div class="ri "><span class="ic" style="background:#17775E;color:#fff;font-size:15px">C</span><span>ปฏิทิน</span></div><div class="sep"></div><div class="ri "><span class="ic" style="background:#3E2D1E"><span class="pf"></span><svg class="i" viewBox="0 0 24 24" style="width:19px;height:19px;position:relative"><path d="M12 4.5v10M7.5 10.5l4.5 4.5 4.5-4.5M5.5 19.5h13"/></svg></span><span class="badge"></span><span>ดาวน์โหลด</span></div><div class="ri "><span class="ic"><svg class="i" viewBox="0 0 24 24" style="width:19px;height:19px"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 5v4h4M12 8.5V12l2.5 2"/></svg></span><span>ประวัติ</span></div><div class="ri "><span class="ic"><svg class="i" viewBox="0 0 24 24" style="width:19px;height:19px"><path d="M7 4.5h10v15l-5-3.5-5 3.5z"/></svg></span><span>บุ๊กมาร์ก</span></div><span class="grow"></span><div class="ri "><span class="ic"><svg class="i" viewBox="0 0 24 24" style="width:19px;height:19px"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2.1 2.1M15.9 15.9L18 18M6 18l2.1-2.1M15.9 8.1L18 6"/></svg></span><span>ตั้งค่า</span></div></div><div class="panel"><div class="seg full" title="แสดงแท็บ"><span><svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M3.5 9.5h17"/></svg>ด้านบน</span><span class="on"><svg class="i" viewBox="0 0 24 24" style="width:14px;height:14px"><rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M9.5 5v14"/></svg>ด้านข้าง</span></div><div class="ph1"><span class="pl">ทริปอัมพวา</span><span class="n">3 แท็บ</span></div><div class="lineb"><span class="rl"></span><div class="st on"><span class="dot"></span><span class="fav" style="background:#A65A0B;width:18px;height:18px;line-height:18px;font-size:11px">T</span><span class="tt"><span class="th ell">คู่มือเที่ยวตลาดน้ำอัมพวา</span><span class="en ell">travel.example</span></span><span class="x"><svg class="i" viewBox="0 0 24 24" style="width:15px;height:15px"><path d="M7 7l10 10M17 7L7 17"/></svg></span></div><div class="st"><span class="pour"></span><span class="dot"></span><span style="width:15px;height:15px;border-radius:50%;flex:none;border:2px solid #E9DCC9;border-top-color:#B4680F;border-right-color:#B4680F"></span><span class="tt"><span class="th ell">สูตรต้มยำกุ้งน้ำข้น ก็ได้ไม่ยาก</span><span class="en ell">กำลังโหลด… recipes.example</span></span></div><div class="st"><span class="dot"></span><span class="fav" style="background:#3F5FA8;width:18px;height:18px;line-height:18px;font-size:11px">R</span><span class="tt"><span class="th ell">จองตั๋วรถไฟ กรุงเทพฯ–หัวหิน</span><span class="en ell">rail.example</span></span></div></div><div class="newt"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M12 5v14M5 12h14"/></svg><span>เปิดแท็บใหม่</span><span class="k">Ctrl T</span></div><div class="sign">มีรุ่นใหม่ 0.4.0 พร้อมติดตั้ง<small>ปิดแล้วเปิดใหม่เพื่ออัปเดต · Restart to update</small><div class="row2"><span class="pb">อัปเดตเลย</span><span class="gb">ภายหลัง</span></div></div></div>
+<div class="content"><div class="pg">
+<div class="crumb">หน้าแรก <svg class="i" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg> เที่ยวภาคกลาง <svg class="i" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg> สมุทรสงคราม</div>
+<div class="hero"><div><h1>ตลาดน้ำอัมพวา: เที่ยวเย็นวันศุกร์ ชิมก๋วยเตี๋ยวเรือ ล่องเรือดูหิ่งห้อย</h1>
+<div class="meta">อ่าน ๖ นาที · ปรับปรุง ๗ ธ.ค. ๒๕๖๙ · Amphawa floating market guide</div></div></div>
+<div class="photo"><i style="left:0;right:0;bottom:0;height:86px;background:#1F5049"></i><i style="left:0;right:0;bottom:60px;height:10px;background:#3E8A7C"></i><i style="left:90px;bottom:70px;width:220px;height:70px;background:#D9A441;border-radius:4px 4px 0 0"></i><i style="left:120px;bottom:140px;width:160px;height:34px;background:#8C3B22;border-radius:40px 40px 0 0"></i><i style="left:380px;bottom:70px;width:180px;height:56px;background:#E8D2A6;border-radius:4px 4px 0 0"></i><i style="left:640px;bottom:24px;width:180px;height:22px;background:#8C3B22;border-radius:0 0 90px 90px"></i><i style="right:120px;top:34px;width:64px;height:64px;background:#F2C14E;border-radius:32px"></i></div>
+<div class="body"><div class="col">
+<p>ตลาดน้ำอัมพวาเปิดเฉพาะวันศุกร์ถึงอาทิตย์ ช่วงบ่ายสามโมงถึงสองทุ่ม นั่งเรือชมหิ่งห้อยได้หลังพระอาทิตย์ตก ค่าเรือประมาณคนละ ๖๐ บาท ควรไปถึงก่อนห้าโมงเย็นเพื่อหาที่จอดรถ</p>
+<p class="en">Amphawa floating market opens Friday to Sunday afternoons. Firefly boat tours leave after sunset; arrive before 5 pm to find parking.</p>
+</div><div class="aside"><b>ในหน้านี้ · On this page</b>การเดินทาง · Getting there<br>ร้านอร่อย ๑๒ ร้าน<br>ล่องเรือชมหิ่งห้อย<br>ที่พักริมน้ำ · Homestays</div></div></div><div class="toast"><span class="lit"></span><span>photos-amphawa.zip</span><span class="sub">ดาวน์โหลดเสร็จแล้ว</span><span class="act">เปิดไฟล์</span><span class="btn" style="width:32px;height:32px;color:#6E5A44"><svg class="i" viewBox="0 0 24 24" style="width:15px;height:15px"><path d="M7 7l10 10M17 7L7 17"/></svg></span></div></div></div></div></body></html>

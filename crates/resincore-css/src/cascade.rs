@@ -17,7 +17,7 @@ use crate::generated::{ALL_PROPS, Kw, PROP_COUNT, PROP_INHERITED, PropId, Sh};
 use crate::presentational;
 use crate::props;
 use crate::selector::{ElementState, Matcher, dynamic_mask};
-use crate::sheet::{Decl, Family, R32, SheetData, SheetView, Target, Value, Wide};
+use crate::sheet::{Decl, Family, KeyframesRule, R32, SheetData, SheetView, Target, Value, Wide};
 use crate::stylesheet::{CssLimits, Origin, RuleIndex, Stylesheet, parse_style_attribute};
 use crate::syntax::Item;
 use crate::ua_stylesheet;
@@ -62,6 +62,9 @@ pub struct Styles {
     nodes: Vec<(u32, u32)>,
     groups: Vec<Arc<ComputedStyle>>,
     elements: usize,
+    /// Elements with `animation-*`/`transition-*` values, in document order, with the
+    /// computed keyframes of their animations (css-animations design §2).
+    motion: Vec<(NodeId, Option<crate::anim::ElementKeyframes>)>,
 }
 
 impl Styles {
@@ -113,7 +116,19 @@ impl Styles {
         }
     }
 
-    fn set(&mut self, node: NodeId, id: StyleId) {
+    /// Elements with `animation-*` or `transition-*` values other than the initial ones, in
+    /// document order, with the computed keyframes of each `animation-name` entry.
+    pub fn motion_nodes(&self) -> &[(NodeId, Option<crate::anim::ElementKeyframes>)] {
+        &self.motion
+    }
+
+    /// Add a style group (animated styles; not interned).
+    pub(crate) fn push_group(&mut self, style: Arc<ComputedStyle>) -> StyleId {
+        self.groups.push(style);
+        StyleId(self.groups.len() as u32 - 1)
+    }
+
+    pub(crate) fn set(&mut self, node: NodeId, id: StyleId) {
         let i = node.index() as usize;
         if self.nodes.len() <= i {
             self.nodes.resize(i + 1, (0, 0));
@@ -147,6 +162,8 @@ pub struct StyleEngine {
     controls_index: RuleIndex,
     sheets: Vec<Stylesheet>,
     options: StyleOptions,
+    /// `prefers-reduced-motion: reduce` (css-animations design §4).
+    reduced_motion: bool,
 }
 
 /// A matched rule (or the `style=""` block) during the cascade.
@@ -188,6 +205,7 @@ impl StyleEngine {
             controls_index: RuleIndex::build(&crate::generated::UA_CONTROLS_SHEET.view()),
             sheets: Vec::new(),
             options: StyleOptions::default(),
+            reduced_motion: false,
         }
     }
 
@@ -212,6 +230,17 @@ impl StyleEngine {
     /// Change the viewport (re-run [`StyleEngine::style_document`] afterwards).
     pub fn set_viewport(&mut self, viewport: Viewport) {
         self.viewport = viewport;
+    }
+
+    /// Set the user's motion preference: `true` makes `@media (prefers-reduced-motion:
+    /// reduce)` match (re-run [`StyleEngine::style_document`] afterwards).
+    pub fn set_reduced_motion(&mut self, reduce: bool) {
+        self.reduced_motion = reduce;
+    }
+
+    /// The motion preference ([`StyleEngine::set_reduced_motion`]).
+    pub fn reduced_motion(&self) -> bool {
+        self.reduced_motion
     }
 
     /// The current viewport.
@@ -283,10 +312,17 @@ impl StyleEngine {
                     let is_root = node
                         .parent()
                         .is_some_and(|p| p.kind() == NodeKind::Document);
-                    let (id, child_env) =
+                    let (id, child_env, keyframes) =
                         pass.style_element(node, parent, &parent_style, &env, is_root);
                     styles.set(node.id(), StyleId(id));
                     styles.elements += 1;
+                    if pass
+                        .groups
+                        .get(id as usize)
+                        .is_some_and(|g| g.motion.is_some())
+                    {
+                        styles.motion.push((node.id(), keyframes));
+                    }
                     push_children(&mut stack, node, Some(id), &child_env);
                 }
                 NodeKind::Text => {
@@ -328,6 +364,9 @@ struct ShareKey {
     rules: Box<[(u16, u32, u32)]>,
 }
 
+/// Computed keyframes of one element (see [`Styles::motion_nodes`]).
+type Keyframes = Option<crate::anim::ElementKeyframes>;
+
 /// State of one `style_document` pass.
 struct Pass<'e, 'd> {
     engine: &'e StyleEngine,
@@ -338,7 +377,7 @@ struct Pass<'e, 'd> {
     intern: HashMap<Arc<ComputedStyle>, u32>,
     /// Value: (style, child custom properties, parent custom properties). The parent Arc is
     /// kept alive so its address (part of the key) cannot be reused within the pass.
-    share: HashMap<ShareKey, (u32, Arc<CustomEnv>, Arc<CustomEnv>)>,
+    share: HashMap<ShareKey, (u32, Arc<CustomEnv>, Arc<CustomEnv>, Keyframes)>,
     inline: SheetData,
     hints: SheetData,
     scratch: SheetData,
@@ -352,7 +391,14 @@ impl<'e, 'd> Pass<'e, 'd> {
         let h = engine.viewport.height as f64 / PX as f64;
         let mut media_ok = vec![Vec::new()];
         for s in &engine.sheets {
-            media_ok.push(s.data.media.iter().map(|m| m.matches(w, h)).collect());
+            let rm = engine.reduced_motion;
+            media_ok.push(
+                s.data
+                    .media
+                    .iter()
+                    .map(|m| m.matches_with(w, h, rm))
+                    .collect(),
+            );
         }
         Self {
             engine,
@@ -444,7 +490,7 @@ impl<'e, 'd> Pass<'e, 'd> {
         parent: &Arc<ComputedStyle>,
         parent_env: &Arc<CustomEnv>,
         is_root: bool,
-    ) -> (u32, Arc<CustomEnv>) {
+    ) -> (u32, Arc<CustomEnv>, Keyframes) {
         self.matched.clear();
         self.collect(0, 0, el);
         if self.engine.options.form_controls {
@@ -487,8 +533,8 @@ impl<'e, 'd> Pass<'e, 'd> {
                 root: is_root,
                 rules: rules.into_boxed_slice(),
             };
-            if let Some((id, env, _)) = self.share.get(&k) {
-                return (*id, env.clone());
+            if let Some((id, env, _, kf)) = self.share.get(&k) {
+                return (*id, env.clone(), kf.clone());
             }
             Some(k)
         } else {
@@ -505,6 +551,8 @@ impl<'e, 'd> Pass<'e, 'd> {
 
         // Cascade.
         let mut cascaded: [Option<(Value, u16)>; PROP_COUNT] = [None; PROP_COUNT];
+        // The winning declaration is `!important` (keyframes do not override it).
+        let mut important = [false; PROP_COUNT];
         let mut custom: Vec<(R32, u16, Value)> = Vec::new();
         let engine = self.engine;
         let inline_view = self.inline.view();
@@ -519,7 +567,10 @@ impl<'e, 'd> Pass<'e, 'd> {
             }
         };
         let mut apply = |d: &Decl, src: u16, custom: &mut Vec<(R32, u16, Value)>| match d.target {
-            Target::Prop(p) => cascaded[p as usize] = Some((d.value, src)),
+            Target::Prop(p) => {
+                cascaded[p as usize] = Some((d.value, src));
+                important[p as usize] = d.important;
+            }
             Target::Custom(name) => custom.push((name, src, d.value)),
         };
         let decls_of = |m: &Matched| -> (&[Decl], u16) {
@@ -608,48 +659,51 @@ impl<'e, 'd> Pass<'e, 'd> {
             root_font: self.root_font,
             viewport: engine.viewport,
         };
-        let mut s = ComputedStyle::initial_with_family(parent.font_family.clone());
-        s.inherit_from(parent);
-        let order = [PropId::FontSize, PropId::Color];
-        let rest = ALL_PROPS.iter().copied().filter(|p| !order.contains(p));
-        for p in order.into_iter().chain(rest) {
-            if p == PropId::BorderTopColor {
-                // `color` is computed by now; the initial border color is `currentcolor`.
-                s.border_color = Sides::all(s.color);
-            }
-            if p == PropId::TextDecorationColor {
-                // Initial value `currentcolor`, like the border colors.
-                s.text_decoration_color = s.color;
-            }
-            let Some((v, src)) = cascaded[p as usize] else {
-                continue;
-            };
-            let view = view_of(src);
-            match v {
-                Value::Pending { shorthand, tokens } => {
-                    let toks = view.tokens(tokens);
-                    match resolve_pending(
-                        &mut self.scratch,
-                        p,
-                        shorthand,
-                        toks,
-                        &env,
-                        &engine.limits,
-                    ) {
-                        Some(v) => {
-                            let sv = self.scratch.view();
-                            apply_value(&mut s, p, v, &sv, &ctx);
-                        }
-                        None => apply_value(&mut s, p, Value::Wide(Wide::Unset), &view, &ctx),
-                    }
-                }
-                v => apply_value(&mut s, p, v, &view, &ctx),
-            }
-        }
-        finish(&mut s, parent, is_root);
+        let s = compute_values(
+            &cascaded,
+            &view_of,
+            &mut self.scratch,
+            &env,
+            &engine.limits,
+            &ctx,
+            is_root,
+        );
         if is_root {
             self.root_font = s.font_size;
         }
+        // Keyframe styles (css-animations design §2): the same cascade with each keyframe's
+        // declarations after the normal ones and before `!important`.
+        let keyframes = match s.motion.as_deref() {
+            Some(m) if m.has_animations() => {
+                let found: Vec<Option<(u16, usize)>> = m
+                    .animation_name
+                    .iter()
+                    .map(|n| n.as_deref().and_then(|n| self.find_keyframes(n)))
+                    .collect();
+                let mut list: Vec<Option<Arc<crate::anim::Keyframes>>> = Vec::new();
+                for f in found {
+                    let Some((sheet, rule)) = f else {
+                        list.push(None);
+                        continue;
+                    };
+                    let kf = keyframe_styles(
+                        &engine.sheets[sheet as usize - 1].data.keyframes[rule],
+                        sheet,
+                        &cascaded,
+                        &important,
+                        &view_of,
+                        &mut self.scratch,
+                        &env,
+                        &engine.limits,
+                        &ctx,
+                        is_root,
+                    );
+                    list.push(Some(Arc::new(kf)));
+                }
+                Some(Arc::from(list))
+            }
+            _ => None,
+        };
         let id = match self.intern.get(&s) {
             Some(&id) => id,
             None => {
@@ -661,10 +715,125 @@ impl<'e, 'd> Pass<'e, 'd> {
             }
         };
         if let Some(k) = key {
-            self.share.insert(k, (id, env.clone(), parent_env.clone()));
+            self.share
+                .insert(k, (id, env.clone(), parent_env.clone(), keyframes.clone()));
         }
-        (id, env)
+        (id, env, keyframes)
     }
+
+    /// The `@keyframes` rule named `name` that applies: the last one in the last sheet whose
+    /// `@media` conditions match. Returns (sheet number, rule index).
+    fn find_keyframes(&self, name: &str) -> Option<(u16, usize)> {
+        for (i, sheet) in self.engine.sheets.iter().enumerate().rev() {
+            let view = sheet.view();
+            let sid = i as u16 + 1;
+            for (r, kf) in sheet.data.keyframes.iter().enumerate().rev() {
+                if &*kf.name == name
+                    && (kf.media.range().is_empty() || self.rule_media_ok(sid, &view, kf.media))
+                {
+                    return Some((sid, r));
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Compute an element's values from its cascaded values.
+#[allow(clippy::too_many_arguments)]
+fn compute_values<'v>(
+    cascaded: &[Option<(Value, u16)>; PROP_COUNT],
+    view_of: &dyn Fn(u16) -> SheetView<'v>,
+    scratch: &mut SheetData,
+    env: &CustomEnv,
+    limits: &CssLimits,
+    ctx: &Ctx<'_>,
+    is_root: bool,
+) -> ComputedStyle {
+    let parent = ctx.parent;
+    let mut s = ComputedStyle::initial_with_family(parent.font_family.clone());
+    s.inherit_from(parent);
+    let order = [PropId::FontSize, PropId::Color];
+    let rest = ALL_PROPS.iter().copied().filter(|p| !order.contains(p));
+    for p in order.into_iter().chain(rest) {
+        if p == PropId::BorderTopColor {
+            // `color` is computed by now; the initial border color is `currentcolor`.
+            s.border_color = Sides::all(s.color);
+        }
+        if p == PropId::TextDecorationColor {
+            // Initial value `currentcolor`, like the border colors.
+            s.text_decoration_color = s.color;
+        }
+        let Some((v, src)) = cascaded[p as usize] else {
+            continue;
+        };
+        let view = view_of(src);
+        match v {
+            Value::Pending { shorthand, tokens } => {
+                let toks = view.tokens(tokens);
+                match resolve_pending(scratch, p, shorthand, toks, env, limits) {
+                    Some(v) => {
+                        let sv = scratch.view();
+                        apply_value(&mut s, p, v, &sv, ctx);
+                    }
+                    None => apply_value(&mut s, p, Value::Wide(Wide::Unset), &view, ctx),
+                }
+            }
+            v => apply_value(&mut s, p, v, &view, ctx),
+        }
+    }
+    finish(&mut s, parent, is_root);
+    s
+}
+
+/// The computed keyframes of one `@keyframes` rule (from sheet `sheet`) for an element with
+/// cascaded values `cascaded` (css-animations design §2).
+#[allow(clippy::too_many_arguments)]
+fn keyframe_styles<'v>(
+    rule: &KeyframesRule,
+    sheet: u16,
+    cascaded: &[Option<(Value, u16)>; PROP_COUNT],
+    important: &[bool; PROP_COUNT],
+    view_of: &dyn Fn(u16) -> SheetView<'v>,
+    scratch: &mut SheetData,
+    env: &CustomEnv,
+    limits: &CssLimits,
+    ctx: &Ctx<'_>,
+    is_root: bool,
+) -> crate::anim::Keyframes {
+    use crate::anim::{Keyframe, PropSet, is_motion_prop, keyframe_easing};
+    let view = view_of(sheet);
+    let mut frames: Vec<Keyframe> = Vec::with_capacity(rule.frames.len());
+    let mut all = PropSet::default();
+    for &(offset, decls) in &rule.frames {
+        let mut c = *cascaded;
+        let mut props = PropSet::default();
+        let mut easing = None;
+        for d in view.decls(decls) {
+            let Target::Prop(p) = d.target else { continue };
+            if p == PropId::AnimationTimingFunction {
+                if let Value::Tokens(r) = d.value {
+                    easing = keyframe_easing(view.tokens(r));
+                }
+                continue;
+            }
+            if is_motion_prop(p) || important[p as usize] {
+                continue;
+            }
+            c[p as usize] = Some((d.value, sheet));
+            props.insert(p);
+        }
+        let style = compute_values(&c, view_of, scratch, env, limits, ctx, is_root);
+        all = all.union(props);
+        frames.push(Keyframe {
+            offset,
+            style: Arc::new(style),
+            props,
+            easing,
+        });
+    }
+    frames.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+    crate::anim::Keyframes { frames, props: all }
 }
 
 /// Substitute `var()` and parse the result as the longhand `p` (or the shorthand it came
@@ -890,7 +1059,7 @@ fn border_style(k: Kw) -> Option<BorderStyle> {
 }
 
 /// Copy one property's computed value from `src` to `dst`.
-fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId) {
+pub(crate) fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId) {
     use PropId as P;
     match p {
         P::Display => {
@@ -1015,7 +1184,44 @@ fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId) {
         P::BorderTopRightRadius => dst.border_radius[1] = src.border_radius[1],
         P::BorderBottomRightRadius => dst.border_radius[2] = src.border_radius[2],
         P::BorderBottomLeftRadius => dst.border_radius[3] = src.border_radius[3],
+        P::AnimationName
+        | P::AnimationDuration
+        | P::AnimationTimingFunction
+        | P::AnimationDelay
+        | P::AnimationIterationCount
+        | P::AnimationDirection
+        | P::AnimationFillMode
+        | P::AnimationPlayState
+        | P::TransitionProperty
+        | P::TransitionDuration
+        | P::TransitionTimingFunction
+        | P::TransitionDelay => copy_motion(dst, src, p),
     }
+}
+
+/// Copy one `animation-*`/`transition-*` list (see [`crate::anim::Motion`]).
+fn copy_motion(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId) {
+    use PropId as P;
+    let from = src.motion.as_deref().cloned().unwrap_or_default();
+    let mut m = dst.motion.as_deref().cloned().unwrap_or_default();
+    match p {
+        P::AnimationName => m.animation_name = from.animation_name,
+        P::AnimationDuration => m.animation_duration = from.animation_duration,
+        P::AnimationTimingFunction => m.animation_timing_function = from.animation_timing_function,
+        P::AnimationDelay => m.animation_delay = from.animation_delay,
+        P::AnimationIterationCount => m.animation_iteration_count = from.animation_iteration_count,
+        P::AnimationDirection => m.animation_direction = from.animation_direction,
+        P::AnimationFillMode => m.animation_fill_mode = from.animation_fill_mode,
+        P::AnimationPlayState => m.animation_paused = from.animation_paused,
+        P::TransitionProperty => m.transition_property = from.transition_property,
+        P::TransitionDuration => m.transition_duration = from.transition_duration,
+        P::TransitionTimingFunction => {
+            m.transition_timing_function = from.transition_timing_function
+        }
+        P::TransitionDelay => m.transition_delay = from.transition_delay,
+        _ => return,
+    }
+    dst.motion = (m != crate::anim::Motion::default()).then(|| Arc::new(m));
 }
 
 /// Largest `letter-spacing` magnitude kept (1/64 px): 1000 px.
@@ -1831,6 +2037,25 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
                 };
             }
         }
+        P::AnimationName
+        | P::AnimationDuration
+        | P::AnimationTimingFunction
+        | P::AnimationDelay
+        | P::AnimationIterationCount
+        | P::AnimationDirection
+        | P::AnimationFillMode
+        | P::AnimationPlayState
+        | P::TransitionProperty
+        | P::TransitionDuration
+        | P::TransitionTimingFunction
+        | P::TransitionDelay => {
+            let Value::Tokens(r) = v else { return };
+            let items = view.tokens(r);
+            let mut m = s.motion.as_deref().cloned().unwrap_or_default();
+            if crate::anim::apply_longhand(&mut m, p, items, 0, items.len()) {
+                s.motion = (m != crate::anim::Motion::default()).then(|| Arc::new(m));
+            }
+        }
     }
 }
 
@@ -2142,6 +2367,23 @@ mod tests {
                 inset: true,
             }]);
             parent.border_radius = [[Length::Px(5); 2]; 4];
+        }
+        {
+            use crate::anim::*;
+            parent.motion = Some(Arc::new(Motion {
+                animation_name: Box::new([Some("a".into())]),
+                animation_duration: Box::new([1]),
+                animation_timing_function: Box::new([Easing::Linear]),
+                animation_delay: Box::new([1]),
+                animation_iteration_count: Box::new([1]),
+                animation_direction: Box::new([Direction::Reverse]),
+                animation_fill_mode: Box::new([FillMode::Both]),
+                animation_paused: Box::new([true]),
+                transition_property: Box::new([TransitionTarget::None]),
+                transition_duration: Box::new([1]),
+                transition_timing_function: Box::new([Easing::Linear]),
+                transition_delay: Box::new([1]),
+            }));
         }
         let mut child = ComputedStyle::initial();
         child.inherit_from(&parent);

@@ -8,7 +8,10 @@
 //! page rendering, rebless with `RESINCORE_BLESS=1 cargo test -p resincore-browser --test composite`
 //! and look at the PNG again.
 
-use resincore_browser::{BrowserHarness, Command, FakeNet, Size};
+use resincore_browser::{
+    BrowserHarness, CaptionStyle, Command, FakeNet, ShellEvent, Size, Theme, WindowButton,
+    WindowState,
+};
 use resincore_ipc::types::{Modifiers, NamedKey};
 use resincore_render::PxRect;
 
@@ -51,22 +54,25 @@ fn rgba_hash(c: &resincore_gfx::Canvas) -> String {
     resincore_testutil::sha256::sha256_hex(&bytes)
 }
 
-#[test]
-fn composite_matches_the_reviewed_image() {
-    let mut h = scene();
-    let tabs = h.browser().tabs();
-    assert_eq!(tabs.len(), 3);
-    assert!(tabs[0].pinned);
-    assert_eq!(tabs[2].title, "Fixture page");
+/// Compare the window's pixels with `tests/data/<name>.sha256` (or rewrite it and the PNG
+/// with `RESINCORE_BLESS=1`).
+fn check_golden(h: &mut BrowserHarness, name: &str) {
     let frame = h.frame();
     let hash = rgba_hash(&frame);
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
-    let sum = dir.join("composite-basic.sha256");
+    let sum = dir.join(format!("{name}.sha256"));
     if std::env::var("RESINCORE_BLESS").is_ok_and(|v| v == "1") {
         std::fs::create_dir_all(&dir).expect("data dir");
         let png = resincore_testutil::png::encode_rgba(W, H, &frame.to_rgba8()).expect("png");
-        std::fs::write(dir.join("composite-basic.png"), png).expect("png");
-        std::fs::write(&sum, format!("{hash}\n")).expect("sha256");
+        std::fs::write(dir.join(format!("{name}.png")), png).expect("png");
+        std::fs::write(
+            &sum,
+            format!(
+                "{hash}
+"
+            ),
+        )
+        .expect("sha256");
         return;
     }
     let expected = std::fs::read_to_string(&sum)
@@ -74,8 +80,50 @@ fn composite_matches_the_reviewed_image() {
     assert_eq!(
         hash,
         expected.trim(),
-        "the composited window changed; if intended, rebless and look at composite-basic.png"
+        "the composited window changed; if intended, rebless and look at {name}.png"
     );
+}
+
+#[test]
+fn composite_matches_the_reviewed_image() {
+    let mut h = scene();
+    let tabs = h.browser().tabs();
+    assert_eq!(tabs.len(), 3);
+    assert!(tabs[0].pinned);
+    assert_eq!(tabs[2].title, "Fixture page");
+    check_golden(&mut h, "composite-basic");
+}
+
+/// The same scene without an OS title bar: the window buttons in the toolbar, the close
+/// button under the pointer (`composite-caption`), then maximised (`composite-caption-max`).
+#[test]
+fn caption_matches_the_reviewed_images() {
+    let mut h = scene();
+    h.event(ShellEvent::WindowState(WindowState {
+        caption: CaptionStyle::Drawn,
+        maximized: false,
+        ..WindowState::default()
+    }));
+    h.event(ShellEvent::CaptionHover(Some(WindowButton::Close)));
+    check_golden(&mut h, "composite-caption");
+    h.event(ShellEvent::WindowState(WindowState {
+        caption: CaptionStyle::Drawn,
+        maximized: true,
+        ..WindowState::default()
+    }));
+    check_golden(&mut h, "composite-caption-max");
+}
+
+/// The same scene in the dark theme (`composite-dark`).
+#[test]
+fn dark_theme_matches_the_reviewed_image() {
+    let mut h = scene();
+    h.event(ShellEvent::WindowState(WindowState {
+        caption: CaptionStyle::Drawn,
+        maximized: false,
+        theme: Theme::Dark,
+    }));
+    check_golden(&mut h, "composite-dark");
 }
 
 #[test]

@@ -52,6 +52,24 @@ fn is_stylesheet_rel(rel: &str) -> bool {
 /// The author style sheets of `doc` in tree order, within [`MAX_SHEETS`] and
 /// [`MAX_SHEET_BYTES`].
 pub fn collect(doc: &Document, loader: &dyn ResourceLoader) -> Vec<String> {
+    collect_sheets(doc, loader)
+        .into_iter()
+        .map(|s| s.css)
+        .collect()
+}
+
+/// One author style sheet of [`collect_sheets`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CollectedSheet {
+    /// `href` of a `<link>` sheet as written (URLs inside it resolve against it); `None` for
+    /// `<style>`.
+    pub href: Option<String>,
+    /// The style sheet text.
+    pub css: String,
+}
+
+/// Like [`collect`], keeping where each sheet came from.
+pub fn collect_sheets(doc: &Document, loader: &dyn ResourceLoader) -> Vec<CollectedSheet> {
     let mut out = Vec::new();
     let mut bytes = 0usize;
     let Some(root) = doc.get(doc.root()) else {
@@ -61,6 +79,7 @@ pub fn collect(doc: &Document, loader: &dyn ResourceLoader) -> Vec<String> {
         if out.len() >= MAX_SHEETS || bytes >= MAX_SHEET_BYTES {
             break;
         }
+        let mut sheet_href = None;
         let css = if node.is_html(atoms::STYLE) {
             if !media_applies(node.attr(atoms::MEDIA)) {
                 continue;
@@ -91,6 +110,7 @@ pub fn collect(doc: &Document, loader: &dyn ResourceLoader) -> Vec<String> {
             else {
                 continue;
             };
+            sheet_href = Some(href.to_owned());
             match loader.stylesheet(href) {
                 Some(t) => t,
                 None => continue,
@@ -109,7 +129,10 @@ pub fn collect(doc: &Document, loader: &dyn ResourceLoader) -> Vec<String> {
             css
         };
         bytes += css.len();
-        out.push(css);
+        out.push(CollectedSheet {
+            href: sheet_href,
+            css,
+        });
     }
     out
 }

@@ -918,6 +918,11 @@ pub struct ComputedStyle {
     pub text_transform: TextTransform,
     /// `letter-spacing` in 1/64 px (`normal` = 0; inherited).
     pub letter_spacing: i32,
+
+    // ---------------------------------------------------------------- css-animations
+    /// `animation-*` and `transition-*` (css-animations design §2); `None` when every one of
+    /// them has its initial value. Not inherited.
+    pub motion: Option<Arc<crate::anim::Motion>>,
 }
 
 /// Initial `font-size` (`medium`) in 1/64 px.
@@ -1014,6 +1019,7 @@ impl ComputedStyle {
             border_radius: [[Length::Px(0); 2]; 4],
             text_transform: TextTransform::None,
             letter_spacing: 0,
+            motion: None,
             transforms: [crate::transform::Transform::IDENTITY; 4],
         }
     }

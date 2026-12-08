@@ -321,7 +321,8 @@ impl RendererChannelState {
             | ToRenderer::ScrollTo(_)
             | ToRenderer::SetLifecycle(_)
             | ToRenderer::ImeSetComposition { .. }
-            | ToRenderer::ImeCommit(_) => {}
+            | ToRenderer::ImeCommit(_)
+            | ToRenderer::BeginFrame { .. } => {}
         }
         Ok(())
     }
@@ -448,7 +449,8 @@ impl RendererChannelState {
             FromRenderer::CursorChanged(_)
             | FromRenderer::ImeCaret(_)
             | FromRenderer::FormState(_)
-            | FromRenderer::SandboxStatus(_) => Ok(()),
+            | FromRenderer::SandboxStatus(_)
+            | FromRenderer::Animating(_) => Ok(()),
         }
     }
 

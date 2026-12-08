@@ -164,6 +164,12 @@ pub enum ToRenderer {
     ImeCommit(BoundedString<1024>),
     /// Close the page and exit.
     Shutdown,
+    /// Advance CSS animations to this time and draw what changed (ADR 0027). Sent only while
+    /// the renderer reports [`FromRenderer::Animating`]`(true)`, at most one unanswered.
+    BeginFrame {
+        /// The browser's monotonic clock, milliseconds.
+        time_ms: u64,
+    },
 }
 
 /// One updated tile in a frame.
@@ -247,6 +253,9 @@ pub enum FromRenderer {
     /// The sandbox level the renderer's process reached, sent once after its lockdown (for
     /// `resincore://sandbox`; design §14.1). A claim of the renderer, shown, never trusted.
     SandboxStatus(SandboxReport),
+    /// Whether CSS animations or transitions run and want [`ToRenderer::BeginFrame`]s; sent
+    /// when it changes and in answer to every `BeginFrame` (ADR 0027).
+    Animating(bool),
 }
 
 /// Longest text naming what a reduced sandbox lacks (bytes).
@@ -325,6 +334,7 @@ wire_enum!(ToRenderer: u16 {
     15 => ImeSetComposition { text, cursor },
     16 => ImeCommit(text),
     17 => Shutdown,
+    18 => BeginFrame { time_ms },
 });
 
 wire_enum!(FromRenderer: u16 {
@@ -340,6 +350,7 @@ wire_enum!(FromRenderer: u16 {
     10 => ImeCaret(rect),
     11 => FormState(state),
     12 => SandboxStatus(level),
+    13 => Animating(on),
 });
 
 wire_enum!(SandboxReport: u8 {
@@ -350,12 +361,12 @@ wire_enum!(SandboxReport: u8 {
 
 impl ToRenderer {
     /// Highest message id; ids run from 1 to this.
-    pub const MAX_ID: u16 = 17;
+    pub const MAX_ID: u16 = 18;
 }
 
 impl FromRenderer {
     /// Highest message id; ids run from 1 to this.
-    pub const MAX_ID: u16 = 12;
+    pub const MAX_ID: u16 = 13;
 }
 
 crate::transport::impl_message!(ToRenderer, crate::transport::Interface::Renderer);

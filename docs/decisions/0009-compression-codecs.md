@@ -1,6 +1,6 @@
 # 0009 — Compression codec (gzip/deflate, brotli, zstd)
 
-- **Status:** Proposed (เฉพาะ brotli/zstd — ตัดสินก่อนเริ่ม M5.2) · ส่วน gzip/deflate ถูกตัดสินแล้วใน [ADR 0013](0013-inflate-in-house.md): เขียนเองในเฟส 1
+- **Status:** Proposed (เหลือเฉพาะ zstd — ตัดสินก่อนเริ่ม M5.2) · ส่วน gzip/deflate ถูกตัดสินแล้วใน [ADR 0013](0013-inflate-in-house.md): เขียนเองในเฟส 1 · ส่วน brotli ถูกตัดสินแล้วใน [ADR 0027](0027-brotli-in-house.md): เขียนเอง (`resincore-brotli`)
 - **Date:** 2026-12-06
 - **Deciders:** ResinCore core team, Mrgunshi
 
@@ -17,7 +17,7 @@ Decompressor เป็นโค้ดที่: รับ input ไม่น่�
 1. จัด decompression เป็น **codec** ในกลุ่มเดียวกับ image codec: อนุญาต crate ภายนอกที่เป็น Rust ล้วน, ไม่มี `unsafe` หรือมีน้อยและผ่านการตรวจ, มีผู้ใช้กว้าง
 2. ผู้สมัคร (ยืนยันเวอร์ชัน/สถานะ audit ตอนตัดสิน):
    - gzip/deflate: ~~`miniz_oxide` (เฟส 1)~~ → เขียนเองใน `resincore-inflate` ตาม [ADR 0013](0013-inflate-in-house.md); `miniz_oxide` เหลือเป็น decoder อ้างอิงของ fuzz เท่านั้น
-   - brotli: `brotli-decompressor` (เฟส 5, พร้อม HTTP/2 และ WOFF2)
+   - brotli: ~~`brotli-decompressor` (เฟส 5, พร้อม HTTP/2 และ WOFF2)~~ → เขียนเองใน `resincore-brotli` ตาม [ADR 0027](0027-brotli-in-house.md)
    - zstd: ตัดสินในเฟส 5+ (ต้องเป็น Rust ล้วน; ไม่ผูก library C)
 3. ห่อไว้หลัง interface ของ `resincore-net` (streaming decoder ที่มี **เพดานอัตราขยายและขนาดผลลัพธ์** กัน decompression bomb) ให้เปลี่ยน implementation ได้
 4. รันใน network process (เฟส 3+) ซึ่งอยู่ใน sandbox ระดับกลาง; ฝั่ง WOFF2 รันใน renderer

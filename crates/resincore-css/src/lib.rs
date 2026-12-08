@@ -43,11 +43,13 @@
 #[rustfmt::skip]
 mod generated;
 
+pub mod anim;
 mod calc;
 mod cascade;
 pub mod color;
 mod computed;
 pub mod decor;
+pub mod fontface;
 pub mod grid;
 mod media;
 mod presentational;

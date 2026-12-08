@@ -1,6 +1,6 @@
 //! `@media` query lists (Media Queries 4 subset): media types `all`/`screen`/`print`,
 //! `not`/`only`, `and`-chains of features, and the features `width`, `height` (plain,
-//! `min-`/`max-` and range syntax) and `orientation`.
+//! `min-`/`max-` and range syntax), `orientation` and `prefers-reduced-motion`.
 //!
 //! Anything else makes that one query `not all` (Media Queries 4 §3.2 error handling); the
 //! other queries of the list are still evaluated.
@@ -32,6 +32,8 @@ enum Feature {
     Range(Dim, Cmp, f64),
     /// `orientation: portrait` (`true`) or `landscape` (`false`).
     Portrait(bool),
+    /// `prefers-reduced-motion: reduce` (`true`, also the boolean form) or `no-preference`.
+    ReducedMotion(bool),
     /// Always false (unknown feature or value).
     False,
 }
@@ -52,9 +54,20 @@ pub(crate) struct MediaQueryList {
 }
 
 impl MediaQueryList {
-    /// Evaluate for a viewport of `width` × `height` CSS px.
+    /// Evaluate for a viewport of `width` × `height` CSS px, with no motion preference.
+    #[cfg(test)]
     pub fn matches(&self, width: f64, height: f64) -> bool {
-        self.queries.is_empty() || self.queries.iter().any(|q| q.matches(width, height))
+        self.matches_with(width, height, false)
+    }
+
+    /// Evaluate for a viewport of `width` × `height` CSS px; `reduced_motion` is the user's
+    /// `prefers-reduced-motion: reduce`.
+    pub fn matches_with(&self, width: f64, height: f64, reduced_motion: bool) -> bool {
+        self.queries.is_empty()
+            || self
+                .queries
+                .iter()
+                .any(|q| q.matches(width, height, reduced_motion))
     }
 }
 
@@ -67,7 +80,7 @@ impl MediaQuery {
         }
     }
 
-    fn matches(&self, width: f64, height: f64) -> bool {
+    fn matches(&self, width: f64, height: f64, reduced_motion: bool) -> bool {
         let type_ok = self.screen.unwrap_or(true);
         let feats = self.features.iter().all(|f| match *f {
             Feature::Range(d, c, v) => {
@@ -84,6 +97,7 @@ impl MediaQuery {
                 }
             }
             Feature::Portrait(p) => (height >= width) == p,
+            Feature::ReducedMotion(r) => r == reduced_motion,
             Feature::False => false,
         });
         (type_ok && feats) != self.negated
@@ -168,6 +182,13 @@ fn feature(items: &[Item], s: usize, e: usize) -> Feature {
         let Some(name) = ident(first) else {
             return Feature::False;
         };
+        if name.eq_ignore_ascii_case("prefers-reduced-motion") {
+            return match ident(toks[2]) {
+                Some(v) if v.eq_ignore_ascii_case("reduce") => Feature::ReducedMotion(true),
+                Some(v) if v.eq_ignore_ascii_case("no-preference") => Feature::ReducedMotion(false),
+                _ => Feature::False,
+            };
+        }
         if name.eq_ignore_ascii_case("orientation") {
             return match ident(toks[2]) {
                 Some(v) if v.eq_ignore_ascii_case("portrait") => Feature::Portrait(true),
@@ -179,6 +200,12 @@ fn feature(items: &[Item], s: usize, e: usize) -> Feature {
             return Feature::False;
         };
         return Feature::Range(d, c.unwrap_or(Cmp::Eq), v);
+    }
+    // Boolean context: `(prefers-reduced-motion)` is true unless `no-preference`.
+    if toks.len() == 1
+        && ident(first).is_some_and(|n| n.eq_ignore_ascii_case("prefers-reduced-motion"))
+    {
+        return Feature::ReducedMotion(true);
     }
     // Range syntax: `width >= 600px` or `600px < width`.
     if let Some(name) = ident(first) {

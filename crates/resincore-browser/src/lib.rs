@@ -51,12 +51,13 @@ pub use browser::{
     MAX_SUGGESTIONS, MAX_TABS, PRODUCT, ShellPage, TabContent, TabInfo, UPDATE_INTERVAL_MS,
 };
 pub use chrome::{
-    BAR_H, BarAction, BarItem, BarView, CHROME_H, Hit, Layout, LineStyle, PageAction, PageLine,
-    PageView, SUGGESTION_H, TAB_STRIP_H, TOOLBAR_H,
+    BAR_H, BarAction, BarItem, BarView, CHROME_H, CaptionRegions, CaptionStyle, Hit, Layout,
+    LineStyle, PageAction, PageLine, PageView, Palette, SUGGESTION_H, TAB_STRIP_H, TOOLBAR_H,
+    Theme, WINDOW_BUTTON_W, WindowButton,
 };
 pub use event::{
     Command, DamageRect, ImeEvent, Monotonic, ShellEffect, ShellEvent, Size, SystemRequest, TabId,
-    UiInput, UpdateStatus,
+    UiInput, UpdateStatus, WindowOp, WindowState,
 };
 pub use harness::{BrowserHarness, MAX_PUMP_ROUNDS, RendererFactory, px};
 pub use history::{HistoryEntry, SessionHistory};
