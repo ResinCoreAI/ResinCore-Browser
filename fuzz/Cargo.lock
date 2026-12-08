@@ -690,6 +690,7 @@ dependencies = [
  "resincore-text",
  "resincore-update",
  "resincore-url",
+ "resincore-webapi",
 ]
 
 [[package]]
@@ -784,9 +785,11 @@ dependencies = [
  "resincore-ipc",
  "resincore-layout",
  "resincore-paint",
+ "resincore-script",
  "resincore-svg",
  "resincore-text",
  "resincore-url",
+ "resincore-webapi",
 ]
 
 [[package]]
@@ -827,6 +830,18 @@ dependencies = [
 [[package]]
 name = "resincore-url"
 version = "0.2.0-beta.1"
+
+[[package]]
+name = "resincore-webapi"
+version = "0.2.0-beta.1"
+dependencies = [
+ "resincore-common",
+ "resincore-css",
+ "resincore-dom",
+ "resincore-html",
+ "resincore-script",
+ "resincore-url",
+]
 
 [[package]]
 name = "ring"

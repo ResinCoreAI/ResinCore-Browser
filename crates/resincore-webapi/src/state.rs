@@ -8,7 +8,7 @@
 //! JavaScript and die together, so a JS ↔ DOM cycle in a removed subtree is collected.
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
 
 use resincore_dom::{Document, NodeId};
@@ -34,6 +34,21 @@ pub(crate) fn node_from_host_id(id: HostId) -> Option<NodeId> {
 pub(crate) const MAX_TIMERS: usize = 100_000;
 /// Most pending animation-frame callbacks per realm.
 pub(crate) const MAX_FRAME_CALLBACKS: usize = 100_000;
+
+/// Most script elements waiting for the host ([`WebState::inserted_scripts`]).
+pub(crate) const MAX_INSERTED_SCRIPTS: usize = 10_000;
+/// Most queued control changes and activations for the host.
+pub(crate) const MAX_HOST_QUEUE: usize = 10_000;
+
+/// What script changed of a form control (the value and checkedness live in the renderer;
+/// this is the realm's copy, HTML §4.10.18 "value mode" and "checkedness").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ControlState {
+    /// The current value, once it differs from the default (`dirty value flag`).
+    pub value: Option<String>,
+    /// The checkedness, once it differs from the default (`dirty checkedness flag`).
+    pub checked: Option<bool>,
+}
 
 /// A pending `setTimeout`/`setInterval`.
 pub(crate) struct Timer {
@@ -103,6 +118,25 @@ pub struct WebState {
     pub(crate) singletons: [Option<ObjRef>; 3],
     /// The first listener of the window (a chain of listener objects, rooted).
     pub(crate) window_listeners: Option<RootId>,
+    /// Script elements that were prepared already (HTML "already started").
+    pub(crate) started_scripts: HashSet<NodeId>,
+    /// External script elements script inserted, for the host to fetch and run.
+    pub(crate) inserted_scripts: Vec<NodeId>,
+    /// `document.currentScript`.
+    pub(crate) current_script: Option<NodeId>,
+    /// The focused element (the host's, kept in step by both sides).
+    pub(crate) focus: Option<NodeId>,
+    /// A focus change script asked for (`focus()`, `blur()`), for the host.
+    pub(crate) focus_request: Option<Option<NodeId>>,
+    /// Control values and checkedness.
+    pub(crate) controls: HashMap<NodeId, ControlState>,
+    /// Controls whose state script changed, for the host.
+    pub(crate) dirty_controls: Vec<NodeId>,
+    /// Elements whose activation behaviour script triggered (`click()` on a link or a submit
+    /// button), for the host.
+    pub(crate) activations: Vec<NodeId>,
+    /// `document.visibilityState` is `visible`.
+    pub(crate) visible: bool,
 }
 
 /// Index into [`WebState::singletons`].
@@ -127,12 +161,28 @@ impl WebState {
             navigator: NavigatorInfo::default(),
             singletons: [None; 3],
             window_listeners: None,
+            started_scripts: HashSet::new(),
+            inserted_scripts: Vec::new(),
+            current_script: None,
+            focus: None,
+            focus_request: None,
+            controls: HashMap::new(),
+            dirty_controls: Vec::new(),
+            activations: Vec::new(),
+            visible: true,
         }
     }
 
     /// The prototype of `iface`'s objects (rooted by the realm).
     pub(crate) fn proto(&self, iface: InterfaceId) -> Option<ObjRef> {
         self.protos[iface as usize]
+    }
+
+    /// Script changed the state of control `node`.
+    pub(crate) fn control_changed(&mut self, node: NodeId) {
+        if self.dirty_controls.len() < MAX_HOST_QUEUE && !self.dirty_controls.contains(&node) {
+            self.dirty_controls.push(node);
+        }
     }
 
     pub(crate) fn set_protos(&mut self, protos: [Option<ObjRef>; InterfaceId::COUNT]) {

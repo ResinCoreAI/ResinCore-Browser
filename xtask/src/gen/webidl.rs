@@ -427,7 +427,15 @@ impl Parser {
                 let name = self.ident()?;
                 self.punct('=')?;
                 let value = match self.peek() {
-                    Some(Tok::Num(n)) => n.clone(),
+                    // Hexadecimal constants are written out in decimal.
+                    Some(Tok::Num(n)) => {
+                        match n.strip_prefix("0x").or_else(|| n.strip_prefix("0X")) {
+                            Some(h) => u64::from_str_radix(h, 16)
+                                .map_err(|_| self.err("bad hexadecimal constant"))?
+                                .to_string(),
+                            None => n.clone(),
+                        }
+                    }
                     _ => return Err(self.err("constant value must be a number")),
                 };
                 self.pos += 1;
@@ -908,7 +916,7 @@ impl Model {
             "//! Generated WebIDL bindings (phase-4 design §12.1): interface ids, the interface\n\
              //! table and the dictionaries. The hand-written code they call is in `crate::impls`.\n\n\
              #![allow(clippy::all, unused_variables, unused_imports, missing_docs)]\n\n\
-             use resincore_script::vm::{Exception, Runtime, Value};\n\n\
+             use resincore_script::vm::{Exception, ObjRef, Runtime, Value};\n\n\
              use crate::binding::{self, Interface};\n\n",
         );
         for n in &self.order {

@@ -120,6 +120,7 @@ jobs:
           # phase 4 (docs/design/phase-4.md §15)
           - js_compile
           - js_eval
+          - webapi_dom
           - js_json
           - js_regexp
           # web fonts (ADR 0027)

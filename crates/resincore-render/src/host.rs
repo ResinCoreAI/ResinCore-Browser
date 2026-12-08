@@ -57,6 +57,12 @@ pub const TILE_PIXELS: usize = (TILE_SIDE * TILE_SIDE) as usize;
 pub const MAX_DOCUMENT_BYTES: usize = 32 << 20;
 /// Largest linked style sheet accepted.
 pub const MAX_STYLESHEET_BYTES: usize = 4 << 20;
+/// Rounds of starting script-inserted scripts per message (a script's `error` handler may
+/// insert another).
+const MAX_SCRIPT_ROUNDS: usize = 8;
+
+mod dom_events;
+
 /// Most subresource requests outstanding at once (style sheets and the page's own).
 pub const MAX_OUTSTANDING: usize = 512;
 /// Pixels scrolled per wheel line ([`WheelMode::Line`], one line = 64 units).
@@ -180,6 +186,8 @@ struct ScriptFetch {
     done: bool,
     /// A `<script>` element uses it (a preload nobody used yet is unclaimed).
     claimed: bool,
+    /// The script element (for `currentScript` and its `load`/`error` events).
+    element: Option<NodeId>,
 }
 
 /// The scripts of one navigation and its event loop (phase-4 design §10, WP-W1).
@@ -194,6 +202,8 @@ struct Scripting {
     deferred: VecDeque<usize>,
     /// `async` scripts, run as they arrive.
     asyncs: Vec<usize>,
+    /// Scripts that script inserted, run as they arrive (WP-W2).
+    dynamic: Vec<usize>,
     /// `DOMContentLoaded` was fired.
     dcl: bool,
     /// `load` was fired.
@@ -221,16 +231,43 @@ impl Scripting {
             blocking: None,
             deferred: VecDeque::new(),
             asyncs: Vec::new(),
+            dynamic: Vec::new(),
             dcl: false,
             loaded: false,
         }
     }
 
-    /// Run fetched script `index` (a failed fetch runs nothing).
+    /// Run fetched script `index` (a failed fetch runs nothing), then fire `load` or
+    /// `error` at its element.
     fn run_fetched(&mut self, doc: &mut Document, index: usize) {
-        let text = self.fetches.get_mut(index).and_then(|f| f.text.take());
-        if let Some(text) = text {
-            self.js.run_script(doc, &text);
+        let Some(f) = self.fetches.get_mut(index) else {
+            return;
+        };
+        let text = f.text.take();
+        let element = f.element;
+        let ok = text.is_some();
+        match (text, element) {
+            (Some(t), Some(e)) => self.js.run_script_element(doc, &t, e),
+            (Some(t), None) => self.js.run_script(doc, &t),
+            (None, _) => {}
+        }
+        if let Some(e) = element {
+            let ty = if ok { "load" } else { "error" };
+            self.js
+                .fire_event(doc, EventTarget::Node(e), ty, false, false);
+        }
+    }
+
+    /// Run the script-inserted scripts that arrived.
+    fn run_dynamic(&mut self, doc: &mut Document) {
+        let fetches = &self.fetches;
+        let (ready, waiting): (Vec<usize>, Vec<usize>) = self
+            .dynamic
+            .iter()
+            .partition(|&&i| fetches.get(i).is_none_or(|f| f.done));
+        self.dynamic = waiting;
+        for i in ready {
+            self.run_fetched(doc, i);
         }
     }
 
@@ -364,6 +401,8 @@ pub struct RendererHost {
     wake_sent: Option<(bool, u64)>,
     /// The title last sent.
     title: String,
+    /// What scripted input remembers between events (hover, press, focus value).
+    dom: dom_events::DomInput,
 }
 
 impl std::fmt::Debug for RendererHost {
@@ -403,6 +442,7 @@ impl RendererHost {
             js: None,
             wake_sent: None,
             title: String::new(),
+            dom: dom_events::DomInput::default(),
         }
     }
 
@@ -541,6 +581,7 @@ impl RendererHost {
                 }
             }
             ToRenderer::Edit(cmd) => {
+                let before = self.control_snapshot(false);
                 if let Some(p) = self.page.as_mut() {
                     let outputs = p.edit(&cmd);
                     let copy = matches!(cmd, EditCommand::Copy | EditCommand::Cut);
@@ -550,6 +591,14 @@ impl RendererHost {
                         out.push(FromRenderer::SelectionText(to_bytes(text.as_bytes(), mem)));
                     }
                 }
+                let kind = match cmd {
+                    EditCommand::Paste(_) => "insertFromPaste",
+                    EditCommand::Cut => "deleteByCut",
+                    EditCommand::Undo => "historyUndo",
+                    EditCommand::Redo => "historyRedo",
+                    _ => "insertText",
+                };
+                self.after_input(before, kind, None, &mut out);
             }
             ToRenderer::ImeSetComposition { text, cursor } => {
                 if let Some(p) = self.page.as_mut() {
@@ -558,10 +607,17 @@ impl RendererHost {
                 }
             }
             ToRenderer::ImeCommit(text) => {
+                let before = self.control_snapshot(false);
                 if let Some(p) = self.page.as_mut() {
                     let outputs = p.ime_commit(text.as_str());
                     self.outputs(outputs, &mut out);
                 }
+                self.after_input(
+                    before,
+                    "insertFromComposition",
+                    Some(text.as_str()),
+                    &mut out,
+                );
             }
             ToRenderer::BeginFrame { time_ms } => {
                 begin_frame = true;
@@ -599,6 +655,15 @@ impl RendererHost {
                 return out;
             }
         }
+        // Scripts that script inserted, and what script asked of the page, settle before the
+        // frame (bounded: each round may insert more).
+        for _ in 0..MAX_SCRIPT_ROUNDS {
+            if !self.start_inserted_scripts(&mut out) {
+                break;
+            }
+        }
+        self.apply_script_effects(&mut out);
+        self.maybe_load(&mut out);
         self.maybe_frame(mem, &mut out);
         self.report_wake(&mut out);
         // Every `BeginFrame` is answered, so the browser knows when to send the next one.
@@ -652,7 +717,7 @@ impl RendererHost {
             match p {
                 Preload::Script { src, module: false } => {
                     if let Some(u) = resolve(url.as_ref(), &src) {
-                        self.fetch_script(u, false, out);
+                        self.fetch_script(true, u, false, None, out);
                     }
                 }
                 Preload::Script { module: true, .. } => {}
@@ -708,16 +773,22 @@ impl RendererHost {
         }
     }
 
-    /// Fetch script `url` for the loading document. A `<script>` element (`claim`) takes a
-    /// preloaded fetch of the same URL if one is unused. Returns the fetch's index.
+    /// Fetch script `url` for the loading document (`loading`) or the committed page. A
+    /// parser-inserted `<script>` (`claim`) takes a preloaded fetch of the same URL if one is
+    /// unused. Returns the fetch's index.
     fn fetch_script(
         &mut self,
+        loading: bool,
         url: Url,
         claim: bool,
+        element: Option<NodeId>,
         out: &mut Vec<FromRenderer>,
     ) -> Option<usize> {
-        let l = self.loading.as_mut()?;
-        let s = &mut l.js;
+        let s = if loading {
+            &mut self.loading.as_mut()?.js
+        } else {
+            self.js.as_mut()?
+        };
         if claim {
             if let Some(f) = s
                 .fetches
@@ -726,6 +797,7 @@ impl RendererHost {
             {
                 if let Some(x) = s.fetches.get_mut(f) {
                     x.claimed = true;
+                    x.element = element;
                 }
                 return Some(f);
             }
@@ -739,6 +811,7 @@ impl RendererHost {
             text: None,
             done: false,
             claimed: claim,
+            element,
         });
         let index = s.fetches.len() - 1;
         let nav = s.nav;
@@ -749,16 +822,108 @@ impl RendererHost {
                 kind: ResourceKind::Script,
             }),
             None => {
-                if let Some(f) = self
-                    .loading
-                    .as_mut()
-                    .and_then(|l| l.js.fetches.get_mut(index))
-                {
+                let s = if loading {
+                    self.loading.as_mut().map(|l| &mut l.js)
+                } else {
+                    self.js.as_mut()
+                };
+                if let Some(f) = s.and_then(|s| s.fetches.get_mut(index)) {
                     f.done = true;
                 }
             }
         }
         Some(index)
+    }
+
+    /// Start the external scripts that script inserted (HTML "prepare the script element"
+    /// for non-parser-inserted scripts): fetch each, or fire `error` at one without a usable
+    /// `src`. They run as they arrive ([`Scripting::run_dynamic`]).
+    fn start_inserted_scripts(&mut self, out: &mut Vec<FromRenderer>) -> bool {
+        let mut any = false;
+        for loading in [true, false] {
+            let nodes = if loading {
+                self.loading
+                    .as_mut()
+                    .map(|l| l.js.js.take_inserted_scripts())
+            } else {
+                self.js.as_mut().map(|s| s.js.take_inserted_scripts())
+            }
+            .unwrap_or_default();
+            any |= !nodes.is_empty();
+            for node in nodes {
+                let url = {
+                    let (base, doc) = if loading {
+                        let Some(l) = self.loading.as_mut() else {
+                            break;
+                        };
+                        let base = l.js.base.clone();
+                        (base, loading_parts(l).map(|(_, d)| &*d))
+                    } else {
+                        (
+                            self.js.as_ref().and_then(|s| s.base.clone()),
+                            self.page.as_ref().map(|p| &p.doc),
+                        )
+                    };
+                    doc.and_then(|d| d.get(node))
+                        .and_then(|n| n.attr(atoms::SRC))
+                        .filter(|src| !src.trim().is_empty())
+                        .and_then(|src| resolve(base.as_ref(), src))
+                };
+                let index = match url {
+                    Some(u) => self.fetch_script(loading, u, false, Some(node), out),
+                    None => None,
+                };
+                match index {
+                    Some(i) => {
+                        let s = if loading {
+                            self.loading.as_mut().map(|l| &mut l.js)
+                        } else {
+                            self.js.as_mut()
+                        };
+                        if let Some(s) = s {
+                            s.dynamic.push(i);
+                        }
+                    }
+                    None if loading => {
+                        if let Some((s, d)) = self.loading.as_mut().and_then(loading_parts) {
+                            s.js.fire_event(d, EventTarget::Node(node), "error", false, false);
+                        }
+                    }
+                    None => {
+                        self.on_page(out, |s, d| {
+                            s.js.fire_event(d, EventTarget::Node(node), "error", false, false);
+                        });
+                    }
+                }
+            }
+        }
+        any
+    }
+
+    /// Apply what script asked of the page: control values, focus, activations.
+    fn apply_script_effects(&mut self, out: &mut Vec<FromRenderer>) {
+        let (Some(s), Some(p)) = (self.js.as_mut(), self.page.as_mut()) else {
+            return;
+        };
+        let mut outputs = Vec::new();
+        let mut redraw = false;
+        for (node, state) in s.js.take_control_changes() {
+            let (value, checked) = match &state {
+                Some(st) => (st.value.as_deref(), st.checked),
+                None => (None, None),
+            };
+            redraw |= p.apply_script_control(node, value, checked);
+        }
+        if let Some(f) = s.js.take_focus_request() {
+            outputs.extend(p.focus_from_script(f));
+        }
+        for a in s.js.take_activations() {
+            outputs.extend(p.activate_from_script(a));
+        }
+        if redraw {
+            self.invalidate();
+        }
+        self.outputs(outputs, out);
     }
 
     /// Run the parser until it waits for a script or finishes (HTML §13.2.6.4.4 "an end tag
@@ -811,6 +976,7 @@ impl RendererHost {
             return;
         };
         let kind = script_kind(n.attr(atoms::TYPE), n.attr(atoms::LANGUAGE));
+        l.js.js.mark_script_started(node);
         let src = n.attr(atoms::SRC).map(str::to_owned);
         let is_async = n.attr(atoms::ASYNC).is_some();
         let defer = n.attr(atoms::DEFER).is_some();
@@ -836,7 +1002,7 @@ impl RendererHost {
         }
         let Some(src) = src else {
             if let Some((s, d)) = loading_parts(l) {
-                s.js.run_script(d, &inline);
+                s.js.run_script_element(d, &inline, node);
             }
             return;
         };
@@ -847,7 +1013,7 @@ impl RendererHost {
         else {
             return;
         };
-        let Some(index) = self.fetch_script(url, true, out) else {
+        let Some(index) = self.fetch_script(true, url, true, Some(node), out) else {
             return;
         };
         let Some(l) = self.loading.as_mut() else {
@@ -891,10 +1057,16 @@ impl RendererHost {
 
     /// Fire `load` once the page committed and its `async` scripts ran.
     fn maybe_load(&mut self, out: &mut Vec<FromRenderer>) {
+        // Scripts inserted by the last script delay `load` too.
+        for _ in 0..MAX_SCRIPT_ROUNDS {
+            if !self.start_inserted_scripts(out) {
+                break;
+            }
+        }
         if self
             .js
             .as_ref()
-            .is_none_or(|s| s.loaded || !s.dcl || !s.asyncs.is_empty())
+            .is_none_or(|s| s.loaded || !s.dcl || !s.asyncs.is_empty() || !s.dynamic.is_empty())
         {
             return;
         }
@@ -920,6 +1092,7 @@ impl RendererHost {
         if p.doc.version() == version {
             return;
         }
+        p.rescan_controls();
         p.restyle();
         let title = document_title(&p.doc);
         let outputs = p.pending_resources();
@@ -1036,6 +1209,7 @@ impl RendererHost {
         }
         self.page = Some(page);
         self.js = Some(l.js);
+        self.dom = dom_events::DomInput::default();
         self.url = Url::parse(l.meta.url.as_str()).ok();
         self.invalidate();
         self.stats.commits += 1;
@@ -1102,18 +1276,23 @@ impl RendererHost {
                     set(&mut l.js);
                     if let Some((s, d)) = loading_parts(l) {
                         s.run_asyncs(d);
+                        s.run_dynamic(d);
                     }
                     self.pump(out);
                 } else if let Some(s) = self.js.as_mut().filter(|s| s.nav == nav) {
                     set(s);
-                    self.on_page(out, |s, d| s.run_asyncs(d));
+                    self.on_page(out, |s, d| {
+                        s.run_asyncs(d);
+                        s.run_dynamic(d);
+                    });
                     self.maybe_load(out);
                 }
             }
         }
     }
 
-    fn input(&mut self, event: &InputEvent, out: &mut Vec<FromRenderer>) {
+    /// What the browser does with input when no script intervenes.
+    fn input_default(&mut self, event: &InputEvent, out: &mut Vec<FromRenderer>) {
         let Some(p) = self.page.as_mut() else {
             return;
         };
@@ -2338,6 +2517,144 @@ mod tests {
         assert!(
             !out.iter()
                 .any(|m| matches!(m, FromRenderer::Animating(true)))
+        );
+    }
+
+    #[test]
+    fn script_inserted_scripts_load_and_see_current_script() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let html = "<!doctype html><title>t</title>\
+            <script id=p>var log = ['p:' + document.currentScript.id];\
+              var s = document.createElement('script'); s.id = 'dyn'; s.src = 'dyn.js';\
+              s.addEventListener('load', function () { log.push('load:' + document.currentScript); });\
+              document.head.appendChild(s);\
+              var bad = document.createElement('script'); bad.src = 'bad.js';\
+              bad.addEventListener('error', function () { log.push('error'); });\
+              document.head.appendChild(bad);\
+              var i = document.createElement('script'); i.id = 'inl';\
+              i.textContent = \"log.push('inline:' + document.currentScript.id)\";\
+              document.head.appendChild(i);\
+              log.push('after:' + document.currentScript.id);\
+              window.addEventListener('load', function () { log.push('winload'); });</script>\
+            <p>x</p>";
+        let out = navigate(&mut host, &mem, "https://a.test/", html);
+        let reqs = script_requests(&out);
+        let urls: Vec<&str> = reqs.iter().map(|(_, u)| u.as_str()).collect();
+        assert_eq!(urls, ["https://a.test/dyn.js", "https://a.test/bad.js"]);
+        assert_eq!(page_eval(&mut host, "log.join()"), "p:p,inline:inl,after:p");
+        host.handle(
+            script_data(reqs[0].0, "log.push('dyn:' + document.currentScript.id)"),
+            &mem,
+        );
+        assert_eq!(
+            page_eval(&mut host, "log.join()"),
+            "p:p,inline:inl,after:p,dyn:dyn,load:null"
+        );
+        // `load` waits for the last script-inserted script.
+        host.handle(
+            ToRenderer::ResourceFailed {
+                req: reqs[1].0,
+                error: ResourceError::Network,
+            },
+            &mem,
+        );
+        assert_eq!(
+            page_eval(&mut host, "log.join()"),
+            "p:p,inline:inl,after:p,dyn:dyn,load:null,error,winload"
+        );
+    }
+
+    #[test]
+    fn input_fires_trusted_dom_events() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let html = "<!doctype html><body style='margin:0'>\
+            <input id=c type=checkbox style='position:absolute;left:0;top:0;width:40px;height:40px;margin:0'>\
+            <input id=t style='position:absolute;left:0;top:100px;width:200px;height:30px;margin:0'>\
+            <script>var log = [];\
+              var c = document.getElementById('c'), t = document.getElementById('t');\
+              document.addEventListener('mousedown', function (e) { log.push('md:' + e.target.id + ':' + e.clientX); });\
+              c.addEventListener('click', function (e) {\
+                log.push('click:' + c.checked + ':' + e.isTrusted);\
+                if (window.cancel) e.preventDefault(); });\
+              c.addEventListener('change', function () { log.push('change:' + c.checked); });\
+              t.addEventListener('keydown', function (e) { log.push('kd:' + e.key + ':' + e.keyCode); });\
+              t.addEventListener('input', function (e) { log.push('input:' + t.value + ':' + e.data); });\
+              t.addEventListener('focus', function () { log.push('focus'); });</script>";
+        navigate(&mut host, &mem, "https://a.test/", html);
+        let at = |x: i32, y: i32| IpcPoint {
+            x: x * 64,
+            y: y * 64,
+        };
+        let click = |host: &mut RendererHost, x: i32, y: i32| {
+            host.handle(
+                ToRenderer::Input(InputEvent::PointerDown {
+                    pos: at(x, y),
+                    button: MouseButton::Primary,
+                    click_count: 1,
+                    mods: Modifiers::default(),
+                }),
+                &mem,
+            );
+            host.handle(
+                ToRenderer::Input(InputEvent::PointerUp {
+                    pos: at(x, y),
+                    button: MouseButton::Primary,
+                    mods: Modifiers::default(),
+                }),
+                &mem,
+            );
+        };
+        click(&mut host, 10, 10);
+        assert_eq!(
+            page_eval(&mut host, "log.join()"),
+            "md:c:10,click:true:true,change:true"
+        );
+        // A canceled click puts the old state back and skips the toggle.
+        page_eval(&mut host, "log = []; window.cancel = true");
+        click(&mut host, 10, 10);
+        assert_eq!(
+            page_eval(&mut host, "log.join() + '|' + c.checked"),
+            "md:c:10,click:false:true|true"
+        );
+        assert_eq!(
+            host.page.as_mut().and_then(|p| {
+                let c = p.focused();
+                c.and_then(|n| p.control_checked(n))
+            }),
+            Some(true)
+        );
+        page_eval(&mut host, "log = []");
+        click(&mut host, 20, 110);
+        host.handle(
+            ToRenderer::Input(InputEvent::KeyDown {
+                key: Key::Character(BoundedString::truncated("a")),
+                repeat: false,
+                mods: Modifiers::default(),
+            }),
+            &mem,
+        );
+        host.handle(
+            ToRenderer::Input(InputEvent::Text(BoundedString::truncated("a"))),
+            &mem,
+        );
+        assert_eq!(
+            page_eval(
+                &mut host,
+                "log.join() + '|' + (document.activeElement === t)"
+            ),
+            "md:t:20,focus,kd:a:65,input:a:a|true"
+        );
+        // Script writes reach the page's control.
+        page_eval(&mut host, "t.value = 'xyz'");
+        host.handle(ToRenderer::Wake, &mem);
+        let t = host.page.as_mut().and_then(|p| p.focused());
+        assert_eq!(
+            t.and_then(|n| host.page.as_mut().and_then(|p| p.control_value(n))),
+            Some("xyz".to_owned())
         );
     }
 }

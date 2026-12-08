@@ -1424,7 +1424,9 @@ name = "resincore-webapi"
 version = "0.2.0-beta.1"
 dependencies = [
  "resincore-common",
+ "resincore-css",
  "resincore-dom",
+ "resincore-html",
  "resincore-script",
  "resincore-url",
 ]

@@ -29,6 +29,7 @@ resincore-layout = { path = "../crates/resincore-layout" }
 resincore-paint = { path = "../crates/resincore-paint" }
 resincore-gfx = { path = "../crates/resincore-gfx" }
 resincore-script = { path = "../crates/resincore-script" }
+resincore-webapi = { path = "../crates/resincore-webapi" }
 resincore-ipc = { path = "../crates/resincore-ipc" }
 resincore-image = { path = "../crates/resincore-image" }
 resincore-svg = { path = "../crates/resincore-svg" }
@@ -335,6 +336,13 @@ bench = false
 [[bin]]
 name = "js_eval"
 path = "fuzz_targets/js_eval.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "webapi_dom"
+path = "fuzz_targets/webapi_dom.rs"
 test = false
 doc = false
 bench = false

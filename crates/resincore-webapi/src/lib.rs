@@ -32,7 +32,7 @@ pub use generated::InterfaceId;
 pub use hooks::{
     ConsoleLevel, HostHooks, ModuleLoadError, ModuleRequest, NullHooks, TaskId, TaskSource, TimerId,
 };
-pub use state::{DocumentInfo, NavigatorInfo, WebState};
+pub use state::{ControlState, DocumentInfo, NavigatorInfo, WebState};
 
 /// `document.readyState`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -65,6 +65,100 @@ pub enum EventTarget {
     Document,
     /// A node of the document.
     Node(NodeId),
+}
+
+/// Modifier keys held during a UI event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    /// Control.
+    pub ctrl: bool,
+    /// Shift.
+    pub shift: bool,
+    /// Alt / Option.
+    pub alt: bool,
+    /// Meta (Windows / Command).
+    pub meta: bool,
+}
+
+/// A trusted UI event the host fires at a node ([`WebRealm::fire_ui_event`]). Bubbling and
+/// cancelability follow the event type (UI Events §4).
+#[derive(Clone, Copy, Debug)]
+pub enum UiEvent<'a> {
+    /// `click`, `mousedown`, `mouseover`, `pointerdown`, … (a `pointer*` type makes a
+    /// `PointerEvent`). Coordinates are viewport CSS px.
+    Mouse {
+        /// Event type.
+        type_: &'a str,
+        /// `clientX`.
+        x: f64,
+        /// `clientY`.
+        y: f64,
+        /// `button` (0 primary, 1 middle, 2 secondary).
+        button: i32,
+        /// `buttons` (bit 0 primary, 1 secondary, 2 middle).
+        buttons: u16,
+        /// Modifiers.
+        mods: Modifiers,
+        /// `detail` (the click count).
+        detail: i32,
+        /// `relatedTarget`.
+        related: Option<NodeId>,
+    },
+    /// `wheel`.
+    Wheel {
+        /// `clientX`.
+        x: f64,
+        /// `clientY`.
+        y: f64,
+        /// `deltaX`.
+        delta_x: f64,
+        /// `deltaY`.
+        delta_y: f64,
+        /// `deltaMode` (0 pixels, 1 lines).
+        delta_mode: u32,
+        /// Modifiers.
+        mods: Modifiers,
+    },
+    /// `keydown`, `keyup`, `keypress`.
+    Key {
+        /// Event type.
+        type_: &'a str,
+        /// `key`.
+        key: &'a str,
+        /// `code`.
+        code: &'a str,
+        /// `location`.
+        location: u32,
+        /// Modifiers.
+        mods: Modifiers,
+        /// `repeat`.
+        repeat: bool,
+        /// `keyCode` (legacy).
+        key_code: u32,
+        /// `charCode` (legacy, `keypress` only).
+        char_code: u32,
+    },
+    /// `focus`, `blur`, `focusin`, `focusout`.
+    Focus {
+        /// Event type.
+        type_: &'a str,
+        /// `relatedTarget`.
+        related: Option<NodeId>,
+    },
+    /// `beforeinput`, `input`.
+    Input {
+        /// Event type.
+        type_: &'a str,
+        /// `data`.
+        data: Option<&'a str>,
+        /// `inputType`.
+        input_type: &'a str,
+    },
+    /// A plain `Event` (`change`, `submit`, `reset`, …).
+    Plain {
+        /// Event type.
+        type_: &'a str,
+    },
 }
 
 /// A JavaScript realm for one document.
@@ -197,6 +291,101 @@ impl WebRealm {
         };
         let ev = impls::event::new_trusted(rt, type_, bubbles, cancelable)?;
         impls::event_target::dispatch(rt, t, ev)
+    }
+
+    /// Fire trusted UI event `ev` at `target`; `false` if a listener canceled it. Only a
+    /// termination is returned as an error.
+    pub fn fire_ui_event(&mut self, target: NodeId, ev: &UiEvent<'_>) -> Result<bool, EvalError> {
+        let r = impls::html_element::fire(&mut self.rt, target, ev);
+        self.finish(r)
+    }
+
+    /// Mark script element `node` as prepared ("already started"): the parser's scripts,
+    /// so that moving them never runs them again.
+    pub fn mark_script_started(&mut self, node: NodeId) {
+        if let Some(s) = self.state_mut() {
+            s.started_scripts.insert(node);
+        }
+    }
+
+    /// Set `document.currentScript` (around each script the host runs).
+    pub fn set_current_script(&mut self, node: Option<NodeId>) {
+        if let Some(s) = self.state_mut() {
+            s.current_script = node;
+        }
+    }
+
+    /// The external script elements script inserted since the last call, in order: the host
+    /// fetches and runs each (with [`WebRealm::set_current_script`]), then fires `load` or
+    /// `error` at it.
+    pub fn take_inserted_scripts(&mut self) -> Vec<NodeId> {
+        self.state_mut()
+            .map(|s| std::mem::take(&mut s.inserted_scripts))
+            .unwrap_or_default()
+    }
+
+    /// The user changed the value of control `node` (the host, before firing `input`).
+    pub fn set_control_value(&mut self, node: NodeId, value: &str) {
+        if let Some(s) = self.state_mut() {
+            s.controls.entry(node).or_default().value = Some(value.to_owned());
+        }
+    }
+
+    /// The user changed the checkedness of checkbox or radio `node` (checking a radio
+    /// unchecks the rest of its group).
+    pub fn set_control_checked(&mut self, node: NodeId, checked: bool) {
+        let before = self.state().map_or(0, |s| s.dirty_controls.len());
+        let r = impls::forms::set_checkedness(&mut self.rt, node, checked);
+        // The host made this change: nothing to hand back to it.
+        if let Some(s) = self.state_mut() {
+            s.dirty_controls.truncate(before);
+        }
+        let _ = self.finish(r);
+    }
+
+    /// The controls whose state script changed since the last call, with their state
+    /// (`None`: back to the defaults, after `form.reset()`).
+    pub fn take_control_changes(&mut self) -> Vec<(NodeId, Option<ControlState>)> {
+        let Some(s) = self.state_mut() else {
+            return Vec::new();
+        };
+        let dirty = std::mem::take(&mut s.dirty_controls);
+        dirty
+            .into_iter()
+            .map(|n| (n, s.controls.get(&n).cloned()))
+            .collect()
+    }
+
+    /// The focus moved by the user's action (or the page's): update `activeElement` and fire
+    /// `blur`/`focusout` and `focus`/`focusin`.
+    pub fn set_focus(&mut self, node: Option<NodeId>) -> Result<(), EvalError> {
+        let r = impls::html_element::move_focus(&mut self.rt, node);
+        self.finish(r)
+    }
+
+    /// The focused element as the realm knows it.
+    pub fn focus(&self) -> Option<NodeId> {
+        self.state().and_then(|s| s.focus)
+    }
+
+    /// A focus change script asked for (`focus()`/`blur()`) since the last call.
+    pub fn take_focus_request(&mut self) -> Option<Option<NodeId>> {
+        self.state_mut().and_then(|s| s.focus_request.take())
+    }
+
+    /// Elements whose activation behaviour script triggered since the last call (`click()`
+    /// on a link or a submit button, `form.submit()`).
+    pub fn take_activations(&mut self) -> Vec<NodeId> {
+        self.state_mut()
+            .map(|s| std::mem::take(&mut s.activations))
+            .unwrap_or_default()
+    }
+
+    /// Set `document.visibilityState`.
+    pub fn set_visible(&mut self, visible: bool) {
+        if let Some(s) = self.state_mut() {
+            s.visible = visible;
+        }
     }
 
     /// Report an uncaught exception of a script the host ran (HTML "report the
