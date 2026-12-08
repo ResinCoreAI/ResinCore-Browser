@@ -429,6 +429,8 @@ pub(crate) enum ObjClass {
         pos: u32,
         kind: IterKind,
     },
+    /// An object of the embedder (a DOM wrapper, phase-4 design §7.4).
+    Host(Box<super::host::HostData>),
 }
 
 /// An object.

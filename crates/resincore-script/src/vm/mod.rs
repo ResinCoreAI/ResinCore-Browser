@@ -26,5 +26,9 @@ mod realm;
 mod runtime;
 mod value;
 
+pub use host::{
+    ATTR_CONFIGURABLE, ATTR_ENUMERABLE, ATTR_WRITABLE, Exception, HostCall, HostFn, HostGroup,
+    HostId, HostState, RootId,
+};
 pub use runtime::{EvalError, Runtime, RuntimeLimits, Termination};
 pub use value::{Kind, ObjRef, StrRef, SymRef, Value};

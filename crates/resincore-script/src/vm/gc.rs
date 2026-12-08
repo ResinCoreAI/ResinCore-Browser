@@ -343,6 +343,7 @@ pub(crate) fn collect(rt: &mut Runtime) {
                                 m.work.push(Cell::Obj(mp.0));
                             }
                         }
+                        ObjClass::Host(h) => h.slots.iter().for_each(|&v| m.value(v)),
                         ObjClass::Ordinary
                         | ObjClass::WeakSet(_)
                         | ObjClass::Error
@@ -367,6 +368,10 @@ pub(crate) fn collect(rt: &mut Runtime) {
                 }
             }
         }
+        for v in rt.host.gc_step(&heap.objects.marks) {
+            m.value(v);
+            more = true;
+        }
         if !more {
             break;
         }
@@ -374,6 +379,7 @@ pub(crate) fn collect(rt: &mut Runtime) {
     // Weak references: drop entries for unreachable keys and dead iterators.
     let omarks = heap.objects.marks.clone();
     let live = |k: u32| omarks.get(k as usize).copied().unwrap_or(false);
+    rt.host.gc_finish(&omarks);
     for i in 0..heap.objects.slots.len() as u32 {
         if !live(i) {
             continue;
