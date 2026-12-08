@@ -389,8 +389,22 @@ pub(crate) enum ObjClass {
         obj: Value,
     },
     RegExp {
+        /// `[[OriginalSource]]`
         source: StrRef,
+        /// `[[OriginalFlags]]`
         flags: StrRef,
+        /// `[[RegExpMatcher]]`
+        re: std::rc::Rc<crate::regexp::Regex>,
+    },
+    /// `[[DateValue]]`
+    Date(f64),
+    /// `%RegExpStringIteratorPrototype%` instances.
+    RegExpStringIter {
+        matcher: Value,
+        s: StrRef,
+        global: bool,
+        unicode: bool,
+        done: bool,
     },
     Generator(Box<GenData>),
     /// The state of a running async function (not visible to scripts).

@@ -37,7 +37,7 @@ pub enum OrbDecision {
 pub fn applies_to(destination: Destination) -> bool {
     matches!(
         destination,
-        Destination::Image | Destination::Font | Destination::Stylesheet
+        Destination::Image | Destination::Font | Destination::Stylesheet | Destination::Script
     )
 }
 
@@ -213,6 +213,18 @@ pub fn check(destination: Destination, status: u16, headers: &Headers, body: &[u
             .next()
             .is_some_and(|f| f.trim().eq_ignore_ascii_case("nosniff"))
     });
+    if destination == Destination::Script {
+        // Fetch "should response to request be blocked due to its MIME type?" and the
+        // `nosniff` check for scripts: media and CSV are never scripts, and with `nosniff`
+        // only a JavaScript MIME type is.
+        let media = ["image/", "audio/", "video/"]
+            .iter()
+            .any(|p| mime.starts_with(p))
+            || mime == "text/csv";
+        if media || (nosniff && !is_javascript_mime(&mime)) {
+            return OrbDecision::Block;
+        }
+    }
     let text_plain_blocks = matches!(destination, Destination::Image | Destination::Font);
     let blocklisted = is_html_json_xml(&mime) || (text_plain_blocks && mime == "text/plain");
 
@@ -299,6 +311,45 @@ mod tests {
             ),
             OrbDecision::Block
         );
+    }
+
+    #[test]
+    fn scripts() {
+        let js = b"self.x = 1;";
+        for t in [
+            "text/javascript",
+            "application/javascript",
+            "text/ecmascript",
+        ] {
+            assert_eq!(
+                check(Destination::Script, 200, &ct(t), js),
+                OrbDecision::Allow
+            );
+        }
+        // Media and CSV are never scripts.
+        for t in ["image/png", "video/mp4", "text/csv"] {
+            assert_eq!(
+                check(Destination::Script, 200, &ct(t), js),
+                OrbDecision::Block
+            );
+        }
+        // Cross-site HTML or JSON is not readable as a script.
+        assert_eq!(
+            check(
+                Destination::Script,
+                200,
+                &ct("text/html"),
+                b"<!doctype html><p>secret"
+            ),
+            OrbDecision::Block
+        );
+        // With nosniff only a JavaScript type runs.
+        let mut h = ct("text/plain");
+        h.push("X-Content-Type-Options", "nosniff").unwrap();
+        assert_eq!(check(Destination::Script, 200, &h, js), OrbDecision::Block);
+        let mut h = ct("text/javascript; charset=utf-8");
+        h.push("X-Content-Type-Options", "nosniff").unwrap();
+        assert_eq!(check(Destination::Script, 200, &h, js), OrbDecision::Allow);
     }
 
     #[test]

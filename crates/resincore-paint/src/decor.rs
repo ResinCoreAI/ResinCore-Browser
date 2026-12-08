@@ -133,6 +133,8 @@ pub(crate) fn gradient(g: &Gradient, w: i32, h: i32, ox: i32, oy: i32) -> Option
     let (w64, h64) = (i64::from(w.max(0)), i64::from(h.max(0)));
     let (ox, oy) = (i64::from(ox), i64::from(oy));
     match g {
+        // Drawn as images (`build::Builder::paint_background_image`).
+        Gradient::Image(_) => None,
         Gradient::Linear {
             dir,
             stops: list,
@@ -258,6 +260,94 @@ pub(crate) fn shadow(s: &Shadow, bb: &Rect, r: &[i32; 8], pb: &Rect, pr: &[i32; 
             inset: false,
         }
     }
+}
+
+/// Most tiles one background layer draws.
+pub(crate) const MAX_TILES: usize = 4096;
+
+/// Where the tiles of background image `bg` (natural size `natural` in CSS px) go: their
+/// destination rectangles (1/64 px), covering `area` (the border box, where backgrounds are
+/// clipped) from the positioning area `pad`. Empty when nothing is drawn or more than
+/// [`MAX_TILES`] tiles would be needed (then only the anchored tile is drawn).
+pub(crate) fn background_tiles(
+    bg: &resincore_css::decor::BgImage,
+    natural: (u32, u32),
+    pad: &Rect,
+    area: &Rect,
+) -> Vec<Rect> {
+    use resincore_css::decor::{BgSize, Repeat};
+    let (nw, nh) = (i64::from(natural.0) * 64, i64::from(natural.1) * 64);
+    if nw <= 0 || nh <= 0 {
+        return Vec::new();
+    }
+    let (pw, ph) = (i64::from(pad.width.max(0)), i64::from(pad.height.max(0)));
+    let res = |l: Length, basis: i64| -> Option<i64> {
+        match l {
+            Length::Auto => None,
+            Length::Px(v) => Some(i64::from(v)),
+            Length::Percent(p) => Some(basis * i64::from(p) / (100 * 64)),
+            Length::Calc(px, p) => Some(i64::from(px) + basis * i64::from(p) / (100 * 64)),
+        }
+    };
+    let (tw, th) = match bg.size {
+        BgSize::Cover | BgSize::Contain => {
+            if pw == 0 || ph == 0 {
+                return Vec::new();
+            }
+            // Compare pw/nw with ph/nh without division.
+            let width_led = (pw * nh >= ph * nw) == matches!(bg.size, BgSize::Cover);
+            if width_led {
+                (pw, nh * pw / nw)
+            } else {
+                (nw * ph / nh, ph)
+            }
+        }
+        BgSize::Explicit(w, h) => match (res(w, pw), res(h, ph)) {
+            (Some(w), Some(h)) => (w, h),
+            (Some(w), None) => (w, nh * w / nw),
+            (None, Some(h)) => (nw * h / nh, h),
+            (None, None) => (nw, nh),
+        },
+    };
+    if tw <= 0 || th <= 0 {
+        return Vec::new();
+    }
+    let x0 = i64::from(pad.x) + res(bg.position[0], pw - tw).unwrap_or(0);
+    let y0 = i64::from(pad.y) + res(bg.position[1], ph - th).unwrap_or(0);
+    let axis = |start: i64, tile: i64, lo: i64, hi: i64, rep: Repeat| -> Vec<i64> {
+        match rep {
+            Repeat::NoRepeat => vec![start],
+            Repeat::Repeat => {
+                // The first tile at or before `lo` (`start - k * tile` is in `[lo, lo + tile)`).
+                let mut first = start - (start - lo).div_euclid(tile) * tile;
+                if first > lo {
+                    first -= tile;
+                }
+                let n = ((hi - first) + tile - 1) / tile;
+                if n <= 0 || n as usize > MAX_TILES {
+                    return vec![start];
+                }
+                (0..n).map(|i| first + i * tile).collect()
+            }
+        }
+    };
+    let (ax0, ay0) = (i64::from(area.x), i64::from(area.y));
+    let (ax1, ay1) = (ax0 + i64::from(area.width), ay0 + i64::from(area.height));
+    let xs = axis(x0, tw, ax0, ax1, bg.repeat[0]);
+    let ys = axis(y0, th, ay0, ay1, bg.repeat[1]);
+    if xs.len().saturating_mul(ys.len()) > MAX_TILES {
+        return Vec::new();
+    }
+    let c = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    let mut out = Vec::new();
+    for &y in &ys {
+        for &x in &xs {
+            if x + tw > ax0 && x < ax1 && y + th > ay0 && y < ay1 {
+                out.push(Rect::new(c(x), c(y), c(tw), c(th)));
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]

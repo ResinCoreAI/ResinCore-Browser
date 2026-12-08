@@ -186,6 +186,11 @@ pub(crate) fn checkout(pool: &Mutex<Pool>, key: &PoolKey) -> Option<Conn> {
     }
 }
 
+/// The pool's idle timeout (also used for idle HTTP/2 connections).
+pub(crate) fn idle_timeout(pool: &Mutex<Pool>) -> Duration {
+    lock(pool).config.idle_timeout
+}
+
 /// Return a connection after a complete, reusable exchange.
 pub(crate) fn checkin(
     pool: &Mutex<Pool>,

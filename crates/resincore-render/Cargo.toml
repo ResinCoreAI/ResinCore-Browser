@@ -20,9 +20,13 @@ resincore-paint.workspace = true
 resincore-gfx.workspace = true
 resincore-ipc.workspace = true
 resincore-image.workspace = true
+resincore-svg.workspace = true
 # Resolves `<img src>` against the document URL (WP-IM).
 resincore-url.workspace = true
 resincore-encoding.workspace = true
+# Script execution and the Web API bindings (WP-W1).
+resincore-script.workspace = true
+resincore-webapi.workspace = true
 
 [dev-dependencies]
 resincore-testutil.workspace = true

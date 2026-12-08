@@ -9,7 +9,6 @@
 pub const POST_ES2020_FEATURES: &[&str] = &[
     // ES2022
     "top-level-await",
-    "regexp-match-indices",
     "arbitrary-module-namespace-names",
     // ES2023
     "change-array-by-copy",

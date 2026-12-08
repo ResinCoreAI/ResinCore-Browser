@@ -368,3 +368,159 @@ fn b3_values_and_module_graphs_are_bounded() {
         assert!(!got.starts_with("terminated"), "{got}");
     });
 }
+
+/// Deeply nested and pathological patterns end in a SyntaxError or a RangeError, never a
+/// panic or a stack overflow (WP-B2).
+#[test]
+fn regexp_limits() {
+    small_stack(|| {
+        let deep =
+            |open: &str, close: &str| format!("{}a{}", open.repeat(5_000), close.repeat(5_000));
+        for (pattern, want) in [
+            (deep("(", ")"), "SyntaxError"),
+            (deep("(?:", ")"), "SyntaxError"),
+            (deep("(?=", ")"), "SyntaxError"),
+            (deep("(?<=", ")"), "SyntaxError"),
+            ("a{99999999999}".to_string(), "ok"),
+        ] {
+            let src = format!("try {{ new RegExp({pattern:?}); 'ok' }} catch (e) {{ e.name }}");
+            assert_eq!(
+                outcome(&src, RuntimeLimits::default()),
+                want,
+                "{}",
+                &pattern[..20.min(pattern.len())]
+            );
+        }
+        // Catastrophic backtracking stops at the step budget as a RangeError.
+        let src = "try { /^(a+)+$/.test('a'.repeat(40) + 'b'); 'done' } catch (e) { e.name }";
+        assert_eq!(outcome(src, RuntimeLimits::default()), "RangeError");
+        // A huge counted repetition of a group is refused or bounded.
+        let src = "try { /(?:a|b){1000000}/.test('ab'); 'done' } catch (e) { e.name }";
+        let r = outcome(src, RuntimeLimits::default());
+        assert!(
+            r == "done" || r == "RangeError" || r == "SyntaxError",
+            "{r}"
+        );
+    });
+}
+
+const REGEXP_SNIPPETS: &[&str] = &[
+    "(",
+    ")",
+    "(?:",
+    "(?=",
+    "(?!",
+    "(?<=",
+    "(?<!",
+    "(?<n>",
+    r"\k<n>",
+    "[",
+    "]",
+    "[^",
+    "-",
+    "|",
+    "*",
+    "+",
+    "?",
+    "*?",
+    "{2}",
+    "{1,}",
+    "{0,3}",
+    "^",
+    "$",
+    r"\b",
+    r"\B",
+    ".",
+    r"\d",
+    r"\W",
+    r"\s",
+    r"\1",
+    r"\2",
+    r"\0",
+    r"\u{1F600}",
+    r"\ud83d",
+    r"\uDE00",
+    r"\x4",
+    r"\c",
+    r"\p{L}",
+    r"\P{Script=Greek}",
+    r"\p{Lu}",
+    "a",
+    "\u{1F600}",
+    "\u{0130}",
+    "\u{017F}",
+];
+
+/// The `js_regexp` fuzz target without libFuzzer: mutated patterns and flags through the
+/// RegExp engine on a 1 MiB stack.
+#[test]
+fn regexp_mutation_smoke() {
+    use resincore_script::regexp::{Flags, Regex};
+    const SEEDS: &[&str] = &[
+        "(a|ab)(c|bcd)(d*)",
+        r"^(?:\d{3}-)?\d{4}$",
+        r"(?<year>\d{4})-(?<month>\d{2})",
+        r"[\w.+-]+@[\w-]+\.[\w.]+",
+        r"(?<=\$)\d+(\.\d*)?",
+        "(a*)*b",
+        r"\b(\w+)\s+\1\b",
+        r#"[^\s"']+|"([^"]*)""#,
+    ];
+    const SUBJECTS: &[&str] = &[
+        "",
+        "abcd abcd aaaaaaaaaaaaaaaaaaaab",
+        "2026-12-08 $12.50 x@y.z",
+        "\u{1F600}\u{0130}i\u{017F}S \"q\"",
+    ];
+    let iterations = if cfg!(debug_assertions) {
+        2_000
+    } else {
+        50_000
+    };
+    small_stack(move || {
+        let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+        for _ in 0..iterations {
+            let mut p: Vec<char> = SEEDS[rng.below(SEEDS.len())].chars().collect();
+            for _ in 0..1 + rng.below(5) {
+                let at = rng.below(p.len() + 1);
+                match rng.below(3) {
+                    0 => {
+                        let s = REGEXP_SNIPPETS[rng.below(REGEXP_SNIPPETS.len())];
+                        p.splice(at..at, s.chars());
+                    }
+                    1 => {
+                        let end = (at + rng.below(6)).min(p.len());
+                        p.drain(at..end);
+                    }
+                    _ => {
+                        let end = (at + rng.below(12)).min(p.len());
+                        let piece: Vec<char> = p[at..end].to_vec();
+                        p.splice(at..at, piece);
+                    }
+                }
+            }
+            let bits = rng.next();
+            let flags = Flags {
+                global: bits & 1 != 0,
+                ignore_case: bits & 2 != 0,
+                multiline: bits & 4 != 0,
+                dot_all: bits & 8 != 0,
+                unicode: bits & 16 != 0,
+                sticky: bits & 32 != 0,
+                has_indices: false,
+            };
+            let pattern: Vec<u16> = p.iter().collect::<String>().encode_utf16().collect();
+            let Ok(re) = Regex::new(&pattern, flags) else {
+                continue;
+            };
+            assert!(Regex::check(&pattern, flags).is_ok());
+            for s in SUBJECTS {
+                let subject: Vec<u16> = s.encode_utf16().collect();
+                if let Ok(Some(m)) = re.exec(&subject, 0) {
+                    let (a, b) = m.group(0).expect("group 0");
+                    assert!(a <= b && b <= subject.len());
+                }
+            }
+        }
+    });
+}

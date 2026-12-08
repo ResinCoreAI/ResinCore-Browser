@@ -7,6 +7,7 @@ pub(crate) mod array;
 pub(crate) mod bigint;
 pub(crate) mod boolean;
 pub(crate) mod collections;
+pub(crate) mod date;
 pub(crate) mod error;
 pub(crate) mod function;
 pub(crate) mod global;

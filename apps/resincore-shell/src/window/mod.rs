@@ -463,6 +463,14 @@ impl ApplicationHandler<Wake> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // A renderer timer (setTimeout) due sooner than the next tick brings it forward.
+        if let Some(w) = self.driver.next_wake() {
+            let wait = w.0.saturating_sub(self.now_ms());
+            let at = Instant::now() + std::time::Duration::from_millis(wait);
+            if self.next_tick.is_none_or(|t| at < t) {
+                self.next_tick = Some(at);
+            }
+        }
         let animating = self.driver.animating();
         if animating || self.driver.loading() {
             // An idle timer further off than one animation step is brought forward.

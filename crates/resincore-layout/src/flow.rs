@@ -351,6 +351,11 @@ pub(crate) struct Engine<'s> {
     pub grid: crate::grid::GridData,
     /// Tables being laid out, innermost last (WP-L3).
     pub tables: Vec<crate::table::Run>,
+    /// Multi-column containers being laid out, innermost last (layout-m5 design §3).
+    pub multicol: Vec<crate::multicol::Run>,
+    /// Line boxes laid out while a multi-column container is open: (block fragment, top,
+    /// bottom) in the block's border-box coordinates.
+    pub lines: Vec<(u32, i32, i32)>,
     /// Positioned, overflow, replaced and stacking data of this pass (WP-L1).
     pub ext: crate::positioned::Ext<'s>,
     /// Geometry reuse of the previous pass (WP-L4).
@@ -403,6 +408,8 @@ pub(crate) fn run<'s>(
         flex: Default::default(),
         grid: Default::default(),
         tables: Vec::new(),
+        multicol: Vec::new(),
+        lines: Vec::new(),
         ext: crate::positioned::Ext::new(scroll),
         inc: crate::incremental::Pass::new(inc, st, vw, vh),
         steps: 0,
@@ -564,7 +571,7 @@ impl Engine<'_> {
                     return;
                 }
             }
-            Route::Flow => {}
+            Route::Flow => crate::multicol::start(self, fi),
         }
         let f = &mut self.frames[fi];
         if b.ifc != NONE {
@@ -1067,6 +1074,11 @@ impl Engine<'_> {
                 content_h = content_h.max(bfc.max_bottom);
             }
         }
+        // A multi-column container cuts its single column into columns (layout-m5 §3).
+        if !self.multicol.is_empty() {
+            content_h = crate::multicol::finish(self, fi, content_h);
+        }
+        let f = &self.frames[fi];
         let pb_v = add(f.padding.vertical(), f.border.vertical());
         if let Some(h) = f.spec_h {
             // `min-height` / `max-height` given as an intrinsic size keyword: in the block

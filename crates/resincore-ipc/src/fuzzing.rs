@@ -220,6 +220,7 @@ pub fn sample_to_renderer() -> Vec<ToRenderer> {
         ToRenderer::Shutdown,
         ToRenderer::BeginFrame { time_ms: 0 },
         ToRenderer::BeginFrame { time_ms: u64::MAX },
+        ToRenderer::Wake,
     ];
     for error in [
         ResourceError::Network,
@@ -330,11 +331,15 @@ pub fn sample_from_renderer() -> Vec<FromRenderer> {
         FromRenderer::SandboxStatus(SandboxReport::None),
         FromRenderer::Animating(true),
         FromRenderer::Animating(false),
+        FromRenderer::WakeAfter(Some(0)),
+        FromRenderer::WakeAfter(Some(u32::MAX)),
+        FromRenderer::WakeAfter(None),
     ];
     for (i, kind) in [
         ResourceKind::Stylesheet,
         ResourceKind::Image,
         ResourceKind::Font,
+        ResourceKind::Script,
     ]
     .into_iter()
     .enumerate()
@@ -376,6 +381,7 @@ pub fn sample_to_net() -> Vec<ToNet> {
         Destination::Image,
         Destination::Font,
         Destination::Download,
+        Destination::Script,
     ]
     .into_iter()
     .enumerate()

@@ -566,6 +566,11 @@ impl Driver {
         self.browser.tabs().iter().any(|t| t.loading)
     }
 
+    /// When a renderer's next script timer is due (browser clock), ADR 0028.
+    pub(crate) fn next_wake(&self) -> Option<Monotonic> {
+        self.browser.next_wake()
+    }
+
     /// Whether the active page's CSS animations run (they need clock ticks at the frame
     /// rate).
     pub(crate) fn animating(&self) -> bool {

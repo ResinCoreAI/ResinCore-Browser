@@ -1,6 +1,6 @@
 # 0003 — เครือข่ายเฟส 0: blocking `std::net` + 1 thread ต่อ request, ไม่มี async runtime
 
-- **Status:** Accepted (ทบทวนเมื่อเริ่ม HTTP/2 ในเฟส 5)
+- **Status:** Accepted (ทบทวนแล้วเมื่อเริ่ม HTTP/2: ขยายโดย [ADR 0030](0030-network-io-model.md))
 - **Date:** 2026-12-06
 - **Deciders:** ResinCore core team
 

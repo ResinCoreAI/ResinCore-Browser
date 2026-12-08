@@ -9,15 +9,25 @@
 //! - [`parse_fragment`]: the HTML fragment parsing algorithm (`innerHTML`-style);
 //! - [`Parser`]: streaming over `&str` chunks.
 //!
-//! Scripts never run: `<script>` is an ordinary element whose content is text, and the
-//! scripting flag ([`ParseOptions::scripting`]) only selects how `<noscript>` is parsed.
+//! - [`DocumentParser`]: a document parse that pauses after every `<script>` end tag so the
+//!   caller (the renderer's event loop) can run it; [`preload_scan`] lists external scripts
+//!   and style sheets ahead of the parser.
+//!
+//! The parser itself never runs scripts: `<script>` is an ordinary element whose content is
+//! text, and the scripting flag ([`ParseOptions::scripting`]) only selects how `<noscript>`
+//! is parsed.
 
+mod script;
 pub mod tokenizer;
 mod tree;
 
 use resincore_dom::{Document, DomLimits, Namespace, QuirksMode};
 use resincore_encoding::{Confidence, Encoding, SniffInput, Source, UTF_8, WINDOWS_1252};
 
+pub use script::{
+    DocumentParser, MAX_PRELOADS, ParseStep, Preload, ScriptKind, is_js_mime, preload_scan,
+    script_kind,
+};
 pub use tokenizer::ParseError;
 use tokenizer::{SourcePos, Tokenizer};
 use tree::{BuilderOptions, FragmentSetup, TreeBuilder};

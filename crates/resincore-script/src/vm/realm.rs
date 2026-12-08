@@ -57,6 +57,7 @@ pub(crate) fn init(rt: &mut Runtime) {
     rt.intr.array_iter_proto = raw(rt, Some(ip), ObjClass::Ordinary);
     rt.intr.string_iter_proto = raw(rt, Some(ip), ObjClass::Ordinary);
     rt.intr.regexp_proto = raw(rt, Some(op), ObjClass::Ordinary);
+    rt.intr.date_proto = raw(rt, Some(op), ObjClass::Ordinary);
     rt.intr.global = raw(rt, Some(op), ObjClass::Ordinary);
     rt.intr.generator_function_proto = raw(rt, Some(fp), ObjClass::Ordinary);
     rt.intr.async_function_proto = raw(rt, Some(fp), ObjClass::Ordinary);
@@ -88,6 +89,7 @@ pub(crate) fn init(rt: &mut Runtime) {
     builtins::math::init(rt);
     builtins::json::init(rt);
     builtins::regexp::init(rt);
+    builtins::date::init(rt);
     builtins::promise::init(rt);
     builtins::collections::init(rt);
     builtins::weakref::init(rt);

@@ -371,9 +371,14 @@ fn builtins() {
         ),
         ("/a+b/gi.flags", "gi"),
         ("String(/a\\/b/)", "/a\\/b/"),
+        ("/a/.test('a')", "true"),
         (
-            "/a/.test('a')",
-            "throws TypeError: regular expression matching is not supported yet",
+            r"'2026-12-08'.replace(/(\d+)-(\d+)-(\d+)/, '$3/$2/$1')",
+            "08/12/2026",
+        ),
+        (
+            "new Date(Date.UTC(2026, 11, 8)).toISOString()",
+            "2026-12-08T00:00:00.000Z",
         ),
         ("encodeURIComponent('a b&ü')", "a%20b%26%C3%BC"),
         ("decodeURIComponent('a%20b%26%C3%BC')", "a b&ü"),

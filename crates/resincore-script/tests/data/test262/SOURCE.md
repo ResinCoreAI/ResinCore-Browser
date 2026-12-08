@@ -120,6 +120,26 @@ Files already vendored are left as they are.
 Total: 2,037 files, 3,216,008 bytes. The directory is now about 15 MiB, under the ~20 MiB review
 point of ADR 0023.
 
+## Additions for RegExp, Date and Annex B (phase 4, WP-B2; ADR 0023)
+
+Same upstream commit and byte-exact `git archive` source. WP-B2 takes `regexp-match-indices`
+(the `d` flag) out of the runners' `tests/common/post_es2020.rs` list.
+
+- `test/built-ins/**` and `test/annexB/built-ins/**`: every in-scope file (no sampling) of
+  `RegExp` (1,507 files, 2,321,474 bytes), `Date` (602, 694,308), `RegExpStringIteratorPrototype`
+  (17, 16,126), `annexB/built-ins/RegExp` (35, 36,794) and `annexB/built-ins/Date` (24, 19,158).
+- Excluded: 397 files that name a feature still on the list (mostly `regexp-v-flag`,
+  `regexp-modifiers`, `regexp-duplicate-named-groups`, `RegExp.escape`) and 10 files larger
+  than 32 KiB (`property-escapes/generated/` tables); none for path length or banned words.
+- `harness/`: `assertRelativeDateMs.js`, `compareIterator.js`, `dateConstants.js`,
+  `deepEqual.js`, `regExpUtils.js` (19,448 bytes), named by `includes:` of the new files.
+
+Total: 2,190 files, 3,107,308 bytes. The directory is now about 18 MiB, under the ~20 MiB review
+point of ADR 0023.
+
+The `property-escapes/generated/` tests at this commit check Unicode 17; the engine's tables are
+Unicode 18 (the version the rest of the repository pins), so the files that list a code point
+whose property changed in 18 are expected failures.
 
 ## Additions for BigInt, binary data and modules (phase 4, WP-B3; ADR 0023)
 
@@ -149,5 +169,6 @@ vendored are left as they are.
   not load modules before WP-B3): 35 files, 7,808 bytes, under `test/language/` (mostly
   `expressions/dynamic-import/` and `module-code/`).
 
-Total: 2,483 files, 3,091,228 bytes. The directory is now about 20.8 MB (19.8 MiB) with
-`MANIFEST.sha256`, just under the ~20 MiB review point of ADR 0023.
+Total: 2,483 files, 3,091,228 bytes. The directory is now about 24.2 MB (23.1 MiB) with
+`MANIFEST.sha256`, over the ~20 MiB review point of ADR 0023 (WP-B2 and WP-B3 together added
+about 6 MiB); the review is open.

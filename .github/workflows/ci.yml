@@ -121,9 +121,17 @@ jobs:
           - js_compile
           - js_eval
           - js_json
+          - js_regexp
           # web fonts (ADR 0027)
           - brotli
           - woff2
+          # static SVG (crates/resincore-svg)
+          - svg_render
+          # HTTP/2 + WebSocket (ADR 0030)
+          - h2_frame
+          - hpack_decode
+          - h2_conn
+          - ws_frame
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
@@ -208,11 +216,11 @@ jobs:
       - name: First frame of the browser window (report only, Xvfb)
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1920x1080x24" cargo xtask bench-startup --first-frame --bin target/release/resincore --runs 10
-      - name: Binary size budget (12 MiB, phase 3)
+      - name: Binary size budget (14 MiB, phase 4)
         shell: bash
         run: |
           bin=target/release/resincore
           [ -f "$bin" ] || bin=target/release/resincore.exe
           size=$(wc -c < "$bin")
           echo "release binary: $size bytes"
-          [ "$size" -le 12582912 ] || { echo "::error::binary is $size bytes (budget 12 MiB)"; exit 1; }
+          [ "$size" -le 14680064 ] || { echo "::error::binary is $size bytes (budget 14 MiB)"; exit 1; }

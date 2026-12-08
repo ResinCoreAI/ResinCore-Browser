@@ -37,6 +37,7 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | [phase-1.md](design/phase-1.md) | Text Browser: atom/arena, Encoding Standard, HTML tokenizer + tree builder, arena DOM, `resincore dump`, gzip/deflate, connection pool, UTS #46, work package | ใช้งาน |
 | [phase-2.md](design/phase-2.md) | First Pixels: CSS, font + shaping ไทย, ตัดคำไทย + UAX #14, layout block/inline, display list, rasterizer, หน้าต่าง `winit`, ResinCoreScript front-end, work package | ใช้งาน |
 | [phase-3.md](design/phase-3.md) | Usable: สัญญา browser ↔ renderer, shell core แบบ headless, layout รอบสอง (flex/table/position/overflow), รูปภาพ, การโต้ตอบ + ฟอร์ม, storage, cookie/cache/HSTS, IPC, multi-process, sandbox, work package | ใช้งาน (wave B/C ระดับ interface) |
+| [layout-m5.md](design/layout-m5.md) | M5.1 layout ที่เหลือ: ชื่อเส้นและ shorthand `grid`, `border-style: hidden` ในตาราง, multi-column (`column-count`/`column-width`/`columns`/`column-fill`) | ใช้งาน |
 
 ## Architecture Decision Records (`decisions/`)
 
@@ -67,6 +68,7 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | [0021](decisions/0021-browser-renderer-contract.md) | สัญญา browser ↔ renderer และ shell core แบบ headless | Accepted |
 | [0022](decisions/0022-phase-3-test-data.md) | ข้อมูลทดสอบของเฟส 3 | Proposed |
 | [0027](decisions/0027-brotli-in-house.md) | brotli: เขียน decoder เอง สำหรับ WOFF2 และ `Content-Encoding: br` | Accepted |
+| [0031](decisions/0031-multicol-by-cutting.md) | Multi-column: วาง layout เป็นคอลัมน์เดียวแล้วตัด แทน fragmentation engine | Accepted |
 
 ADR ที่เป็น **Proposed** รอการยืนยันจากเจ้าของโปรเจกต์ เพราะเปลี่ยนจากร่างแรกของแผนหรือเป็นการตีความ non-negotiable
 

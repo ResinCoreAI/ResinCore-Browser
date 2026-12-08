@@ -25,6 +25,7 @@ members = [
     "crates/resincore-platform",
     "crates/resincore-sandbox",
     "crates/resincore-image",
+    "crates/resincore-svg",
     "crates/resincore-store",
     "crates/resincore-browser",
     "apps/resincore-shell",
@@ -70,6 +71,7 @@ resincore-sandbox = { path = "crates/resincore-sandbox" }
 windows-sys = { version = "0.61", default-features = false }
 libc = { version = "0.2.191", default-features = false }
 resincore-image = { path = "crates/resincore-image" }
+resincore-svg = { path = "crates/resincore-svg" }
 png = { version = "0.18.1", default-features = false }
 zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
 image-webp = { version = "0.2.5", default-features = false }
@@ -91,6 +93,14 @@ codegen-units = 1
 panic = "abort"
 strip = "symbols"
 debug = false
+
+# Size over speed for the script engine and its Web API glue (owner decision, phase-4
+# design §21 item 8: the binary gate is 14 MiB in phase 4 and the engine is built for size).
+[profile.release.package.resincore-script]
+opt-level = "s"
+
+[profile.release.package.resincore-webapi]
+opt-level = "s"
 
 # Fast-to-build profile for CI benchmarks and local iteration.
 [profile.dev.package."*"]

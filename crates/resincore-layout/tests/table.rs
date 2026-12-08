@@ -283,6 +283,28 @@ fn collapsed_borders_split_between_cells() {
 }
 
 #[test]
+fn hidden_border_suppresses_its_edge() {
+    // a's hidden right border beats b's wider left border: no border on that line.
+    let l = lay(&doc(
+        "<table id=t style=\"border-collapse:collapse\"><tr>         <td id=a style=\"border:2px solid red;border-right-style:hidden;padding:0\">ab</td>         <td id=b style=\"border:6px solid blue;padding:0\">ab</td></tr></table>",
+    ));
+    let (a, b) = (l.r("a"), l.r("b"));
+    assert_eq!(a[0] + a[2], b[0], "cells share the grid line");
+    // a: 1 + 16 + 0; b: 0 + 16 + 3.
+    assert_eq!((a[2], b[2]), (17.0, 19.0));
+    // A hidden table border removes the cells' borders on the outer edges too.
+    let l = lay(&doc(
+        "<table id=t style=\"border-collapse:collapse;border:4px hidden\"><tr>         <td id=a style=\"border:2px solid red;padding:0\">ab</td></tr></table>",
+    ));
+    assert_eq!(l.r("a"), [0.0, 0.0, 16.0, 16.0]);
+    // In the separated model `hidden` is just `none`.
+    let l = lay(&doc(
+        "<table id=t style=\"border-spacing:0\"><tr>         <td id=a style=\"border:2px hidden;padding:0\">ab</td></tr></table>",
+    ));
+    assert_eq!(l.r("a")[2], 16.0);
+}
+
+#[test]
 fn empty_cells_hide_and_show() {
     let html = |v: &str| {
         doc(&format!(

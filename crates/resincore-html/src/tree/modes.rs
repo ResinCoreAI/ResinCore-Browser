@@ -403,8 +403,14 @@ impl TreeBuilder {
                 self.mode = self.original_mode;
                 Step::Again(tok)
             }
-            Tok::End(_) => {
-                self.pop();
+            Tok::End(t) => {
+                // A parser-inserted `<script>` is complete: the caller may run it before
+                // parsing goes on ([`crate::DocumentParser`]).
+                if let Some(o) = self.pop() {
+                    if t.name == a::SCRIPT && o.is(a::SCRIPT) {
+                        self.pending_script = Some(o.node);
+                    }
+                }
                 self.mode = self.original_mode;
                 Step::Done
             }

@@ -42,6 +42,51 @@ pub(crate) struct Timer {
     pub(crate) repeat: bool,
 }
 
+/// What `navigator` reports (HTML §8.9.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NavigatorInfo {
+    /// `navigator.userAgent` (also the `User-Agent` request header).
+    pub user_agent: String,
+    /// `navigator.platform`.
+    pub platform: String,
+    /// `navigator.language`, then the rest of `navigator.languages` (BCP 47 tags).
+    pub languages: Vec<String>,
+    /// `navigator.hardwareConcurrency`.
+    pub hardware_concurrency: u32,
+}
+
+impl Default for NavigatorInfo {
+    fn default() -> Self {
+        NavigatorInfo {
+            user_agent: "Mozilla/5.0 ResinCore".into(),
+            platform: String::new(),
+            languages: vec!["en-US".into()],
+            hardware_concurrency: 1,
+        }
+    }
+}
+
+/// What a document knows about where it came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentInfo {
+    /// The document's URL (`document.URL`, `location`).
+    pub url: String,
+    /// The encoding name (`document.characterSet`).
+    pub charset: String,
+    /// `document.contentType`.
+    pub content_type: String,
+}
+
+impl Default for DocumentInfo {
+    fn default() -> Self {
+        DocumentInfo {
+            url: "about:blank".into(),
+            charset: "UTF-8".into(),
+            content_type: "text/html".into(),
+        }
+    }
+}
+
 /// The realm's state inside the runtime ([`HostState`]).
 pub struct WebState {
     pub(crate) document: Document,
@@ -52,7 +97,20 @@ pub struct WebState {
     pub(crate) frames: Vec<(u32, RootId)>,
     pub(crate) next_frame: u32,
     pub(crate) ready_state: ReadyState,
+    pub(crate) info: DocumentInfo,
+    pub(crate) navigator: NavigatorInfo,
+    /// `location`, `navigator` and `performance` (created on first use, rooted).
+    pub(crate) singletons: [Option<ObjRef>; 3],
+    /// The first listener of the window (a chain of listener objects, rooted).
+    pub(crate) window_listeners: Option<RootId>,
 }
+
+/// Index into [`WebState::singletons`].
+pub(crate) const LOCATION: usize = 0;
+/// Index into [`WebState::singletons`].
+pub(crate) const NAVIGATOR: usize = 1;
+/// Index into [`WebState::singletons`].
+pub(crate) const PERFORMANCE: usize = 2;
 
 impl WebState {
     pub(crate) fn new(document: Document, hooks: Box<dyn HostHooks>) -> WebState {
@@ -65,6 +123,10 @@ impl WebState {
             frames: Vec::new(),
             next_frame: 1,
             ready_state: ReadyState::Loading,
+            info: DocumentInfo::default(),
+            navigator: NavigatorInfo::default(),
+            singletons: [None; 3],
+            window_listeners: None,
         }
     }
 

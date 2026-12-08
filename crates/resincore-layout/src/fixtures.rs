@@ -386,6 +386,17 @@ fn length(v: &str, em: i32) -> Option<Length> {
     (n == 0.0).then_some(Length::Px(0))
 }
 
+/// A `column-count` value: a positive integer (`auto` = 0).
+fn column_count(v: &str) -> Option<u32> {
+    if v == "auto" {
+        return Some(0);
+    }
+    v.parse::<u32>()
+        .ok()
+        .filter(|&n| n >= 1)
+        .map(|n| n.min(crate::multicol::MAX_COLUMNS))
+}
+
 fn color(v: &str) -> Option<Rgba> {
     let v = v.trim();
     if let Some(hex) = v.strip_prefix('#') {
@@ -415,7 +426,8 @@ fn color(v: &str) -> Option<Rgba> {
 
 fn border_style(v: &str) -> Option<BorderStyle> {
     Some(match v {
-        "none" | "hidden" => BorderStyle::None,
+        "none" => BorderStyle::None,
+        "hidden" => BorderStyle::Hidden,
         "solid" => BorderStyle::Solid,
         "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset" => {
             BorderStyle::Other
@@ -663,6 +675,39 @@ fn apply_one(s: &mut LayoutStyle, parent: &LayoutStyle, n: &str, v: &str) {
                 Overflow::Visible
             } else {
                 Overflow::Hidden
+            }
+        }
+        "column-gap" => {
+            if let Some(l) = len(v) {
+                s.column_gap = l;
+            }
+        }
+        "column-count" => s.column_count = column_count(v).unwrap_or(s.column_count),
+        "column-width" => {
+            if let Some(l) = len(v) {
+                s.column_width = match l {
+                    Length::Px(p) => Some(p.max(0)),
+                    _ => None,
+                };
+            }
+        }
+        "columns" => {
+            let (mut count, mut width) = (0, None);
+            for t in v.split_whitespace() {
+                if let Some(c) = column_count(t) {
+                    count = c;
+                } else if let Some(Length::Px(p)) = len(t) {
+                    width = Some(p.max(0));
+                }
+            }
+            s.column_count = count;
+            s.column_width = width;
+        }
+        "column-fill" => {
+            s.column_fill = if v == "auto" {
+                crate::style::ColumnFill::Auto
+            } else {
+                crate::style::ColumnFill::Balance
             }
         }
         _ => {

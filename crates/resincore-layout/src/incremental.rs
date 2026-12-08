@@ -921,7 +921,13 @@ pub(crate) fn on_start(e: &mut Engine<'_>, fi: usize) -> bool {
         .tree
         .and_then(|t| t.contiguous.get(f.bx as usize).copied())
         .unwrap_or(false);
-    let mut storable = contiguous && !st.style(f.bx).sticky && f.next_child == NONE && !has_kids;
+    // Fragments inside a multi-column container move after their layout (`multicol`):
+    // only the container's subtree as a whole is recorded.
+    let mut storable = contiguous
+        && !st.style(f.bx).sticky
+        && f.next_child == NONE
+        && !has_kids
+        && e.multicol.is_empty();
     if shared && e.markers.iter().any(|m| m.bfc == f.bfc) {
         // A marker waits for the first line of this formatting context: placing it would
         // attach a fragment outside the subtree.

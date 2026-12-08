@@ -23,6 +23,8 @@ pub enum Destination {
     Font,
     /// A file the user chose to save.
     Download,
+    /// A script (`<script src>`).
+    Script,
 }
 
 /// Whether cookies are sent and stored.
@@ -190,6 +192,7 @@ wire_enum!(Destination: u8 {
     2 => Image,
     3 => Font,
     4 => Download,
+    5 => Script,
 });
 
 wire_enum!(Credentials: u8 {

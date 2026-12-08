@@ -224,6 +224,8 @@ pub(crate) struct TreeBuilder {
     pub(crate) watch_meta: bool,
     pub(crate) meta_encoding: Option<&'static Encoding>,
     selects: Vec<SelectInfo>,
+    /// The `<script>` whose end tag was just processed (taken by `DocumentParser`).
+    pub(crate) pending_script: Option<NodeId>,
 }
 
 impl TreeBuilder {
@@ -257,6 +259,7 @@ impl TreeBuilder {
             watch_meta: false,
             meta_encoding: None,
             selects: Vec::new(),
+            pending_script: None,
         }
     }
 
