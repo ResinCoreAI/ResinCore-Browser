@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::fontface::{FontFaceRule, MAX_FONT_FACES, parse_font_face};
 use crate::media::parse_media_list;
 use crate::props;
 use crate::selector::{IndexKey, SelectorParser, index_key};
@@ -69,7 +70,7 @@ pub enum CssErrorKind {
     InvalidDeclaration,
     /// An unknown property; the declaration was dropped.
     UnknownProperty,
-    /// An at-rule that phase 2 ignores (`@import`, `@font-face`, `@supports`, …).
+    /// An at-rule that is ignored (`@import`, `@supports`, …).
     UnsupportedAtRule,
     /// A tokenizer error (bad string, bad url, EOF in a string/url/comment, bad escape).
     Syntax,
@@ -147,6 +148,8 @@ pub struct Stylesheet {
     pub(crate) origin: Origin,
     pub(crate) data: SheetData,
     pub(crate) index: RuleIndex,
+    /// `@font-face` rules in source order (at most [`crate::fontface::MAX_FONT_FACES`]).
+    pub(crate) font_faces: Vec<FontFaceRule>,
 }
 
 impl Stylesheet {
@@ -158,6 +161,12 @@ impl Stylesheet {
     /// Number of style rules kept.
     pub fn rule_count(&self) -> usize {
         self.data.rules.len()
+    }
+
+    /// The `@font-face` rules, in source order (also those inside `@media`, whose condition is
+    /// not checked).
+    pub fn font_faces(&self) -> &[FontFaceRule] {
+        &self.font_faces
     }
 
     /// Number of declarations kept (after shorthand expansion).
@@ -222,6 +231,7 @@ pub fn parse_stylesheet(
     // of (nodes, next node, media refs) frames. A frame's media refs (the media lists of all
     // enclosing `@media` rules) are stored once in `media_refs` and shared by its rules.
     let mut nesting_reported = false;
+    let mut font_faces = Vec::new();
     let mut stack: Vec<(Vec<Node>, usize, R32)> = vec![(
         syntax::rule_list(&items, 0, items.len(), true),
         0,
@@ -260,6 +270,13 @@ pub fn parse_stylesheet(
                         let (bs, be) = syntax::block_contents(&items, b as usize);
                         stack.push((syntax::rule_list(&items, bs, be, false), 0, m));
                     }
+                } else if name.eq_ignore_ascii_case("font-face") {
+                    let face = block.and_then(|b| parse_font_face(&items, &src, b as usize));
+                    match face {
+                        Some(f) if font_faces.len() < MAX_FONT_FACES => font_faces.push(f),
+                        Some(_) => err.push(CssErrorKind::LimitExceeded, 0),
+                        None => err.push(CssErrorKind::InvalidRule, 0),
+                    }
                 } else {
                     err.push(CssErrorKind::UnsupportedAtRule, 0);
                 }
@@ -273,6 +290,7 @@ pub fn parse_stylesheet(
             origin,
             data,
             index,
+            font_faces,
         },
         errors,
     )

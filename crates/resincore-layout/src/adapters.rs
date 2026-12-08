@@ -702,9 +702,7 @@ impl<'a> TextShaper<'a> {
             if is_mark_or_invisible(cp) {
                 return Some(cur);
             }
-            if matches!(script, Script::Common)
-                && self.fonts.get(cur).is_some_and(|f| f.has_glyph(ch))
-            {
+            if matches!(script, Script::Common) && self.fonts.covers(cur, ch) {
                 return Some(cur);
             }
         }

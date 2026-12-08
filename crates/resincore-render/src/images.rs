@@ -126,7 +126,7 @@ impl ImageState {
     }
 
     /// The base URL for `src`: the first `<base href>` resolved against the document URL.
-    fn base(&self, doc: &Document) -> Option<Url> {
+    pub(crate) fn base(&self, doc: &Document) -> Option<Url> {
         let root = doc.get(doc.root())?;
         let href = root
             .descendants()
@@ -342,12 +342,14 @@ impl Page {
         &self.images
     }
 
-    /// Requests for every subresource the page still needs (images in phase 3; style sheets
-    /// move here when the shell's loader moves behind the browser). Each request is returned
+    /// Requests for every subresource the page still needs (images, then `@font-face` web
+    /// fonts, see [`crate::webfonts`]; style sheets move here when the shell's loader moves behind the browser). Each request is returned
     /// once.
     pub fn pending_resources(&mut self) -> Vec<PageOutput> {
         self.images.scan(&self.doc);
-        self.images.take_requests()
+        let mut out = self.images.take_requests();
+        out.extend(self.web_font_requests());
+        out
     }
 
     /// A requested resource arrived (`Ok(bytes)`) or failed. Unknown, duplicate and
@@ -358,6 +360,9 @@ impl Page {
         req: ReqId,
         result: Result<&[u8], ResourceError>,
     ) -> Vec<PageOutput> {
+        if let Some(out) = self.web_font_arrived(req, result) {
+            return out;
+        }
         if self.images.arrived(req, result) {
             vec![PageOutput::Redraw(PxRect::new(
                 0,

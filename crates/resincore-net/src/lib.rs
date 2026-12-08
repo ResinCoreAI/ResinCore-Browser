@@ -387,8 +387,8 @@ impl Client {
     /// Whether to ask servers for compressed bodies and decode them.
     /// Defaults to `true`.
     ///
-    /// `true`: requests send `Accept-Encoding: gzip, deflate`, and a
-    /// response body in `gzip`, `x-gzip` or `deflate` is decoded (see
+    /// `true`: requests send `Accept-Encoding: gzip, deflate, br`, and a
+    /// response body in `gzip`, `x-gzip`, `deflate` or `br` is decoded (see
     /// [`decode_content`] for the rules and limits), setting
     /// [`Response::content_decoded`]. `false`: requests send
     /// `Accept-Encoding: identity` and bodies are returned exactly as

@@ -34,6 +34,7 @@ mod page;
 mod replaced;
 pub mod sheets;
 mod ui;
+pub mod webfonts;
 
 pub use fonts::{FontGlyphs, embedded_fonts};
 pub use output::{HitResult, PageOutput};
