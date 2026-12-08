@@ -500,3 +500,17 @@ Corpus เริ่มต้น: harness ของ test262 + ไฟล์ test �
 | Fuzz | `js_compile`, `js_eval`, `js_json` อยู่ใน matrix ของ CI · ในเครื่องไม่มี nightly/cargo-fuzz จึงตรวจด้วย `cargo check` + mutation smoke ใน `limits_vm.rs` |
 | ยังไม่ทำใน VM1 | `js.realm_bytes` ยังไม่รายงาน · ยังไม่มี verifier ของ bytecode · PropertyMap ยังไม่ใช่ shape (VM2) |
 
+
+### WP-B1 (branch `claude/phase-4-b1`, 2026-12-08)
+
+| เรื่อง | สถานะ |
+|---|---|
+| Promise + job queue | `builtins/promise.rs` · `Promise` ครบตาม ES2020 (`all`, `allSettled`, `race`, `resolve`, `reject`, `then`/`catch`/`finally`, `@@species`) · job queue (`Runtime::jobs`) รันหลังจบ script แต่ละตัว · API สาธารณะ `Runtime::run_jobs()` / `pending_jobs()` ให้ event loop ของ W1 เรียก · GC รันได้ระหว่าง job |
+| Generator / async | `generator.rs` · frame ของ generator/async ถูกย้าย register ออกไปเก็บใน object ตอน `yield`/`await` แล้วดันกลับตอน resume (frame ที่ resume เป็น entry frame ของ `run()` ของตัวเองเสมอ) · `function*`, `yield*`, async function, `await`, async generator (คิว request ตาม ES2020), `for await`, `%AsyncFromSyncIteratorPrototype%`, constructor `GeneratorFunction`/`AsyncFunction`/`AsyncGeneratorFunction` |
+| Collections | `builtins/collections.rs` · `Map`/`Set` เก็บ entry ตามลำดับแทรก + index แบบ hash ด้วย key canonical (SameValueZero) · ลบแล้วเหลือรู, compact เมื่อรูเกินครึ่งและย้าย iterator ที่ลงทะเบียนไว้ · `WeakMap` เป็น ephemeron (GC ทำ fixpoint หลัง mark) · `WeakSet` ลบ key ที่ตายตอน sweep |
+| Reflect / Proxy | `builtins/reflect.rs`, `builtins/proxy.rs` · internal method ของ object (`[[GetOwnProperty]]`, `[[GetPrototypeOf]]`, `[[SetPrototypeOf]]`, `[[IsExtensible]]`, `[[PreventExtensions]]`, `[[OwnPropertyKeys]]`) เปลี่ยนเป็น fallible (`JsResult`) แล้ว dispatch ไป trap ของ proxy พร้อมตรวจ invariant ครบ · proxy ซ้อนกันใช้งบ native depth (RangeError แทน stack overflow) |
+| Symbol | ครบแล้วตั้งแต่ VM1 (registry, `description`) · ที่ล้มเหลือเป็น cross-realm และ test ที่ใช้ `Date` |
+| test262 ชุดเต็ม ES2020 (`full_checkout`, upstream `b0f0d09`) | **27,093 / 34,075 = 79.5%** (VM1: 58.8%) · `built-ins/Promise` **524 / 530 = 98.9%** (ที่ล้ม: BigInt 3, cross-realm 1, `Promise.any` 2) · Map 154/156, Set 194/196, WeakMap 92/93, WeakSet 77/78, Reflect 151/153, Proxy 272/311, GeneratorPrototype 61/61, AsyncGeneratorPrototype 48/48 · `language` 15,909/17,364 · ที่ล้มในส่วนของ B1 เหลือแต่ cross-realm, BigInt, `Date`, module |
+| test262 ชุดที่ vendor (CI, ratchet) | 10,550 / 11,315 = 93.2% · เพิ่ม `built-ins` ของ B1 1,754 ไฟล์ (1.54 MiB) ตาม `tests/data/test262/SOURCE.md` |
+| ที่ล้มเด่นทั้งชุด (นอก B1) | TypedArray/ArrayBuffer/DataView/Atomics (~1.6k, B3) · BigInt (~1k, B3) · RegExp (`Date` เช่นกัน ~730 test ใช้, B2) · module + `import()` (~700, B3) · cross-realm 140 (ต้องมี `$262.createRealm`) |
+| ลำดับถัดไป | B2 (RegExp, `Date`, ฯลฯ) และ B3 ตาม §19 · **B4 (syntax ES2021–ES2022: class field, private method, `??=`, `Object.hasOwn`, `Array.prototype.at`) ต้องเสร็จก่อน W4** ตามค่าที่เสนอใน §21 ข้อ 3 เพื่อให้ script ของ resincore.ai / rscraft.resincore.tech parse ได้ |
