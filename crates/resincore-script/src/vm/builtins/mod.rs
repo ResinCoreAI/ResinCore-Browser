@@ -4,6 +4,7 @@
 //! RegExp engine (WP-B2).
 
 pub(crate) mod array;
+pub(crate) mod bigint;
 pub(crate) mod boolean;
 pub(crate) mod collections;
 pub(crate) mod error;
@@ -20,6 +21,7 @@ pub(crate) mod reflect;
 pub(crate) mod regexp;
 pub(crate) mod string;
 pub(crate) mod symbol;
+pub(crate) mod typed;
 pub(crate) mod weakref;
 
 use super::heap::{PropKey, WC};

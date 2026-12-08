@@ -11,6 +11,7 @@ enum Cell {
     Sym(u32),
     Env(u32),
     Code(u32),
+    Big(u32),
 }
 
 struct Marker {
@@ -24,6 +25,7 @@ impl Marker {
             Kind::Object(o) => self.work.push(Cell::Obj(o.0)),
             Kind::String(s) => self.work.push(Cell::Str(s.0)),
             Kind::Symbol(s) => self.work.push(Cell::Sym(s.0)),
+            Kind::BigInt(b) => self.work.push(Cell::Big(b.0)),
             _ => {}
         }
     }
@@ -78,6 +80,7 @@ fn is_marked(heap: &super::heap::Heap, v: Value) -> bool {
         Kind::Object(o) => get(&heap.objects.marks, o.0),
         Kind::String(s) => get(&heap.strings.marks, s.0),
         Kind::Symbol(s) => get(&heap.symbols.marks, s.0),
+        Kind::BigInt(b) => get(&heap.bigints.marks, b.0),
         _ => true,
     }
 }
@@ -143,12 +146,18 @@ pub(crate) fn collect(rt: &mut Runtime) {
     heap.symbols.marks.iter_mut().for_each(|b| *b = false);
     heap.envs.marks.iter_mut().for_each(|b| *b = false);
     heap.codes.marks.iter_mut().for_each(|b| *b = false);
+    heap.bigints.marks.iter_mut().for_each(|b| *b = false);
     // Mark, then mark WeakMap values whose keys are reachable until nothing changes
     // (ephemerons).
     let mut weakmaps: Vec<u32> = Vec::new();
     loop {
         while let Some(c) = m.work.pop() {
             match c {
+                Cell::Big(i) => {
+                    if let Some(b) = heap.bigints.marks.get_mut(i as usize) {
+                        *b = true;
+                    }
+                }
                 Cell::Str(i) => {
                     if let Some(b) = heap.strings.marks.get_mut(i as usize) {
                         *b = true;
@@ -275,6 +284,7 @@ pub(crate) fn collect(rt: &mut Runtime) {
                         }
                         ObjClass::String(s) => m.work.push(Cell::Str(s.0)),
                         ObjClass::Symbol(s) => m.work.push(Cell::Sym(s.0)),
+                        ObjClass::BigInt(b) => m.work.push(Cell::Big(b.0)),
                         ObjClass::ArrayIter { target, .. } => m.value(*target),
                         ObjClass::StringIter { s, .. } => m.work.push(Cell::Str(s.0)),
                         ObjClass::ForIn { keys, obj, .. } => {
@@ -344,8 +354,11 @@ pub(crate) fn collect(rt: &mut Runtime) {
                             }
                         }
                         ObjClass::Host(h) => h.slots.iter().for_each(|&v| m.value(v)),
+                        ObjClass::TypedArray(t) => m.work.push(Cell::Obj(t.buffer.0)),
+                        ObjClass::DataView(d) => m.work.push(Cell::Obj(d.buffer.0)),
                         ObjClass::Ordinary
                         | ObjClass::WeakSet(_)
+                        | ObjClass::ArrayBuffer(_)
                         | ObjClass::Error
                         | ObjClass::Boolean(_)
                         | ObjClass::Number(_)
@@ -404,6 +417,7 @@ pub(crate) fn collect(rt: &mut Runtime) {
                     ObjClass::Map(d) | ObjClass::Set(d) => d.approx_bytes(),
                     ObjClass::WeakMap(t) => t.capacity() * 24,
                     ObjClass::WeakSet(t) => t.capacity() * 8,
+                    ObjClass::ArrayBuffer(b) => b.data.as_ref().map_or(0, Vec::capacity),
                     _ => 0,
                 };
             }
@@ -451,6 +465,15 @@ pub(crate) fn collect(rt: &mut Runtime) {
             }
         } else {
             heap.codes.release(i as u32);
+        }
+    }
+    for i in 0..heap.bigints.slots.len() {
+        if heap.bigints.marks.get(i).copied().unwrap_or(false) {
+            if let Some(b) = heap.bigints.get(i as u32) {
+                bytes += b.approx_bytes() + 48;
+            }
+        } else if let Some(b) = heap.bigints.release(i as u32) {
+            heap.big_interned.remove(&*b);
         }
     }
     heap.bytes = bytes + heap.interned.capacity() * 16;

@@ -92,7 +92,7 @@ impl Unit<'_> {
                 let idx = self.str_const_units(&units);
                 self.emit(Op::Const { dst, idx });
             }
-            NodeKind::BigInt(_) => self.throw_error(ErrKind::Syntax, "BigInt is not supported yet"),
+            NodeKind::BigInt(n) => self.bigint_literal(dst, n),
             NodeKind::RegExp { pattern, flags } => self.regexp(dst, pattern, flags),
             NodeKind::Template {
                 quasis,
@@ -609,7 +609,12 @@ impl Unit<'_> {
                     .encode_utf16()
                     .collect(),
             ),
-            NodeKind::BigInt(n) => Some(self.ast.name(n).encode_utf16().collect()),
+            NodeKind::BigInt(n) => Some(
+                bigint_literal_value(self.ast.name(n))
+                    .to_string_radix(10)
+                    .encode_utf16()
+                    .collect(),
+            ),
             _ => None,
         }
     }
@@ -1559,4 +1564,47 @@ impl Unit<'_> {
 #[allow(dead_code)]
 fn is_arrow(f: &crate::ast::Function) -> bool {
     f.flags.contains(FnFlags::ARROW)
+}
+
+/// The value of a BigInt literal's source digits (`0x`/`0o`/`0b` prefix and `_` separators
+/// allowed; the lexer has validated them). Out-of-range literals become zero and are
+/// rejected by `Unit::bigint_literal`.
+pub(super) fn bigint_literal_value(text: &str) -> crate::vm::bignum::BigInt {
+    bigint_literal_parse(text)
+        .and_then(Result::ok)
+        .unwrap_or_default()
+}
+
+fn bigint_literal_parse(
+    text: &str,
+) -> Option<Result<crate::vm::bignum::BigInt, crate::vm::bignum::TooBig>> {
+    let units: Vec<u16> = text.encode_utf16().filter(|&c| c != b'_' as u16).collect();
+    let lower = |c: u16| c | 0x20;
+    let (radix, digits) = if units.len() > 2 && units[0] == b'0' as u16 {
+        match lower(units[1]) {
+            0x78 => (16, &units[2..]),
+            0x6F => (8, &units[2..]),
+            0x62 => (2, &units[2..]),
+            _ => (10, &units[..]),
+        }
+    } else {
+        (10, &units[..])
+    };
+    crate::vm::bignum::BigInt::parse_digits(digits, radix)
+}
+
+impl Unit<'_> {
+    #[inline(never)]
+    fn bigint_literal(&mut self, dst: Reg, n: crate::Name) {
+        let text = self.ast.name(n).to_string();
+        match bigint_literal_parse(&text) {
+            Some(Ok(b)) => {
+                let r = self.rt.heap.alloc_bigint(b);
+                let idx = self.fs.consts.len() as u32;
+                self.fs.consts.push(Value::bigint(r));
+                self.emit(Op::Const { dst, idx });
+            }
+            _ => self.throw_error(ErrKind::Syntax, "BigInt literal is too large"),
+        }
+    }
 }

@@ -70,7 +70,15 @@ fn array_iter_next(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let Some(t) = target.as_object() else {
         return Ok(rt.iter_result(Value::UNDEFINED, true));
     };
-    let len = rt.length_of(t)?;
+    let len = match rt.ta_data(t) {
+        Some(ta) => {
+            if rt.is_detached(ta.buffer) {
+                return Err(rt.type_error("Cannot iterate a typed array whose buffer is detached"));
+            }
+            ta.length as f64
+        }
+        None => rt.length_of(t)?,
+    };
     if index as f64 >= len {
         if let Some(ObjClass::ArrayIter { done, .. }) = rt.heap.obj_mut(o).map(|x| &mut x.class) {
             *done = true;

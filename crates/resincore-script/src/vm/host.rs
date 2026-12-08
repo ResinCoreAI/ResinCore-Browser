@@ -28,6 +28,7 @@ impl Runtime {
         self.put_str(host, "global", Value::object(g), WC);
         self.define_method(host, "evalScript", 1, eval_script_native);
         self.define_method(host, "gc", 0, gc_native);
+        self.define_method(host, "detachArrayBuffer", 1, detach_native);
         self.put_str(g, "$262", Value::object(host), WC);
         self.define_method(g, "print", 1, print_native);
         self.scope_roots.clear();
@@ -56,6 +57,12 @@ fn eval_script_native(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
         Ok(code) => rt.run_script_code(code),
         Err(e) => Err(rt.throw(ErrorType::Syntax, &e.message)),
     }
+}
+
+fn detach_native(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    let v = rt.arg(ci, 0);
+    rt.detach_buffer(v)?;
+    Ok(Value::NULL)
 }
 
 fn gc_native(rt: &mut Runtime, _ci: &CallInfo) -> JsResult<Value> {

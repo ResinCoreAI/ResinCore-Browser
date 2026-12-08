@@ -8,9 +8,10 @@ use std::rc::Rc;
 
 use std::collections::VecDeque;
 
+use super::bignum::BigInt;
 use super::bytecode::{Code, CodeKind, Flavor, Reg};
 use super::interp::NativeFn;
-use super::value::{CodeRef, EnvRef, ObjRef, StrRef, SymRef, Value};
+use super::value::{BigRef, CodeRef, EnvRef, ObjRef, StrRef, SymRef, Value};
 
 /// A slot arena with a free list and a mark bit per slot.
 pub(crate) struct Arena<T> {
@@ -364,6 +365,7 @@ pub(crate) enum ObjClass {
     Number(f64),
     String(StrRef),
     Symbol(SymRef),
+    BigInt(BigRef),
     /// `env`/`map` are set for mapped (sloppy, simple-parameter) arguments objects:
     /// `map[i]` is the environment slot of parameter `i`, or `u32::MAX` once unmapped.
     Arguments {
@@ -431,6 +433,12 @@ pub(crate) enum ObjClass {
     },
     /// An object of the embedder (a DOM wrapper, phase-4 design §7.4).
     Host(Box<super::host::HostData>),
+    /// An `ArrayBuffer` (WP-B3).
+    ArrayBuffer(Box<super::builtins::typed::BufferData>),
+    /// A typed array (an integer-indexed exotic object).
+    TypedArray(Box<super::builtins::typed::TypedData>),
+    /// A `DataView`.
+    DataView(Box<super::builtins::typed::ViewData>),
 }
 
 /// An object.
@@ -501,6 +509,10 @@ pub(crate) struct Heap {
     pub(crate) symbols: Arena<Symbol>,
     pub(crate) envs: Arena<Env>,
     pub(crate) codes: Arena<Code>,
+    pub(crate) bigints: Arena<Rc<BigInt>>,
+    /// BigInts by value (weak, like `interned`): equal BigInts share one index, so `===`
+    /// and `SameValueZero` compare BigInts by reference.
+    pub(crate) big_interned: HashMap<Rc<BigInt>, BigRef>,
     /// Interned strings by content (weak: the collector removes dead entries).
     pub(crate) interned: HashMap<Rc<[u16]>, StrRef>,
     /// Estimated bytes in use (recomputed by each collection).
@@ -608,6 +620,23 @@ impl Heap {
         self.symbols
             .get(s.0)
             .map_or(Value::UNDEFINED, |x| x.description)
+    }
+
+    /// The interned BigInt with this value.
+    pub(crate) fn alloc_bigint(&mut self, b: BigInt) -> BigRef {
+        if let Some(&r) = self.big_interned.get(&b) {
+            return r;
+        }
+        self.charge(b.approx_bytes() + 48);
+        let b = Rc::new(b);
+        let r = BigRef(self.bigints.alloc(b.clone()));
+        self.big_interned.insert(b, r);
+        r
+    }
+
+    /// A BigInt's value (zero for a dangling reference).
+    pub(crate) fn big(&self, r: BigRef) -> Rc<BigInt> {
+        self.bigints.get(r.0).cloned().unwrap_or_default()
     }
 
     pub(crate) fn alloc_env(&mut self, env: Env) -> EnvRef {

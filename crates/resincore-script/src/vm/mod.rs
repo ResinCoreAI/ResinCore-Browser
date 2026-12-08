@@ -9,6 +9,7 @@
 // take `&mut Runtime` because they may run user code.
 #![allow(clippy::wrong_self_convention)]
 
+mod bignum;
 mod builtins;
 mod bytecode;
 mod compile;
@@ -31,4 +32,4 @@ pub use host::{
     HostId, HostState, RootId,
 };
 pub use runtime::{EvalError, Runtime, RuntimeLimits, Termination};
-pub use value::{Kind, ObjRef, StrRef, SymRef, Value};
+pub use value::{BigRef, Kind, ObjRef, StrRef, SymRef, Value};

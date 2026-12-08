@@ -437,7 +437,7 @@ fn serialize_property(
     rt.check_native_tick()?;
     let mut value = rt.get(holder, key)?;
     rt.root(value);
-    if value.is_object() {
+    if value.is_object() || value.as_bigint().is_some() {
         let tk = PropKey::Str(rt.names.to_json);
         let to_json = rt.get_v(value, tk)?;
         if rt.is_callable(to_json) {
@@ -456,6 +456,7 @@ fn serialize_property(
             Some(ObjClass::Number(_)) => Some(Value::number(rt.to_number(value)?)),
             Some(ObjClass::String(_)) => Some(Value::string(rt.to_string(value)?)),
             Some(ObjClass::Boolean(b)) => Some(Value::bool(*b)),
+            Some(ObjClass::BigInt(b)) => Some(Value::bigint(*b)),
             _ => None,
         };
         if let Some(p) = prim {
@@ -477,6 +478,7 @@ fn serialize_property(
                 push_str(&mut ser.out, "null");
             }
         }
+        Kind::BigInt(_) => return Err(rt.type_error("Do not know how to serialize a BigInt")),
         Kind::Object(o) if !rt.is_callable(value) => {
             if ser.stack.contains(&o) {
                 return Err(rt.type_error("Converting circular structure to JSON"));

@@ -209,6 +209,7 @@ pub(crate) struct Intrinsics {
     pub(crate) finreg_proto: ObjRef,
     pub(crate) map_iter_proto: ObjRef,
     pub(crate) set_iter_proto: ObjRef,
+    pub(crate) b3: super::builtins::typed::B3Intrinsics,
 }
 
 /// One JavaScript runtime: heap, realm, stacks and limits.
@@ -301,6 +302,7 @@ impl Runtime {
             finreg_proto: z,
             map_iter_proto: z,
             set_iter_proto: z,
+            b3: Default::default(),
         };
         let mut rt = Runtime {
             heap,
@@ -823,6 +825,9 @@ impl Intrinsics {
             self.map_iter_proto,
             self.set_iter_proto,
         ]
+        .into_iter()
+        .chain(self.b3.all())
+        .collect()
     }
 }
 
