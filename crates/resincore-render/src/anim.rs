@@ -54,6 +54,27 @@ impl Page {
         self.restyle();
     }
 
+    /// The motion preference ([`Page::set_reduced_motion`]).
+    pub fn reduced_motion(&self) -> bool {
+        self.engine.reduced_motion()
+    }
+
+    /// Match `@media (prefers-color-scheme: …)` against `scheme` (default light) and draw a
+    /// root whose `color-scheme` allows it in that scheme; the page is styled again when it
+    /// changes.
+    pub fn set_color_scheme(&mut self, scheme: resincore_css::ColorScheme) {
+        if self.engine.color_scheme() == scheme {
+            return;
+        }
+        self.engine.set_color_scheme(scheme);
+        self.restyle();
+    }
+
+    /// The colour scheme preference ([`Page::set_color_scheme`]).
+    pub fn color_scheme(&self) -> resincore_css::ColorScheme {
+        self.engine.color_scheme()
+    }
+
     /// Whether animations are on ([`Page::set_animations_enabled`]).
     pub fn animations_enabled(&self) -> bool {
         self.anim.enabled

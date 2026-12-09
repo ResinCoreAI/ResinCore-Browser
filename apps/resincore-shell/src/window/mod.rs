@@ -275,10 +275,15 @@ impl App {
         let (Some(w), Some(f)) = (&self.window, &self.frame) else {
             return;
         };
-        // The system's light or dark setting (unknown: light).
+        // The system's light or dark setting (Windows `AppsUseLightTheme`, macOS
+        // `AppleInterfaceStyle`, through the window). Where the window system does not say
+        // (often on Linux): the GNOME / GTK setting, else light. It also becomes the pages'
+        // `prefers-color-scheme`.
         let theme = match w.theme() {
             Some(winit::window::Theme::Dark) => Theme::Dark,
-            _ => Theme::Light,
+            Some(winit::window::Theme::Light) => Theme::Light,
+            None if cfg!(all(unix, not(target_os = "macos"))) && *linux_dark() => Theme::Dark,
+            None => Theme::Light,
         };
         let state = WindowState {
             caption: f.caption,
@@ -489,4 +494,10 @@ impl ApplicationHandler<Wake> for App {
             event_loop.set_control_flow(ControlFlow::WaitUntil(next));
         }
     }
+}
+
+/// The Linux desktop's dark preference, read once (it starts a `gsettings` process).
+fn linux_dark() -> &'static bool {
+    static DARK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    DARK.get_or_init(resincore_platform::appearance::linux_prefers_dark)
 }

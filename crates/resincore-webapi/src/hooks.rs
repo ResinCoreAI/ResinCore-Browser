@@ -162,6 +162,8 @@ pub struct ViewportInfo {
     pub device_pixel_ratio: f64,
     /// The user prefers reduced motion.
     pub reduced_motion: bool,
+    /// The user's colour scheme (`prefers-color-scheme`).
+    pub color_scheme: resincore_css::ColorScheme,
 }
 
 impl Default for ViewportInfo {
@@ -173,6 +175,7 @@ impl Default for ViewportInfo {
             scroll_y: 0.0,
             device_pixel_ratio: 1.0,
             reduced_motion: false,
+            color_scheme: resincore_css::ColorScheme::Light,
         }
     }
 }

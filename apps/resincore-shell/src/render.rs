@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! resincore render <url|path> --png <file> [--width <n>] [--height <n> | --full]
-//!                  [--animation-time <ms>] [--reduced-motion]
+//!                  [--animation-time <ms>] [--reduced-motion] [--color-scheme light|dark]
 //! ```
 //!
 //! Pages go through `resincore-render`, the same pipeline as the window, the reftests and the
@@ -31,11 +31,13 @@ const MAX_SHEET_BYTES: u64 = 4 << 20;
 
 const USAGE: &str = "\
   resincore render <url|path> --png <file> [--width <n>] [--height <n> | --full]
-                   [--animation-time <ms>] [--reduced-motion]
+                   [--animation-time <ms>] [--reduced-motion] [--color-scheme light|dark]
       draw the page offscreen into a PNG (default 1280x800; --full: the whole page,
       at most 16384 pixels high); --animation-time: run CSS animations and draw them
       <ms> milliseconds after they started (default: animations off);
-      --reduced-motion: match prefers-reduced-motion: reduce
+      --reduced-motion: match prefers-reduced-motion: reduce;
+      --color-scheme: the prefers-color-scheme to draw with (default light, whatever
+      the system's setting, so output is reproducible)
 ";
 
 /// A loaded page: where it came from and the laid-out page.
@@ -164,14 +166,17 @@ fn percent_decode(s: &str) -> Option<String> {
 /// Largest image file `render` loads.
 const MAX_IMAGE_BYTES: u64 = resincore_render::images::MAX_ENCODED_BYTES as u64;
 
-/// Most subresource requests `render` answers for one page (images and web fonts, with the
-/// fallback sources of `@font-face`).
+/// Most subresource requests `render` answers for one page (images, web fonts with the
+/// fallback sources of `@font-face`, and platform fallback fonts).
 const MAX_SUBRESOURCES: usize = 4096;
 
-/// Load the page's images (`<img>`) and `@font-face` web fonts: a URL page fetches them over
-/// HTTP(S), a local page reads them from its folder with the rules of [`read_local`]. Failed
-/// images keep their alt text; failed fonts keep the fallback font.
+/// Load the page's images (`<img>`), `@font-face` web fonts and platform fallback fonts: a
+/// URL page fetches the first two over HTTP(S), a local page reads them from its folder with
+/// the rules of [`read_local`]; fallback fonts for characters no face maps come from the OS
+/// font directories, as the browser serves them to renderers. Failed images keep their alt
+/// text; failed fonts keep the fallback font.
 fn load_images(doc: &mut Document, target: &str, page_url: Option<&resincore_url::Url>) {
+    doc.page.set_system_fonts(true);
     let dir = match page_url {
         Some(u) => {
             doc.page.set_image_base_url(u.as_str());
@@ -206,6 +211,7 @@ fn load_images(doc: &mut Document, target: &str, page_url: Option<&resincore_url
                 return;
             }
             let bytes = match &dir {
+                _ if kind == resincore_ipc::types::ResourceKind::SystemFont => system_font(&url),
                 Some(dir) => url
                     .strip_prefix("file:///page/")
                     .and_then(|rel| read_local(dir, rel, MAX_IMAGE_BYTES)),
@@ -217,6 +223,13 @@ fn load_images(doc: &mut Document, target: &str, page_url: Option<&resincore_url
             queue.extend(doc.page.resource_arrived(req, result));
         }
     }
+}
+
+/// A platform fallback font for a `SystemFont` request (what the browser answers).
+fn system_font(url: &str) -> Option<Vec<u8>> {
+    use resincore_text::font::fallback;
+    let (class, chars) = fallback::parse_request(url)?;
+    fallback::load_fallback(class, &chars)
 }
 
 /// Fetch an image or a web font of a URL page. Web fonts are CORS requests without cookies
@@ -332,6 +345,8 @@ struct Args {
     animation_ms: Option<u64>,
     /// `--reduced-motion`.
     reduced_motion: bool,
+    /// `--color-scheme` (default light).
+    color_scheme: resincore_render::ColorScheme,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, Failure> {
@@ -350,6 +365,7 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
     let mut full = false;
     let mut animation_ms = None;
     let mut reduced_motion = false;
+    let mut color_scheme = resincore_render::ColorScheme::Light;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -372,6 +388,14 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
                 )?);
             }
             "--reduced-motion" => reduced_motion = true,
+            "--color-scheme" => {
+                let v = it
+                    .next()
+                    .ok_or_else(|| usage("--color-scheme needs light or dark".into()))?;
+                color_scheme = resincore_render::ColorScheme::parse(v).ok_or_else(|| {
+                    usage(format!("--color-scheme needs light or dark, not '{v}'"))
+                })?;
+            }
             flag if flag.starts_with('-') => return Err(usage(format!("unknown option '{flag}'"))),
             positional => {
                 if target.is_some() {
@@ -395,6 +419,7 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
         },
         animation_ms,
         reduced_motion,
+        color_scheme,
     })
 }
 
@@ -403,6 +428,8 @@ pub fn run(args: &[String]) -> Result<(), Failure> {
     let args = parse_args(args)?;
     let layout_height = args.height.unwrap_or(DEFAULT_HEIGHT);
     let mut doc = load_document_at(&args.target, Viewport::new(args.width, layout_height))?;
+    // Before the fonts arrive, so the restyle (dark only) is done once.
+    doc.page.set_color_scheme(args.color_scheme);
     let page_url = resincore_url::Url::parse(&doc.address)
         .ok()
         .filter(|u| matches!(u.scheme(), "http" | "https"));
@@ -450,8 +477,27 @@ mod tests {
                 height: Some(800),
                 animation_ms: None,
                 reduced_motion: false,
+                color_scheme: resincore_render::ColorScheme::Light,
             }
         );
+        let a = parse_args(&args(&[
+            "p.html",
+            "--png",
+            "o.png",
+            "--color-scheme",
+            "dark",
+        ]))
+        .expect("valid");
+        assert_eq!(a.color_scheme, resincore_render::ColorScheme::Dark);
+        let a = parse_args(&args(&[
+            "--color-scheme",
+            "LIGHT",
+            "p.html",
+            "--png",
+            "o.png",
+        ]))
+        .expect("valid");
+        assert_eq!(a.color_scheme, resincore_render::ColorScheme::Light);
         let a = parse_args(&args(&[
             "p.html",
             "--png",
@@ -487,6 +533,8 @@ mod tests {
             &["p.html", "--png", "o.png", "--animation-time"][..],
             &["p.html", "--png", "o.png", "--animation-time", "-1"][..],
             &["p.html", "--png", "o.png", "--animation-time", "1s"][..],
+            &["p.html", "--png", "o.png", "--color-scheme"][..],
+            &["p.html", "--png", "o.png", "--color-scheme", "auto"][..],
         ] {
             let e = parse_args(&args(bad)).expect_err("must fail");
             assert_eq!(e.code, EXIT_USAGE, "{bad:?}");

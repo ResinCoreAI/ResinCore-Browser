@@ -586,6 +586,31 @@ pub enum BorderCollapse {
     Collapse,
 }
 
+/// `color-scheme` (CSS Color Adjustment 1 §2): the colour schemes an element supports.
+/// `normal` supports neither scheme explicitly and is drawn light.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct ColorSchemes {
+    /// `light` is listed.
+    pub light: bool,
+    /// `dark` is listed.
+    pub dark: bool,
+    /// `only` is given (the UA may not force another scheme).
+    pub only: bool,
+}
+
+impl ColorSchemes {
+    /// The scheme the element is drawn in for the user's preference `pref`: the preferred
+    /// scheme when it is supported, else the one supported scheme, else light.
+    pub fn used(self, pref: crate::media::ColorScheme) -> crate::media::ColorScheme {
+        use crate::media::ColorScheme;
+        match (self.light, self.dark) {
+            (true, true) => pref,
+            (false, true) => ColorScheme::Dark,
+            _ => ColorScheme::Light,
+        }
+    }
+}
+
 /// `column-fill` (CSS Multi-column 1 §7.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum ColumnFill {
@@ -883,6 +908,8 @@ pub struct ComputedStyle {
     pub column_width: Length,
     /// `column-fill`.
     pub column_fill: ColumnFill,
+    /// `color-scheme` (inherited).
+    pub color_scheme: ColorSchemes,
     /// `caption-side`.
     pub caption_side: CaptionSide,
     /// `empty-cells`.
@@ -1020,6 +1047,11 @@ impl ComputedStyle {
             column_count: None,
             column_width: Length::Auto,
             column_fill: ColumnFill::Balance,
+            color_scheme: ColorSchemes {
+                light: false,
+                dark: false,
+                only: false,
+            },
             caption_side: CaptionSide::Top,
             empty_cells: EmptyCells::Show,
             aspect_ratio: AspectRatio::AUTO,
@@ -1081,6 +1113,7 @@ impl ComputedStyle {
         self.empty_cells = parent.empty_cells;
         self.cursor = parent.cursor;
         self.pointer_events = parent.pointer_events;
+        self.color_scheme = parent.color_scheme;
     }
 
     /// Used line height in 1/64 px for a `normal` value of `normal_px`.

@@ -238,6 +238,8 @@ pub fn sample_to_renderer() -> Vec<ToRenderer> {
             )]))),
         },
         ToRenderer::HistoryLength(3),
+        ToRenderer::ColorScheme { dark: true },
+        ToRenderer::ColorScheme { dark: false },
         ToRenderer::ContentSecurityPolicy(BoundedString::truncated(
             "default-src 'self'; script-src 'nonce-abc'",
         )),
@@ -401,6 +403,7 @@ pub fn sample_from_renderer() -> Vec<FromRenderer> {
         ResourceKind::Font,
         ResourceKind::Script,
         ResourceKind::ModuleScript,
+        ResourceKind::SystemFont,
     ]
     .into_iter()
     .enumerate()

@@ -28,6 +28,10 @@ pub const DEFAULT_VIEWPORT: Viewport = Viewport {
 /// Background where no element paints (the canvas when the root and body are transparent).
 pub const CANVAS_BACKGROUND: Rgba = Rgba::WHITE;
 
+/// The canvas of a page drawn in the dark colour scheme (`color-scheme: dark` on the root
+/// with a dark preference; the `Canvas` system colour of Chromium's dark scheme).
+pub const DARK_CANVAS_BACKGROUND: Rgba = Rgba::new(0x12, 0x12, 0x12, 255);
+
 /// Size of the page viewport in CSS px (= device px in phase 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Viewport {
@@ -124,6 +128,9 @@ pub struct LoadOptions<'a> {
     /// The document's URL: `url()` values in linked style sheets are resolved against the
     /// sheet's URL (its `href` against this) when it is given.
     pub base_url: Option<&'a str>,
+    /// The user's colour scheme (`prefers-color-scheme`; default light). Applied before the
+    /// first style pass ([`Page::set_color_scheme`] changes it later).
+    pub color_scheme: resincore_css::ColorScheme,
 }
 
 impl Default for LoadOptions<'_> {
@@ -133,6 +140,7 @@ impl Default for LoadOptions<'_> {
             fonts: embedded_fonts(),
             limits: LayoutLimits::default(),
             base_url: None,
+            color_scheme: resincore_css::ColorScheme::Light,
         }
     }
 }
@@ -160,6 +168,8 @@ pub struct Page {
     pub(crate) images: crate::images::ImageState,
     /// `@font-face` web fonts: requests and the page's font byte budget.
     pub(crate) webfonts: crate::webfonts::WebFontState,
+    /// Platform fallback fonts asked of the browser.
+    pub(crate) sysfonts: crate::sysfonts::SystemFontState,
     /// Root scroll offset and lifecycle, as the host sets them (WP-BR).
     pub(crate) host: crate::host::HostState,
     /// Shaping and line-break results kept across box-tree builds (WP-L4).
@@ -224,6 +234,7 @@ impl Page {
         let viewport = Viewport::new(viewport.width, viewport.height);
         let css_viewport = resincore_css::Viewport::from_px(viewport.width, viewport.height);
         let mut engine = StyleEngine::new(css_viewport);
+        engine.set_color_scheme(opts.color_scheme);
         // Presentational attributes and the form-control UA rules (phase-3 design §6.1).
         engine.set_options(resincore_css::StyleOptions {
             presentational_hints: true,
@@ -271,6 +282,7 @@ impl Page {
             interact: Default::default(),
             images: Default::default(),
             webfonts,
+            sysfonts: Default::default(),
             host: Default::default(),
             shapes,
             reuse: true,
@@ -484,9 +496,32 @@ impl Page {
         u32::try_from((h + i64::from(PX) - 1) / i64::from(PX)).unwrap_or(u32::MAX)
     }
 
+    /// The colour scheme the page is drawn in: the root element's `color-scheme` resolved
+    /// against the user's preference ([`Page::set_color_scheme`]).
+    pub fn used_color_scheme(&self) -> resincore_css::ColorScheme {
+        let pref = self.engine.color_scheme();
+        self.doc
+            .get(self.doc.root())
+            .and_then(|d| d.children().find(|n| n.is_element()))
+            .and_then(|root| self.styles.get(root.id()))
+            .map_or(resincore_css::ColorScheme::Light, |s| {
+                s.color_scheme.used(pref)
+            })
+    }
+
+    /// The canvas colour where nothing paints: [`CANVAS_BACKGROUND`], or
+    /// [`DARK_CANVAS_BACKGROUND`] when the page is drawn dark.
+    fn default_canvas(&self) -> Rgba {
+        match self.used_color_scheme() {
+            resincore_css::ColorScheme::Dark => DARK_CANVAS_BACKGROUND,
+            resincore_css::ColorScheme::Light => CANVAS_BACKGROUND,
+        }
+    }
+
     /// The colour of the canvas: the background of the root element, else of `<body>`, else
-    /// [`CANVAS_BACKGROUND`] (CSS 2.1 §14.2).
+    /// the default canvas colour (CSS 2.1 §14.2; dark for a page drawn in the dark scheme).
     pub fn canvas_background(&self) -> Rgba {
+        let canvas = self.default_canvas();
         let t = self.tree.tree();
         let bg = |i: u32| -> Option<Rgba> {
             match &t.fragments.get(i as usize)?.kind {
@@ -498,14 +533,14 @@ impl Page {
             }
         };
         let Some(root) = t.fragments.get(t.root as usize) else {
-            return CANVAS_BACKGROUND;
+            return canvas;
         };
         let html = root.children.start;
         if root.children.is_empty() {
-            return CANVAS_BACKGROUND;
+            return canvas;
         }
         if let Some(c) = bg(html) {
-            return over_white(c);
+            return over(c, canvas);
         }
         let body = t
             .fragments
@@ -513,7 +548,7 @@ impl Page {
             .map(|h| h.children.clone())
             .unwrap_or(0..0)
             .find(|&i| matches!(t.fragments[i as usize].kind, FragmentKind::Box { .. }));
-        body.and_then(bg).map_or(CANVAS_BACKGROUND, over_white)
+        body.and_then(bg).map_or(canvas, |c| over(c, canvas))
     }
 
     /// The display list of the page scrolled to `scroll_y` px, with document row `scroll_y`
@@ -662,13 +697,14 @@ impl Page {
     }
 }
 
-fn over_white(c: Rgba) -> Rgba {
+/// `c` composited over the opaque colour `under`.
+fn over(c: Rgba, under: Rgba) -> Rgba {
     if c.a == 255 {
         return c;
     }
     let a = u32::from(c.a);
-    let mix = |v: u8| ((u32::from(v) * a + 255 * (255 - a) + 127) / 255) as u8;
-    Rgba::new(mix(c.r), mix(c.g), mix(c.b), 255)
+    let mix = |v: u8, u: u8| ((u32::from(v) * a + u32::from(u) * (255 - a) + 127) / 255) as u8;
+    Rgba::new(mix(c.r, under.r), mix(c.g, under.g), mix(c.b, under.b), 255)
 }
 
 fn intersect(a: PxRect, b: PxRect) -> PxRect {

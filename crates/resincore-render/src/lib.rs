@@ -37,6 +37,7 @@ mod output;
 mod page;
 mod replaced;
 pub mod sheets;
+pub mod sysfonts;
 mod ui;
 pub mod watch;
 pub mod webfonts;
@@ -44,8 +45,10 @@ pub mod webfonts;
 pub use fonts::{FontGlyphs, embedded_fonts};
 pub use output::{HitResult, PageOutput};
 pub use page::{
-    CANVAS_BACKGROUND, DEFAULT_VIEWPORT, LoadOptions, MAX_SIDE, Page, PageStats, PxRect, Viewport,
+    CANVAS_BACKGROUND, DARK_CANVAS_BACKGROUND, DEFAULT_VIEWPORT, LoadOptions, MAX_SIDE, Page,
+    PageStats, PxRect, Viewport,
 };
+pub use resincore_css::ColorScheme;
 pub use sheets::{NoResources, ResourceLoader};
 pub use ui::{MAX_UI_TEXT, UiText};
 

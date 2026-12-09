@@ -21,6 +21,7 @@ use std::fmt;
 use std::sync::Arc;
 
 pub(crate) mod cmap;
+pub mod fallback;
 pub(crate) mod glyf;
 pub mod index;
 pub(crate) mod layout;

@@ -21,6 +21,7 @@ mod ffi;
 #[allow(unsafe_code)]
 mod shm;
 
+pub mod appearance;
 pub mod caption;
 pub mod clipboard;
 pub mod dirs;

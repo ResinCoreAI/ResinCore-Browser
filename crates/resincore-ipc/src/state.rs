@@ -338,7 +338,8 @@ impl RendererChannelState {
             | ToRenderer::Wake
             | ToRenderer::Cookies(_)
             | ToRenderer::HistoryLength(_)
-            | ToRenderer::ContentSecurityPolicy(_) => {}
+            | ToRenderer::ContentSecurityPolicy(_)
+            | ToRenderer::ColorScheme { .. } => {}
         }
         Ok(())
     }

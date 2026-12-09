@@ -148,6 +148,8 @@ longhand transition-delay           no  tokens
 longhand column-count          no  int
 longhand column-width          no  len
 longhand column-fill           no  kw
+# Colour scheme of the element (css-color-adjust-1): the root's sets the canvas and default text colours
+longhand color-scheme          yes kw
 
 shorthand margin        margin-top margin-right margin-bottom margin-left
 shorthand padding       padding-top padding-right padding-bottom padding-left

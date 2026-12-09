@@ -361,11 +361,17 @@ impl HostHooks for Hooks {
             Some(p) => (p.viewport().width, p.viewport().height, p.root_scroll()),
             None => (s.viewport.0, s.viewport.1, 0),
         };
+        let (reduced_motion, color_scheme) = match &s.page {
+            Some(p) => (p.reduced_motion(), p.color_scheme()),
+            None => (false, resincore_css::ColorScheme::Light),
+        };
         ViewportInfo {
             width: f64::from(width),
             height: f64::from(height),
             scroll_x: 0.0,
             scroll_y: f64::from(scroll_y),
+            reduced_motion,
+            color_scheme,
             ..ViewportInfo::default()
         }
     }
