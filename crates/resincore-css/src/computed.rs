@@ -946,6 +946,11 @@ pub struct ComputedStyle {
     /// `animation-*` and `transition-*` (css-animations design §2); `None` when every one of
     /// them has its initial value. Not inherited.
     pub motion: Option<Arc<crate::anim::Motion>>,
+
+    // ---------------------------------------------------------------- svg paint
+    /// `fill`, `stroke` and the other SVG paint properties (inherited; read only by the
+    /// inline SVG renderer).
+    pub svg: crate::svgpaint::SvgStyle,
 }
 
 /// Initial `font-size` (`medium`) in 1/64 px.
@@ -1047,6 +1052,7 @@ impl ComputedStyle {
             text_transform: TextTransform::None,
             letter_spacing: 0,
             motion: None,
+            svg: crate::svgpaint::SvgStyle::default(),
             transforms: [crate::transform::Transform::IDENTITY; 4],
         }
     }
@@ -1085,6 +1091,7 @@ impl ComputedStyle {
         self.empty_cells = parent.empty_cells;
         self.cursor = parent.cursor;
         self.pointer_events = parent.pointer_events;
+        self.svg = parent.svg.clone();
     }
 
     /// Used line height in 1/64 px for a `normal` value of `normal_px`.

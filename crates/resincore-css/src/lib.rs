@@ -59,6 +59,7 @@ mod query;
 mod selector;
 mod sheet;
 mod stylesheet;
+mod svgpaint;
 pub mod syntax;
 pub mod transform;
 mod values;
@@ -78,6 +79,7 @@ pub use computed::{
     Visibility, WhiteSpace, WordBreak,
 };
 pub use query::{MAX_QUERY_BYTES, SelectorQuery};
+pub use svgpaint::{FillRule, StrokeLinecap, StrokeLinejoin, SvgPaint, SvgStyle};
 
 /// The names of the CSS properties the style engine knows (longhands and shorthands), for
 /// the CSSOM property attributes of `CSSStyleDeclaration`.

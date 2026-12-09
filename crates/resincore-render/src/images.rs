@@ -87,13 +87,17 @@ pub struct ImageState {
     by_req: HashMap<ReqId, u32>,
     next_req: u32,
     decoded_bytes: usize,
+    /// Inline `<svg>` drawings (image keys from [`crate::inline_svg::KEY_BASE`]).
+    pub(crate) inline: crate::inline_svg::InlineSvgs,
 }
 
 impl ImageState {
     /// The image key (`Item::Image::image`) of `<img>` element `node`, if it has a bitmap to
     /// draw.
     pub fn image_key(&self, node: NodeId) -> Option<u32> {
-        let key = *self.by_node.get(&node)?;
+        let Some(&key) = self.by_node.get(&node) else {
+            return self.inline.image_key(node);
+        };
         match self.entries.get(key as usize)?.status {
             Status::Ready(_) => Some(key),
             _ => None,
@@ -131,7 +135,7 @@ impl ImageState {
                 e.status = Status::Pending;
             }
         }
-        std::mem::take(&mut self.decoded_bytes)
+        std::mem::take(&mut self.decoded_bytes) + self.inline.drop_decoded()
     }
 
     /// Requests not yet answered.
@@ -408,6 +412,14 @@ fn is_html_space(c: char) -> bool {
 
 impl resincore_gfx::ImageSource for ImageState {
     fn image(&self, image: u32) -> Option<resincore_gfx::ImagePixels<'_>> {
+        if image >= crate::inline_svg::KEY_BASE {
+            let b = self.inline.bitmap(image)?;
+            return Some(resincore_gfx::ImagePixels {
+                width: b.width,
+                height: b.height,
+                rgba: &b.rgba,
+            });
+        }
         match &self.entries.get(image as usize)?.status {
             Status::Ready(b) => Some(resincore_gfx::ImagePixels {
                 width: b.width,

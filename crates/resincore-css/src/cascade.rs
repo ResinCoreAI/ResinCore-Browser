@@ -81,7 +81,7 @@ impl Styles {
     /// The style id of an element or text node.
     pub fn style_id(&self, node: NodeId) -> Option<StyleId> {
         let &(gen_, s) = self.nodes.get(node.index() as usize)?;
-        (s != 0 && gen_ == node.generation().get()).then_some(StyleId(s - 1))
+        (s != 0 && gen_ == node.generation().get()).then(|| StyleId(s - 1))
     }
 
     /// The computed style of a group.
@@ -516,6 +516,9 @@ impl<'e, 'd> Pass<'e, 'd> {
         self.hints.clear();
         let hints_range = if self.engine.options.presentational_hints {
             presentational::collect(el, &mut self.hints)
+        } else if el.namespace() == Namespace::Svg {
+            // SVG presentation attributes are not optional hints.
+            presentational::svg_presentation(el, &mut self.hints)
         } else {
             R32::EMPTY
         };
@@ -1221,6 +1224,15 @@ pub(crate) fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId)
         | P::TransitionDuration
         | P::TransitionTimingFunction
         | P::TransitionDelay => copy_motion(dst, src, p),
+        P::Fill
+        | P::FillOpacity
+        | P::FillRule
+        | P::Stroke
+        | P::StrokeWidth
+        | P::StrokeOpacity
+        | P::StrokeLinecap
+        | P::StrokeLinejoin
+        | P::StrokeMiterlimit => crate::svgpaint::copy(&mut dst.svg, &src.svg, p),
     }
 }
 
@@ -2076,6 +2088,20 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
         | P::BorderTopRightRadius
         | P::BorderBottomRightRadius
         | P::BorderBottomLeftRadius => apply_decor(s, p, v, view, em, ctx),
+        P::Fill
+        | P::FillOpacity
+        | P::FillRule
+        | P::Stroke
+        | P::StrokeWidth
+        | P::StrokeOpacity
+        | P::StrokeLinecap
+        | P::StrokeLinejoin
+        | P::StrokeMiterlimit => {
+            let Value::Tokens(r) = v else { return };
+            let items = view.tokens(r);
+            let len = |items: &[crate::syntax::Item], k: usize| grid_len(items, k, em, ctx);
+            crate::svgpaint::apply(&mut s.svg, p, items, 0, items.len(), &len);
+        }
         P::Transform | P::Translate | P::Rotate | P::Scale => {
             use crate::transform as t;
             let Value::Tokens(r) = v else { return };
@@ -2392,6 +2418,17 @@ mod tests {
         };
         parent.cursor = Cursor::Pointer;
         parent.pointer_events = PointerEvents::None;
+        parent.svg = crate::svgpaint::SvgStyle {
+            fill: crate::svgpaint::SvgPaint::None,
+            fill_opacity: 1,
+            fill_rule: crate::svgpaint::FillRule::EvenOdd,
+            stroke: crate::svgpaint::SvgPaint::CurrentColor,
+            stroke_width: Length::Px(7),
+            stroke_opacity: 2,
+            stroke_linecap: crate::svgpaint::StrokeLinecap::Round,
+            stroke_linejoin: crate::svgpaint::StrokeLinejoin::Bevel,
+            stroke_miterlimit: 9,
+        };
         {
             use crate::grid::*;
             let one = TrackSize {

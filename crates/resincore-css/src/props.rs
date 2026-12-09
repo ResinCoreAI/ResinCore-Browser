@@ -516,6 +516,11 @@ pub(crate) fn parse_longhand(
                 return Some(v);
             }
         }
+        p if crate::svgpaint::is_svg_prop(p) => {
+            let mut probe = crate::svgpaint::SvgStyle::default();
+            return crate::svgpaint::apply(&mut probe, p, items, s, e, &grid_len_check)
+                .then(|| Value::Tokens(data.push_items(items, s, e)));
+        }
         p if crate::anim::is_motion_prop(p) => {
             return crate::anim::valid_longhand(p, items, s, e)
                 .then(|| Value::Tokens(data.push_items(items, s, e)));
@@ -757,7 +762,16 @@ fn longhand_component(
         | P::TransitionProperty
         | P::TransitionDuration
         | P::TransitionTimingFunction
-        | P::TransitionDelay => None,
+        | P::TransitionDelay
+        | P::Fill
+        | P::FillOpacity
+        | P::FillRule
+        | P::Stroke
+        | P::StrokeWidth
+        | P::StrokeOpacity
+        | P::StrokeLinecap
+        | P::StrokeLinejoin
+        | P::StrokeMiterlimit => None,
     }
 }
 

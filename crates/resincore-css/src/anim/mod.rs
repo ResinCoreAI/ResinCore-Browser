@@ -40,29 +40,31 @@ const BEZIER_ONE: f64 = 65536.0;
 
 /// A set of longhands (bit `p` = `PropId` number `p`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct PropSet(u128);
+pub struct PropSet([u128; 2]);
 
-const _: () = assert!(PROP_COUNT <= 128);
+const _: () = assert!(PROP_COUNT <= 256);
 
 impl PropSet {
     /// Every longhand.
-    pub(crate) const ALL: PropSet = PropSet(u128::MAX);
+    pub(crate) const ALL: PropSet = PropSet([u128::MAX; 2]);
 
     pub(crate) fn insert(&mut self, p: PropId) {
-        self.0 |= 1u128 << (p as u8);
+        let n = p as usize;
+        self.0[n / 128] |= 1u128 << (n % 128);
     }
 
     pub(crate) fn contains(&self, p: PropId) -> bool {
-        self.0 & (1u128 << (p as u8)) != 0
+        let n = p as usize;
+        self.0[n / 128] & (1u128 << (n % 128)) != 0
     }
 
     /// `true` when no longhand is in the set.
     pub fn is_empty(&self) -> bool {
-        self.0 == 0
+        self.0 == [0; 2]
     }
 
     pub(crate) fn union(self, o: PropSet) -> PropSet {
-        PropSet(self.0 | o.0)
+        PropSet([self.0[0] | o.0[0], self.0[1] | o.0[1]])
     }
 
     /// The longhands in the set, in `PropId` order.

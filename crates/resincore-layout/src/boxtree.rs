@@ -584,11 +584,14 @@ impl Builder<'_> {
             self.push(EntryKind::Flat, top.deco, top.cb, 0);
             return Ok(true);
         }
-        // `<img>`, and elements without children that the replaced source knows (form
-        // controls, WP-IX) are replaced boxes (WP-L1).
+        // `<img>`, elements without children that the replaced source knows (form controls,
+        // WP-IX) and `<svg>` elements the source draws (inline SVG) are replaced boxes
+        // (WP-L1). The children of an inline `<svg>` are its drawing, not boxes.
         let content = self.replaced.replaced(node.id());
-        let replaced =
-            is_html && (name == atoms::IMG || (content.is_some() && node.first_child().is_none()));
+        let svg_root = is_svg_root(node) && content.is_some();
+        let replaced = svg_root
+            || (is_html
+                && (name == atoms::IMG || (content.is_some() && node.first_child().is_none())));
         // Children of a flex container are flex items (WP-L2): `float` does not apply to them
         // (CSS Flexbox 1 §3) and each establishes an independent formatting context.
         let flex_item = self.is_flex_container(top.container);
@@ -835,8 +838,13 @@ impl Builder<'_> {
             if let Some(c) = self.replaced.replaced(node.id()) {
                 self.st.replaced.insert(bx, c);
             }
-            // A percentage is no pixel size (the presentational hint maps it to CSS).
+            // A percentage is no pixel size (the presentational hint maps it to CSS). On
+            // `<svg>` only a number or a `px` length is one (`1em` is not 1 px).
+            let svg = is_svg_root(node);
             let px_attr = |v: &str| {
+                if svg {
+                    return svg_px(v);
+                }
                 (!v.trim_end().ends_with('%'))
                     .then(|| parse_int(v))
                     .flatten()
@@ -1242,6 +1250,25 @@ fn trim_trailing_space(ifc: &mut Ifc) {
 fn is_collapsible_only(text: &str) -> bool {
     text.bytes()
         .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c))
+}
+
+/// `node` is an `<svg>` element whose parent is not in the SVG namespace (an outermost SVG
+/// element inside HTML).
+fn is_svg_root(node: NodeRef<'_>) -> bool {
+    node.namespace() == resincore_dom::Namespace::Svg
+        && node.name() == atoms::SVG
+        && node
+            .parent()
+            .is_none_or(|p| p.namespace() != resincore_dom::Namespace::Svg)
+}
+
+/// A `width` / `height` attribute of `<svg>` as whole px: a non-negative number, optionally
+/// with `px`.
+fn svg_px(v: &str) -> Option<i32> {
+    let v = v.trim();
+    let n = v.strip_suffix("px").unwrap_or(v).trim_end();
+    let x: f64 = n.parse().ok()?;
+    (x.is_finite() && x >= 0.0).then(|| x.round().min(f64::from(i32::MAX)) as i32)
 }
 
 fn parse_int(s: &str) -> Option<i32> {
