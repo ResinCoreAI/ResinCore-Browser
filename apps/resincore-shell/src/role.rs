@@ -232,6 +232,8 @@ impl Transport for FirstFrame<'_> {
 }
 
 fn renderer(opts: &Options) -> ExitCode {
+    // The browser's time zone, before the lockdown (renderers never read the OS's).
+    crate::timezone::init(true);
     let (Some(channel), Some(shm)) = (opts.channel.as_deref(), opts.shm.as_deref()) else {
         eprintln!("resincore: --type=renderer needs --channel= and --shm=");
         return ExitCode::from(EXIT_USAGE);

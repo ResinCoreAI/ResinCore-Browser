@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use resincore_dom::{Document, NodeId};
-use resincore_script::vm::{DateHost, EvalError, RuntimeLimits};
+use resincore_script::vm::{DateHost, EvalError, RuntimeLimits, with_local_time_zone};
 use resincore_url::csp::PolicySet;
 use resincore_webapi::{
     ConsoleLevel, ControlState, DocumentInfo, ElementGeometry, EventTarget, FetchRequest,
@@ -459,14 +459,22 @@ impl HostHooks for Hooks {
     }
 }
 
-/// `Date.now()` on the same clock as `performance.now()` (local time is UTC until the OS
-/// time zone is read; phase-4 design §22 WP-B2).
+/// `Date.now()` on the same clock as `performance.now()`; local time is the process's time
+/// zone (`resincore_script::vm::set_local_time_zone`, set by the embedder; UTC until then).
 struct DateClock(Arc<Mutex<Shared>>);
 
 impl DateHost for DateClock {
     fn now_ms(&self) -> f64 {
         let s = lock(&self.0);
         (s.time_origin + s.now_us() as f64 / 1000.0).floor()
+    }
+
+    fn local_offset_ms(&self, t_ms: f64) -> f64 {
+        with_local_time_zone(|tz| tz.offset_ms(t_ms))
+    }
+
+    fn time_zone_name(&self) -> String {
+        with_local_time_zone(|tz| tz.name().to_owned())
     }
 }
 

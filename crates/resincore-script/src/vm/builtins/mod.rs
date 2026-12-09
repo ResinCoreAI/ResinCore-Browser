@@ -24,6 +24,7 @@ pub(crate) mod regexp;
 pub(crate) mod string;
 pub(crate) mod symbol;
 pub(crate) mod typed;
+pub(crate) mod tz;
 pub(crate) mod weakref;
 
 use super::heap::{PropKey, WC};

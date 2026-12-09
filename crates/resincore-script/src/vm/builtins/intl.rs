@@ -5,8 +5,9 @@
 //! Only English data is built in: `en-US`, `en-GB` (also used for `en-AU`, `en-NZ` and
 //! `en-IE`) and generic `en`, with the patterns Chrome (ICU) produces for them.
 //! Any other locale resolves to the default locale, `en-US`. Time zones: the local zone
-//! (the [`DateHost`](super::date::DateHost)), UTC and fixed offsets; another IANA name is
-//! accepted and kept for `resolvedOptions`, but formats in the local zone.
+//! (the [`DateHost`](super::date::DateHost), also when named), UTC, fixed offsets and
+//! `Etc/GMT±n`; another IANA name is accepted and kept for `resolvedOptions`, but formats in
+//! UTC (there is no time zone database).
 
 use crate::vm::heap::{ObjClass, PropKey, WC};
 use crate::vm::interp::{CallInfo, NativeFn};
@@ -449,7 +450,7 @@ pub(crate) fn create_dtf(
     let tz_v = opt_string(rt, o, "timeZone")?;
     let (tz, tz_id) = match tz_v {
         None => (Tz::Local, rt.date_host.time_zone_name()),
-        Some(s) => match parse_time_zone(&s) {
+        Some(s) => match parse_time_zone(&s, &rt.date_host.time_zone_name()) {
             Some(x) => x,
             None => return Err(rt.range_error(&format!("Invalid time zone specified: {s}"))),
         },
@@ -537,9 +538,23 @@ pub(crate) fn create_dtf(
     })
 }
 
-/// A `timeZone` option: UTC aliases, `±hh[:mm]` offsets and IANA-like names.
-fn parse_time_zone(s: &str) -> Option<(Tz, String)> {
+/// A `timeZone` option: UTC aliases, `±hh[:mm]` offsets, `Etc/GMT±n`, the local zone's name
+/// and other IANA-like names.
+fn parse_time_zone(s: &str, local: &str) -> Option<(Tz, String)> {
     let lower = s.to_ascii_lowercase();
+    if local != "UTC" && lower.eq_ignore_ascii_case(local) {
+        return Some((Tz::Local, local.to_owned()));
+    }
+    // `Etc/GMT-7` is seven hours east of UTC (POSIX signs).
+    if let Some(rest) = lower.strip_prefix("etc/gmt")
+        && let Some(sign) = rest.chars().next().filter(|c| matches!(c, '+' | '-'))
+        && let Ok(h) = rest[1..].parse::<i32>()
+        && rest[1..].bytes().all(|b| b.is_ascii_digit())
+        && (1..=14).contains(&h)
+    {
+        let east = if sign == '-' { h } else { -h };
+        return Some((Tz::Offset(east * 60), format!("Etc/GMT{sign}{h}")));
+    }
     if matches!(
         lower.as_str(),
         "utc"
@@ -588,7 +603,7 @@ fn parse_time_zone(s: &str) -> Option<(Tz, String)> {
                 && p.chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+'))
         });
-    ok.then(|| (Tz::Local, s.to_string()))
+    ok.then(|| (Tz::Utc, s.to_string()))
 }
 
 // ---------- date-time formatting ----------
