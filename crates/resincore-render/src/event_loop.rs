@@ -149,6 +149,9 @@ struct Shared {
     scrolled: bool,
     /// Viewport size (CSS px) when no page is lent.
     viewport: (u32, u32),
+    /// `prefers-reduced-motion: reduce` and the colour scheme when no page is lent (scripts
+    /// that run while the document is parsed, before the page exists).
+    media: (bool, resincore_css::ColorScheme),
 }
 
 impl Shared {
@@ -363,7 +366,7 @@ impl HostHooks for Hooks {
         };
         let (reduced_motion, color_scheme) = match &s.page {
             Some(p) => (p.reduced_motion(), p.color_scheme()),
-            None => (false, resincore_css::ColorScheme::Light),
+            None => s.media,
         };
         ViewportInfo {
             width: f64::from(width),
@@ -535,6 +538,7 @@ impl EventLoop {
                 fresh: None,
                 scrolled: false,
                 viewport: (1280, 800),
+                media: (false, resincore_css::ColorScheme::Light),
             })),
             realm: None,
             broken: false,
@@ -569,6 +573,16 @@ impl EventLoop {
     /// The viewport size (CSS px) script sees while no page is lent.
     pub fn set_viewport(&mut self, width: u32, height: u32) {
         lock(&self.shared).viewport = (width, height);
+    }
+
+    /// The media preferences script sees while no page is lent: `prefers-reduced-motion:
+    /// reduce` and the colour scheme.
+    pub fn set_media_prefs(
+        &mut self,
+        reduced_motion: bool,
+        color_scheme: resincore_css::ColorScheme,
+    ) {
+        lock(&self.shared).media = (reduced_motion, color_scheme);
     }
 
     /// The rendering update's script steps (`resize`/`scroll` events, media query changes,

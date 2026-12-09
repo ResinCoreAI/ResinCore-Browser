@@ -29,6 +29,11 @@ fn serve() -> Server {
             "Content-Type: text/plain; charset=utf-8\r\n",
             &fixture("data.txt"),
         )),
+        "/media.html" => Reply::Send(response(
+            "200 OK",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            &fixture("media.html"),
+        )),
         _ => Reply::Send(response("404 Not Found", "", b"")),
     })
 }
@@ -141,4 +146,27 @@ fn scripts_change_the_picture_where_they_change_the_page() {
 
     let _ = std::fs::remove_file(&plain_png);
     let _ = std::fs::remove_file(&scripted_png);
+}
+
+#[test]
+fn match_media_sees_reduced_motion_while_parsing_and_after_load() {
+    let server = serve();
+    let url = server.url("/media.html");
+    let png = temp("media.png");
+    for (flag, want) in [(Some("--reduced-motion"), "true"), (None, "false")] {
+        let mut extra = vec!["--scripts", "--wait", "3000", "--console"];
+        extra.extend(flag);
+        let out = render(&url, &png, &extra);
+        let err = stderr(&out);
+        assert_eq!(code(&out), 0, "stderr: {err}");
+        assert!(
+            err.contains(&format!("parse: reduce={want}")),
+            "{flag:?}: {err}"
+        );
+        assert!(
+            err.contains(&format!("load: reduce={want}")),
+            "{flag:?}: {err}"
+        );
+    }
+    let _ = std::fs::remove_file(&png);
 }

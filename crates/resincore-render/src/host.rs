@@ -530,10 +530,25 @@ impl RendererHost {
     /// reduce` (`resincore render --reduced-motion`).
     pub fn set_reduced_motion(&mut self, reduce: bool) {
         self.reduced_motion = reduce;
+        let (motion, scheme) = (self.reduces_motion(), self.color_scheme);
+        if let Some(s) = self.js.as_mut() {
+            s.js.set_media_prefs(motion, scheme);
+        }
+        if let Some(l) = self.loading.as_mut() {
+            l.js.js.set_media_prefs(motion, scheme);
+        }
         if let Some(p) = self.page.as_mut() {
             p.set_reduced_motion(reduce);
             self.invalidate();
         }
+    }
+
+    /// Whether pages match `prefers-reduced-motion: reduce`: the embedder's choice
+    /// ([`RendererHost::set_reduced_motion`]) or `RESINCORE_REDUCED_MOTION=1` (reading the
+    /// OS setting is follow-up work; css-animations design §7).
+    fn reduces_motion(&self) -> bool {
+        self.reduced_motion
+            || std::env::var_os("RESINCORE_REDUCED_MOTION").is_some_and(|v| v == "1")
     }
 
     /// The committed page, mutably (an embedder in this process that draws it itself, as
@@ -631,6 +646,8 @@ impl RendererHost {
                 let mut js = Scripting::new(nav, &meta);
                 js.js
                     .set_viewport(self.viewport.width, self.viewport.height);
+                js.js
+                    .set_media_prefs(self.reduces_motion(), self.color_scheme);
                 js.js.set_background(self.lifecycle != Lifecycle::Active);
                 self.loading = Some(Loading {
                     nav,
@@ -768,6 +785,13 @@ impl RendererHost {
                 };
                 if scheme != self.color_scheme {
                     self.color_scheme = scheme;
+                    let motion = self.reduces_motion();
+                    if let Some(s) = self.js.as_mut() {
+                        s.js.set_media_prefs(motion, scheme);
+                    }
+                    if let Some(l) = self.loading.as_mut() {
+                        l.js.js.set_media_prefs(motion, scheme);
+                    }
                     // `@media (prefers-color-scheme)` rules are matched again; script sees
                     // the change in `matchMedia` at the next rendering update.
                     if let Some(p) = self.page.as_mut() {
@@ -1794,9 +1818,7 @@ impl RendererHost {
         page.set_system_fonts(true);
         // `RESINCORE_REDUCED_MOTION=1`: match `prefers-reduced-motion: reduce` (reading the
         // OS setting is follow-up work; css-animations design §7).
-        if self.reduced_motion
-            || std::env::var_os("RESINCORE_REDUCED_MOTION").is_some_and(|v| v == "1")
-        {
+        if self.reduces_motion() {
             page.set_reduced_motion(true);
         }
         page.set_animations_enabled(true);
