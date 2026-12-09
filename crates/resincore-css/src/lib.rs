@@ -74,8 +74,8 @@ pub use computed::{
     FlexDirection, FlexWrap, Float, FontFamily, FontStyle, JustifyContent, LineBreak, LineHeight,
     ListStyleType, MAX_COLUMN_COUNT, MAX_FLEX_FACTOR, MEDIUM_BORDER, MEDIUM_FONT_SIZE,
     NUMBER_SCALE, Overflow, OverflowWrap, PointerEvents, Position, Sides, SizeKeyword,
-    SizeKeywords, TableLayout, TextAlign, TextDecorationLine, TextTransform, VerticalAlign,
-    Visibility, WhiteSpace, WordBreak,
+    SizeKeywords, TableLayout, TextAlign, TextDecorationLine, TextTransform, TextWrapStyle,
+    VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
 pub use query::{MAX_QUERY_BYTES, SelectorQuery};
 

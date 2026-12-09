@@ -195,9 +195,11 @@ pub(crate) fn outer(st: &State, cache: &mut [Option<(i32, i32)>], bx: u32) -> (i
     };
     let pb = add(e.padding.horizontal(), e.border.horizontal());
     let margins = add(px(s.margin[1]), px(s.margin[3]));
-    let attr_w = match st.bx(bx) {
-        Some(b) if b.kind == BoxKind::Replaced => crate::replaced::used_width(st, bx, 0),
-        _ => None,
+    let replaced = st.bx(bx).is_some_and(|b| b.kind == BoxKind::Replaced);
+    let attr_w = if replaced {
+        crate::replaced::used_width(st, bx, 0)
+    } else {
+        None
     };
     let (mut lo, mut hi) = match (s.width, attr_w) {
         (Length::Px(v), _) => {
@@ -225,6 +227,14 @@ pub(crate) fn outer(st: &State, cache: &mut [Option<(i32, i32)>], bx: u32) -> (i
             let t = conv(h);
             (lo, hi) = (lo.max(t), hi.max(t));
         }
+    }
+    // A compressible replaced element (CSS Sizing 3 §5.2.2: images and the like) with a
+    // percentage `width` or `max-width` resolves it against zero for its min-content
+    // contribution, so `img { max-width: 100% }` never props its container open.
+    let pct =
+        |l: Length| matches!(l, Length::Percent(_)) || matches!(l, Length::Calc(_, p) if p != 0);
+    if replaced && (pct(s.width) || pct(s.max_width)) {
+        lo = 0;
     }
     let fixed_cb = Some(0);
     if matches!(s.max_width, Length::Px(_)) || matches!(s.min_width, Length::Px(_)) {

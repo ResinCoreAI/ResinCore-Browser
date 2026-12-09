@@ -629,7 +629,12 @@ impl Engine<'_> {
         let spec = s.width.resolve(cb_w).map(|v| content_from_spec(s, v, pb));
         let w = match spec {
             Some(w) => clamp_width(s, w, Some(cb_w), pb),
-            None if replaced => self.replaced_width(bx, sub(avail, add(pb, e.margin.horizontal()))),
+            // CSS 2.1 §10.4: `min-width` / `max-width` apply to the natural width too; the
+            // height then follows the ratio from the used width (`spec_height`).
+            None if replaced => {
+                let w = self.replaced_width(bx, sub(avail, add(pb, e.margin.horizontal())));
+                clamp_width(st.style(bx), w, Some(cb_w), pb)
+            }
             // `width: fit-content` (CSS Sizing 3 §3.2; min-/max-content are lengths already,
             // `measure::resolve_size_keywords`).
             // A table-internal box outside a table is laid out as a block (no anonymous table

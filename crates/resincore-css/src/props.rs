@@ -311,6 +311,7 @@ const WHITE_SPACE: &[Kw] = &[
 ];
 const WORD_BREAK: &[Kw] = &[Kw::Normal, Kw::BreakAll, Kw::KeepAll, Kw::BreakWord];
 const OVERFLOW_WRAP: &[Kw] = &[Kw::Normal, Kw::BreakWord, Kw::Anywhere];
+const TEXT_WRAP_STYLE: &[Kw] = &[Kw::Auto, Kw::Balance, Kw::Stable, Kw::Pretty];
 const LINE_BREAK: &[Kw] = &[Kw::Auto, Kw::Loose, Kw::Normal, Kw::Strict, Kw::Anywhere];
 pub(crate) const LIST_STYLE_TYPE: &[Kw] = &[
     Kw::Disc,
@@ -664,6 +665,7 @@ fn longhand_component(
         P::LetterSpacing => {
             kw_in(it, &[Kw::Normal]).or_else(|| length(data, items, k, false, false))
         }
+        P::TextWrapStyle => kw_in(it, TEXT_WRAP_STYLE),
         P::WordBreak => kw_in(it, WORD_BREAK),
         P::OverflowWrap => kw_in(it, OVERFLOW_WRAP),
         P::LineBreak => kw_in(it, LINE_BREAK),
@@ -1624,6 +1626,27 @@ pub(crate) fn parse_shorthand(
             };
             out.push((la, va));
             out.push((lb, vb));
+            true
+        }
+        // `text-wrap: <'text-wrap-mode'> || <'text-wrap-style'>` (CSS Text 4 §6.1). The mode
+        // (`wrap`/`nowrap`) is accepted and not applied: `white-space` decides wrapping here.
+        Sh::TextWrap => {
+            let c = comps(items, s, e);
+            let mut mode = false;
+            let mut style = None;
+            for k in c {
+                match ident_kw(&items[k]) {
+                    Some(Kw::Wrap | Kw::Nowrap) if !mode => mode = true,
+                    Some(kw) if TEXT_WRAP_STYLE.contains(&kw) && style.is_none() => {
+                        style = Some(Value::Kw(kw))
+                    }
+                    _ => return false,
+                }
+            }
+            if !mode && style.is_none() {
+                return false;
+            }
+            out.push((P::TextWrapStyle, style.unwrap_or(init)));
             true
         }
         Sh::ListStyle => {

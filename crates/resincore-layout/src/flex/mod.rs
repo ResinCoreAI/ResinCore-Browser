@@ -509,10 +509,19 @@ fn item_widths(engine: &mut Engine<'_>, bx: u32) -> (i32, i32) {
             // Natural size, attributes or ratio (the replaced-element rules of WP-L1); a
             // specified width is not a content size.
             let auto = st.style(bx).width.is_auto();
+            // With the attributes mapped to CSS (presentational hints) the box has no
+            // `attr_size`: its content size is the natural width, else what the replaced
+            // rules give (the attribute's width, now the CSS width).
             let used = if auto {
                 crate::replaced::used_width(st, bx, 0)
             } else {
-                b.attr_size.0
+                b.attr_size
+                    .0
+                    .or_else(|| {
+                        crate::replaced::natural_and_ratio(st, bx)
+                            .and_then(|(n, _)| n.map(|(w, _)| w))
+                    })
+                    .or_else(|| crate::replaced::used_width(st, bx, 0))
             };
             if let Some(a) = used {
                 return (a, a);

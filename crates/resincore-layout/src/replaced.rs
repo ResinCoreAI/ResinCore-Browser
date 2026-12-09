@@ -5,11 +5,15 @@
 //! again when an image arrives.
 //!
 //! Sizing (CSS 2.1 §10.3.2 and §10.6.2 with CSS Sizing 4 `aspect-ratio`): the specified size
-//! is the CSS `width`/`height`, else the `width`/`height` attributes (phase-2 behaviour, the
-//! presentational hint when hints are off); a missing side comes from the ratio (the natural
-//! one, else the attributes' `w / h`, else `aspect-ratio`), then from the natural size. With
-//! both attributes (or CSS sizes) the box has its final size before the image arrives, so
-//! nothing moves when it does. A replaced box with nothing known (no source answer, no
+//! is the CSS `width`/`height`, else the `width`/`height` attributes (phase-2 behaviour when
+//! the styles do not map them, [`crate::StyleSource::maps_size_attributes`]; with the HTML
+//! presentational hints the attributes are CSS `width`, `height` and `aspect-ratio: auto
+//! w / h`, so an author `height: auto` wins over them); a missing side comes from the ratio
+//! (the natural one, else the attributes' `w / h`, else `aspect-ratio`), then from the
+//! natural size. The ratio gives the height from the used width, after `min-width` /
+//! `max-width` (CSS 2.1 §10.4), so `max-width: 100%; height: auto` keeps the proportions.
+//! With a definite width and a ratio (the attributes, or CSS sizes) the box has its final
+//! size before the image arrives, so nothing moves when it does. A replaced box with nothing known (no source answer, no
 //! attribute, no CSS size) keeps the phase-2 layout: its alt text is its content.
 
 use resincore_dom::NodeId;
@@ -95,6 +99,9 @@ struct Facts {
     spec_w: Option<i32>,
     spec_h: Option<i32>,
     ratio: Option<(u32, u32)>,
+    /// CSS `width` is not `auto` (a percentage too): the used width is definite before the
+    /// content is known, so a ratio gives the height.
+    width_set: bool,
 }
 
 fn facts(st: &State, bx: u32, cb_w: i32) -> Option<Facts> {
@@ -144,6 +151,7 @@ fn facts(st: &State, bx: u32, cb_w: i32) -> Option<Facts> {
             None
         }),
         ratio,
+        width_set: !s.width.is_auto(),
     })
 }
 
@@ -187,7 +195,9 @@ pub(crate) fn used_height(st: &State, bx: u32, w: i32) -> Option<i32> {
     }
     let nat = f.content.and_then(|c| c.intrinsic);
     let h = match (f.ratio, nat) {
-        (Some((rw, rh)), _) if f.content.is_some() || f.spec_w.is_some() => scale(w, rh, rw),
+        (Some((rw, rh)), _) if f.content.is_some() || f.spec_w.is_some() || f.width_set => {
+            scale(w, rh, rw)
+        }
         (_, Some((_, h))) => h,
         _ if f.content.is_some() => DEFAULT_H,
         _ => return None,

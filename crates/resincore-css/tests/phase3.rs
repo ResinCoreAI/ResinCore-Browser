@@ -9,7 +9,7 @@ use resincore_css::{
     CssLimits, Cursor, Display, DisplayInside, EmptyCells, FlexBasis, FlexDirection, FlexWrap,
     Float, FontFamily, JustifyContent, Length, ListStyleType, MAX_FLEX_FACTOR, Origin, Overflow,
     PX, PointerEvents, Rgba, StyleEngine, StyleOptions, Styles, TableLayout, TextAlign,
-    TextDecorationLine, VerticalAlign, Viewport, WhiteSpace, parse_stylesheet,
+    TextDecorationLine, TextWrapStyle, VerticalAlign, Viewport, WhiteSpace, parse_stylesheet,
 };
 use resincore_dom::{Document, NodeId};
 use resincore_html::{ParseOptions, parse_str};
@@ -933,9 +933,18 @@ fn presentational_hints_replaced_and_misc() {
     assert_eq!(i.margin.top, Length::Px(5 * PX));
     assert_eq!(i.float, Float::Right);
     assert_eq!(i.display, Display::Block, "floated, so blockified");
+    // Both attributes: `aspect-ratio: auto 200 / 150` (HTML §15.4.3).
+    assert_eq!(
+        i.aspect_ratio,
+        AspectRatio {
+            auto: true,
+            ratio: Some((200 * AspectRatio::SCALE, 150 * AspectRatio::SCALE)),
+        }
+    );
     let j = get(&d, &s, "j");
     assert_eq!(j.vertical_align, VerticalAlign::Middle);
     assert_eq!(j.width, Length::Percent(50 * 64));
+    assert_eq!(j.aspect_ratio, AspectRatio::AUTO, "one attribute: no ratio");
     let h = get(&d, &s, "h");
     assert_eq!(h.width, Length::Percent(50 * 64));
     assert_eq!(h.margin.left, Length::Px(0));
@@ -951,6 +960,85 @@ fn presentational_hints_replaced_and_misc() {
     assert_eq!(get(&d, &s, "dv").text_align, TextAlign::Center);
     assert_eq!(get(&d, &s, "p").text_align, TextAlign::Justify);
     assert_eq!(get(&d, &s, "h2").text_align, TextAlign::Right);
+}
+
+#[test]
+fn presentational_aspect_ratio_and_author_overrides() {
+    let html = r#"<img id=a src=x width=1366 height=736>
+        <img id=b src=x width=50% height=40>
+        <img id=c src=x width=0 height=40>
+        <video id=v width=320 height=180></video>
+        <input id=n type=image width=30 height=10><input id=t width=30 height=10>
+        <canvas id=k width=30 height=10></canvas>"#;
+    let css = "img { max-width: 100%; height: auto } #c { aspect-ratio: 2 }";
+    let (d, s) = style_opts(html, css, HINTS);
+    let a = get(&d, &s, "a");
+    // `height: auto` from the author beats the attribute; the ratio stays.
+    assert_eq!((a.width, a.height), (Length::Px(1366 * PX), Length::Auto));
+    assert_eq!(a.max_width, Length::Percent(100 * 64));
+    let r = |w: u32, h: u32| AspectRatio {
+        auto: true,
+        ratio: Some((w * AspectRatio::SCALE, h * AspectRatio::SCALE)),
+    };
+    assert_eq!(a.aspect_ratio, r(1366, 736));
+    assert_eq!(
+        get(&d, &s, "b").aspect_ratio,
+        AspectRatio::AUTO,
+        "a percentage"
+    );
+    // A zero side gives no hint; the author's ratio applies.
+    assert_eq!(
+        get(&d, &s, "c").aspect_ratio,
+        AspectRatio {
+            auto: false,
+            ratio: Some((2 * AspectRatio::SCALE, AspectRatio::SCALE)),
+        }
+    );
+    assert_eq!(get(&d, &s, "v").aspect_ratio, r(320, 180));
+    assert_eq!(get(&d, &s, "n").aspect_ratio, r(30, 10));
+    let n = get(&d, &s, "n");
+    assert_eq!(
+        (n.width, n.height),
+        (Length::Px(30 * PX), Length::Px(10 * PX))
+    );
+    assert_eq!(
+        get(&d, &s, "t").width,
+        Length::Auto,
+        "a text input has no size hint"
+    );
+    assert_eq!(
+        get(&d, &s, "t").aspect_ratio,
+        AspectRatio::AUTO,
+        "not an image input"
+    );
+    assert_eq!(get(&d, &s, "k").aspect_ratio, AspectRatio::AUTO);
+    // Without hints nothing is mapped.
+    let (d, s) = style_opts(html, "", StyleOptions::default());
+    assert_eq!(get(&d, &s, "a").aspect_ratio, AspectRatio::AUTO);
+    assert!(!s.presentational_hints());
+    let (_, s) = style_opts(html, "", HINTS);
+    assert!(s.presentational_hints());
+}
+
+#[test]
+fn text_wrap_style_and_shorthand() {
+    let html = r#"<h1 id=h>x<span id=s>y</span></h1><p id=p>z</p><div id=d>w</div>
+        <div id=m>m</div><div id=bad>b</div><div id=st>s</div>"#;
+    let css = "h1 { text-wrap: balance } p { text-wrap: pretty } #d { text-wrap-style: balance }
+        #m { text-wrap: nowrap } #bad { text-wrap: balance; text-wrap: wobbly }
+        #st { text-wrap: wrap stable }";
+    let (d, s) = style_opts(html, css, HINTS);
+    assert_eq!(get(&d, &s, "h").text_wrap_style, TextWrapStyle::Balance);
+    assert_eq!(
+        get(&d, &s, "s").text_wrap_style,
+        TextWrapStyle::Balance,
+        "inherited"
+    );
+    assert_eq!(get(&d, &s, "p").text_wrap_style, TextWrapStyle::Pretty);
+    assert_eq!(get(&d, &s, "d").text_wrap_style, TextWrapStyle::Balance);
+    assert_eq!(get(&d, &s, "m").text_wrap_style, TextWrapStyle::Auto);
+    assert_eq!(get(&d, &s, "bad").text_wrap_style, TextWrapStyle::Balance);
+    assert_eq!(get(&d, &s, "st").text_wrap_style, TextWrapStyle::Stable);
 }
 
 #[test]

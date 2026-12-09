@@ -238,3 +238,7 @@ capitalize
 # column-fill (multi-column layout)
 balance
 balance-all
+
+# text-wrap-style (CSS Text 4)
+pretty
+stable

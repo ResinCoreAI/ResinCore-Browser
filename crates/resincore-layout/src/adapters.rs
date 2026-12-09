@@ -38,7 +38,8 @@ use crate::geom::{MAX_COORD, PX};
 use crate::style::{
     BorderStyle, BoxSizing, Clear, DecorationLines, Display, Float, FontQuery, LayoutStyle, Length,
     LineBreakStrictness, LineHeight, ListStyleType, Overflow, OverflowWrap, Position, Rgba,
-    StyleId, StyleSource, TextAlign, TextTransform, Translation, Visibility, WhiteSpace, WordBreak,
+    StyleId, StyleSource, TextAlign, TextTransform, TextWrapStyle, Translation, Visibility,
+    WhiteSpace, WordBreak,
 };
 use crate::text::{
     BreakKind, FontId, FontMetrics, GlyphRun, LineBreakOptions, LineBreaker, Shaper,
@@ -144,6 +145,10 @@ impl StyleSource for CssStyles<'_> {
 
     fn box_decor(&self, id: StyleId) -> Option<Arc<css::decor::BoxDecor>> {
         self.decors.get(id.0 as usize).cloned().flatten()
+    }
+
+    fn maps_size_attributes(&self) -> bool {
+        self.styles.presentational_hints()
     }
 }
 
@@ -356,6 +361,11 @@ pub fn convert_style(cs: &ComputedStyle, family: u32) -> LayoutStyle {
                 .contains(css::TextDecorationLine::LINE_THROUGH),
         },
         white_space,
+        text_wrap_style: match cs.text_wrap_style {
+            css::TextWrapStyle::Balance => TextWrapStyle::Balance,
+            css::TextWrapStyle::Pretty => TextWrapStyle::Pretty,
+            css::TextWrapStyle::Auto | css::TextWrapStyle::Stable => TextWrapStyle::Auto,
+        },
         text_transform: match cs.text_transform {
             css::TextTransform::None => TextTransform::None,
             css::TextTransform::Uppercase => TextTransform::Uppercase,
