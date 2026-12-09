@@ -15,6 +15,7 @@ use resincore_ipc::renderer::{
 };
 use resincore_ipc::types::{RendererId, ReqId};
 use resincore_url::Url;
+use resincore_url::csp::Directive;
 
 use super::{Browser, NetPurpose, header, origin_of};
 use crate::event::ShellEffect;
@@ -238,7 +239,9 @@ impl Browser {
             .map(|c| c.doc_url.clone())
             .unwrap_or_default();
         let target = self.allowed_url(id, &f.url, false).filter(|t| {
-            !over && Url::parse(t).is_ok_and(|u| matches!(u.scheme(), "http" | "https"))
+            !over
+                && Url::parse(t).is_ok_and(|u| matches!(u.scheme(), "http" | "https"))
+                && self.csp_allows(id, Directive::ConnectSrc, t)
         });
         let site = origin_of(&doc_url);
         let origin = site.as_str().to_owned();

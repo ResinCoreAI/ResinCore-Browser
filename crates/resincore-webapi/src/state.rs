@@ -143,6 +143,10 @@ pub struct WebState {
     pub(crate) w4: crate::w4::W4State,
     /// Id of the last module load the hooks were asked for.
     pub(crate) next_module: u64,
+    /// `eval` and `Function` may compile strings (Content Security Policy).
+    pub(crate) allow_eval: bool,
+    /// The document's Content Security Policy.
+    pub(crate) csp: resincore_url::csp::PolicySet,
 }
 
 /// Index into [`WebState::singletons`].
@@ -170,6 +174,8 @@ impl WebState {
             started_scripts: HashSet::new(),
             inserted_scripts: Vec::new(),
             next_module: 0,
+            allow_eval: true,
+            csp: resincore_url::csp::PolicySet::default(),
             current_script: None,
             focus: None,
             focus_request: None,
@@ -265,6 +271,10 @@ impl HostState for WebState {
                 ModuleSource::Failed(format!("module {key} has no usable URL"))
             }
         }
+    }
+
+    fn can_compile_strings(&mut self) -> bool {
+        self.allow_eval
     }
 
     fn import_meta(&mut self, key: &str) -> Vec<(String, String)> {

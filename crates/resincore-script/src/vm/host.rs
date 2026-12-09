@@ -141,6 +141,13 @@ pub trait HostState: Any + Send {
         ModuleSource::Failed("module loading is not supported".to_string())
     }
 
+    /// HTML/CSP "EnsureCSPDoesNotBlockStringCompilation": `false` refuses `eval` of a string
+    /// and the `Function` constructors with an `EvalError` (a page whose policy lacks
+    /// `'unsafe-eval'`). The default allows.
+    fn can_compile_strings(&mut self) -> bool {
+        true
+    }
+
     /// Properties (name, string value) of `import.meta` for module `key`.
     fn import_meta(&mut self, key: &str) -> Vec<(String, String)> {
         let _ = key;

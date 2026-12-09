@@ -57,6 +57,7 @@ use std::hash::{Hash, Hasher};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 
+pub mod csp;
 mod host;
 mod idna;
 mod parser;

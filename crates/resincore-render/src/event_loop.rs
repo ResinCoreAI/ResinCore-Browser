@@ -25,6 +25,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use resincore_dom::{Document, NodeId};
 use resincore_script::vm::{DateHost, EvalError, RuntimeLimits};
+use resincore_url::csp::PolicySet;
 use resincore_webapi::{
     ConsoleLevel, ControlState, DocumentInfo, ElementGeometry, EventTarget, FetchRequest,
     FetchResponse, HostHooks, ModuleLoadError, ModuleRequest, NavigatorInfo, ReadyState,
@@ -486,6 +487,8 @@ pub struct EventLoop {
     started: Vec<NodeId>,
     /// `history.length` when the document committed.
     history_length: u32,
+    /// The document's Content Security Policy (SEC).
+    csp: PolicySet,
 }
 
 impl std::fmt::Debug for EventLoop {
@@ -532,6 +535,7 @@ impl EventLoop {
             stats: LoopStats::default(),
             started: Vec::new(),
             history_length: 1,
+            csp: PolicySet::default(),
         }
     }
 
@@ -588,6 +592,20 @@ impl EventLoop {
     /// The browser's storage items (`session`: `sessionStorage`), before script reads them.
     pub fn set_storage(&mut self, session: bool, items: Vec<(String, String)>) {
         lock(&self.shared).storage[usize::from(session)] = items;
+    }
+
+    /// The document's Content Security Policy: `eval` follows it at once; the host asks
+    /// [`EventLoop::csp`] before running inline scripts.
+    pub fn set_csp(&mut self, csp: PolicySet) {
+        if let Some(r) = self.realm.as_mut() {
+            r.set_csp(csp.clone());
+        }
+        self.csp = csp;
+    }
+
+    /// The document's Content Security Policy.
+    pub fn csp(&self) -> &PolicySet {
+        &self.csp
     }
 
     /// `history.length` of the tab.
@@ -713,6 +731,7 @@ impl EventLoop {
                     r.set_navigator(self.navigator.clone());
                     r.set_visible(!lock(&self.shared).background);
                     r.set_history_length(self.history_length);
+                    r.set_csp(self.csp.clone());
                     self.realm = Some(r);
                 }
                 Err(e) => {

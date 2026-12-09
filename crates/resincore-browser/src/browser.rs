@@ -22,6 +22,7 @@ use resincore_render::host::TILE_SIDE;
 use resincore_store::downloads::{DownloadRecord, DownloadState};
 use resincore_store::session::{MAX_ENTRIES_PER_TAB, SessionEntry, SessionStub, TabSnapshot};
 use resincore_url::Url;
+use resincore_url::csp::{Directive, PolicySet};
 
 use crate::address::{AddressBar, EditKey, Typed, classify};
 use crate::chrome::{
@@ -377,6 +378,9 @@ struct Channel {
     frame_pending: bool,
     /// When the renderer's next timer is due (`FromRenderer::WakeAfter`; ADR 0028).
     wake_at: Option<Monotonic>,
+    /// The Content Security Policy of the document (SEC): checked for every subresource
+    /// and `fetch()` it asks for.
+    csp: PolicySet,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1278,6 +1282,7 @@ impl Browser {
                 animating: false,
                 frame_pending: false,
                 wake_at: None,
+                csp: PolicySet::default(),
             },
         );
         let (w, h) = self.viewport();
@@ -1660,7 +1665,15 @@ impl Browser {
             .channels
             .get(&id)
             .is_none_or(|c| c.outstanding >= MAX_RESOURCES_PER_RENDERER);
-        let target = self.allowed_url(id, url, false);
+        let directive = match kind {
+            ResourceKind::Stylesheet => Directive::StyleSrc,
+            ResourceKind::Image => Directive::ImgSrc,
+            ResourceKind::Font => Directive::FontSrc,
+            ResourceKind::Script | ResourceKind::ModuleScript => Directive::ScriptSrc,
+        };
+        let target = self
+            .allowed_url(id, url, false)
+            .filter(|t| self.csp_allows(id, directive, t));
         let Some(target) = target.filter(|_| !over) else {
             self.send_renderer(
                 id,
@@ -1711,6 +1724,21 @@ impl Browser {
             initiator_site: Some(site),
             credentials,
         }));
+    }
+
+    /// Whether the Content Security Policy of renderer `id`'s document allows a load of
+    /// `url` governed by `directive` (SEC).
+    pub(super) fn csp_allows(&self, id: RendererId, directive: Directive, url: &str) -> bool {
+        let Some(c) = self.channels.get(&id) else {
+            return false;
+        };
+        if c.csp.is_empty() {
+            return true;
+        }
+        match (Url::parse(url), Url::parse(&c.doc_url)) {
+            (Ok(u), Ok(d)) => c.csp.allows_url(directive, &u, &d, false),
+            _ => false,
+        }
     }
 
     fn new_net_request(&mut self, purpose: NetPurpose) -> ReqId {
@@ -1869,7 +1897,14 @@ impl Browser {
                         if (200..300).contains(&status) && (attachment || !renderable(&mime)) {
                             return self.document_to_download(ti, req, &meta, disposition);
                         }
-                        self.start_document(ti, req, meta);
+                        let csp: Vec<&str> = headers
+                            .as_slice()
+                            .iter()
+                            .filter(|(k, _)| k.as_str().eq_ignore_ascii_case("content-security-policy"))
+                            .map(|(_, v)| v.as_str())
+                            .collect();
+                        let csp = csp.join(",");
+                        self.start_document(ti, req, meta, csp);
                     }
                     NetPurpose::Resource { .. } => {
                         let mut fetch = false;
@@ -2341,7 +2376,7 @@ impl Browser {
     }
 
     /// Response headers of a document arrived: hand the navigation to the tab's renderer.
-    fn start_document(&mut self, ti: usize, req: ReqId, meta: ResponseMeta) {
+    fn start_document(&mut self, ti: usize, req: ReqId, meta: ResponseMeta, csp: String) {
         let current = self.tabs[ti]
             .loading
             .as_ref()
@@ -2383,12 +2418,19 @@ impl Browser {
         let body = BodyId(c.next_body);
         c.next_body = c.next_body.wrapping_add(1).max(1);
         c.doc_url = meta.url.as_str().to_owned();
+        c.csp = PolicySet::parse([csp.as_str()]);
         if let Some(p) = self.tabs[ti].loading.as_mut() {
             p.nav = Some(nav);
             p.renderer_body = Some(body);
         }
         let url = meta.url.as_str().to_owned();
         self.send_renderer(rid, ToRenderer::Navigate { nav, meta, body });
+        if !csp.trim().is_empty() {
+            self.send_renderer(
+                rid,
+                ToRenderer::ContentSecurityPolicy(BoundedString::truncated(&csp)),
+            );
+        }
         let cookies = self.net.get_mut(&req).and_then(|r| r.script_cookies.take());
         self.send_document_state(rid, ti, &url, cookies);
     }

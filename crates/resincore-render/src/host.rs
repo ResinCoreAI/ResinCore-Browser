@@ -40,6 +40,7 @@ use resincore_ipc::types::{
     ReqId, ResourceKind, ShmId, TileId, WheelMode,
 };
 use resincore_url::Url;
+use resincore_url::csp::PolicySet;
 use resincore_webapi::{
     ConsoleLevel, DocumentInfo, EventTarget, FetchRequest, NavigatorInfo, ReadyState, StorageChange,
 };
@@ -689,6 +690,11 @@ impl RendererHost {
                     js.set_history_length(n);
                 }
             }
+            ToRenderer::ContentSecurityPolicy(text) => {
+                if let Some(js) = self.newest_loop() {
+                    js.set_csp(PolicySet::parse([text.as_str()]));
+                }
+            }
             ToRenderer::Resize { width, height, .. } => {
                 let vp = Viewport::new(width, height);
                 if vp != self.viewport {
@@ -1196,6 +1202,7 @@ impl RendererHost {
         let src = n.attr(atoms::SRC).map(str::to_owned);
         let is_async = n.attr(atoms::ASYNC).is_some();
         let defer = n.attr(atoms::DEFER).is_some();
+        let nonce = n.attr(atoms::NONCE).map(str::to_owned);
         let mut inline = String::new();
         if src.is_none() {
             for c in n.children() {
@@ -1210,6 +1217,15 @@ impl RendererHost {
             Some(ScriptKind::Module) => true,
             Some(ScriptKind::Classic) => false,
         };
+        // CSP: an inline script runs only with a matching nonce or hash, or
+        // `'unsafe-inline'` (SEC; external ones are checked by the browser).
+        if src.is_none() && !l.js.js.csp().allows_inline_script(nonce.as_deref(), &inline) {
+            l.js.js.log(
+                ConsoleLevel::Error,
+                "Refused to execute an inline script because it violates the Content Security                  Policy",
+            );
+            return;
+        }
         // A module script is deferred unless `async` (HTML §4.12.1.1); an inline one waits
         // for its turn like an external one that already arrived.
         if module && src.is_none() {
