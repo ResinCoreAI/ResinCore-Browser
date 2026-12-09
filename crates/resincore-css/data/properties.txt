@@ -128,6 +128,8 @@ longhand border-bottom-left-radius  no  tokens
 # Modern CSS (modern-css design §6): text
 longhand text-transform        yes kw
 longhand letter-spacing        yes len
+# CSS Text 4 §6.2: `text-wrap-style` (`text-wrap` is its shorthand here)
+longhand text-wrap-style       yes kw
 # Modern CSS (modern-css design §7): transforms
 longhand transform             no  tokens
 longhand translate             no  tokens
@@ -203,6 +205,7 @@ shorthand border-radius border-top-left-radius border-top-right-radius border-bo
 shorthand animation     animation-name animation-duration animation-timing-function animation-delay animation-iteration-count animation-direction animation-fill-mode animation-play-state
 shorthand transition    transition-property transition-duration transition-timing-function transition-delay
 shorthand columns       column-width column-count
+shorthand text-wrap     text-wrap-style
 
 alias word-wrap overflow-wrap
 alias grid-row-gap row-gap

@@ -237,6 +237,20 @@ pub enum TextTransform {
     Capitalize,
 }
 
+/// `text-wrap-style` (CSS Text 4 §6.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum TextWrapStyle {
+    /// `auto`: greedy line breaking.
+    #[default]
+    Auto,
+    /// `balance`: lines of about equal length (short blocks only).
+    Balance,
+    /// `stable`: like `auto` (no reflow on edit to avoid).
+    Stable,
+    /// `pretty`: avoid a last line of a single short word.
+    Pretty,
+}
+
 /// `white-space`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum WhiteSpace {
@@ -966,6 +980,8 @@ pub struct ComputedStyle {
     pub transforms: [crate::transform::Transform; 4],
     /// `text-transform` (inherited).
     pub text_transform: TextTransform,
+    /// `text-wrap-style` (inherited).
+    pub text_wrap_style: TextWrapStyle,
     /// `letter-spacing` in 1/64 px (`normal` = 0; inherited).
     pub letter_spacing: i32,
 
@@ -1082,6 +1098,7 @@ impl ComputedStyle {
             box_shadow: crate::decor::no_shadows(),
             border_radius: [[Length::Px(0); 2]; 4],
             text_transform: TextTransform::None,
+            text_wrap_style: TextWrapStyle::Auto,
             letter_spacing: 0,
             motion: None,
             svg: crate::svgpaint::SvgStyle::default(),
@@ -1111,6 +1128,7 @@ impl ComputedStyle {
         self.text_indent = parent.text_indent;
         self.white_space = parent.white_space;
         self.text_transform = parent.text_transform;
+        self.text_wrap_style = parent.text_wrap_style;
         self.letter_spacing = parent.letter_spacing;
         self.word_break = parent.word_break;
         self.overflow_wrap = parent.overflow_wrap;

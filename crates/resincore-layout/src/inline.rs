@@ -15,9 +15,40 @@ use crate::fragment::Decoration;
 use crate::geom::{add, sub};
 use crate::measure::{edges, glyph_range, text_width};
 use crate::style::{
-    LayoutStyle, LineHeight, OverflowWrap, TextAlign, VerticalAlign, Visibility, WhiteSpace,
+    LayoutStyle, LineHeight, OverflowWrap, TextAlign, TextWrapStyle, VerticalAlign, Visibility,
+    WhiteSpace,
 };
 use crate::text::{FontMetrics, GlyphRun};
+
+/// Most lines `text-wrap: balance` balances (CSS Text 4 §6.2 lets the UA limit the work);
+/// longer blocks wrap greedily.
+pub(crate) const BALANCE_MAX_LINES: usize = 6;
+
+/// Longest paragraph text (bytes) `text-wrap: balance` / `pretty` consider: each try of a
+/// width breaks the paragraph again (`pretty` bisects the width twice).
+const WRAP_STYLE_MAX_TEXT: usize = 4096;
+
+/// Most break chunks of a paragraph `text-wrap: balance` balances.
+const BALANCE_MAX_CHUNKS: usize = 512;
+
+/// How a paragraph with `text-wrap: balance` / `pretty` is broken ([`Engine::wrap_plan`]).
+enum WrapPlan {
+    /// Greedy breaking with lines at most this wide.
+    Width(i32),
+    /// Line ends (all but the last line's).
+    Breaks(Vec<Pos>),
+}
+
+/// What the greedy breaker makes of a paragraph at one line width ([`Engine::trial_lines`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Trial {
+    /// Line boxes.
+    lines: usize,
+    /// A break chunk wider than its line was placed anyway (the width is too narrow).
+    overflow: bool,
+    /// Chunks with content (words) on the last line.
+    last_words: usize,
+}
 
 /// Reusable buffers of the line builder.
 #[derive(Default)]
@@ -312,6 +343,259 @@ impl Engine<'_> {
         None
     }
 
+    /// Break the paragraph greedily with every line `w` wide (the first `w - indent`), as
+    /// [`Engine::layout_lines`] does without floats, and count the lines; `None` past
+    /// `max_lines` lines.
+    fn trial_lines(
+        &mut self,
+        ifc: &Ifc,
+        cb_w: i32,
+        w: i32,
+        indent: i32,
+        max_lines: usize,
+    ) -> Option<Trial> {
+        let n = ifc.items.len();
+        let mut pos = Pos { item: 0, off: 0 };
+        let mut t = Trial {
+            lines: 0,
+            overflow: false,
+            last_words: 0,
+        };
+        let mut first = true;
+        let mut guard = 0usize;
+        let max_iter = n.saturating_mul(4) + ifc.text.len().saturating_mul(2) + 64;
+        while pos.item < n {
+            let avail = if first { sub(w, indent) } else { w };
+            let start = pos;
+            let mut lw = 0i32;
+            let mut ltrail = 0i32;
+            let mut lcontent = false;
+            let mut words = 0usize;
+            while pos.item < n {
+                guard += 1;
+                if guard > max_iter {
+                    return None;
+                }
+                let chunk = self.scan_chunk(ifc, cb_w, pos, lcontent);
+                if chunk.end == pos {
+                    pos.item += 1;
+                    pos.off = ifc
+                        .items
+                        .get(pos.item)
+                        .map_or(ifc.text.len() as u32, |i| i.start);
+                    continue;
+                }
+                let new_w = add(lw, chunk.w);
+                let new_trail = if chunk.content {
+                    chunk.trail
+                } else {
+                    add(ltrail, chunk.trail)
+                };
+                let fits = sub(new_w, new_trail) <= avail;
+                if !fits && lcontent {
+                    break;
+                }
+                if !fits && chunk.content {
+                    t.overflow = true;
+                }
+                lw = new_w;
+                ltrail = new_trail;
+                lcontent |= chunk.content;
+                words += usize::from(chunk.content);
+                pos = chunk.end;
+                if chunk.forced {
+                    break;
+                }
+            }
+            t.lines += 1;
+            t.last_words = words;
+            first = false;
+            if t.lines > max_lines {
+                return None;
+            }
+            if pos == start {
+                break;
+            }
+        }
+        Some(t)
+    }
+
+    /// How `text-wrap: balance` / `pretty` breaks the paragraph of frame `fi` (CSS Text 4
+    /// §6.2), or `None` for greedy breaking at the full width. Both keep to paragraphs no
+    /// float narrows, without forced breaks, whose words all fit the full width.
+    ///
+    /// `balance` ([`Engine::balance_breaks`]): for 2 to [`BALANCE_MAX_LINES`] lines, the
+    /// breaks that keep the line count of greedy breaking and make the lines as even as
+    /// possible. `pretty`: when the last line holds a single word, the widest line width
+    /// that brings a second word down to it and keeps the line count.
+    fn wrap_plan(
+        &mut self,
+        fi: usize,
+        ifc: &Ifc,
+        style: TextWrapStyle,
+        indent: i32,
+        strut_h: i32,
+    ) -> Option<WrapPlan> {
+        if style == TextWrapStyle::Auto || ifc.text.len() > WRAP_STYLE_MAX_TEXT {
+            return None;
+        }
+        let full = self.frames[fi].w;
+        if full <= 0
+            || ifc
+                .items
+                .iter()
+                .any(|it| matches!(it.kind, ItemKind::Float(_) | ItemKind::Break))
+            || self.line_band(fi, 0, strut_h.saturating_mul(BALANCE_MAX_LINES as i32)) != (0, full)
+        {
+            return None;
+        }
+        let max_lines = match style {
+            TextWrapStyle::Balance => BALANCE_MAX_LINES,
+            _ => usize::MAX,
+        };
+        let at_full = self.trial_lines(ifc, full, full, indent, max_lines)?;
+        if at_full.lines < 2 || at_full.overflow {
+            return None;
+        }
+        if style == TextWrapStyle::Balance {
+            return self
+                .balance_breaks(ifc, full, indent, at_full.lines)
+                .map(WrapPlan::Breaks);
+        }
+        // `pretty`: only an orphan (a last line of one word) is worth a change.
+        if at_full.last_words != 1 {
+            return None;
+        }
+        let same = |t: Option<Trial>| t.filter(|t| t.lines == at_full.lines && !t.overflow);
+        // Narrowest width with the same line count: `hi` keeps it, `lo` does not.
+        let (mut lo, mut hi) = (0i32, full);
+        while sub(hi, lo) > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if same(self.trial_lines(ifc, full, mid, indent, at_full.lines)).is_some() {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        let narrow = same(self.trial_lines(ifc, full, hi, indent, at_full.lines))?;
+        if narrow.last_words < 2 {
+            return None;
+        }
+        // Widest width that still has two words on the last line: `lo` has, `hi` has not.
+        let (mut lo, mut hi) = (hi, full);
+        while sub(hi, lo) > 1 {
+            let mid = lo + (hi - lo) / 2;
+            match same(self.trial_lines(ifc, full, mid, indent, at_full.lines)) {
+                Some(t) if t.last_words >= 2 => lo = mid,
+                _ => hi = mid,
+            }
+        }
+        Some(WrapPlan::Width(lo))
+    }
+
+    /// Breaks of a balanced paragraph of `lines` lines (`text-wrap: balance`): the line
+    /// ends (all but the last) that minimize the sum of the squared differences between
+    /// each line's width and the mean line width, every line fitting `full` (the first
+    /// `full - indent`). Of equally good breaks the earliest wins (a shorter line first),
+    /// as in browsers. `None` if the paragraph has too many break chunks.
+    fn balance_breaks(
+        &mut self,
+        ifc: &Ifc,
+        full: i32,
+        indent: i32,
+        lines: usize,
+    ) -> Option<Vec<Pos>> {
+        // The paragraph as one line of break chunks, with their ends.
+        let n = ifc.items.len();
+        let mut chunks: Vec<Chunk> = Vec::new();
+        let mut pos = Pos { item: 0, off: 0 };
+        let mut lcontent = false;
+        while pos.item < n {
+            if chunks.len() >= BALANCE_MAX_CHUNKS {
+                return None;
+            }
+            let c = self.scan_chunk(ifc, full, pos, lcontent);
+            if c.end == pos || c.forced {
+                return None;
+            }
+            lcontent |= c.content;
+            pos = c.end;
+            chunks.push(c);
+        }
+        let m = chunks.len();
+        // A line may start at 0 or before a chunk with content.
+        let starts = |j: usize| j == 0 || (j < m && chunks[j].content);
+        // Width of the line made of all chunks (trailing white space hangs).
+        let total = {
+            let (mut w, mut trail) = (0i32, 0i32);
+            for c in &chunks {
+                w = add(w, c.w);
+                trail = if c.content {
+                    c.trail
+                } else {
+                    add(trail, c.trail)
+                };
+            }
+            sub(w, trail)
+        };
+        let mean = i128::from(total) / lines as i128;
+        const INF: i128 = i128::MAX;
+        // best[k][i]: least cost of chunks `0..i` in `k` lines; prev[k][i]: start of line k.
+        let mut best = vec![vec![INF; m + 1]; lines + 1];
+        let mut prev = vec![vec![0usize; m + 1]; lines + 1];
+        best[0][0] = 0;
+        for k in 1..=lines {
+            let avail = if k == 1 { sub(full, indent) } else { full };
+            for i in 1..=m {
+                if i < m && !starts(i) {
+                    continue;
+                }
+                // Lines `j..i` for j going down: the width grows, the white space after the
+                // last chunk with content hangs.
+                let (mut w, mut trail, mut settled) = (0i32, 0i32, false);
+                for j in (0..i).rev() {
+                    let c = &chunks[j];
+                    w = add(w, c.w);
+                    if !settled {
+                        trail = add(trail, c.trail);
+                        settled = c.content;
+                    }
+                    let lw = sub(w, trail);
+                    if lw > avail {
+                        if settled {
+                            break;
+                        }
+                        continue;
+                    }
+                    if best[k - 1][j] == INF || !starts(j) {
+                        continue;
+                    }
+                    let d = i128::from(lw) - mean;
+                    let cost = best[k - 1][j].saturating_add(d * d);
+                    // `<=`: of equal costs the earliest start (j goes down) wins.
+                    if cost <= best[k][i] {
+                        best[k][i] = cost;
+                        prev[k][i] = j;
+                    }
+                }
+            }
+        }
+        if best[lines][m] == INF {
+            return None;
+        }
+        let mut ends = vec![Pos { item: 0, off: 0 }; lines - 1];
+        let mut i = m;
+        for k in (1..=lines).rev() {
+            let j = prev[k][i];
+            if k > 1 {
+                // Line k starts at chunk j, so line k - 1 ends where chunk j - 1 ends.
+                ends[k - 2] = chunks[j - 1].end;
+            }
+            i = j;
+        }
+        Some(ends)
+    }
+
     /// Lay out the lines of the IFC of frame `fi`; sets the frame's cursor to the content
     /// height.
     pub(crate) fn layout_lines(&mut self, fi: usize) {
@@ -326,6 +610,13 @@ impl Engine<'_> {
         let (st_top, st_bot) = line_extent(&cs, &cm);
         let strut_h = add(st_top, st_bot).max(1);
         let indent = cs.text_indent.resolve_or_zero(f.w);
+        let plan = self.wrap_plan(fi, ifc, cs.text_wrap_style, indent, strut_h);
+        let (wrap_w, line_ends) = match plan {
+            Some(WrapPlan::Width(w)) => (Some(w), Vec::new()),
+            Some(WrapPlan::Breaks(b)) => (None, b),
+            None => (None, Vec::new()),
+        };
+        let mut line_no = 0usize;
         let n = ifc.items.len();
         self.scratch.open.clear();
         self.scratch.float_done.clear();
@@ -356,6 +647,10 @@ impl Engine<'_> {
                 if pos.item >= n {
                     break;
                 }
+                // A planned line end (`text-wrap: balance`).
+                if lcontent && line_ends.get(line_no) == Some(&pos) {
+                    break;
+                }
                 let chunk = self.scan_chunk(ifc, f.w, pos, lcontent);
                 if chunk.end == pos {
                     // No progress possible (defensive): skip one item.
@@ -372,7 +667,11 @@ impl Engine<'_> {
                 } else {
                     add(ltrail, chunk.trail)
                 };
-                let fits = sub(new_w, new_trail) <= avail;
+                let fit_avail = match wrap_w {
+                    Some(ww) => avail.min(sub(ww, ind)),
+                    None => avail,
+                };
+                let fits = sub(new_w, new_trail) <= fit_avail;
                 if !fits && lcontent {
                     break;
                 }
@@ -433,6 +732,7 @@ impl Engine<'_> {
             }
             let last = pos.item >= n;
             let h = self.emit_line(fi, ifc, start, pos, y, line_left, avail, last, forced);
+            line_no += 1;
             if h > 0 || forced {
                 first = false;
             }

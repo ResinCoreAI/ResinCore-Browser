@@ -65,9 +65,18 @@ pub struct Styles {
     /// Elements with `animation-*`/`transition-*` values, in document order, with the
     /// computed keyframes of their animations (css-animations design §2).
     motion: Vec<(NodeId, Option<crate::anim::ElementKeyframes>)>,
+    /// Computed with [`StyleOptions::presentational_hints`] on.
+    hints: bool,
 }
 
 impl Styles {
+    /// The styles were computed with [`StyleOptions::presentational_hints`] on: the `width`
+    /// and `height` attributes of replaced elements are already in their computed `width`,
+    /// `height` and `aspect-ratio` (and an author `height: auto` has overridden them).
+    pub fn presentational_hints(&self) -> bool {
+        self.hints
+    }
+
     /// The computed style of an element, or of a text node (its parent element's style).
     pub fn get(&self, node: NodeId) -> Option<&ComputedStyle> {
         self.style(self.style_id(node)?)
@@ -309,8 +318,12 @@ impl StyleEngine {
         doc: &Document,
         state: Option<&ElementState>,
     ) -> Styles {
+        let hints = self.options.presentational_hints;
         let mut pass = Pass::new(self, doc, state);
-        let mut styles = Styles::default();
+        let mut styles = Styles {
+            hints,
+            ..Styles::default()
+        };
         // Stack of (node, parent style, parent custom properties).
         let initial = Arc::new(ComputedStyle::initial());
         let empty_env = Arc::new(CustomEnv::default());
@@ -1162,6 +1175,7 @@ pub(crate) fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId)
         P::TextDecorationLine => dst.text_decoration_line = src.text_decoration_line,
         P::WhiteSpace => dst.white_space = src.white_space,
         P::TextTransform => dst.text_transform = src.text_transform,
+        P::TextWrapStyle => dst.text_wrap_style = src.text_wrap_style,
         P::LetterSpacing => dst.letter_spacing = src.letter_spacing,
         P::WordBreak => dst.word_break = src.word_break,
         P::OverflowWrap => dst.overflow_wrap = src.overflow_wrap,
@@ -1771,6 +1785,16 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
                     Kw::Lowercase => TextTransform::Lowercase,
                     Kw::Capitalize => TextTransform::Capitalize,
                     _ => TextTransform::None,
+                };
+            }
+        }
+        P::TextWrapStyle => {
+            if let Some(k) = kw {
+                s.text_wrap_style = match k {
+                    Kw::Balance => TextWrapStyle::Balance,
+                    Kw::Stable => TextWrapStyle::Stable,
+                    Kw::Pretty => TextWrapStyle::Pretty,
+                    _ => TextWrapStyle::Auto,
                 };
             }
         }

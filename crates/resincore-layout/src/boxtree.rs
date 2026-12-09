@@ -838,21 +838,26 @@ impl Builder<'_> {
             if let Some(c) = self.replaced.replaced(node.id()) {
                 self.st.replaced.insert(bx, c);
             }
-            // A percentage is no pixel size (the presentational hint maps it to CSS). On
-            // `<svg>` only a number or a `px` length is one (`1em` is not 1 px).
+            // A percentage is no pixel size (the presentational hint maps it to CSS). With
+            // the hints on, the styles carry an HTML element's attributes (`width`, `height`,
+            // `aspect-ratio: auto w / h`) and an author `height: auto` overrides them, so
+            // they are not read here. On `<svg>` (no hints) only a number or a `px` length
+            // is one (`1em` is not 1 px).
             let svg = is_svg_root(node);
-            let px_attr = |v: &str| {
-                if svg {
-                    return svg_px(v);
-                }
-                (!v.trim_end().ends_with('%'))
-                    .then(|| parse_int(v))
-                    .flatten()
-            };
-            let w = node.attr(atoms::WIDTH).and_then(px_attr);
-            let h = node.attr(atoms::HEIGHT).and_then(px_attr);
-            let px = |v: i32| v.clamp(0, MAX_COORD / PX) * PX;
-            self.st.boxes[bx as usize].attr_size = (w.map(px), h.map(px));
+            if svg || !self.src.maps_size_attributes() {
+                let px_attr = |v: &str| {
+                    if svg {
+                        return svg_px(v);
+                    }
+                    (!v.trim_end().ends_with('%'))
+                        .then(|| parse_int(v))
+                        .flatten()
+                };
+                let w = node.attr(atoms::WIDTH).and_then(px_attr);
+                let h = node.attr(atoms::HEIGHT).and_then(px_attr);
+                let px = |v: i32| v.clamp(0, MAX_COORD / PX) * PX;
+                self.st.boxes[bx as usize].attr_size = (w.map(px), h.map(px));
+            }
             if let Some(alt) = node.attr(atoms::ALT).filter(|a| !a.is_empty()) {
                 self.add_text(alt, style_idx, None)?;
             }
