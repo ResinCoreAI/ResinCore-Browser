@@ -19,72 +19,8 @@ use crate::{ErrorKind, ParseLimits, SyntaxError};
 /// Errors are boxed so that `Result`s on the recursive path stay pointer-sized.
 pub(crate) type PResult<T> = Result<T, Box<SyntaxError>>;
 
-/// Names interned first, at fixed indices, so the parser compares integers.
-const KEYWORDS: [&str; 59] = [
-    "break",
-    "case",
-    "catch",
-    "class",
-    "const",
-    "continue",
-    "debugger",
-    "default",
-    "delete",
-    "do",
-    "else",
-    "enum",
-    "export",
-    "extends",
-    "false",
-    "finally",
-    "for",
-    "function",
-    "if",
-    "import",
-    "in",
-    "instanceof",
-    "new",
-    "null",
-    "return",
-    "super",
-    "switch",
-    "this",
-    "throw",
-    "true",
-    "try",
-    "typeof",
-    "var",
-    "void",
-    "while",
-    "with",
-    // 36..: strict-mode reserved words (except `await`).
-    "yield",
-    "await",
-    "let",
-    "static",
-    "implements",
-    "interface",
-    "package",
-    "private",
-    "protected",
-    "public",
-    // 46..: contextual names.
-    "async",
-    "of",
-    "get",
-    "set",
-    "target",
-    "meta",
-    "as",
-    "from",
-    "eval",
-    "arguments",
-    "constructor",
-    "prototype",
-    "__proto__",
-];
-
-/// Indices into [`KEYWORDS`].
+/// Indices of the names every interner has (`crate::ast::KEYWORDS`), so the parser
+/// compares integers.
 #[allow(dead_code)]
 pub(crate) mod kw {
     use crate::ast::Name;
@@ -233,6 +169,9 @@ pub(crate) struct Parser<'s> {
     bin_stack: Vec<(NodeId, expr::BinOp, u8, u32)>,
     unary_stack: Vec<(expr::Prefix, u32)>,
     privates: Vec<PrivScope>,
+    /// Re-parse: functions whose bodies to skip, and the start of the function re-parsed.
+    skip: &'s [SkipFn],
+    skip_root: u32,
 }
 
 /// Parse direct-eval code: strictness and `new.target`/`super` come from the calling code.
@@ -272,10 +211,21 @@ pub(crate) enum FnSyntax {
     StaticBlock,
 }
 
+/// A function of an already-parsed source whose body a re-parse skips: the body ends at
+/// byte `end` and the node gets `flags`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SkipFn {
+    pub(crate) start: u32,
+    pub(crate) end: u32,
+    pub(crate) flags: u16,
+}
+
 /// Parse the one function of already-checked source `src` that starts at byte `start`
 /// (lazy compilation). The context is permissive (strictness comes from `flags`; `super`,
 /// `new.target` and any private name are allowed): every early error was reported when the
-/// whole source was parsed. Spans are offsets into `src`.
+/// whole source was parsed. Spans are offsets into `src`. The bodies of nested functions
+/// listed in `skip` (sorted by start) are not parsed: their nodes have parameters, an
+/// empty body and the listed flags.
 pub(crate) fn parse_function_at(
     src: &str,
     limits: &ParseLimits,
@@ -283,6 +233,7 @@ pub(crate) fn parse_function_at(
     start: u32,
     flags: u16,
     syntax: FnSyntax,
+    skip: &[SkipFn],
 ) -> Result<(Ast, NodeId), SyntaxError> {
     let ctx = Ctx {
         strict: flags & crate::ast::FnFlags::STRICT != 0,
@@ -300,6 +251,8 @@ pub(crate) fn parse_function_at(
         return Err(SyntaxError::new(src, ErrorKind::Syntax, "bad function", at));
     }
     let mut p = new_parser(src, limits, module, ctx);
+    p.skip = skip;
+    p.skip_root = start;
     p.lx.reset(at as usize);
     let f = p
         .next()
@@ -343,10 +296,7 @@ fn parse_with(src: &str, limits: &ParseLimits, module: bool, ctx: Ctx) -> Result
 }
 
 fn new_parser<'s>(src: &'s str, limits: &ParseLimits, module: bool, ctx: Ctx) -> Parser<'s> {
-    let mut lx = Lexer::new(src, limits, module);
-    for k in KEYWORDS {
-        lx.names.intern(k);
-    }
+    let lx = Lexer::new(src, limits, module);
     let dummy = Token {
         kind: Tok::Eof,
         start: 0,
@@ -382,10 +332,33 @@ fn new_parser<'s>(src: &'s str, limits: &ParseLimits, module: bool, ctx: Ctx) ->
         bin_stack: Vec::new(),
         unary_stack: Vec::new(),
         privates: Vec::new(),
+        skip: &[],
+        skip_root: u32::MAX,
     }
 }
 
 impl<'s> Parser<'s> {
+    /// The body of the function starting at `start` is to be skipped (re-parse).
+    fn skipped(&self, start: u32) -> Option<SkipFn> {
+        if self.skip.is_empty() || start == self.skip_root {
+            return None;
+        }
+        let i = self.skip.binary_search_by_key(&start, |s| s.start).ok()?;
+        self.skip.get(i).copied()
+    }
+
+    /// Continue after a skipped function body ending at `end`.
+    fn skip_to(&mut self, end: u32) -> PResult<()> {
+        if end as usize > self.src.len() || end < self.tok.start {
+            return self.err("bad function", self.tok.start);
+        }
+        self.peeked = None;
+        self.lx.reset(end as usize);
+        self.next()?;
+        self.prev_end = end;
+        Ok(())
+    }
+
     // ----- tokens -----
 
     fn next(&mut self) -> PResult<()> {

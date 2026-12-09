@@ -489,6 +489,12 @@ impl Runtime {
         }
     }
 
+    /// Compile nested function bodies lazily (the default) or eagerly (measurements).
+    #[doc(hidden)]
+    pub fn set_lazy_compilation(&mut self, on: bool) {
+        self.lazy_compile = on;
+    }
+
     /// Compile every lazily compiled function body that has not run yet (measurements,
     /// tests); returns how many were compiled.
     #[doc(hidden)]

@@ -114,6 +114,24 @@ fn measure_one_mib_bundle() {
     assert!(parsed.is_ok());
     drop(parsed);
     for round in 0..3 {
+        // Eager compilation, for comparison on the same machine state.
+        let mut rt = Runtime::new(RuntimeLimits::default());
+        rt.set_lazy_compilation(false);
+        let t = Instant::now();
+        let _ = eval(&mut rt, &src);
+        let eager_ms = t.elapsed().as_secs_f64() * 1e3;
+        let eager_heap = rt.heap_bytes();
+        let mut rt = Runtime::new(RuntimeLimits::default());
+        rt.set_lazy_compilation(false);
+        let t = Instant::now();
+        let _ = eval(&mut rt, &kept);
+        let eager_kept_ms = t.elapsed().as_secs_f64() * 1e3;
+        rt.collect_garbage();
+        eprintln!(
+            "round {round}: eager: eval_script {eager_ms:.1} ms, heap {eager_heap} bytes; \
+             kept: {eager_kept_ms:.1} ms, heap after collection {} bytes",
+            rt.heap_bytes()
+        );
         let mut rt = Runtime::new(RuntimeLimits::default());
         let before = rt.heap_bytes();
         let t = Instant::now();

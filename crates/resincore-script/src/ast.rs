@@ -803,29 +803,174 @@ pub enum NodeKind {
 }
 
 /// Interned names: identifier names, BigInt digits, template raw strings, regex sources.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Interner {
     map: HashMap<Box<str>, u32>,
     list: Vec<Box<str>>,
 }
 
+/// Names every interner has at fixed indices (the parser's keywords, `parser::kw`).
+pub(crate) const KEYWORDS: [&str; 59] = [
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "debugger",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "enum",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "function",
+    "if",
+    "import",
+    "in",
+    "instanceof",
+    "new",
+    "null",
+    "return",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "var",
+    "void",
+    "while",
+    "with",
+    "yield",
+    "await",
+    "let",
+    "static",
+    "implements",
+    "interface",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "async",
+    "of",
+    "get",
+    "set",
+    "target",
+    "meta",
+    "as",
+    "from",
+    "eval",
+    "arguments",
+    "constructor",
+    "prototype",
+    "__proto__",
+];
+
+/// Index of `s` in [`KEYWORDS`].
+fn keyword_index(s: &str) -> Option<u32> {
+    Some(match s {
+        "break" => 0,
+        "case" => 1,
+        "catch" => 2,
+        "class" => 3,
+        "const" => 4,
+        "continue" => 5,
+        "debugger" => 6,
+        "default" => 7,
+        "delete" => 8,
+        "do" => 9,
+        "else" => 10,
+        "enum" => 11,
+        "export" => 12,
+        "extends" => 13,
+        "false" => 14,
+        "finally" => 15,
+        "for" => 16,
+        "function" => 17,
+        "if" => 18,
+        "import" => 19,
+        "in" => 20,
+        "instanceof" => 21,
+        "new" => 22,
+        "null" => 23,
+        "return" => 24,
+        "super" => 25,
+        "switch" => 26,
+        "this" => 27,
+        "throw" => 28,
+        "true" => 29,
+        "try" => 30,
+        "typeof" => 31,
+        "var" => 32,
+        "void" => 33,
+        "while" => 34,
+        "with" => 35,
+        "yield" => 36,
+        "await" => 37,
+        "let" => 38,
+        "static" => 39,
+        "implements" => 40,
+        "interface" => 41,
+        "package" => 42,
+        "private" => 43,
+        "protected" => 44,
+        "public" => 45,
+        "async" => 46,
+        "of" => 47,
+        "get" => 48,
+        "set" => 49,
+        "target" => 50,
+        "meta" => 51,
+        "as" => 52,
+        "from" => 53,
+        "eval" => 54,
+        "arguments" => 55,
+        "constructor" => 56,
+        "prototype" => 57,
+        "__proto__" => 58,
+        _ => return None,
+    })
+}
+
+const N_KEYWORDS: u32 = KEYWORDS.len() as u32;
+
 impl Interner {
     pub(crate) fn intern(&mut self, s: &str) -> Name {
-        if let Some(&n) = self.map.get(s) {
-            return Name(n);
+        if let Some(n) = self.lookup(s) {
+            return n;
         }
-        let n = self.list.len() as u32;
+        let n = N_KEYWORDS + self.list.len() as u32;
         self.list.push(s.into());
         self.map.insert(s.into(), n);
         Name(n)
     }
 
     pub(crate) fn lookup(&self, s: &str) -> Option<Name> {
+        if let Some(i) = keyword_index(s) {
+            return Some(Name(i));
+        }
         self.map.get(s).map(|&n| Name(n))
     }
 
+    /// Every interned name other than the keywords.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (Name, &str)> {
+        self.list
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (Name(N_KEYWORDS + i as u32), &**s))
+    }
+
     pub(crate) fn get(&self, n: Name) -> &str {
-        self.list.get(n.0 as usize).map(|s| &**s).unwrap_or("")
+        match n.0.checked_sub(N_KEYWORDS) {
+            None => KEYWORDS.get(n.0 as usize).copied().unwrap_or(""),
+            Some(i) => self.list.get(i as usize).map(|s| &**s).unwrap_or(""),
+        }
     }
 }
 

@@ -75,7 +75,6 @@ pub(crate) fn compile_module(
         module,
         lazy,
         script: None,
-        ids: super::lazy::IdMap::default(),
     };
     info.desc = u.module_top_level();
     info.nslots = u.scope(0).nslots;

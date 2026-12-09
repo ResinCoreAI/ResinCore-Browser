@@ -222,19 +222,39 @@ struct Builder<'a> {
     root: Option<NodeId>,
 }
 
+/// Storage of one scope of a lazily compiled function as the whole-script analysis
+/// decided it: its slot bindings (name, kind, slot, `args_init`) and whether it has an
+/// environment.
+pub(crate) struct FixedScope {
+    pub(crate) has_env: bool,
+    pub(crate) slots: Vec<(BName, BKind, u16, bool)>,
+}
+
+/// What the whole-script analysis decided about a lazily compiled function: facts that
+/// depend on its nested functions, whose bodies a re-parse skips.
+pub(crate) struct Fixed {
+    pub(crate) tainted: bool,
+    pub(crate) uses_args: bool,
+    pub(crate) mapped_args: bool,
+    /// Its own scopes, in creation order.
+    pub(crate) scopes: Vec<FixedScope>,
+}
+
 /// Analyse function `f` of a re-parsed `ast` alone (lazy compilation, phase-4 design
 /// §5.3). `scopes`/`funcs` are its enclosing scopes and their functions as the analysis of
 /// the whole script left them (only bindings that are environment slots; parents point to
 /// earlier entries); `at` is the scope `f` is in. The function gets function id
-/// `funcs.len()` and its scopes ids from `scopes.len()`, in the order the whole-script
-/// analysis created them.
+/// `funcs.len()` and its scopes ids from `scopes.len()`. Nested functions are opaque (only
+/// a declaration's binding is seen): which bindings live in slots, and the other facts
+/// nested code decides, come from `fixed`. `None` when `fixed` does not fit the function.
 pub(crate) fn analyze_function(
     ast: &Ast,
     f: NodeId,
     scopes: Vec<Scope>,
     funcs: Vec<FuncInfo>,
     at: ScopeId,
-) -> Analysis {
+    fixed: Fixed,
+) -> Option<Analysis> {
     let func = scopes.get(at as usize).map_or(0, |s| s.func);
     let (frozen_scopes, frozen_funcs) = (scopes.len(), funcs.len());
     let mut b = Builder {
@@ -263,7 +283,48 @@ pub(crate) fn analyze_function(
     };
     b.run();
     b.finish();
-    b.a
+    let mut a = b.a;
+    let own = a.scopes.get_mut(frozen_scopes..)?;
+    if own.len() != fixed.scopes.len() {
+        return None;
+    }
+    let fi = a.funcs.get_mut(frozen_funcs)?;
+    fi.tainted = fixed.tainted;
+    fi.uses_args = fixed.uses_args;
+    fi.mapped_args = fixed.mapped_args;
+    let tainted = fixed.tainted;
+    for (sc, fx) in own.iter_mut().zip(fixed.scopes) {
+        for b in &mut sc.bindings {
+            b.captured = false;
+        }
+        for &(name, kind, slot, args_init) in &fx.slots {
+            let i = match sc.find(name) {
+                Some(i) => i as usize,
+                None => {
+                    // A pseudo-binding nested code made (`this`, `arguments`, …).
+                    sc.bindings.push(Binding {
+                        name,
+                        kind,
+                        captured: false,
+                        slot: 0,
+                        reg: None,
+                        param: None,
+                        decl_end: 0,
+                        args_init: false,
+                    });
+                    sc.bindings.len() - 1
+                }
+            };
+            let b = sc.bindings.get_mut(i)?;
+            b.captured = true;
+            b.slot = slot;
+            b.args_init |= args_init;
+        }
+        sc.nslots = fx.slots.len() as u16;
+        sc.has_env = fx.has_env;
+        sc.materialized = tainted || sc.kind == SKind::Module;
+    }
+    Some(a)
 }
 
 pub(crate) fn analyze(ast: &Ast, mode: Mode) -> Analysis {
@@ -760,6 +821,10 @@ impl Builder<'_> {
                     name,
                 });
             }
+        }
+        if self.root.is_some_and(|r| r != n) {
+            // Lazy compilation: a nested function stays a stub.
+            return;
         }
         let arrow = f.flags.contains(FnFlags::ARROW);
         let parent = self.func;

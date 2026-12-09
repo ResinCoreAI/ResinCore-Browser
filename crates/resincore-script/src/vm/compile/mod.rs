@@ -158,8 +158,6 @@ pub(crate) struct Unit<'a> {
     lazy: bool,
     /// The scope table stubs of this script share (made with the first stub).
     script: Option<Rc<lazy::LazyScript>>,
-    /// Scope and function ids of this compilation in the script's scope table.
-    ids: lazy::IdMap,
 }
 
 /// Parse and compile `src`.
@@ -230,7 +228,6 @@ pub(crate) fn compile_ast(
         module,
         lazy,
         script: None,
-        ids: lazy::IdMap::default(),
     };
     if let Mode::Eval { ctx, .. } = mode {
         u.fs.eval_ctx = ctx;
@@ -456,16 +453,15 @@ impl Unit<'_> {
             return i;
         }
         let mut slots = Vec::new();
-        let bindings: Vec<(BName, BKind, bool)> = self
+        let mut bindings: Vec<(BName, BKind, u16)> = self
             .scope(s)
             .bindings
             .iter()
-            .map(|b| (b.name, b.kind, b.captured))
+            .filter(|b| b.captured)
+            .map(|b| (b.name, b.kind, b.slot))
             .collect();
-        for (name, kind, captured) in bindings {
-            if !captured {
-                continue;
-            }
+        bindings.sort_by_key(|b| b.2);
+        for (name, kind, _) in bindings {
             let text = match name {
                 BName::Id(n) => self.ast.name(n).to_string(),
                 BName::This => "this".to_string(),
@@ -824,7 +820,18 @@ impl Unit<'_> {
         };
         let length = param_length(self.ast, &f);
         let span = self.ast.node(node).span;
-        let Some(&fid) = self.an.func_of.get(&node) else {
+        // The function: in this analysis (eager), or in the script's scope table (lazy; a
+        // re-parsed function's nested functions are not in its analysis).
+        let target = if self.lazy {
+            let script = self.lazy_script();
+            script
+                .table
+                .func_at(span.start)
+                .map(|g| (NONE, Some((script, g))))
+        } else {
+            self.an.func_of.get(&node).map(|&fid| (fid, None))
+        };
+        let Some((fid, table)) = target else {
             let c = self.stub_code(CodeKind::Unsupported, name_v, length);
             self.set_source(c, span.start, span.end);
             return c;
@@ -832,7 +839,10 @@ impl Unit<'_> {
         if !self.descend() {
             return self.stub_code(CodeKind::Unsupported, name_v, length);
         }
-        let fi_strict = self.an.funcs.get(fid as usize).is_some_and(|fi| fi.strict);
+        let fi_strict = match &table {
+            Some((script, g)) => script.table.func_strict(*g),
+            None => self.an.funcs.get(fid as usize).is_some_and(|fi| fi.strict),
+        };
         let strict = fi_strict || matches!(kind_override, Some(k) if k.is_class());
         let kind = kind_override.unwrap_or(if f.flags.contains(FnFlags::ARROW) {
             CodeKind::Arrow
@@ -842,7 +852,12 @@ impl Unit<'_> {
             CodeKind::Normal
         });
         if kind == CodeKind::ClassDerived {
-            self.derived.insert(fid);
+            match &table {
+                Some((script, g)) => script.table.set_derived(*g),
+                None => {
+                    self.derived.insert(fid);
+                }
+            }
         }
         let flavor = match (
             f.flags.contains(FnFlags::ASYNC),
@@ -865,24 +880,18 @@ impl Unit<'_> {
             eval_ctx |= scope::EVAL_NO_ARGUMENTS;
         }
         let source = Some((self.source.clone(), span.start, span.end));
-        let code = if self.lazy {
+        let code = if let Some((script, func)) = table {
             // A stub that compiles its body on first use (`lazy::ensure_compiled`).
-            let script = self.lazy_script();
-            let func = self.ids.func(fid);
-            if kind == CodeKind::ClassDerived {
-                script.table.set_derived(func);
-            }
-            let own = self.an.funcs.get(fid as usize).map_or(0, |fi| fi.scope);
             let lazy = lazy::LazyFn {
-                script,
                 start: span.start,
                 end: span.end,
                 syntax: lazy::syntax_of(self.ast, node, f.flags),
                 flags: f.flags.0,
-                scope: self.ids.scope(own),
+                scope: script.table.func_scope(func),
                 func,
                 depth: self.depth,
                 body_hint: self.body_hint.take().map(Vec::into_boxed_slice),
+                script,
             };
             {
                 let mut code = empty_code(kind, name_v, length, self.module);
@@ -1098,10 +1107,29 @@ impl Unit<'_> {
         }
     }
 
+    /// Binding indices of scope `s` in emission order: slot bindings by slot, then
+    /// register bindings. (A lazily compiled function's analysis may hold its bindings in
+    /// another order than the whole-script one; this order is the same for both.)
+    fn binding_order(&self, s: ScopeId) -> Vec<usize> {
+        let b = &self.scope(s).bindings;
+        let mut slots: Vec<(u16, usize)> = b
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.captured)
+            .map(|(i, b)| (b.slot, i))
+            .collect();
+        slots.sort_unstable();
+        let regs = b
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| !b.captured)
+            .map(|(i, _)| i);
+        slots.into_iter().map(|(_, i)| i).chain(regs).collect()
+    }
+
     /// Initialise `this`, `new.target`, `arguments` and function-name pseudo-bindings.
     fn init_pseudo(&mut self, s: ScopeId, derived: bool) {
-        let n = self.scope(s).bindings.len();
-        for i in 0..n {
+        for i in self.binding_order(s) {
             let (kind, args_init) = {
                 let b = &self.scope(s).bindings[i];
                 (b.kind, b.args_init)
@@ -1144,10 +1172,9 @@ impl Unit<'_> {
 
     /// `var` bindings in environment slots start as `undefined` (slots start empty).
     fn init_vars(&mut self, s: ScopeId) {
-        let n = self.scope(s).bindings.len();
         let m = self.mark();
         let mut t = None;
-        for i in 0..n {
+        for i in self.binding_order(s) {
             let (kind, captured, args_init) = {
                 let b = &self.scope(s).bindings[i];
                 (b.kind, b.captured, b.args_init)

@@ -250,7 +250,14 @@ impl Parser<'_> {
         }
         self.ctx.gen_params = false;
         self.ctx.async_params = false;
-        let (body, became) = self.parse_function_body(simple)?;
+        let skip = self.skipped(start);
+        let (body, became) = match skip {
+            Some(sk) => {
+                self.skip_to(sk.end)?;
+                (self.ast.push_list(&[]), false)
+            }
+            None => self.parse_function_body(simple)?,
+        };
         let strict = self.ctx.strict;
         self.check_params(&names, became, !strict && simple && !method)?;
         if let (true, Some(id)) = (became, id) {
@@ -269,6 +276,9 @@ impl Parser<'_> {
         }
         if simple {
             f |= FnFlags::SIMPLE_PARAMS;
+        }
+        if let Some(sk) = skip {
+            f = sk.flags;
         }
         Ok(self.node(
             NodeKind::Function(Function {
@@ -402,7 +412,11 @@ impl Parser<'_> {
         if is_async {
             flags |= FnFlags::ASYNC;
         }
-        let (body, became) = if self.at(Tok::LBrace) {
+        let skip = self.skipped(start);
+        let (body, became) = if let Some(sk) = skip {
+            self.skip_to(sk.end)?;
+            (self.ast.push_list(&[]), false)
+        } else if self.at(Tok::LBrace) {
             let saved_in = self.no_in;
             self.no_in = false;
             let r = self.parse_function_body(simple)?;
@@ -425,6 +439,9 @@ impl Parser<'_> {
         }
         if simple {
             flags |= FnFlags::SIMPLE_PARAMS;
+        }
+        if let Some(sk) = skip {
+            flags = sk.flags;
         }
         Ok(self.node(
             NodeKind::Function(Function {
