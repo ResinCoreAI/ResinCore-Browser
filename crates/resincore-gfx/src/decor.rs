@@ -279,9 +279,18 @@ pub(crate) fn fill_gradient(
     rounded_contour(rect, &fit_radii(rect, radii), false, lines);
     let [a, b, c, d] = g.geom.map(i64::from);
     let (ox, oy) = (i64::from(rect.x), i64::from(rect.y));
+    let [tx, ty, tw, th] = g.tile.map(i64::from);
+    // A point of a tiled gradient in the tile that `geom` describes.
+    let wrap = |v: i64, t0: i64, period: i64| {
+        if period > 0 {
+            t0 + (v - t0).rem_euclid(period)
+        } else {
+            v
+        }
+    };
     // Position (1/65536 of the line or ray) of the pixel center (px, py) in 1/64 px.
     let t_at = |px: i64, py: i64| -> i64 {
-        let (x, y) = (px - ox, py - oy);
+        let (x, y) = (wrap(px - ox, tx, tw), wrap(py - oy, ty, th));
         if g.radial {
             if c <= 0 || d <= 0 {
                 return i64::MAX / 4;
@@ -534,6 +543,7 @@ mod tests {
                 (0, Rgba::new(255, 0, 0, 255)),
                 (65536, Rgba::new(0, 0, 255, 255)),
             ],
+            tile: [0; 4],
         };
         let clip = IRect {
             x0: 0,

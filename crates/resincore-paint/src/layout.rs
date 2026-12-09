@@ -62,6 +62,10 @@ impl LayoutTree {
             border_widths: s.used_border(),
             border_colors: s.border_color.map(c),
             border_solid: s.border_style.map(|b| b == BorderStyle::Solid),
+            padding: s.padding.map(|l| match l {
+                resincore_layout::Length::Px(v) | resincore_layout::Length::Calc(v, 0) => v.max(0),
+                _ => 0,
+            }),
             visible: s.visibility == Visibility::Visible,
             decor: self.tree.decor(id).cloned(),
         })

@@ -10,7 +10,9 @@ use resincore_layout::adapters::{CssStyles, ShapeCache, TextShaper};
 use resincore_layout::{
     FragmentKind, FragmentTree, LayoutInput, LayoutLimits, LayoutState, ListStyleType, PX, Shaper,
 };
-use resincore_paint::{LayoutTree, PaintLimits, PaintParams, build_display_list_params};
+use resincore_paint::{
+    CanvasBackground, LayoutTree, PaintLimits, PaintParams, build_display_list_params,
+};
 use resincore_text::{FontSet, Script};
 
 use crate::fonts::{FontGlyphs, embedded_fonts};
@@ -497,23 +499,73 @@ impl Page {
                 _ => None,
             }
         };
-        let Some(root) = t.fragments.get(t.root as usize) else {
+        let Some((html, body)) = self.root_and_body() else {
             return CANVAS_BACKGROUND;
         };
-        let html = root.children.start;
-        if root.children.is_empty() {
-            return CANVAS_BACKGROUND;
-        }
         if let Some(c) = bg(html) {
             return over_white(c);
         }
+        body.and_then(bg).map_or(CANVAS_BACKGROUND, over_white)
+    }
+
+    /// The fragments of the root element and of `<body>` (the root's first box child).
+    fn root_and_body(&self) -> Option<(u32, Option<u32>)> {
+        let t = self.tree.tree();
+        let root = t.fragments.get(t.root as usize)?;
+        if root.children.is_empty() {
+            return None;
+        }
+        let html = root.children.start;
         let body = t
             .fragments
             .get(html as usize)
             .map(|h| h.children.clone())
             .unwrap_or(0..0)
-            .find(|&i| matches!(t.fragments[i as usize].kind, FragmentKind::Box { .. }));
-        body.and_then(bg).map_or(CANVAS_BACKGROUND, over_white)
+            .find(|&i| {
+                t.fragments
+                    .get(i as usize)
+                    .is_some_and(|f| matches!(f.kind, FragmentKind::Box { .. }))
+            });
+        Some((html, body))
+    }
+
+    /// The background that propagates to the canvas (CSS Backgrounds 3 §2.11.2): the root
+    /// element's when it has one, else `<body>`'s. Its layers cover the whole canvas: the
+    /// viewport and the document, whichever is larger.
+    fn canvas_layers(&self) -> Option<CanvasBackground> {
+        let t = self.tree.tree();
+        let (html, body) = self.root_and_body()?;
+        let has_background = |i: u32| -> bool {
+            let Some(FragmentKind::Box { style, .. }) =
+                t.fragments.get(i as usize).map(|f| &f.kind)
+            else {
+                return false;
+            };
+            let color = t.style(*style).is_some_and(|s| s.background_color.a > 0);
+            let images = t
+                .decor(*style)
+                .is_some_and(|d| d.images.iter().any(Option::is_some));
+            color || images
+        };
+        let from = if has_background(html) {
+            html
+        } else {
+            body.filter(|&b| has_background(b))?
+        };
+        let right = match t.fragments.get(html as usize).map(|f| &f.kind) {
+            Some(FragmentKind::Box { border_box, .. }) => {
+                border_box.x.saturating_add(border_box.width)
+            }
+            _ => 0,
+        };
+        let px = |v: u32| i32::try_from(i64::from(v) * i64::from(PX)).unwrap_or(i32::MAX);
+        let width = px(self.viewport.width).max(right);
+        let height = px(self.viewport.height).max(t.content_height);
+        Some(CanvasBackground {
+            root: html,
+            from,
+            area: resincore_paint::Rect::new(0, 0, width.max(0), height.max(0)),
+        })
     }
 
     /// The display list of the page scrolled to `scroll_y` px, with document row `scroll_y`
@@ -526,6 +578,7 @@ impl Page {
             shift,
             scroll_y: scroll_y.clamp(0, i32::MAX / PX) * PX,
             viewport: Some((px(self.viewport.width), px(self.viewport.height))),
+            canvas: self.canvas_layers(),
         };
         // Paint order, scroll containers, fixed / sticky boxes and images (WP-L1).
         let images = crate::replaced::FragmentImages {

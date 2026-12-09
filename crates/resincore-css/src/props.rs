@@ -501,6 +501,8 @@ pub(crate) fn parse_longhand(
         | P::BackgroundPosition
         | P::BackgroundSize
         | P::BackgroundRepeat
+        | P::BackgroundOrigin
+        | P::BackgroundClip
         | P::BoxShadow
         | P::BorderTopLeftRadius
         | P::BorderTopRightRadius
@@ -538,12 +540,14 @@ fn grid_len_check(items: &[Item], k: usize) -> Option<crate::values::Length> {
     }
 }
 
-/// Which background longhand `p` is (one of the three placement longhands).
+/// Which background longhand `p` is (one of the placement longhands).
 pub(crate) fn bg_longhand(p: PropId) -> crate::decor::BgLonghand {
     use crate::decor::BgLonghand;
     match p {
         PropId::BackgroundPosition => BgLonghand::Position,
         PropId::BackgroundSize => BgLonghand::Size,
+        PropId::BackgroundOrigin => BgLonghand::Origin,
+        PropId::BackgroundClip => BgLonghand::Clip,
         _ => BgLonghand::Repeat,
     }
 }
@@ -561,7 +565,11 @@ fn valid_decor(p: PropId, items: &[Item], s: usize, e: usize) -> bool {
         P::BackgroundImage => {
             decor::parse_images(items, s, e, false, &grid_len_check, &color_check).is_some()
         }
-        P::BackgroundPosition | P::BackgroundSize | P::BackgroundRepeat => {
+        P::BackgroundPosition
+        | P::BackgroundSize
+        | P::BackgroundRepeat
+        | P::BackgroundOrigin
+        | P::BackgroundClip => {
             decor::parse_bg_longhand(bg_longhand(p), items, s, e, &grid_len_check).is_some()
         }
         P::BoxShadow => decor::parse_shadows(
@@ -727,6 +735,8 @@ fn longhand_component(
         | P::BackgroundPosition
         | P::BackgroundSize
         | P::BackgroundRepeat
+        | P::BackgroundOrigin
+        | P::BackgroundClip
         | P::BoxShadow
         | P::BorderTopLeftRadius
         | P::BorderTopRightRadius
@@ -1435,12 +1445,15 @@ pub(crate) fn parse_shorthand(
                 P::BackgroundImage,
                 Value::Tokens(data.push_items(items, s, e)),
             ));
-            // The layers carry their own position, size and repeat (parsed with the images);
-            // the longhands are reset so an earlier longhand does not override them.
+            // The layers carry their own position, size, repeat, origin and clip (parsed with
+            // the images); the longhands are reset so an earlier longhand does not override
+            // them.
             for p in [
                 P::BackgroundPosition,
                 P::BackgroundSize,
                 P::BackgroundRepeat,
+                P::BackgroundOrigin,
+                P::BackgroundClip,
             ] {
                 out.push((p, init));
             }

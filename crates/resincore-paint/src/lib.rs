@@ -21,7 +21,7 @@ mod list;
 mod types;
 
 pub use build::{
-    MAX_FRAGMENTS, PaintParams, build_display_list, build_display_list_params,
+    CanvasBackground, MAX_FRAGMENTS, PaintParams, build_display_list, build_display_list_params,
     build_display_list_with,
 };
 pub use fragment::{

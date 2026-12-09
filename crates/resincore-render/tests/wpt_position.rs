@@ -16,10 +16,7 @@ use resincore_gfx::Canvas;
 use resincore_render::{LoadOptions, Page, ResourceLoader, Viewport};
 
 /// Tests that are vendored and run but fail, with the reason.
-const KNOWN_FAILURES: &[(&str, &str)] = &[(
-    "css/css-position/sticky/position-sticky-stacking-context-002.html",
-    "needs `linear-gradient` backgrounds (phase 3 paints background colours only)",
-)];
+const KNOWN_FAILURES: &[(&str, &str)] = &[];
 
 /// Vendored tests that are not run, with the reason (none: the selection rule already left out
 /// what ResinCore cannot run).

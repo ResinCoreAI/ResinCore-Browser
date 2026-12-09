@@ -139,6 +139,7 @@ pub(crate) fn gradient(g: &Gradient, w: i32, h: i32, ox: i32, oy: i32) -> Option
             dir,
             stops: list,
             repeating,
+            ..
         } => {
             // Direction vector (any length) and the gradient line length.
             let (dx, dy) = match *dir {
@@ -173,6 +174,7 @@ pub(crate) fn gradient(g: &Gradient, w: i32, h: i32, ox: i32, oy: i32) -> Option
                 ],
                 repeating: *repeating,
                 stops: stops(list, len),
+                tile: [0; 4],
             })
         }
         Gradient::Radial {
@@ -181,6 +183,7 @@ pub(crate) fn gradient(g: &Gradient, w: i32, h: i32, ox: i32, oy: i32) -> Option
             at,
             stops: list,
             repeating,
+            ..
         } => {
             let cx = resolve(at[0], w64);
             let cy = resolve(at[1], h64);
@@ -223,6 +226,7 @@ pub(crate) fn gradient(g: &Gradient, w: i32, h: i32, ox: i32, oy: i32) -> Option
                 geom: [clamp32(ox + cx), clamp32(oy + cy), clamp32(rx), clamp32(ry)],
                 repeating: *repeating,
                 stops: stops(list, rx),
+                tile: [0; 4],
             })
         }
     }
@@ -265,10 +269,18 @@ pub(crate) fn shadow(s: &Shadow, bb: &Rect, r: &[i32; 8], pb: &Rect, pr: &[i32; 
 /// Most tiles one background layer draws.
 pub(crate) const MAX_TILES: usize = 4096;
 
+/// `l` resolved against `basis` (1/64 px); `None` for `auto`.
+fn resolve_auto(l: Length, basis: i64) -> Option<i64> {
+    match l {
+        Length::Auto => None,
+        _ => Some(resolve(l, basis)),
+    }
+}
+
 /// Where the tiles of background image `bg` (natural size `natural` in CSS px) go: their
-/// destination rectangles (1/64 px), covering `area` (the border box, where backgrounds are
-/// clipped) from the positioning area `pad`. Empty when nothing is drawn or more than
-/// [`MAX_TILES`] tiles would be needed (then only the anchored tile is drawn).
+/// destination rectangles (1/64 px), covering the painting area `area` from the positioning
+/// area `pad`. Empty when nothing is drawn or more than [`MAX_TILES`] tiles would be needed
+/// (then only the anchored tile is drawn).
 pub(crate) fn background_tiles(
     bg: &resincore_css::decor::BgImage,
     natural: (u32, u32),
@@ -276,26 +288,20 @@ pub(crate) fn background_tiles(
     area: &Rect,
 ) -> Vec<Rect> {
     use resincore_css::decor::{BgSize, Repeat};
+    let place = &bg.place;
     let (nw, nh) = (i64::from(natural.0) * 64, i64::from(natural.1) * 64);
     if nw <= 0 || nh <= 0 {
         return Vec::new();
     }
     let (pw, ph) = (i64::from(pad.width.max(0)), i64::from(pad.height.max(0)));
-    let res = |l: Length, basis: i64| -> Option<i64> {
-        match l {
-            Length::Auto => None,
-            Length::Px(v) => Some(i64::from(v)),
-            Length::Percent(p) => Some(basis * i64::from(p) / (100 * 64)),
-            Length::Calc(px, p) => Some(i64::from(px) + basis * i64::from(p) / (100 * 64)),
-        }
-    };
-    let (tw, th) = match bg.size {
+    let res = resolve_auto;
+    let (tw, th) = match place.size {
         BgSize::Cover | BgSize::Contain => {
             if pw == 0 || ph == 0 {
                 return Vec::new();
             }
             // Compare pw/nw with ph/nh without division.
-            let width_led = (pw * nh >= ph * nw) == matches!(bg.size, BgSize::Cover);
+            let width_led = (pw * nh >= ph * nw) == matches!(place.size, BgSize::Cover);
             if width_led {
                 (pw, nh * pw / nw)
             } else {
@@ -312,8 +318,8 @@ pub(crate) fn background_tiles(
     if tw <= 0 || th <= 0 {
         return Vec::new();
     }
-    let x0 = i64::from(pad.x) + res(bg.position[0], pw - tw).unwrap_or(0);
-    let y0 = i64::from(pad.y) + res(bg.position[1], ph - th).unwrap_or(0);
+    let x0 = i64::from(pad.x) + res(place.position[0], pw - tw).unwrap_or(0);
+    let y0 = i64::from(pad.y) + res(place.position[1], ph - th).unwrap_or(0);
     let axis = |start: i64, tile: i64, lo: i64, hi: i64, rep: Repeat| -> Vec<i64> {
         match rep {
             Repeat::NoRepeat => vec![start],
@@ -333,8 +339,8 @@ pub(crate) fn background_tiles(
     };
     let (ax0, ay0) = (i64::from(area.x), i64::from(area.y));
     let (ax1, ay1) = (ax0 + i64::from(area.width), ay0 + i64::from(area.height));
-    let xs = axis(x0, tw, ax0, ax1, bg.repeat[0]);
-    let ys = axis(y0, th, ay0, ay1, bg.repeat[1]);
+    let xs = axis(x0, tw, ax0, ax1, place.repeat[0]);
+    let ys = axis(y0, th, ay0, ay1, place.repeat[1]);
     if xs.len().saturating_mul(ys.len()) > MAX_TILES {
         return Vec::new();
     }
@@ -348,6 +354,217 @@ pub(crate) fn background_tiles(
         }
     }
     out
+}
+
+/// Most solid bands one gradient layer becomes before it is drawn as one tiled gradient.
+const MAX_BANDS: usize = 16384;
+
+/// `v` (1/64 px) rounded to a whole pixel.
+fn round_px(v: i64) -> i64 {
+    (v + 32).div_euclid(64) * 64
+}
+
+/// The items of gradient layer `g` (a linear or radial gradient), positioned in `origin`
+/// (the `background-origin` box) and painted in `clip` (the `background-clip` box, corner
+/// radii `radii`), all 1/64 px; pushed onto `out`.
+///
+/// A gradient has no natural size: an `auto` size is the positioning area's. A tile that
+/// repeats along an axis is sized and placed in whole pixels along it, so the tiles do not
+/// drift and a hard 1px stop covers exactly one pixel, as in Chrome.
+///
+/// A linear gradient along an axis whose tile is only solid bands (`linear-gradient(red 1px,
+/// transparent 1px)`, the lines of a grid) becomes one rectangle fill per band and tile row
+/// or column, each spanning the whole area across the gradient; anything else is one
+/// [`Item::Gradient`] whose rasterization wraps every pixel into the anchored tile.
+pub(crate) fn gradient_layer(
+    g: &Gradient,
+    origin: &Rect,
+    clip: &Rect,
+    radii: &[i32; 8],
+    out: &mut Vec<Item>,
+) {
+    use resincore_css::decor::{BgSize, Repeat};
+    let place = g.place();
+    let (ow, oh) = (
+        i64::from(origin.width.max(0)),
+        i64::from(origin.height.max(0)),
+    );
+    let (mut tw, mut th) = match place.size {
+        BgSize::Cover | BgSize::Contain => (ow, oh),
+        BgSize::Explicit(w, h) => (
+            resolve_auto(w, ow).unwrap_or(ow),
+            resolve_auto(h, oh).unwrap_or(oh),
+        ),
+    };
+    if tw <= 0 || th <= 0 || clip.is_empty() {
+        return;
+    }
+    let (cx0, cy0) = (i64::from(clip.x), i64::from(clip.y));
+    let (cx1, cy1) = (cx0 + i64::from(clip.width), cy0 + i64::from(clip.height));
+    let rep = place.repeat.map(|r| r == Repeat::Repeat);
+    let mut x0 = i64::from(origin.x) + resolve(place.position[0], ow - tw);
+    let mut y0 = i64::from(origin.y) + resolve(place.position[1], oh - th);
+    // Tiles that actually repeat inside the painting area: whole pixels.
+    let repeats_x = rep[0] && (x0 > cx0 || x0 + tw < cx1);
+    let repeats_y = rep[1] && (y0 > cy0 || y0 + th < cy1);
+    if repeats_x {
+        tw = round_px(tw).max(64);
+        x0 = round_px(x0);
+    }
+    if repeats_y {
+        th = round_px(th).max(64);
+        y0 = round_px(y0);
+    }
+    // The painting area: the clip box, only the anchored tile along an axis that does not
+    // repeat.
+    let (mut ax0, mut ay0, mut ax1, mut ay1) = (cx0, cy0, cx1, cy1);
+    if !rep[0] {
+        ax0 = ax0.max(x0);
+        ax1 = ax1.min(x0 + tw);
+    }
+    if !rep[1] {
+        ay0 = ay0.max(y0);
+        ay1 = ay1.min(y0 + th);
+    }
+    if ax0 >= ax1 || ay0 >= ay1 {
+        return;
+    }
+    let whole = (ax0, ay0, ax1, ay1) == (cx0, cy0, cx1, cy1);
+    let radii = if whole { *radii } else { [0; 8] };
+    let area = Rect::from_edges(ax0, ay0, ax1, ay1);
+    let (tw32, th32) = (clamp32(tw), clamp32(th));
+    let Some(mut paint) = gradient(g, tw32, th32, 0, 0) else {
+        return;
+    };
+    if radii.iter().all(|&r| r == 0) && solid_bands(&paint, (x0, y0, tw, th), &area, out) {
+        return;
+    }
+    let (ox, oy) = (x0 - i64::from(area.x), y0 - i64::from(area.y));
+    let (ox, oy) = (clamp32(ox), clamp32(oy));
+    let [a, b, c, d] = paint.geom;
+    paint.geom = if paint.radial {
+        [a.saturating_add(ox), b.saturating_add(oy), c, d]
+    } else {
+        [
+            a.saturating_add(ox),
+            b.saturating_add(oy),
+            c.saturating_add(ox),
+            d.saturating_add(oy),
+        ]
+    };
+    paint.tile = [
+        ox,
+        oy,
+        if repeats_x { tw32 } else { 0 },
+        if repeats_y { th32 } else { 0 },
+    ];
+    out.push(Item::Gradient {
+        rect: area,
+        radii,
+        gradient: Box::new(paint),
+    });
+}
+
+/// The fills of linear gradient `p` (geometry of one `tile` = x, y, width, height) over
+/// `area` when it runs along an axis and is made of solid bands only; `false` (nothing
+/// pushed) otherwise.
+fn solid_bands(
+    p: &GradientPaint,
+    tile: (i64, i64, i64, i64),
+    area: &Rect,
+    out: &mut Vec<Item>,
+) -> bool {
+    let (x0, y0, tw, th) = tile;
+    if p.radial || p.repeating || p.stops.is_empty() {
+        return false;
+    }
+    let [sx, sy, ex, ey] = p.geom.map(i64::from);
+    // Along x (the color depends on x only) or y.
+    let (along_x, start, end, t0, len) = if sy == ey && sx != ex {
+        (true, sx, ex, x0, tw)
+    } else if sx == ex && sy != ey {
+        (false, sy, ey, y0, th)
+    } else {
+        return false;
+    };
+    // Solid runs [a, b) in 1/65536 of the line, with their color.
+    let mut runs: Vec<(i64, i64, Rgba)> = Vec::new();
+    let stops = &p.stops;
+    let first = stops[0];
+    let last = stops[stops.len() - 1];
+    runs.push((i64::MIN / 4, i64::from(first.0), first.1));
+    for w in stops.windows(2) {
+        let ((pa, ca), (pb, cb)) = (w[0], w[1]);
+        if pb <= pa {
+            continue;
+        }
+        if ca != cb && !(ca.a == 0 && cb.a == 0) {
+            return false;
+        }
+        runs.push((i64::from(pa), i64::from(pb), ca));
+    }
+    runs.push((i64::from(last.0), i64::MAX / 4, last.1));
+    // Into tile coordinates (1/64 px from the tile's start), clipped to the tile.
+    let span = end - start;
+    let at = |t: i64| -> i64 {
+        let t = t.clamp(-(1 << 40), 1 << 40);
+        (start + (i128::from(t) * i128::from(span) / 65536) as i64).clamp(0, len)
+    };
+    let mut bands: Vec<(i64, i64, Rgba)> = Vec::new();
+    for (a, b, c) in runs {
+        if c.a == 0 {
+            continue;
+        }
+        let (pa, pb) = (at(a), at(b));
+        let (lo, hi) = (pa.min(pb), pa.max(pb));
+        if lo >= hi {
+            continue;
+        }
+        // Whole pixels unless that loses the band (a hairline stays antialiased).
+        let (rl, rh) = (round_px(lo), round_px(hi));
+        bands.push(if rl < rh { (rl, rh, c) } else { (lo, hi, c) });
+    }
+    let (lo, hi) = if along_x {
+        (i64::from(area.x), i64::from(area.x) + i64::from(area.width))
+    } else {
+        (
+            i64::from(area.y),
+            i64::from(area.y) + i64::from(area.height),
+        )
+    };
+    // Tiles along the axis that touch the area (the area already is the anchored tile when
+    // the layer does not repeat along it).
+    let first_tile = t0 + (lo - t0).div_euclid(len) * len;
+    let n = (hi - first_tile + len - 1) / len;
+    if n <= 0 || (n as usize).saturating_mul(bands.len()) > MAX_BANDS {
+        return n <= 0;
+    }
+    for k in 0..n {
+        let s = first_tile + k * len;
+        for &(a, b, c) in &bands {
+            let (a, b) = ((s + a).max(lo), (s + b).min(hi));
+            if a >= b {
+                continue;
+            }
+            let rect = if along_x {
+                Rect::from_edges(
+                    a,
+                    i64::from(area.y),
+                    b,
+                    i64::from(area.y) + i64::from(area.height),
+                )
+            } else {
+                Rect::from_edges(
+                    i64::from(area.x),
+                    a,
+                    i64::from(area.x) + i64::from(area.width),
+                    b,
+                )
+            };
+            out.push(Item::FillRect { rect, color: c });
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -366,10 +583,12 @@ mod tests {
             at: [Length::Percent(i32::MAX), Length::Calc(i32::MIN, i32::MIN)],
             stops: vec![stop; 2].into(),
             repeating: true,
+            place: Default::default(),
         };
         assert!(gradient(&g, i32::MAX, i32::MAX, i32::MIN, i32::MAX).is_some());
         let d = BoxDecor {
             images: vec![Some(g)].into(),
+            color_clip: resincore_css::decor::BgBox::Border,
             shadows: Vec::new().into(),
             radii: [[Length::Percent(i32::MAX), Length::Calc(i32::MAX, i32::MAX)]; 4],
         };
@@ -425,6 +644,7 @@ mod tests {
             ]
             .into(),
             repeating: false,
+            place: Default::default(),
         };
         let p = gradient(&g, 6400, 3200, 0, 0).unwrap();
         assert_eq!(p.geom, [3200, 0, 3200, 3200]);

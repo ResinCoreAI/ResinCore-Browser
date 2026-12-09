@@ -926,6 +926,9 @@ pub struct ComputedStyle {
     /// `background-image` layers, top first (`None` = `none`, an image or an unsupported
     /// gradient), colors computed.
     pub background_image: Arc<[Option<crate::decor::Gradient>]>,
+    /// `background-clip` of the final layer, which clips `background-color` too (the layers
+    /// keep their own in [`Self::background_image`]).
+    pub background_clip: crate::decor::BgBox,
     /// `box-shadow`, first on top.
     pub box_shadow: Arc<[crate::decor::Shadow]>,
     /// `border-*-radius` (top-left, top-right, bottom-right, bottom-left), horizontal and
@@ -1038,6 +1041,7 @@ impl ComputedStyle {
             justify_items: AlignItems::Normal,
             justify_self: None,
             background_image: crate::decor::no_images(),
+            background_clip: crate::decor::BgBox::Border,
             box_shadow: crate::decor::no_shadows(),
             border_radius: [[Length::Px(0); 2]; 4],
             text_transform: TextTransform::None,

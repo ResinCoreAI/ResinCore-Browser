@@ -1178,14 +1178,26 @@ pub(crate) fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId)
         P::JustifyItems => dst.justify_items = src.justify_items,
         P::JustifySelf => dst.justify_self = src.justify_self,
         P::BackgroundImage => dst.background_image = src.background_image.clone(),
-        // Kept inside the `url()` layers of `background-image`: copied layer by layer.
-        P::BackgroundPosition | P::BackgroundSize | P::BackgroundRepeat => {
-            let geometry = crate::decor::url_layer_geometry(&src.background_image);
+        // Kept inside the layers of `background-image`: copied layer by layer.
+        P::BackgroundPosition
+        | P::BackgroundSize
+        | P::BackgroundRepeat
+        | P::BackgroundOrigin
+        | P::BackgroundClip => {
+            let geometry = crate::decor::layer_places(&src.background_image);
             let which = crate::props::bg_longhand(p);
             if let Some(layers) =
                 crate::decor::apply_bg_longhand(&dst.background_image, which, &geometry)
             {
                 dst.background_image = layers;
+            }
+            // Like the layers, a source without layers or clip (the initial value, which the
+            // `background` shorthand resets the longhand to) keeps the clip the shorthand set.
+            if p == P::BackgroundClip
+                && (!src.background_image.is_empty()
+                    || src.background_clip != crate::decor::BgBox::Border)
+            {
+                dst.background_clip = src.background_clip;
             }
         }
         P::BoxShadow => dst.box_shadow = src.box_shadow.clone(),
@@ -1267,11 +1279,21 @@ fn apply_decor(
                 } else {
                     Arc::from(list)
                 };
+                s.background_clip = decor::final_layer_clip(t, 0, t.len());
             }
         }
-        P::BackgroundPosition | P::BackgroundSize | P::BackgroundRepeat => {
+        P::BackgroundPosition
+        | P::BackgroundSize
+        | P::BackgroundRepeat
+        | P::BackgroundOrigin
+        | P::BackgroundClip => {
             let which = crate::props::bg_longhand(p);
             if let Some(values) = decor::parse_bg_longhand(which, t, 0, t.len(), &len) {
+                if which == decor::BgLonghand::Clip {
+                    // The final layer's (a `none` image is a layer too).
+                    let n = s.background_image.len().max(1);
+                    s.background_clip = values[(n - 1) % values.len()].clip;
+                }
                 if let Some(layers) = decor::apply_bg_longhand(&s.background_image, which, &values)
                 {
                     s.background_image = layers;
@@ -2047,6 +2069,8 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
         | P::BackgroundPosition
         | P::BackgroundSize
         | P::BackgroundRepeat
+        | P::BackgroundOrigin
+        | P::BackgroundClip
         | P::BoxShadow
         | P::BorderTopLeftRadius
         | P::BorderTopRightRadius
@@ -2410,6 +2434,7 @@ mod tests {
                 dir: LinearDir::Angle(0),
                 stops,
                 repeating: false,
+                place: BgPlace::default(),
             })]);
             parent.box_shadow = Arc::from(vec![Shadow {
                 offset: [1, 2],
@@ -2441,11 +2466,15 @@ mod tests {
         child.inherit_from(&parent);
         let init = ComputedStyle::initial();
         for p in ALL_PROPS {
-            // Not fields of their own: they live in the `url()` layers of
-            // `background-image` (checked by `background_placement_inherits` instead).
+            // Not fields of their own: they live in the layers of `background-image`
+            // (checked by `background_placement_inherits` instead).
             if matches!(
                 p,
-                PropId::BackgroundPosition | PropId::BackgroundSize | PropId::BackgroundRepeat
+                PropId::BackgroundPosition
+                    | PropId::BackgroundSize
+                    | PropId::BackgroundRepeat
+                    | PropId::BackgroundOrigin
+                    | PropId::BackgroundClip
             ) {
                 continue;
             }
@@ -2460,13 +2489,14 @@ mod tests {
 
     #[test]
     fn background_placement_inherits() {
-        use crate::decor::{BgImage, BgSize, Gradient, Repeat};
+        use crate::decor::{BgImage, BgPlace, BgSize, Gradient};
         let layer = |size| {
             Some(Gradient::Image(Arc::new(BgImage {
                 url: "a.png".into(),
-                position: [Length::Px(0); 2],
-                size,
-                repeat: [Repeat::Repeat; 2],
+                place: BgPlace {
+                    size,
+                    ..BgPlace::default()
+                },
             })))
         };
         let mut src = ComputedStyle::initial();

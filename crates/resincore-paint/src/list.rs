@@ -174,6 +174,10 @@ pub struct GradientPaint {
     /// Color stops: position in 1/65536 of the gradient line (or ray), ascending, and color
     /// (straight alpha).
     pub stops: Vec<(i32, Rgba)>,
+    /// Tiling (a `background-size` smaller than the area, CSS Backgrounds 3 §3.9): x, y of
+    /// one tile relative to the item's rectangle (`geom` is that tile's gradient) and the
+    /// tile width and height, 1/64 px. A width (height) of 0 does not repeat along x (y).
+    pub tile: [i32; 4],
 }
 
 /// One positioned glyph. `x`/`y` is the glyph origin on the baseline, 1/64 px.
@@ -408,6 +412,8 @@ impl DisplayList {
                 }
                 Item::Gradient { rect, gradient, .. } => {
                     if neg(rect)
+                        || gradient.tile[2] < 0
+                        || gradient.tile[3] < 0
                         || gradient.stops.len() > MAX_GRADIENT_STOPS
                         || gradient.stops.windows(2).any(|w| w[1].0 < w[0].0)
                     {
@@ -531,8 +537,16 @@ impl DisplayList {
                     out.push(TAG_GRADIENT);
                     put_rect(out, rect);
                     radii.iter().for_each(|v| put_i32(out, *v));
-                    out.push(u8::from(gradient.radial) | (u8::from(gradient.repeating) << 1));
+                    let tiled = gradient.tile[2] > 0 || gradient.tile[3] > 0;
+                    out.push(
+                        u8::from(gradient.radial)
+                            | (u8::from(gradient.repeating) << 1)
+                            | (u8::from(tiled) << 2),
+                    );
                     gradient.geom.iter().for_each(|v| put_i32(out, *v));
+                    if tiled {
+                        gradient.tile.iter().for_each(|v| put_i32(out, *v));
+                    }
                     let n = gradient.stops.len().min(MAX_GRADIENT_STOPS);
                     put_u32(out, n as u32);
                     for (p, c) in gradient.stops.iter().take(n) {
@@ -655,6 +669,11 @@ impl DisplayList {
                     let radii = r.radii()?;
                     let flags = r.u8()?;
                     let geom = [r.i32()?, r.i32()?, r.i32()?, r.i32()?];
+                    let tile = if flags & 4 != 0 {
+                        [r.i32()?, r.i32()?, r.i32()?, r.i32()?]
+                    } else {
+                        [0; 4]
+                    };
                     let n = r.u32()? as usize;
                     if n > MAX_GRADIENT_STOPS {
                         return Err(DecodeError::TooLarge);
@@ -671,6 +690,7 @@ impl DisplayList {
                             geom,
                             repeating: flags & 2 != 0,
                             stops,
+                            tile,
                         }),
                     }
                 }
