@@ -210,7 +210,10 @@ fn media(rt: &mut Runtime, call: &HostCall) -> Result<Value, Exception> {
         &q,
         v.width,
         v.height,
-        v.reduced_motion,
+        resincore_css::MediaPrefs {
+            reduced_motion: v.reduced_motion,
+            color_scheme: v.color_scheme,
+        },
     )))
 }
 

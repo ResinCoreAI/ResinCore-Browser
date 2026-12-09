@@ -172,6 +172,11 @@ impl Environment for ShellEnv {
     fn physical_memory(&self) -> Option<u64> {
         resincore_browser::physical_memory()
     }
+
+    /// The window's browser answers renderers' platform fallback font requests.
+    fn system_fonts(&self) -> bool {
+        true
+    }
 }
 
 /// The build id renderers in this process answer `Hello` with: the version, padded. (A

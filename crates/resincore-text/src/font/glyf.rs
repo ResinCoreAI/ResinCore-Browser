@@ -45,6 +45,35 @@ pub(crate) fn glyph_data(font: &Font, glyph: u16) -> Result<Option<Bytes<'_>>, F
         .ok_or(FontError::Malformed("glyf range"))
 }
 
+/// Appends the component glyph ids of composite glyph `glyph` (nothing for a simple or empty
+/// glyph), in file order, at most [`MAX_OUTLINE_COMPONENTS`].
+pub(crate) fn components(font: &Font, glyph: u16, out: &mut Vec<u16>) -> Result<(), FontError> {
+    let Some(g) = glyph_data(font, glyph)? else {
+        return Ok(());
+    };
+    if g.i16(0).ok_or(FontError::Malformed("glyf header"))? >= 0 {
+        return Ok(());
+    }
+    let mut at = 10usize;
+    for _ in 0..MAX_OUTLINE_COMPONENTS {
+        let flags = g.u16(at).ok_or(FontError::Malformed("composite"))?;
+        out.push(g.u16(at + 2).ok_or(FontError::Malformed("composite"))?);
+        at += 4;
+        at += if flags & 0x0001 != 0 { 4 } else { 2 };
+        if flags & 0x0008 != 0 {
+            at += 2;
+        } else if flags & 0x0040 != 0 {
+            at += 4;
+        } else if flags & 0x0080 != 0 {
+            at += 8;
+        }
+        if flags & 0x0020 == 0 {
+            return Ok(());
+        }
+    }
+    Err(FontError::Limit("outline components"))
+}
+
 pub(crate) fn bbox(font: &Font, glyph: u16) -> Option<GlyphBox> {
     let g = glyph_data(font, glyph).ok()??;
     Some(GlyphBox {

@@ -162,8 +162,9 @@ pub struct StyleEngine {
     controls_index: RuleIndex,
     sheets: Vec<Stylesheet>,
     options: StyleOptions,
-    /// `prefers-reduced-motion: reduce` (css-animations design §4).
-    reduced_motion: bool,
+    /// The user's preferences for `@media` (`prefers-reduced-motion`, css-animations
+    /// design §4; `prefers-color-scheme`).
+    prefs: crate::media::MediaPrefs,
 }
 
 /// A matched rule (or the `style=""` block) during the cascade.
@@ -188,6 +189,8 @@ struct Ctx<'a> {
     parent: &'a ComputedStyle,
     root_font: i32,
     viewport: Viewport,
+    /// The user's colour scheme (for the root's default text colour).
+    scheme: crate::media::ColorScheme,
 }
 
 impl StyleEngine {
@@ -205,7 +208,7 @@ impl StyleEngine {
             controls_index: RuleIndex::build(&crate::generated::UA_CONTROLS_SHEET.view()),
             sheets: Vec::new(),
             options: StyleOptions::default(),
-            reduced_motion: false,
+            prefs: crate::media::MediaPrefs::default(),
         }
     }
 
@@ -235,12 +238,29 @@ impl StyleEngine {
     /// Set the user's motion preference: `true` makes `@media (prefers-reduced-motion:
     /// reduce)` match (re-run [`StyleEngine::style_document`] afterwards).
     pub fn set_reduced_motion(&mut self, reduce: bool) {
-        self.reduced_motion = reduce;
+        self.prefs.reduced_motion = reduce;
     }
 
     /// The motion preference ([`StyleEngine::set_reduced_motion`]).
     pub fn reduced_motion(&self) -> bool {
-        self.reduced_motion
+        self.prefs.reduced_motion
+    }
+
+    /// Set the user's colour scheme: `@media (prefers-color-scheme: …)` matches it, and a
+    /// root element whose `color-scheme` allows it is drawn in it (re-run
+    /// [`StyleEngine::style_document`] afterwards).
+    pub fn set_color_scheme(&mut self, scheme: crate::media::ColorScheme) {
+        self.prefs.color_scheme = scheme;
+    }
+
+    /// The colour scheme preference ([`StyleEngine::set_color_scheme`]).
+    pub fn color_scheme(&self) -> crate::media::ColorScheme {
+        self.prefs.color_scheme
+    }
+
+    /// All the user preferences media queries see.
+    pub fn media_prefs(&self) -> crate::media::MediaPrefs {
+        self.prefs
     }
 
     /// The current viewport.
@@ -391,12 +411,12 @@ impl<'e, 'd> Pass<'e, 'd> {
         let h = engine.viewport.height as f64 / PX as f64;
         let mut media_ok = vec![Vec::new()];
         for s in &engine.sheets {
-            let rm = engine.reduced_motion;
+            let prefs = engine.prefs;
             media_ok.push(
                 s.data
                     .media
                     .iter()
-                    .map(|m| m.matches_with(w, h, rm))
+                    .map(|m| m.matches_with(w, h, prefs))
                     .collect(),
             );
         }
@@ -661,6 +681,7 @@ impl<'e, 'd> Pass<'e, 'd> {
             parent,
             root_font: self.root_font,
             viewport: engine.viewport,
+            scheme: engine.prefs.color_scheme,
         };
         let s = compute_values(
             &cascaded,
@@ -756,9 +777,17 @@ fn compute_values<'v>(
     let parent = ctx.parent;
     let mut s = ComputedStyle::initial_with_family(parent.font_family.clone());
     s.inherit_from(parent);
-    let order = [PropId::FontSize, PropId::Color];
+    let order = [PropId::FontSize, PropId::ColorScheme, PropId::Color];
     let rest = ALL_PROPS.iter().copied().filter(|p| !order.contains(p));
     for p in order.into_iter().chain(rest) {
+        if p == PropId::Color
+            && is_root
+            && s.color_scheme.used(ctx.scheme) == crate::media::ColorScheme::Dark
+        {
+            // The initial `color` is `CanvasText`, light on a dark canvas (CSS Color
+            // Adjustment 1 §2.2): the root inherits it unless `color` is given.
+            s.color = Rgba::WHITE;
+        }
         if p == PropId::BorderTopColor {
             // `color` is computed by now; the initial border color is `currentcolor`.
             s.border_color = Sides::all(s.color);
@@ -1163,6 +1192,7 @@ pub(crate) fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId)
         P::ColumnCount => dst.column_count = src.column_count,
         P::ColumnWidth => dst.column_width = src.column_width,
         P::ColumnFill => dst.column_fill = src.column_fill,
+        P::ColorScheme => dst.color_scheme = src.color_scheme,
         P::CaptionSide => dst.caption_side = src.caption_side,
         P::EmptyCells => dst.empty_cells = src.empty_cells,
         P::AspectRatio => dst.aspect_ratio = src.aspect_ratio,
@@ -2036,6 +2066,15 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
             }
             _ => {}
         },
+        P::ColorScheme => {
+            if let Value::Int(bits) = v {
+                s.color_scheme = ColorSchemes {
+                    light: bits & 1 != 0,
+                    dark: bits & 2 != 0,
+                    only: bits & 4 != 0,
+                };
+            }
+        }
         P::ColumnFill => {
             if let Some(k) = kw {
                 s.column_fill = match k {
@@ -2407,6 +2446,11 @@ mod tests {
         parent.column_count = Some(3);
         parent.column_width = Length::Px(1);
         parent.column_fill = ColumnFill::Auto;
+        parent.color_scheme = ColorSchemes {
+            light: true,
+            dark: true,
+            only: true,
+        };
         parent.border_collapse = BorderCollapse::Collapse;
         parent.border_spacing = (1, 2);
         parent.table_layout = TableLayout::Fixed;

@@ -473,6 +473,7 @@ impl Page {
         self.images.scan(&self.doc, &self.styles);
         let mut out = self.images.take_requests();
         out.extend(self.web_font_requests());
+        out.extend(self.system_font_requests());
         out
     }
 
@@ -485,6 +486,9 @@ impl Page {
         result: Result<&[u8], ResourceError>,
     ) -> Vec<PageOutput> {
         if let Some(out) = self.web_font_arrived(req, result) {
+            return out;
+        }
+        if let Some(out) = self.system_font_arrived(req, result) {
             return out;
         }
         if self.images.arrived(req, result) {

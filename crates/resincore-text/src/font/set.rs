@@ -11,8 +11,10 @@
 //!    contributes the faces [`FontSet::set_generic`] gave it, by default the embedded faces
 //!    (Noto Sans, then Noto Sans Thai — every generic maps to them: no serif or monospace face
 //!    is embedded). Families that match no face are skipped;
-//! 2. the phase-2 per-character fallback ([`FontSet::font_for`]): the script's order, then the
-//!    last resort faces.
+//! 2. the per-character fallback ([`FontSet::font_for`]): the script's order, then the
+//!    platform fallback faces ([`FontSet::add_fallback_face`], fonts of the OS that the
+//!    browser hands over for characters nothing else maps; see [`super::fallback`]), then
+//!    the last resort faces.
 //!
 //! The first face that maps the character wins. A web font face ([`FontSet::add_web_face`]) is
 //! matched by its `@font-face` family name and descriptors instead of its own `name` table, and
@@ -140,6 +142,8 @@ pub struct FontSet {
     web: Vec<Option<WebFace>>,
     order: Vec<(Script, Vec<FontId>)>,
     generic: Vec<(GenericFamily, Vec<FontId>)>,
+    /// Platform fallback faces, in the order they were added.
+    fallback: Vec<FontId>,
     last_resort: Vec<FontId>,
 }
 
@@ -203,6 +207,32 @@ impl FontSet {
             variable,
         }));
         Some(FontId(self.fonts.len() as u32 - 1))
+    }
+
+    /// Adds a platform fallback face (a font of the OS, usually a subset holding the glyphs
+    /// of a few characters; [`super::fallback`]). It has no family name, so `font-family`
+    /// never selects it; [`FontSet::font_for`] tries it after the script's order and before
+    /// the last resort faces. Returns its id, `None` when the set is full.
+    pub fn add_fallback_face(&mut self, font: Font) -> Option<FontId> {
+        if self.fonts.len() >= MAX_FONTS_IN_SET {
+            return None;
+        }
+        self.fonts.push(font);
+        self.names.push(Box::from(""));
+        self.web.push(None);
+        let id = FontId(self.fonts.len() as u32 - 1);
+        self.fallback.push(id);
+        Some(id)
+    }
+
+    /// The platform fallback faces, in the order they are tried.
+    pub fn fallback_faces(&self) -> &[FontId] {
+        &self.fallback
+    }
+
+    /// Whether any face of the set can draw `ch` ([`FontSet::covers`]).
+    pub fn any_covers(&self, ch: char) -> bool {
+        (0..self.fonts.len()).any(|i| self.covers(FontId(i as u32), ch))
     }
 
     /// Whether face `id` can draw `ch`: its `cmap` maps it and, for a web face, `ch` is in its
@@ -283,9 +313,10 @@ impl FontSet {
             .map_or(&self.last_resort[..], |(_, v)| v.as_slice())
     }
 
-    /// First face that maps `ch`: the script's order, then the last resort faces. If none maps
-    /// it, the first face of the script's order (or of the last resort) so the caller still gets
-    /// a `.notdef` glyph; `None` only for an empty set. Never sets synthesis bits.
+    /// First face that maps `ch`: the script's order, then the platform fallback faces, then
+    /// the last resort faces. If none maps it, the first face of the script's order (or of the
+    /// last resort) so the caller still gets a `.notdef` glyph; `None` only for an empty set.
+    /// Never sets synthesis bits.
     pub fn font_for(&self, script: Script, ch: char) -> Option<FontId> {
         let order: &[FontId] = self
             .order
@@ -297,6 +328,7 @@ impl FontSet {
         order
             .iter()
             .find(covers)
+            .or_else(|| self.fallback.iter().find(covers))
             .or_else(|| self.last_resort.iter().find(covers))
             .or_else(|| order.first())
             .or_else(|| self.last_resort.first())
@@ -616,6 +648,53 @@ mod tests {
         assert_eq!(
             order(700),
             vec![700, 800, 900, 600, 500, 400, 300, 200, 100]
+        );
+    }
+
+    #[test]
+    fn fallback_faces_come_before_the_last_resort() {
+        let limits = FontLimits::default();
+        let thai = Font::parse_static(embedded_thai_font(), 0, &limits).unwrap();
+        // A set whose only regular face is Latin: Thai has no face.
+        let mut set = FontSet::new();
+        let ui = set
+            .add(Font::parse_static(embedded_ui_font(), 0, &limits).unwrap())
+            .unwrap();
+        set.last_resort.push(ui);
+        assert!(!set.any_covers('ก'));
+        assert_eq!(set.font_for(Script::Thai, 'ก'), Some(ui));
+        // The browser's answer: a subset holding only the asked characters.
+        let bytes = crate::font::fallback::subset_font(
+            &thai,
+            &['ก', 'ไ'],
+            crate::font::fallback::MAX_SUBSET_BYTES,
+        )
+        .unwrap();
+        let sub = Font::parse(std::sync::Arc::from(bytes), 0, &limits).unwrap();
+        let fb = set.add_fallback_face(sub).unwrap();
+        assert_eq!(set.fallback_faces(), &[fb]);
+        assert!(set.any_covers('ก') && !set.any_covers('ข'));
+        assert_eq!(set.font_for(Script::Thai, 'ก'), Some(fb));
+        assert_eq!(set.font_for(Script::Thai, 'ไ'), Some(fb));
+        // Latin still comes from the last resort, and a character the subset lacks too.
+        assert_eq!(set.font_for(Script::Latin, 'A'), Some(ui));
+        assert_eq!(set.font_for(Script::Thai, 'ข'), Some(ui));
+        // Selection through a `font-family` list falls back to it as well; its family name
+        // does not select it.
+        let mut m = Vec::new();
+        set.match_families(
+            &[Family::Named("Noto Sans Thai".into())],
+            400,
+            false,
+            &mut m,
+        );
+        assert!(m.is_empty());
+        set.match_families(&[Family::Named("noto sans".into())], 400, false, &mut m);
+        assert_eq!(m, vec![ui]);
+        assert_eq!(set.select(&m, 400, false, Script::Thai, 'ก'), Some(fb));
+        assert_eq!(
+            set.select(&m, 700, false, Script::Thai, 'ก'),
+            Some(fb.with_synthesis(true, false))
         );
     }
 

@@ -4,6 +4,7 @@
 //! ```text
 //! resincore dump <url|path> [--tree] [--width <n>] [--no-links] [--charset <label>]
 //!                           [--locale <tag>] [-o <file>] [--stats] [--force-html]
+//!                           [--color-scheme light|dark]
 //! ```
 //!
 //! The pipeline is fetch (`resincore-net`) or read (local path, at most 64 MiB) → content type →
@@ -33,7 +34,10 @@ const OUT_BUFFER: usize = 64 << 10;
 pub const USAGE: &str = "\
   resincore dump <url|path> [--tree] [--width <n>] [--no-links] [--charset <label>]
                  [--locale <tag>] [-o|--output <file>] [--stats] [--force-html]
-      print a page as text (or as a DOM tree with --tree); a path is read from disk
+                 [--color-scheme light|dark]
+      print a page as text (or as a DOM tree with --tree); a path is read from disk;
+      --color-scheme: the prefers-color-scheme the page is read with (default light;
+      the text and tree come from the DOM, which styles do not change)
 ";
 
 /// A failed `dump`: the process exit code and a one-line message.
@@ -118,6 +122,16 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
                 a.charset = Some(v);
             }
             "--locale" => a.locale = Some(value("--locale")?),
+            "--color-scheme" => {
+                // Accepted like `render`'s, so one command line serves both; the text and
+                // the tree come from the DOM, which no style (and no media query) changes.
+                let v = value("--color-scheme")?;
+                if !v.eq_ignore_ascii_case("light") && !v.eq_ignore_ascii_case("dark") {
+                    return Err(usage(format!(
+                        "--color-scheme needs light or dark, not '{v}'"
+                    )));
+                }
+            }
             "-o" | "--output" => a.output = Some(value(arg)?),
             "-" => {
                 return Err(usage("reading from standard input is not supported".into()));
@@ -620,10 +634,13 @@ mod tests {
             "out.txt",
             "--stats",
             "--force-html",
+            "--color-scheme",
+            "dark",
             "page.html",
         ]))
         .expect("valid");
         assert!(a.tree && a.no_links && a.stats && a.force_html);
+        assert!(parse_args(&args(&["--color-scheme", "LIGHT", "page.html"])).is_ok());
         assert_eq!(a.width, 100);
         assert_eq!(a.charset.as_deref(), Some("tis-620"));
         assert_eq!(a.locale.as_deref(), Some("th"));
@@ -640,6 +657,8 @@ mod tests {
             &["--width", "70000", "a.html"][..],
             &["--charset", "no-such-label", "a.html"][..],
             &["--bogus", "a.html"][..],
+            &["--color-scheme", "blue", "a.html"][..],
+            &["a.html", "--color-scheme"][..],
             &["a.html", "b.html"][..],
         ] {
             let e = parse_args(&args(bad)).expect_err("must fail");

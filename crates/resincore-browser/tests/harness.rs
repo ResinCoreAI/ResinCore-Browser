@@ -914,3 +914,67 @@ fn script_fetch_cookies_storage_and_history_go_through_the_browser() {
     h.pump();
     assert!(h.title().starts_with("n=1 len=2"), "{}", h.title());
 }
+
+#[test]
+fn color_scheme_reaches_renderers_and_system_fonts_stay_local() {
+    use resincore_browser::{ShellEvent, Theme, WindowState};
+    let (mut h, n) = harness();
+    go(&mut h, "a.test");
+    let rid = active(&h).renderer.expect("renderer");
+    let is_scheme = |m: &ToRenderer| matches!(m, ToRenderer::ColorScheme { .. });
+    // Renderers start light: nothing is sent while the system is light.
+    assert!(!h.sent().iter().any(|(_, m)| is_scheme(m)));
+    h.clear_log();
+    let dark = WindowState {
+        theme: Theme::Dark,
+        ..WindowState::default()
+    };
+    h.event(ShellEvent::WindowState(dark));
+    assert!(
+        h.sent()
+            .iter()
+            .any(|(id, m)| *id == rid && *m == ToRenderer::ColorScheme { dark: true })
+    );
+    // The same state again sends nothing.
+    h.clear_log();
+    h.event(ShellEvent::WindowState(dark));
+    assert!(!h.sent().iter().any(|(_, m)| is_scheme(m)));
+    // A renderer started while the system is dark is told at once.
+    go(&mut h, "b.test");
+    let rid2 = active(&h).renderer.expect("renderer");
+    assert_ne!(rid, rid2);
+    assert!(
+        h.sent()
+            .iter()
+            .any(|(id, m)| *id == rid2 && *m == ToRenderer::ColorScheme { dark: true })
+    );
+    // Back to light.
+    h.clear_log();
+    h.event(ShellEvent::WindowState(WindowState::default()));
+    assert!(
+        h.sent()
+            .iter()
+            .any(|(id, m)| *id == rid2 && *m == ToRenderer::ColorScheme { dark: false })
+    );
+    // A platform fallback font request is answered by the browser, never fetched; the test
+    // environment serves no system fonts, so it fails.
+    h.clear_log();
+    let before = n.fetched().len();
+    let req = resincore_ipc::types::ReqId(0x2000_0009);
+    h.event(ShellEvent::Renderer(
+        rid2,
+        FromRenderer::RequestResource {
+            req,
+            url: resincore_ipc::codec::BoundedString::truncated("resincore-font:ja?65e5,672c"),
+            kind: resincore_ipc::types::ResourceKind::SystemFont,
+        },
+    ));
+    assert!(h.sent().iter().any(|(id, m)| *id == rid2
+        && *m
+            == ToRenderer::ResourceFailed {
+                req,
+                error: resincore_ipc::renderer::ResourceError::Blocked,
+            }));
+    assert_eq!(n.fetched().len(), before);
+    assert!(h.browser().bad_messages().is_empty());
+}

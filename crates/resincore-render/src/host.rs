@@ -468,6 +468,8 @@ pub struct RendererHost {
     dom: dom_events::DomInput,
     /// Status and headers of fetches whose body has not arrived (`FetchHead`).
     fetch_heads: BTreeMap<ReqId, resincore_webapi::FetchResponse>,
+    /// The user's colour scheme (`ColorScheme` from the browser; applied to each page).
+    color_scheme: resincore_css::ColorScheme,
 }
 
 impl std::fmt::Debug for RendererHost {
@@ -511,7 +513,13 @@ impl RendererHost {
             title: String::new(),
             dom: dom_events::DomInput::default(),
             fetch_heads: BTreeMap::new(),
+            color_scheme: resincore_css::ColorScheme::Light,
         }
+    }
+
+    /// The colour scheme the browser last sent (`ToRenderer::ColorScheme`).
+    pub fn color_scheme(&self) -> resincore_css::ColorScheme {
+        self.color_scheme
     }
 
     /// The committed page's event loop (it has a realm only if a script ran).
@@ -725,6 +733,22 @@ impl RendererHost {
             ToRenderer::ContentSecurityPolicy(text) => {
                 if let Some(js) = self.newest_loop() {
                     js.set_csp(PolicySet::parse([text.as_str()]));
+                }
+            }
+            ToRenderer::ColorScheme { dark } => {
+                let scheme = if dark {
+                    resincore_css::ColorScheme::Dark
+                } else {
+                    resincore_css::ColorScheme::Light
+                };
+                if scheme != self.color_scheme {
+                    self.color_scheme = scheme;
+                    // `@media (prefers-color-scheme)` rules are matched again; script sees
+                    // the change in `matchMedia` at the next rendering update.
+                    if let Some(p) = self.page.as_mut() {
+                        p.set_color_scheme(scheme);
+                        self.invalidate();
+                    }
                 }
             }
             ToRenderer::Resize { width, height, .. } => {
@@ -1736,10 +1760,13 @@ impl RendererHost {
         let opts = LoadOptions {
             loader: &Loaded(&l.sheets),
             base_url: Some(l.meta.url.as_str()),
+            color_scheme: self.color_scheme,
             ..LoadOptions::default()
         };
         let mut page = Page::from_document_with(doc, self.viewport, &opts);
         page.set_lifecycle(self.lifecycle);
+        // Characters no face maps are asked of the browser (platform fallback fonts).
+        page.set_system_fonts(true);
         // `RESINCORE_REDUCED_MOTION=1`: match `prefers-reduced-motion: reduce` (reading the
         // OS setting is follow-up work; css-animations design §7).
         if std::env::var_os("RESINCORE_REDUCED_MOTION").is_some_and(|v| v == "1") {

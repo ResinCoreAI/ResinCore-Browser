@@ -475,6 +475,7 @@ pub(crate) fn parse_longhand(
         P::BorderSpacing => return border_spacing(items, s, e),
         P::AspectRatio => return aspect_ratio(items, s, e),
         P::Cursor => return cursor(items, s, e),
+        P::ColorScheme => return color_scheme(items, s, e),
         P::GridTemplateColumns
         | P::GridTemplateRows
         | P::GridTemplateAreas
@@ -726,6 +727,7 @@ fn longhand_component(
         | P::BorderSpacing
         | P::AspectRatio
         | P::Cursor
+        | P::ColorScheme
         | P::GridTemplateColumns
         | P::GridTemplateRows
         | P::GridTemplateAreas
@@ -1136,6 +1138,57 @@ fn aspect_ratio(items: &[Item], s: usize, e: usize) -> Option<Value> {
 }
 
 /// `cursor: [ <url> [<x> <y>]? , ]* <keyword>`: images are skipped, the keyword is kept.
+/// `color-scheme`: `normal | [ light | dark | <custom-ident> ]+ && only?` (CSS Color
+/// Adjustment 1 §2), as an [`Value::Int`] of bits: 1 `light`, 2 `dark`, 4 `only`. Unknown
+/// idents are allowed and ignored; `only` alone is invalid.
+fn color_scheme(items: &[Item], s: usize, e: usize) -> Option<Value> {
+    let c = comps(items, s, e);
+    let mut bits = 0i32;
+    let mut names = 0usize;
+    let mut only_at = None;
+    for (i, &k) in c.iter().enumerate() {
+        let Item::Token(Token::Ident(n)) = &items[k] else {
+            return None;
+        };
+        if n.eq_ignore_ascii_case("normal") {
+            if c.len() != 1 {
+                return None;
+            }
+            return Some(Value::Int(0));
+        }
+        if n.eq_ignore_ascii_case("only") {
+            if only_at.is_some() {
+                return None;
+            }
+            only_at = Some(i);
+            bits |= 4;
+            continue;
+        }
+        if [
+            "initial",
+            "inherit",
+            "unset",
+            "revert",
+            "revert-layer",
+            "default",
+        ]
+        .iter()
+        .any(|w| n.eq_ignore_ascii_case(w))
+        {
+            return None;
+        }
+        names += 1;
+        if n.eq_ignore_ascii_case("light") {
+            bits |= 1;
+        } else if n.eq_ignore_ascii_case("dark") {
+            bits |= 2;
+        }
+    }
+    // `only` must come first or last, next to at least one scheme name.
+    let only_ok = only_at.is_none_or(|i| i == 0 || i + 1 == c.len());
+    (names > 0 && only_ok).then_some(Value::Int(bits))
+}
+
 fn cursor(items: &[Item], s: usize, e: usize) -> Option<Value> {
     let c = comps(items, s, e);
     let (&last, rest) = c.split_last()?;

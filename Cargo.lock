@@ -1186,6 +1186,7 @@ dependencies = [
  "resincore-sandbox",
  "resincore-store",
  "resincore-testutil",
+ "resincore-text",
  "resincore-url",
 ]
 
@@ -1377,6 +1378,7 @@ dependencies = [
  "resincore-sandbox",
  "resincore-store",
  "resincore-testutil",
+ "resincore-text",
  "resincore-update",
  "resincore-url",
  "winit",

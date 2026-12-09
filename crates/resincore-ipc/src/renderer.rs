@@ -218,6 +218,13 @@ pub enum ToRenderer {
     /// after `Navigate` when there are any: the renderer enforces the inline-script, event
     /// handler and `eval` parts; the browser enforces the URL parts.
     ContentSecurityPolicy(BoundedString<MAX_CSP_TEXT>),
+    /// The user's colour scheme (`prefers-color-scheme`), read from the OS by the browser:
+    /// `true` for dark. Sent after `Hello` when it is dark and whenever it changes; a
+    /// renderer starts light.
+    ColorScheme {
+        /// Dark.
+        dark: bool,
+    },
 }
 
 /// `fetch()` request mode.
@@ -489,6 +496,7 @@ wire_enum!(ToRenderer: u16 {
     22 => Storage { session, items },
     23 => HistoryLength(n),
     24 => ContentSecurityPolicy(policy),
+    25 => ColorScheme { dark },
 });
 
 wire_enum!(FetchMode: u8 {
@@ -534,7 +542,7 @@ wire_enum!(SandboxReport: u8 {
 
 impl ToRenderer {
     /// Highest message id; ids run from 1 to this.
-    pub const MAX_ID: u16 = 24;
+    pub const MAX_ID: u16 = 25;
 }
 
 impl FromRenderer {

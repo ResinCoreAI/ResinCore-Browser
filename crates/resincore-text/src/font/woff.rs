@@ -124,13 +124,13 @@ impl<'a> Cursor<'a> {
 }
 
 /// One table of the rebuilt sfnt.
-struct OutTable {
-    tag: [u8; 4],
-    data: Vec<u8>,
+pub(crate) struct OutTable {
+    pub(crate) tag: [u8; 4],
+    pub(crate) data: Vec<u8>,
 }
 
 /// Writes an sfnt with `tables` (sorted by tag here), each 4-byte aligned, with checksums.
-fn write_sfnt(
+pub(crate) fn write_sfnt(
     flavor: u32,
     mut tables: Vec<OutTable>,
     max_bytes: usize,
@@ -265,7 +265,7 @@ const KNOWN_TAGS: [&[u8; 4]; 63] = [
 ];
 
 struct Woff2Entry {
-    tag: [u8; 4],
+    pub(crate) tag: [u8; 4],
     /// Transform version (0..=3).
     transform: u8,
     orig_len: usize,

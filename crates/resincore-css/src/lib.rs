@@ -52,7 +52,7 @@ pub mod decor;
 pub mod fontface;
 pub mod grid;
 mod media;
-pub use media::media_matches;
+pub use media::{ColorScheme, MediaPrefs, media_matches};
 mod presentational;
 mod props;
 mod query;
@@ -71,9 +71,9 @@ mod ua_drift;
 pub use cascade::{StyleEngine, StyleId, StyleOptions, Styles, Viewport};
 pub use computed::{
     AlignContent, AlignItems, AspectRatio, BorderCollapse, BorderStyle, BoxSizing, CaptionSide,
-    Clear, ColumnFill, ComputedStyle, Cursor, Display, DisplayInside, EmptyCells, FlexBasis,
-    FlexDirection, FlexWrap, Float, FontFamily, FontStyle, JustifyContent, LineBreak, LineHeight,
-    ListStyleType, MAX_COLUMN_COUNT, MAX_FLEX_FACTOR, MEDIUM_BORDER, MEDIUM_FONT_SIZE,
+    Clear, ColorSchemes, ColumnFill, ComputedStyle, Cursor, Display, DisplayInside, EmptyCells,
+    FlexBasis, FlexDirection, FlexWrap, Float, FontFamily, FontStyle, JustifyContent, LineBreak,
+    LineHeight, ListStyleType, MAX_COLUMN_COUNT, MAX_FLEX_FACTOR, MEDIUM_BORDER, MEDIUM_FONT_SIZE,
     NUMBER_SCALE, Overflow, OverflowWrap, PointerEvents, Position, Sides, SizeKeyword,
     SizeKeywords, TableLayout, TextAlign, TextDecorationLine, TextTransform, VerticalAlign,
     Visibility, WhiteSpace, WordBreak,

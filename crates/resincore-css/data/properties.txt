@@ -161,6 +161,8 @@ longhand stroke-opacity        yes tokens
 longhand stroke-linecap        yes tokens
 longhand stroke-linejoin       yes tokens
 longhand stroke-miterlimit     yes tokens
+# Colour scheme of the element (css-color-adjust-1): the root's sets the canvas and default text colours
+longhand color-scheme          yes kw
 
 shorthand margin        margin-top margin-right margin-bottom margin-left
 shorthand padding       padding-top padding-right padding-bottom padding-left
