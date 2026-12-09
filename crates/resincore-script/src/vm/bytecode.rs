@@ -11,6 +11,47 @@ pub(crate) type Reg = u16;
 /// `u32` index meaning "none".
 pub(crate) const NONE: u32 = u32::MAX;
 
+/// Inline cache index meaning "this site has no cache".
+pub(crate) const NO_IC: u16 = u16::MAX;
+
+/// Prototype objects an inline cache checks at most (receiver's prototype first).
+pub(crate) const IC_DEPTH: usize = 4;
+
+/// A monomorphic inline cache of one `GetProp`/`SetProp` site (phase-4 design §8.2).
+///
+/// Shapes are ids in the heap's transition tree; `chain` holds `(object index, shape)` of
+/// the prototypes the cache relies on, from the receiver's prototype outwards. Every fact
+/// is checked against the live objects on each hit, so a cache can only miss, never lie.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum Ic {
+    #[default]
+    Empty,
+    /// Own data property at entry `slot` of receivers with `shape` (for `SetProp`: a
+    /// writable one).
+    Own { shape: u32, slot: u32 },
+    /// `GetProp`: data property at entry `slot` of the last object of `chain`; the receiver
+    /// (`shape`) and the other chain objects lack the key.
+    Proto {
+        shape: u32,
+        chain: [(u32, u32); IC_DEPTH],
+        depth: u8,
+        slot: u32,
+    },
+    /// `SetProp` adding the key as a plain data property: receivers with shape `from` go to
+    /// shape `to`. `chain` is the whole prototype chain (ending in null), none of which has
+    /// the key.
+    Add {
+        from: u32,
+        to: u32,
+        chain: [(u32, u32); IC_DEPTH],
+        depth: u8,
+    },
+    /// `GetGlobal`/`SetGlobal`: the global object's own data property is entry `slot`
+    /// (checked by comparing that entry's key with the site's name, so it needs no shape),
+    /// and no global lexical binding shadows it while the lexical table has `lex` names.
+    Global { slot: u32, lex: u32 },
+}
+
 /// Binary operators.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum BinOp {
@@ -157,9 +198,11 @@ pub(crate) enum Op {
         name: u32,
     },
 
+    /// `ic`: index of this site's inline cache in [`Code::ics`] ([`NO_IC`]: none).
     GetGlobal {
         dst: Reg,
         name: u32,
+        ic: u16,
     },
     TypeofGlobal {
         dst: Reg,
@@ -169,6 +212,7 @@ pub(crate) enum Op {
         src: Reg,
         name: u32,
         strict: bool,
+        ic: u16,
     },
     /// Global declaration instantiation: `kind` 0 = var, 1 = function (value in `src`),
     /// 2 = let, 3 = const/class.
@@ -210,16 +254,19 @@ pub(crate) enum Op {
         name: u32,
     },
 
+    /// `ic`: index of this site's inline cache in [`Code::ics`] ([`NO_IC`]: none).
     GetProp {
         dst: Reg,
         obj: Reg,
         name: u32,
+        ic: u16,
     },
     SetProp {
         obj: Reg,
         name: u32,
         src: Reg,
         strict: bool,
+        ic: u16,
     },
     GetElem {
         dst: Reg,
@@ -650,6 +697,8 @@ pub(crate) struct Code {
     pub(crate) scopes: Vec<ScopeDesc>,
     pub(crate) templates: Vec<TemplateSite>,
     pub(crate) template_cache: Vec<Value>,
+    /// Inline caches of the `GetProp`/`SetProp` sites (indexed by their `ic`).
+    pub(crate) ics: Vec<Ic>,
     pub(crate) nregs: u16,
     pub(crate) nparams: u16,
     pub(crate) length: u16,
@@ -676,7 +725,33 @@ impl Code {
             + self.consts.len() * 8
             + self.children.len() * 4
             + self.handlers.len() * std::mem::size_of::<Handler>()
+            + self.ics.len() * std::mem::size_of::<Ic>()
     }
+
+    /// Forget every inline cache (the shape tree was rebuilt).
+    pub(crate) fn clear_inline_caches(&mut self) {
+        self.ics.fill(Ic::Empty);
+    }
+}
+
+/// Number the inline cache sites of `ops`; returns how many there are.
+pub(crate) fn assign_inline_caches(ops: &mut [Op]) -> usize {
+    let mut n: usize = 0;
+    for op in ops.iter_mut() {
+        if let Op::GetProp { ic, .. }
+        | Op::SetProp { ic, .. }
+        | Op::GetGlobal { ic, .. }
+        | Op::SetGlobal { ic, .. } = op
+        {
+            if n < NO_IC as usize {
+                *ic = n as u16;
+                n += 1;
+            } else {
+                *ic = NO_IC;
+            }
+        }
+    }
+    n
 }
 
 #[cfg(test)]

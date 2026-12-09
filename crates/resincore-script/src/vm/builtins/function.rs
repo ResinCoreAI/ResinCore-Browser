@@ -30,26 +30,31 @@ pub(crate) fn init(rt: &mut Runtime) {
     let f = rt.native_fn("[Symbol.hasInstance]", 1, has_instance, false);
     rt.put(fp, PropKey::Sym(hi), Value::object(f), 0);
     let tte = rt.native_fn("", 0, throw_type_error, false);
+    let own: Vec<(PropKey, Prop)> = rt
+        .heap
+        .obj(tte)
+        .map(|o| o.props.entries().to_vec())
+        .unwrap_or_default();
+    for (k, mut p) in own {
+        p.flags = 0;
+        rt.heap.prop_set(tte, k, p);
+    }
     if let Some(o) = rt.heap.obj_mut(tte) {
         o.extensible = false;
-        for p in o.props.entries.iter_mut() {
-            p.1.flags = 0;
-        }
     }
     rt.intr.throw_type_error = tte;
     // `caller` and `arguments` poison pills on Function.prototype.
     let t = Value::object(tte);
     for name in ["caller", "arguments"] {
         let k = rt.key(name);
-        if let Some(o) = rt.heap.obj_mut(fp) {
-            o.props.set(
-                k,
-                Prop {
-                    slot: Slot::Accessor(t, t),
-                    flags: CONFIGURABLE,
-                },
-            );
-        }
+        rt.heap.prop_set(
+            fp,
+            k,
+            Prop {
+                slot: Slot::Accessor(t, t),
+                flags: CONFIGURABLE,
+            },
+        );
     }
 }
 

@@ -695,7 +695,11 @@ impl Unit<'_> {
             Res::Local(s, i) => self.read_binding(s, i, Some(node), dst),
             Res::Global => {
                 let n = self.name_const(name);
-                self.emit(Op::GetGlobal { dst, name: n });
+                self.emit(Op::GetGlobal {
+                    dst,
+                    name: n,
+                    ic: 0,
+                });
             }
             Res::Dynamic => {
                 let n = self.name_const(name);
@@ -715,6 +719,7 @@ impl Unit<'_> {
                     src,
                     name: n,
                     strict,
+                    ic: 0,
                 });
             }
             Res::Dynamic => {
@@ -742,6 +747,7 @@ impl Unit<'_> {
                         src,
                         name: n,
                         strict,
+                        ic: 0,
                     });
                 }
             }
@@ -884,6 +890,7 @@ impl Unit<'_> {
             scopes: Vec::new(),
             templates: Vec::new(),
             template_cache: Vec::new(),
+            ics: Vec::new(),
             nregs: 1,
             nparams: 0,
             length,
@@ -919,8 +926,11 @@ impl Unit<'_> {
         self.patch_all();
         let fs = &mut self.fs;
         let template_cache = vec![Value::UNDEFINED; fs.templates.len()];
+        let mut ops = std::mem::take(&mut fs.ops);
+        let nics = crate::vm::bytecode::assign_inline_caches(&mut ops);
         let code = Code {
-            ops: Rc::from(std::mem::take(&mut fs.ops)),
+            ops: Rc::from(ops),
+            ics: vec![crate::vm::bytecode::Ic::Empty; nics],
             consts: std::mem::take(&mut fs.consts),
             children: std::mem::take(&mut fs.children),
             handlers: std::mem::take(&mut fs.handlers),

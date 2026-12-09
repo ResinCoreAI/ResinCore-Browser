@@ -85,9 +85,8 @@ impl Runtime {
                 if p.flags & WRITABLE == 0 {
                     return Err(self.type_error("Private method is not writable"));
                 }
-                if let Some(ob) = self.heap.obj_mut(o) {
-                    ob.props.set(PropKey::Sym(s), Prop::data(v, p.flags));
-                }
+                self.heap
+                    .prop_set(o, PropKey::Sym(s), Prop::data(v, p.flags));
                 Ok(())
             }
             Slot::Accessor(_, set) => {
@@ -119,9 +118,7 @@ impl Runtime {
             );
         }
         self.heap.charge(super::heap::PROP_BYTES);
-        if let Some(ob) = self.heap.obj_mut(o) {
-            ob.props.set(PropKey::Sym(s), p);
-        }
+        self.heap.prop_set(o, PropKey::Sym(s), p);
         Ok(())
     }
 

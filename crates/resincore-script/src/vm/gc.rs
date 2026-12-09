@@ -263,7 +263,7 @@ pub(crate) fn collect(rt: &mut Runtime) {
                     if let Some(p) = o.proto {
                         m.work.push(Cell::Obj(p.0));
                     }
-                    for (k, p) in &o.props.entries {
+                    for (k, p) in o.props.entries() {
                         m.key(*k);
                         match p.slot {
                             Slot::Data(v) => m.value(v),
@@ -430,8 +430,7 @@ pub(crate) fn collect(rt: &mut Runtime) {
         let marked = heap.objects.marks.get(i).copied().unwrap_or(false);
         if marked {
             if let Some(o) = heap.objects.get(i as u32) {
-                bytes += super::heap::OBJECT_BYTES
-                    + o.props.entries.capacity() * super::heap::PROP_BYTES;
+                bytes += super::heap::OBJECT_BYTES + o.props.capacity() * super::heap::PROP_BYTES;
                 bytes += match &o.class {
                     ObjClass::Array { dense, .. } => dense.capacity() * 8,
                     ObjClass::Map(d) | ObjClass::Set(d) => d.approx_bytes(),
@@ -496,6 +495,21 @@ pub(crate) fn collect(rt: &mut Runtime) {
             heap.big_interned.remove(&*b);
         }
     }
+    // Shapes: rebuild the transition tree from the live objects once it has grown well past
+    // what they use (dead objects' transitions, keys that died). Shape ids change, so every
+    // inline cache is cleared.
+    if heap.shapes.len() > heap.shapes.compact_at {
+        let mut fresh = super::heap::Shapes::default();
+        for o in heap.objects.slots.iter_mut().flatten() {
+            o.props.reshape(&mut fresh);
+        }
+        fresh.compact_at = super::heap::SHAPE_COMPACT_MIN.max(fresh.len().saturating_mul(2));
+        heap.shapes = fresh;
+        for c in heap.codes.slots.iter_mut().flatten() {
+            c.clear_inline_caches();
+        }
+    }
+    bytes += heap.shapes.approx_bytes();
     heap.bytes = bytes + heap.interned.capacity() * 16;
     heap.since_gc = 0;
     rt.gc_threshold = MIN_GC_THRESHOLD.max(heap.bytes);

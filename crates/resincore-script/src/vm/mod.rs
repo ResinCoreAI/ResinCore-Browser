@@ -18,6 +18,7 @@ mod gc;
 mod generator;
 mod heap;
 mod host;
+mod ic;
 mod interp;
 mod module;
 mod numconv;

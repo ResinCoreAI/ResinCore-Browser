@@ -342,12 +342,8 @@ impl Runtime {
             }
             // The stored value must be current before validation.
             let cur = self.mapped_value(e, slot);
-            if let Some(obj) = self.heap.obj_mut(o) {
-                if let Some(p) = obj.props.get_mut(key) {
-                    if let Slot::Data(_) = p.slot {
-                        p.slot = Slot::Data(cur);
-                    }
-                }
+            if let Some((cell, _)) = self.heap.obj_mut(o).and_then(|x| x.props.data_mut(key)) {
+                *cell = cur;
             }
             if !self.ordinary_define(o, key, d2) {
                 return Ok(false);
@@ -378,9 +374,7 @@ impl Runtime {
                 if cur.is_none() {
                     self.heap.charge(super::heap::PROP_BYTES);
                 }
-                if let Some(obj) = self.heap.obj_mut(o) {
-                    obj.props.set(key, p);
-                }
+                self.heap.prop_set(o, key, p);
                 true
             }
             None => false,
@@ -416,7 +410,10 @@ impl Runtime {
             return false;
         };
         let plain = matches!(p.slot, Slot::Data(_)) && p.flags == WEC;
-        let Some(obj) = self.heap.obj_mut(o) else {
+        let super::heap::Heap {
+            objects, shapes, ..
+        } = &mut self.heap;
+        let Some(obj) = objects.get_mut(o.0) else {
             return false;
         };
         let ObjClass::Array { dense, length, .. } = &mut obj.class else {
@@ -436,7 +433,7 @@ impl Runtime {
                 dense.push(v);
                 charged = (dense.capacity() - before) * 8;
             } else {
-                obj.props.set(PropKey::Index(i), p);
+                obj.props.set(shapes, PropKey::Index(i), p);
                 charged = super::heap::PROP_BYTES;
             }
         } else {
@@ -445,7 +442,7 @@ impl Runtime {
                     *slot = Value::EMPTY;
                 }
             }
-            obj.props.set(PropKey::Index(i), p);
+            obj.props.set(shapes, PropKey::Index(i), p);
             charged = super::heap::PROP_BYTES;
         }
         if i >= *length {
@@ -513,7 +510,7 @@ impl Runtime {
             };
             let mut sparse: Vec<(u32, bool)> = obj
                 .props
-                .entries
+                .entries()
                 .iter()
                 .filter_map(|(k, p)| match k {
                     PropKey::Index(i) if *i >= new_len => Some((*i, p.configurable())),
@@ -527,9 +524,7 @@ impl Runtime {
                     ok = false;
                     break;
                 }
-                if let Some(obj) = self.heap.obj_mut(o) {
-                    obj.props.remove(PropKey::Index(i));
-                }
+                self.heap.prop_remove(o, PropKey::Index(i));
             }
         }
         if let Some(obj) = self.heap.obj_mut(o) {
@@ -807,12 +802,10 @@ impl Runtime {
                     | ObjClass::Proxy { .. }
                     | ObjClass::TypedArray(_) => {}
                     _ => {
-                        if let Some(p) = obj.props.get_mut(key) {
-                            if let Slot::Data(_) = p.slot {
-                                if p.writable() {
-                                    p.slot = Slot::Data(v);
-                                    return Ok(true);
-                                }
+                        if let Some((cell, flags)) = obj.props.data_mut(key) {
+                            if flags & WRITABLE != 0 {
+                                *cell = v;
+                                return Ok(true);
                             }
                         }
                     }
@@ -996,7 +989,7 @@ impl Runtime {
         match obj.props.get(key) {
             None => Ok(true),
             Some(p) if p.configurable() => {
-                obj.props.remove(key);
+                self.heap.prop_remove(o, key);
                 self.unmap_argument(o, key);
                 Ok(true)
             }
@@ -1041,7 +1034,7 @@ impl Runtime {
             _ => {}
         }
         let dense_count = idx.len();
-        for (k, _) in &obj.props.entries {
+        for (k, _) in obj.props.entries() {
             match k {
                 PropKey::Index(i) => idx.push(*i),
                 PropKey::Str(_) => strs.push(*k),

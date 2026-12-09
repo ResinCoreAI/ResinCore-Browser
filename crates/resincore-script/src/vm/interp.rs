@@ -794,8 +794,15 @@ impl Runtime {
                     let n = self.name_string(code, name);
                     return Err(self.type_error(&format!("Assignment to constant variable '{n}'.")));
                 }
-                Op::GetGlobal { dst, name } => {
-                    let v = self.get_global(code, name, false)?;
+                Op::GetGlobal { dst, name, ic } => {
+                    let v = match self.ic_global_get(code, ic, name) {
+                        Some(v) => v,
+                        None => {
+                            let v = self.get_global(code, name, false)?;
+                            self.ic_global_fill(code, ic, name, false);
+                            v
+                        }
+                    };
                     self.set_reg(base, dst, v);
                 }
                 Op::TypeofGlobal { dst, name } => {
@@ -803,9 +810,17 @@ impl Runtime {
                     let t = self.type_of(v);
                     self.set_reg(base, dst, Value::string(t));
                 }
-                Op::SetGlobal { src, name, strict } => {
+                Op::SetGlobal {
+                    src,
+                    name,
+                    strict,
+                    ic,
+                } => {
                     let v = self.reg(base, src);
-                    self.set_global(code, name, v, strict)?;
+                    if !self.ic_global_set(code, ic, name, v) {
+                        self.set_global(code, name, v, strict)?;
+                        self.ic_global_fill(code, ic, name, true);
+                    }
                 }
                 Op::DeclareGlobal { src, name, kind } => {
                     let v = self.reg(base, src);
@@ -844,10 +859,20 @@ impl Runtime {
                     let v = self.name_this(code, name)?;
                     self.set_reg(base, dst, v);
                 }
-                Op::GetProp { dst, obj, name } => {
+                Op::GetProp { dst, obj, name, ic } => {
                     let o = self.reg(base, obj);
-                    let key = self.const_key(code, name);
-                    let v = self.get_v(o, key)?;
+                    let recv = o.as_object();
+                    let hit = recv.and_then(|r| self.ic_get(code, ic, r));
+                    let v = match hit {
+                        Some(v) => v,
+                        None => {
+                            let key = self.const_key(code, name);
+                            match recv.and_then(|r| self.ic_get_fill(code, ic, r, key)) {
+                                Some(v) => v,
+                                None => self.get_v(o, key)?,
+                            }
+                        }
+                    };
                     self.set_reg(base, dst, v);
                 }
                 Op::SetProp {
@@ -855,11 +880,23 @@ impl Runtime {
                     name,
                     src,
                     strict,
+                    ic,
                 } => {
                     let o = self.reg(base, obj);
                     let v = self.reg(base, src);
-                    let key = self.const_key(code, name);
-                    self.put_v(o, key, v, strict)?;
+                    let recv = o.as_object();
+                    let done = match recv {
+                        Some(r) => self.ic_set(code, ic, r, v),
+                        None => false,
+                    };
+                    if !done {
+                        let key = self.const_key(code, name);
+                        let before = recv.and_then(|r| self.ic_set_before(ic, r));
+                        self.put_v(o, key, v, strict)?;
+                        if let (Some(r), Some(b)) = (recv, before) {
+                            self.ic_set_fill(code, ic, r, key, b);
+                        }
+                    }
                 }
                 Op::GetElem { dst, obj, key } => {
                     let o = self.reg(base, obj);
@@ -1821,9 +1858,8 @@ impl Runtime {
             name = u;
         }
         let s = self.new_string_units(name);
-        if let Some(o) = self.heap.obj_mut(fo) {
-            o.props.set(nk, Prop::data(Value::string(s), CONFIGURABLE));
-        }
+        self.heap
+            .prop_set(fo, nk, Prop::data(Value::string(s), CONFIGURABLE));
         Ok(())
     }
 
@@ -2106,15 +2142,14 @@ impl Runtime {
         let ck = PropKey::Str(self.names.callee);
         if strict {
             let t = Value::object(self.intr.throw_type_error);
-            if let Some(obj) = self.heap.obj_mut(o) {
-                obj.props.set(
-                    ck,
-                    Prop {
-                        slot: Slot::Accessor(t, t),
-                        flags: 0,
-                    },
-                );
-            }
+            self.heap.prop_set(
+                o,
+                ck,
+                Prop {
+                    slot: Slot::Accessor(t, t),
+                    flags: 0,
+                },
+            );
         } else {
             self.put(o, ck, callee, WC);
         }
@@ -2424,12 +2459,10 @@ impl Runtime {
         }
         let g = self.intr.global;
         let key = self.str_key(n);
-        if let Some(p) = self.heap.obj_mut(g).and_then(|o| o.props.get_mut(key)) {
-            if let Slot::Data(_) = p.slot {
-                if p.writable() {
-                    p.slot = Slot::Data(v);
-                    return Ok(());
-                }
+        if let Some((cell, flags)) = self.heap.obj_mut(g).and_then(|o| o.props.data_mut(key)) {
+            if flags & super::heap::WRITABLE != 0 {
+                *cell = v;
+                return Ok(());
             }
         }
         if strict && !self.has_property(g, key)? {

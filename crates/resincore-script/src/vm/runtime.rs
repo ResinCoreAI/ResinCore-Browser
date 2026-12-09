@@ -384,6 +384,18 @@ impl Runtime {
         self.collections
     }
 
+    /// Number of keyed own-property lookups (hash or linear search of an object's property
+    /// map) made on this thread so far. Inline-cache hits do not look up keys; tests use the
+    /// difference across a script to check that.
+    pub fn property_lookups(&self) -> u64 {
+        super::heap::property_lookups()
+    }
+
+    /// Number of shape nodes in the transition tree (tests, diagnostics).
+    pub fn shape_count(&self) -> usize {
+        self.heap.shapes.len()
+    }
+
     /// Seed `Math.random` (tests).
     pub fn set_random_seed(&mut self, seed: u64) {
         self.rng = seed | 1;
@@ -603,13 +615,13 @@ impl Runtime {
         let len_key = PropKey::Str(self.names.length);
         let name_key = PropKey::Str(self.names.name);
         let name_v = Value::string(self.intern(name));
-        if let Some(obj) = self.heap.obj_mut(o) {
-            obj.props.set(
-                len_key,
-                Prop::data(Value::number(length as f64), CONFIGURABLE),
-            );
-            obj.props.set(name_key, Prop::data(name_v, CONFIGURABLE));
-        }
+        self.heap.prop_set(
+            o,
+            len_key,
+            Prop::data(Value::number(length as f64), CONFIGURABLE),
+        );
+        self.heap
+            .prop_set(o, name_key, Prop::data(name_v, CONFIGURABLE));
         o
     }
 
@@ -635,22 +647,19 @@ impl Runtime {
 
     pub(crate) fn define_getter(&mut self, target: ObjRef, key: PropKey, name: &str, f: NativeFn) {
         let func = self.native_fn(&format!("get {name}"), 0, f, false);
-        if let Some(o) = self.heap.obj_mut(target) {
-            o.props.set(
-                key,
-                Prop {
-                    slot: super::heap::Slot::Accessor(Value::object(func), Value::UNDEFINED),
-                    flags: CONFIGURABLE,
-                },
-            );
-        }
+        self.heap.prop_set(
+            target,
+            key,
+            Prop {
+                slot: super::heap::Slot::Accessor(Value::object(func), Value::UNDEFINED),
+                flags: CONFIGURABLE,
+            },
+        );
     }
 
     /// Put an own property directly (realm setup; no checks).
     pub(crate) fn put(&mut self, target: ObjRef, key: PropKey, v: Value, flags: u8) {
-        if let Some(o) = self.heap.obj_mut(target) {
-            o.props.set(key, Prop::data(v, flags));
-        }
+        self.heap.prop_set(target, key, Prop::data(v, flags));
     }
 
     pub(crate) fn put_str(&mut self, target: ObjRef, name: &str, v: Value, flags: u8) {

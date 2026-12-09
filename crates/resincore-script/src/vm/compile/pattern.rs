@@ -150,7 +150,12 @@ impl Unit<'_> {
 
     pub(super) fn member_get(&mut self, r: &MemberRefOut, dst: Reg) {
         match r.0 {
-            MemberRef::Prop { obj, name } => self.emit(Op::GetProp { dst, obj, name }),
+            MemberRef::Prop { obj, name } => self.emit(Op::GetProp {
+                dst,
+                obj,
+                name,
+                ic: 0,
+            }),
             MemberRef::Elem { obj, key } => self.emit(Op::GetElem { dst, obj, key }),
             MemberRef::Super { this, key } => self.emit(Op::GetSuper { dst, key, this }),
             MemberRef::Private { obj, key } => self.emit(Op::PrivateGet { dst, obj, key }),
@@ -165,6 +170,7 @@ impl Unit<'_> {
                 name,
                 src,
                 strict,
+                ic: 0,
             }),
             MemberRef::Elem { obj, key } => self.emit(Op::SetElem {
                 obj,

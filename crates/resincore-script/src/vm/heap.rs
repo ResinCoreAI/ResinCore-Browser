@@ -132,15 +132,170 @@ impl Prop {
 
 const INDEX_THRESHOLD: usize = 8;
 
-/// Own properties in insertion order, with a hash index once there are more than a few.
+// ---- shapes (hidden classes, phase-4 design §8.2) ----
+//
+// A shape names the ordered key list of an object together with each key's attribute flags
+// and data/accessor kind. Shapes form a transition tree per heap: adding a property moves an
+// object to the child of its shape for (key, attributes), found or created. Two objects with
+// the same shape id have the same keys in the same entry positions with the same attributes,
+// so an inline cache can check a shape id and read an entry position without hashing.
+//
+// Shape nodes name keys by their `StrRef`/`SymRef` number. They do not keep the key cells
+// alive: a node whose key died is only reachable from objects that are dead too (a live
+// object keeps its own keys alive, and those keys are the very numbers its shape chain
+// names). If the number is later reused for another string, a new object that adds that
+// key reaches the same node, and the node then describes that object exactly: shapes only
+// ever compare key numbers with key numbers held by live objects. An inline cache compares
+// its site's key, a constant kept alive by the code that owns the cache, so the cached
+// "key K is at slot i" / "key K is absent" facts stay true for every object of that shape.
+// When the tree grows large, the collector rebuilds it from the live objects and clears all
+// inline caches (`Shapes::compact_at`).
+
+/// The empty shape (no properties).
+pub(crate) const ROOT_SHAPE: u32 = 0;
+/// Dictionary mode: the object's layout is not described by a shape; never hits a cache.
+pub(crate) const DICT_SHAPE: u32 = u32::MAX;
+/// Objects with more own properties than this go to dictionary mode.
+const MAX_SHAPE_PROPS: usize = 64;
+/// Upper bound on shape nodes; past it, objects that add properties go to dictionary mode.
+pub(crate) const MAX_SHAPES: usize = 1 << 20;
+/// The collector rebuilds the tree once it has more nodes than this (and twice what the last
+/// rebuild left).
+pub(crate) const SHAPE_COMPACT_MIN: usize = 1 << 16;
+/// Attribute bit of an accessor property in a shape.
+const ATTR_ACCESSOR: u8 = 8;
+
+thread_local! {
+    static LOOKUPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Number of keyed own-property lookups (`PropertyMap::find`) performed on this thread.
+pub(crate) fn property_lookups() -> u64 {
+    LOOKUPS.with(std::cell::Cell::get)
+}
+
+fn prop_attrs(p: &Prop) -> u8 {
+    let kind = match p.slot {
+        Slot::Data(_) => 0,
+        Slot::Accessor(..) => ATTR_ACCESSOR,
+    };
+    (p.flags & WEC) | kind
+}
+
+struct ShapeNode {
+    parent: u32,
+    key: PropKey,
+    /// Read by the debug consistency check only (the children map keys on it).
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    attrs: u8,
+}
+
+/// The shape transition tree.
+pub(crate) struct Shapes {
+    nodes: Vec<ShapeNode>,
+    children: HashMap<(u32, PropKey, u8), u32>,
+    /// Node count above which the collector rebuilds the tree.
+    pub(crate) compact_at: usize,
+}
+
+impl Default for Shapes {
+    fn default() -> Self {
+        Shapes {
+            nodes: vec![ShapeNode {
+                parent: ROOT_SHAPE,
+                key: PropKey::Index(0),
+                attrs: 0,
+            }],
+            children: HashMap::new(),
+            compact_at: SHAPE_COMPACT_MIN,
+        }
+    }
+}
+
+impl Shapes {
+    /// The shape after adding `key` with `attrs` to `parent` (dictionary mode when the tree
+    /// is full or `parent` is a dictionary).
+    fn child(&mut self, parent: u32, key: PropKey, attrs: u8) -> u32 {
+        if parent == DICT_SHAPE {
+            return DICT_SHAPE;
+        }
+        if let Some(&c) = self.children.get(&(parent, key, attrs)) {
+            return c;
+        }
+        if self.nodes.len() >= MAX_SHAPES {
+            return DICT_SHAPE;
+        }
+        let id = self.nodes.len() as u32;
+        self.nodes.push(ShapeNode { parent, key, attrs });
+        self.children.insert((parent, key, attrs), id);
+        id
+    }
+
+    fn parent(&self, s: u32) -> u32 {
+        self.nodes.get(s as usize).map_or(DICT_SHAPE, |n| n.parent)
+    }
+
+    /// The shape reached from `parent` by adding `key` as a plain (writable, enumerable,
+    /// configurable) data property, if it exists already.
+    pub(crate) fn existing_child(&self, parent: u32, key: PropKey) -> Option<u32> {
+        self.children.get(&(parent, key, WEC)).copied()
+    }
+
+    /// The key that node `s` adds (`None` for the root and unknown ids).
+    pub(crate) fn node_key(&self, s: u32) -> Option<PropKey> {
+        if s == ROOT_SHAPE {
+            return None;
+        }
+        self.nodes.get(s as usize).map(|n| n.key)
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub(crate) fn approx_bytes(&self) -> usize {
+        self.nodes.capacity() * std::mem::size_of::<ShapeNode>() + self.children.capacity() * 32
+    }
+
+    /// Whether node `s` names `key` (debug checks).
+    #[cfg(debug_assertions)]
+    fn node_matches(&self, s: u32, key: PropKey, attrs: u8) -> bool {
+        self.nodes
+            .get(s as usize)
+            .is_some_and(|n| n.key == key && n.attrs == attrs)
+    }
+}
+
+/// Own properties in insertion order, with a hash index once there are more than a few, and
+/// the shape that describes them (or [`DICT_SHAPE`]).
+///
+/// Invariant: unless the shape is [`DICT_SHAPE`], entry `i` has the key and attributes of
+/// the `i`-th node on the shape's path from the root. Every change of keys or attributes
+/// goes through `set`/`remove`, which keep it.
 #[derive(Default)]
 pub(crate) struct PropertyMap {
-    pub(crate) entries: Vec<(PropKey, Prop)>,
+    entries: Vec<(PropKey, Prop)>,
     index: Option<HashMap<PropKey, u32>>,
+    shape: u32,
 }
 
 impl PropertyMap {
+    #[inline]
+    pub(crate) fn entries(&self) -> &[(PropKey, Prop)] {
+        &self.entries
+    }
+
+    #[inline]
+    pub(crate) fn shape(&self) -> u32 {
+        self.shape
+    }
+
+    pub(crate) fn capacity(&self) -> usize {
+        self.entries.capacity()
+    }
+
     pub(crate) fn find(&self, key: PropKey) -> Option<usize> {
+        LOOKUPS.with(|c| c.set(c.get().wrapping_add(1)));
         match &self.index {
             Some(ix) => ix.get(&key).map(|&i| i as usize),
             None => self.entries.iter().position(|(k, _)| *k == key),
@@ -153,19 +308,53 @@ impl PropertyMap {
             .map(|(_, p)| p)
     }
 
-    pub(crate) fn get_mut(&mut self, key: PropKey) -> Option<&mut Prop> {
+    /// The value cell of an own data property and its flags (attributes cannot change
+    /// through it, so the shape stays valid).
+    pub(crate) fn data_mut(&mut self, key: PropKey) -> Option<(&mut Value, u8)> {
         let i = self.find(key)?;
-        self.entries.get_mut(i).map(|(_, p)| p)
+        match self.entries.get_mut(i) {
+            Some((
+                _,
+                Prop {
+                    slot: Slot::Data(v),
+                    flags,
+                },
+            )) => Some((v, *flags)),
+            _ => None,
+        }
     }
 
-    /// Insert or replace.
-    pub(crate) fn set(&mut self, key: PropKey, prop: Prop) {
-        if let Some(i) = self.find(key) {
-            if let Some(e) = self.entries.get_mut(i) {
-                e.1 = prop;
-            }
-            return;
+    /// The data value at entry `slot` (inline caches).
+    #[inline]
+    pub(crate) fn slot_value(&self, slot: u32) -> Option<Value> {
+        match self.entries.get(slot as usize) {
+            Some((
+                _,
+                Prop {
+                    slot: Slot::Data(v),
+                    ..
+                },
+            )) => Some(*v),
+            _ => None,
         }
+    }
+
+    /// The data value cell at entry `slot` (inline caches).
+    #[inline]
+    pub(crate) fn slot_value_mut(&mut self, slot: u32) -> Option<&mut Value> {
+        match self.entries.get_mut(slot as usize) {
+            Some((
+                _,
+                Prop {
+                    slot: Slot::Data(v),
+                    ..
+                },
+            )) => Some(v),
+            _ => None,
+        }
+    }
+
+    fn push_entry(&mut self, key: PropKey, prop: Prop) {
         let i = self.entries.len() as u32;
         self.entries.push((key, prop));
         if let Some(ix) = &mut self.index {
@@ -181,8 +370,49 @@ impl PropertyMap {
         }
     }
 
-    pub(crate) fn remove(&mut self, key: PropKey) -> Option<Prop> {
+    /// Insert or replace.
+    pub(crate) fn set(&mut self, shapes: &mut Shapes, key: PropKey, prop: Prop) {
+        if let Some(i) = self.find(key) {
+            if let Some(e) = self.entries.get_mut(i) {
+                if self.shape != DICT_SHAPE && prop_attrs(&e.1) != prop_attrs(&prop) {
+                    // An attribute change: rather than branching the tree for it, the
+                    // object leaves the shape system.
+                    self.shape = DICT_SHAPE;
+                }
+                e.1 = prop;
+            }
+            return;
+        }
+        if self.shape != DICT_SHAPE {
+            self.shape =
+                if matches!(key, PropKey::Index(_)) || self.entries.len() >= MAX_SHAPE_PROPS {
+                    DICT_SHAPE
+                } else {
+                    shapes.child(self.shape, key, prop_attrs(&prop))
+                };
+        }
+        self.push_entry(key, prop);
+    }
+
+    /// Append a new property whose shape transition `self.shape → to` an inline cache has
+    /// already resolved (the caller checked that `key` is absent and `to` is the child of
+    /// the current shape for `key` and `prop`'s attributes).
+    pub(crate) fn push_shaped(&mut self, key: PropKey, prop: Prop, to: u32) {
+        self.shape = to;
+        self.push_entry(key, prop);
+    }
+
+    pub(crate) fn remove(&mut self, shapes: &Shapes, key: PropKey) -> Option<Prop> {
         let i = self.find(key)?;
+        if self.shape != DICT_SHAPE {
+            // Removing the last property goes back to the parent shape; any other removal
+            // goes to dictionary mode.
+            self.shape = if i + 1 == self.entries.len() {
+                shapes.parent(self.shape)
+            } else {
+                DICT_SHAPE
+            };
+        }
         let (_, p) = self.entries.remove(i);
         if let Some(ix) = &mut self.index {
             ix.remove(&key);
@@ -193,10 +423,41 @@ impl PropertyMap {
         Some(p)
     }
 
+    /// Rebuild the shape in a fresh tree (collector compaction).
+    pub(crate) fn reshape(&mut self, shapes: &mut Shapes) {
+        if self.shape == DICT_SHAPE {
+            return;
+        }
+        let mut s = ROOT_SHAPE;
+        for (k, p) in &self.entries {
+            s = shapes.child(s, *k, prop_attrs(p));
+        }
+        self.shape = s;
+    }
+
     pub(crate) fn has_index_keys(&self) -> bool {
-        self.entries
-            .iter()
-            .any(|(k, _)| matches!(k, PropKey::Index(_)))
+        // Index keys always send an object to dictionary mode.
+        self.shape == DICT_SHAPE
+            && self
+                .entries
+                .iter()
+                .any(|(k, _)| matches!(k, PropKey::Index(_)))
+    }
+
+    /// Debug check of the shape invariant.
+    #[cfg(debug_assertions)]
+    pub(crate) fn shape_consistent(&self, shapes: &Shapes) -> bool {
+        if self.shape == DICT_SHAPE {
+            return true;
+        }
+        let mut s = self.shape;
+        for (k, p) in self.entries.iter().rev() {
+            if !shapes.node_matches(s, *k, prop_attrs(p)) {
+                return false;
+            }
+            s = shapes.parent(s);
+        }
+        s == ROOT_SHAPE
     }
 }
 
@@ -540,6 +801,8 @@ pub(crate) struct Heap {
     pub(crate) bytes: usize,
     /// Estimated bytes allocated since the last collection.
     pub(crate) since_gc: usize,
+    /// The shape transition tree of all objects on this heap.
+    pub(crate) shapes: Shapes,
 }
 
 pub(crate) const OBJECT_BYTES: usize = std::mem::size_of::<Object>() + 16;
@@ -559,7 +822,7 @@ impl Heap {
             ObjClass::ForIn { keys, .. } => keys.capacity() * 8,
             _ => 0,
         };
-        self.charge(OBJECT_BYTES + extra + obj.props.entries.capacity() * PROP_BYTES);
+        self.charge(OBJECT_BYTES + extra + obj.props.capacity() * PROP_BYTES);
         ObjRef(self.objects.alloc(obj))
     }
 
@@ -682,6 +945,30 @@ impl Heap {
     #[inline]
     pub(crate) fn obj_mut(&mut self, r: ObjRef) -> Option<&mut Object> {
         self.objects.get_mut(r.0)
+    }
+
+    /// Insert or replace own property `key` of `o` (no checks; keeps the shape current).
+    pub(crate) fn prop_set(&mut self, o: ObjRef, key: PropKey, prop: Prop) {
+        let Heap {
+            objects, shapes, ..
+        } = self;
+        if let Some(obj) = objects.get_mut(o.0) {
+            obj.props.set(shapes, key, prop);
+            #[cfg(debug_assertions)]
+            debug_assert!(obj.props.shape_consistent(shapes));
+        }
+    }
+
+    /// Remove own property `key` of `o` (no checks).
+    pub(crate) fn prop_remove(&mut self, o: ObjRef, key: PropKey) -> Option<Prop> {
+        let Heap {
+            objects, shapes, ..
+        } = self;
+        let obj = objects.get_mut(o.0)?;
+        let p = obj.props.remove(shapes, key);
+        #[cfg(debug_assertions)]
+        debug_assert!(obj.props.shape_consistent(shapes));
+        p
     }
 
     #[inline]
