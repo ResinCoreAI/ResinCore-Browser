@@ -534,7 +534,7 @@ wire_enum!(SandboxReport: u8 {
 
 impl ToRenderer {
     /// Highest message id; ids run from 1 to this.
-    pub const MAX_ID: u16 = 23;
+    pub const MAX_ID: u16 = 24;
 }
 
 impl FromRenderer {
