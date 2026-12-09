@@ -429,7 +429,10 @@ impl Runtime {
             }
         }
         if self.interrupt.load(Ordering::Relaxed)
-            || self.kill.as_ref().is_some_and(|k| k.load(Ordering::Relaxed))
+            || self
+                .kill
+                .as_ref()
+                .is_some_and(|k| k.load(Ordering::Relaxed))
         {
             return Err(Abrupt::Terminate(Termination::Interrupted));
         }
@@ -452,7 +455,10 @@ impl Runtime {
             }
         }
         if self.interrupt.load(Ordering::Relaxed)
-            || self.kill.as_ref().is_some_and(|k| k.load(Ordering::Relaxed))
+            || self
+                .kill
+                .as_ref()
+                .is_some_and(|k| k.load(Ordering::Relaxed))
         {
             return Err(Abrupt::Terminate(Termination::Interrupted));
         }

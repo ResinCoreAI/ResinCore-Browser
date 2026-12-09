@@ -56,9 +56,18 @@ fn csp_blocks_inline_scripts_eval_and_foreign_loads() {
         h.title()
     );
     let fetched = net.fetched();
-    assert!(fetched.iter().any(|u| u == "https://site.test/ok.js"), "{fetched:?}");
-    assert!(!fetched.iter().any(|u| u.contains("evil.test")), "{fetched:?}");
-    assert!(!fetched.iter().any(|u| u.contains("other.test")), "{fetched:?}");
+    assert!(
+        fetched.iter().any(|u| u == "https://site.test/ok.js"),
+        "{fetched:?}"
+    );
+    assert!(
+        !fetched.iter().any(|u| u.contains("evil.test")),
+        "{fetched:?}"
+    );
+    assert!(
+        !fetched.iter().any(|u| u.contains("other.test")),
+        "{fetched:?}"
+    );
 }
 
 #[test]
@@ -141,12 +150,27 @@ fn renderer_that_comes_back_keeps_its_page() {
     watch.begin();
     h.tick(1);
     h.tick(HANG_AFTER_MS + 100);
-    assert!(h.browser().bars().iter().any(|b| b.close == BarAction::CloseHang));
+    assert!(
+        h.browser()
+            .bars()
+            .iter()
+            .any(|b| b.close == BarAction::CloseHang)
+    );
     h.command(Command::StopScript);
     watch.end();
     let _ = watch.take_stop();
     h.tick(3_000);
-    let t = h.browser().tabs().into_iter().find(|t| t.id == id).expect("tab");
+    let t = h
+        .browser()
+        .tabs()
+        .into_iter()
+        .find(|t| t.id == id)
+        .expect("tab");
     assert_eq!(t.content, TabContent::Page);
-    assert!(!h.browser().bars().iter().any(|b| b.close == BarAction::CloseHang));
+    assert!(
+        !h.browser()
+            .bars()
+            .iter()
+            .any(|b| b.close == BarAction::CloseHang)
+    );
 }

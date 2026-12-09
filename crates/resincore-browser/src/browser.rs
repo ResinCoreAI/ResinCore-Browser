@@ -1924,7 +1924,9 @@ impl Browser {
                         let csp: Vec<&str> = headers
                             .as_slice()
                             .iter()
-                            .filter(|(k, _)| k.as_str().eq_ignore_ascii_case("content-security-policy"))
+                            .filter(|(k, _)| {
+                                k.as_str().eq_ignore_ascii_case("content-security-policy")
+                            })
                             .map(|(_, v)| v.as_str())
                             .collect();
                         let csp = csp.join(",");
@@ -3318,8 +3320,7 @@ impl Browser {
                 c.busy = Some((n, t));
                 c.stop_at = None;
             }
-            if c
-                .stop_at
+            if c.stop_at
                 .is_some_and(|s| t.0.saturating_sub(s.0) >= KILL_AFTER_STOP_MS)
             {
                 kill.push(id);
@@ -3341,8 +3342,8 @@ impl Browser {
         let r = self.active_page_renderer()?;
         let c = self.channels.get(&r)?;
         let (n, since) = c.busy?;
-        let hung = self.now.0.saturating_sub(since.0) >= HANG_AFTER_MS
-            && c.hang_dismissed != Some(n);
+        let hung =
+            self.now.0.saturating_sub(since.0) >= HANG_AFTER_MS && c.hang_dismissed != Some(n);
         hung.then_some((r, c.stop_at.is_some()))
     }
 
@@ -3354,7 +3355,8 @@ impl Browser {
             .values()
             .any(|c| c.ready && c.memory.script_count() % 2 == 1);
         let watch = busy.then(|| Monotonic(self.now.0.saturating_add(HANG_POLL_MS)));
-        let timer = self.channels
+        let timer = self
+            .channels
             .values()
             .filter(|c| c.ready)
             .filter(|c| {

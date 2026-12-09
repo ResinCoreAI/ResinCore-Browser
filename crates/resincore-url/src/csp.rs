@@ -164,10 +164,19 @@ impl PolicySet {
     /// Whether a load of `url` governed by `directive` is allowed for a document of origin
     /// `self_url`. `redirected`: the URL is the result of a redirect (paths are not compared,
     /// CSP2 §4.2.2.3).
-    pub fn allows_url(&self, directive: Directive, url: &Url, self_url: &Url, redirected: bool) -> bool {
+    pub fn allows_url(
+        &self,
+        directive: Directive,
+        url: &Url,
+        self_url: &Url,
+        redirected: bool,
+    ) -> bool {
         self.policies.iter().all(|p| match p.list(directive) {
             None => true,
-            Some(l) => l.0.iter().any(|s| matches_url(s, url, self_url, redirected)),
+            Some(l) => {
+                l.0.iter()
+                    .any(|s| matches_url(s, url, self_url, redirected))
+            }
         })
     }
 
@@ -175,30 +184,36 @@ impl PolicySet {
     /// `text` may run (CSP2 §4.2.2.1, §7.15).
     pub fn allows_inline_script(&self, nonce: Option<&str>, text: &str) -> bool {
         let mut hash = None;
-        self.policies.iter().all(|p| match p.list(Directive::ScriptSrc) {
-            None => true,
-            Some(l) => l.allows_inline(nonce, || {
-                hash.get_or_insert_with(|| base64(&sha256(text.as_bytes())))
-                    .clone()
-            }),
-        })
+        self.policies
+            .iter()
+            .all(|p| match p.list(Directive::ScriptSrc) {
+                None => true,
+                Some(l) => l.allows_inline(nonce, || {
+                    hash.get_or_insert_with(|| base64(&sha256(text.as_bytes())))
+                        .clone()
+                }),
+            })
     }
 
     /// Whether an inline event handler attribute or a `javascript:` URL may run: only with
     /// `'unsafe-inline'` (and no nonce or hash in the list).
     pub fn allows_inline_handler(&self) -> bool {
-        self.policies.iter().all(|p| match p.list(Directive::ScriptSrc) {
-            None => true,
-            Some(l) => l.allows_inline(None, String::new),
-        })
+        self.policies
+            .iter()
+            .all(|p| match p.list(Directive::ScriptSrc) {
+                None => true,
+                Some(l) => l.allows_inline(None, String::new),
+            })
     }
 
     /// Whether `eval` and the `Function` constructors may compile strings.
     pub fn allows_eval(&self) -> bool {
-        self.policies.iter().all(|p| match p.list(Directive::ScriptSrc) {
-            None => true,
-            Some(l) => l.0.contains(&Source::UnsafeEval),
-        })
+        self.policies
+            .iter()
+            .all(|p| match p.list(Directive::ScriptSrc) {
+                None => true,
+                Some(l) => l.0.contains(&Source::UnsafeEval),
+            })
     }
 }
 
@@ -243,13 +258,22 @@ impl SourceList {
             .iter()
             .any(|s| matches!(s, Source::Nonce(_) | Source::Sha256(_)));
         if let Some(n) = nonce.filter(|n| !n.is_empty()) {
-            if self.0.iter().any(|s| matches!(s, Source::Nonce(v) if v == n)) {
+            if self
+                .0
+                .iter()
+                .any(|s| matches!(s, Source::Nonce(v) if v == n))
+            {
                 return true;
             }
         }
         if self.0.iter().any(|s| matches!(s, Source::Sha256(_))) {
             let h = hash();
-            if !h.is_empty() && self.0.iter().any(|s| matches!(s, Source::Sha256(v) if *v == h)) {
+            if !h.is_empty()
+                && self
+                    .0
+                    .iter()
+                    .any(|s| matches!(s, Source::Sha256(v) if *v == h))
+            {
                 return true;
             }
         }
@@ -297,8 +321,7 @@ fn normalize_base64(v: &str) -> String {
 fn host_source(word: &str) -> Option<Source> {
     let ok_scheme = |s: &str| {
         s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-            && s
-                .chars()
+            && s.chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
     };
     // `scheme:` alone.
@@ -395,9 +418,7 @@ fn matches_url(s: &Source, url: &Url, self_url: &Url, redirected: bool) -> bool 
                     let default = default_port(src_scheme);
                     let up = url.port_or_known_default();
                     up == default
-                        || (src_scheme == "http"
-                            && url.scheme() == "https"
-                            && url.port().is_none())
+                        || (src_scheme == "http" && url.scheme() == "https" && url.port().is_none())
                 }
             };
             if !port_ok {
@@ -572,7 +593,12 @@ mod tests {
         assert!(ok(Directive::ConnectSrc, "https://site.test/api"));
         assert!(!ok(Directive::ConnectSrc, "https://api.test/"));
         // No policy allows everything; two policies must both allow.
-        assert!(PolicySet::default().allows_url(Directive::ScriptSrc, &u("https://x.test/"), &me, false));
+        assert!(PolicySet::default().allows_url(
+            Directive::ScriptSrc,
+            &u("https://x.test/"),
+            &me,
+            false
+        ));
         let two = PolicySet::parse(["script-src *", "script-src 'none'"]);
         assert!(!two.allows_url(Directive::ScriptSrc, &u("https://x.test/"), &me, false));
         // `form-action` and `base-uri` do not fall back.
@@ -582,10 +608,9 @@ mod tests {
     #[test]
     fn inline_script_nonces_hashes_and_eval() {
         let h = base64(&sha256(b"alert(1)"));
-        let p = PolicySet::parse([format!(
-            "script-src 'nonce-abc' 'sha256-{h}' 'unsafe-inline'"
-        )
-        .as_str()]);
+        let p = PolicySet::parse([
+            format!("script-src 'nonce-abc' 'sha256-{h}' 'unsafe-inline'").as_str(),
+        ]);
         assert!(p.allows_inline_script(Some("abc"), "anything"));
         assert!(!p.allows_inline_script(Some("abd"), "anything"));
         assert!(p.allows_inline_script(None, "alert(1)"));

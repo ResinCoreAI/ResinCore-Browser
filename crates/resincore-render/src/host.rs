@@ -1055,9 +1055,9 @@ impl RendererHost {
             .unwrap_or_default();
             any |= !urls.is_empty();
             for key in urls {
-                let index = Url::parse(&key)
-                    .ok()
-                    .and_then(|u| self.fetch_script(loading, u, FetchKind::Import, false, None, out));
+                let index = Url::parse(&key).ok().and_then(|u| {
+                    self.fetch_script(loading, u, FetchKind::Import, false, None, out)
+                });
                 let s = if loading {
                     self.loading.as_mut().map(|l| &mut l.js)
                 } else {
@@ -1251,7 +1251,13 @@ impl RendererHost {
         };
         // CSP: an inline script runs only with a matching nonce or hash, or
         // `'unsafe-inline'` (SEC; external ones are checked by the browser).
-        if src.is_none() && !l.js.js.csp().allows_inline_script(nonce.as_deref(), &inline) {
+        if src.is_none()
+            && !l
+                .js
+                .js
+                .csp()
+                .allows_inline_script(nonce.as_deref(), &inline)
+        {
             l.js.js.log(
                 ConsoleLevel::Error,
                 "Refused to execute an inline script because it violates the Content Security                  Policy",

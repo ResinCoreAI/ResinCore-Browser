@@ -174,7 +174,11 @@ impl Runtime {
     /// Throw an `EvalError` if the host refuses compiling strings (CSP without
     /// `'unsafe-eval'`).
     fn ensure_can_compile_strings(&mut self) -> JsResult<()> {
-        let allowed = self.host.state.as_mut().is_none_or(|h| h.can_compile_strings());
+        let allowed = self
+            .host
+            .state
+            .as_mut()
+            .is_none_or(|h| h.can_compile_strings());
         if allowed {
             Ok(())
         } else {
