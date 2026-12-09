@@ -1370,6 +1370,7 @@ dependencies = [
  "resincore-encoding",
  "resincore-gfx",
  "resincore-html",
+ "resincore-image",
  "resincore-inflate",
  "resincore-ipc",
  "resincore-net",
@@ -1381,6 +1382,7 @@ dependencies = [
  "resincore-text",
  "resincore-update",
  "resincore-url",
+ "resincore-webapi",
  "winit",
 ]
 

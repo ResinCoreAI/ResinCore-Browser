@@ -4,11 +4,13 @@
 //! ```text
 //! resincore render <url|path> --png <file> [--width <n>] [--height <n> | --full]
 //!                  [--animation-time <ms>] [--reduced-motion] [--color-scheme light|dark]
+//!                  [--scripts [--wait <ms>] [--console]]
 //! ```
 //!
 //! Pages go through `resincore-render`, the same pipeline as the window, the reftests and the
 //! benchmarks. This module never touches `winit` (design §3 rule 2): `render` runs where
-//! there is no display.
+//! there is no display. With `--scripts` the page is loaded as a tab of the window loads it,
+//! scripts and all ([`crate::scripted`]).
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -38,6 +40,10 @@ const USAGE: &str = "\
       --reduced-motion: match prefers-reduced-motion: reduce;
       --color-scheme: the prefers-color-scheme to draw with (default light, whatever
       the system's setting, so output is reproducible)
+      --scripts: load the page as a tab does (in this process): run its scripts, timers
+      and fetches, wait for load, then until the network and timers are idle or --wait
+      <ms> after the page committed (default 3000); page errors go to stderr with a
+      count, --console prints every console message
 ";
 
 /// A loaded page: where it came from and the laid-out page.
@@ -347,7 +353,18 @@ struct Args {
     reduced_motion: bool,
     /// `--color-scheme` (default light).
     color_scheme: resincore_render::ColorScheme,
+    /// `--scripts`: run the page's scripts as a tab does.
+    scripts: bool,
+    /// `--wait`: settle budget of `--scripts` (ms).
+    wait_ms: u64,
+    /// `--console`: print the page's console messages.
+    console: bool,
 }
+
+/// Default settle budget of `--scripts` (ms).
+const DEFAULT_WAIT_MS: u64 = 3000;
+/// Largest `--wait` (ms): ten minutes.
+const MAX_WAIT_MS: u64 = 600_000;
 
 fn parse_args(args: &[String]) -> Result<Args, Failure> {
     let usage = |m: String| Failure::new(EXIT_USAGE, format!("{m}\n\nusage:\n{USAGE}"));
@@ -366,6 +383,9 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
     let mut animation_ms = None;
     let mut reduced_motion = false;
     let mut color_scheme = resincore_render::ColorScheme::Light;
+    let mut scripts = false;
+    let mut wait_ms = None;
+    let mut console = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -396,6 +416,23 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
                     usage(format!("--color-scheme needs light or dark, not '{v}'"))
                 })?;
             }
+            "--scripts" => scripts = true,
+            "--console" => console = true,
+            "--wait" => {
+                let v = it
+                    .next()
+                    .ok_or_else(|| usage("--wait needs a value".into()))?;
+                wait_ms = Some(
+                    v.parse::<u64>()
+                        .ok()
+                        .filter(|n| *n <= MAX_WAIT_MS)
+                        .ok_or_else(|| {
+                            usage(format!(
+                                "--wait needs milliseconds 0-{MAX_WAIT_MS}, not '{v}'"
+                            ))
+                        })?,
+                );
+            }
             flag if flag.starts_with('-') => return Err(usage(format!("unknown option '{flag}'"))),
             positional => {
                 if target.is_some() {
@@ -407,6 +444,15 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
     }
     if full && height.is_some() {
         return Err(usage("--height and --full cannot be used together".into()));
+    }
+    if !scripts && (wait_ms.is_some() || console) {
+        return Err(usage("--wait and --console need --scripts".into()));
+    }
+    if scripts && animation_ms.is_some() {
+        // Scripted pages animate on the real clock, as in the window.
+        return Err(usage(
+            "--animation-time cannot be used with --scripts".into(),
+        ));
     }
     Ok(Args {
         target: target.ok_or_else(|| usage("render needs a URL or a path".into()))?,
@@ -420,6 +466,9 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
         animation_ms,
         reduced_motion,
         color_scheme,
+        scripts,
+        wait_ms: wait_ms.unwrap_or(DEFAULT_WAIT_MS),
+        console,
     })
 }
 
@@ -427,6 +476,20 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
 pub fn run(args: &[String]) -> Result<(), Failure> {
     let args = parse_args(args)?;
     let layout_height = args.height.unwrap_or(DEFAULT_HEIGHT);
+    if args.scripts {
+        let outcome = crate::scripted::render(&crate::scripted::Options {
+            target: &args.target,
+            width: args.width,
+            height: args.height,
+            layout_height,
+            wait_ms: args.wait_ms,
+            reduced_motion: args.reduced_motion,
+        })?;
+        crate::scripted::report(&outcome, args.console);
+        write_png(&outcome.canvas, &args.png)?;
+        dump::bench_report();
+        return Ok(());
+    }
     let mut doc = load_document_at(&args.target, Viewport::new(args.width, layout_height))?;
     // Before the fonts arrive, so the restyle (dark only) is done once.
     doc.page.set_color_scheme(args.color_scheme);
@@ -447,14 +510,18 @@ pub fn run(args: &[String]) -> Result<(), Failure> {
         None => doc.page.render_full(),
         Some(h) => doc.page.render_viewport(0, args.width, h),
     };
-    let mut png = Vec::new();
-    resincore_gfx::encode_png(&canvas, &mut png);
-    std::fs::File::create(&args.png)
-        .and_then(|mut f| f.write_all(&png))
-        .map_err(|e| Failure::new(EXIT_GENERAL, format!("{}: {e}", args.png)))?;
+    write_png(&canvas, &args.png)?;
     // Peak memory for `cargo xtask bench` (mem.*), only when it asks.
     dump::bench_report();
     Ok(())
+}
+
+fn write_png(canvas: &resincore_gfx::Canvas, path: &str) -> Result<(), Failure> {
+    let mut png = Vec::new();
+    resincore_gfx::encode_png(canvas, &mut png);
+    std::fs::File::create(path)
+        .and_then(|mut f| f.write_all(&png))
+        .map_err(|e| Failure::new(EXIT_GENERAL, format!("{path}: {e}")))
 }
 
 #[cfg(test)]
@@ -478,6 +545,9 @@ mod tests {
                 animation_ms: None,
                 reduced_motion: false,
                 color_scheme: resincore_render::ColorScheme::Light,
+                scripts: false,
+                wait_ms: DEFAULT_WAIT_MS,
+                console: false,
             }
         );
         let a = parse_args(&args(&[
@@ -498,6 +568,17 @@ mod tests {
         ]))
         .expect("valid");
         assert_eq!(a.color_scheme, resincore_render::ColorScheme::Light);
+        let a = parse_args(&args(&[
+            "p.html",
+            "--png",
+            "o.png",
+            "--scripts",
+            "--wait",
+            "500",
+            "--console",
+        ]))
+        .expect("valid");
+        assert_eq!((a.scripts, a.wait_ms, a.console), (true, 500, true));
         let a = parse_args(&args(&[
             "p.html",
             "--png",
@@ -535,6 +616,19 @@ mod tests {
             &["p.html", "--png", "o.png", "--animation-time", "1s"][..],
             &["p.html", "--png", "o.png", "--color-scheme"][..],
             &["p.html", "--png", "o.png", "--color-scheme", "auto"][..],
+            &["p.html", "--png", "o.png", "--wait", "100"][..],
+            &["p.html", "--png", "o.png", "--console"][..],
+            &["p.html", "--png", "o.png", "--scripts", "--wait"][..],
+            &["p.html", "--png", "o.png", "--scripts", "--wait", "-5"][..],
+            &["p.html", "--png", "o.png", "--scripts", "--wait", "600001"][..],
+            &[
+                "p.html",
+                "--png",
+                "o.png",
+                "--scripts",
+                "--animation-time",
+                "5",
+            ][..],
         ] {
             let e = parse_args(&args(bad)).expect_err("must fail");
             assert_eq!(e.code, EXIT_USAGE, "{bad:?}");
