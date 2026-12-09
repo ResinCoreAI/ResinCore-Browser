@@ -667,4 +667,5 @@ Corpus เริ่มต้น: harness ของ test262 + ไฟล์ test �
 | js-light-10 | `benches/data/js-light-10/` (Vite + React ของ repo + 9 หน้าที่เขียนเอง) · test `memory_of_js_light_10` · `xtask bench` อ่าน `mem.jslight10_tab_mean` |
 | ผล (main ก่อน VM2) | realm 239,492 B (ผ่าน) · parse+compile 1 MiB 130–135 ms (**ไม่ผ่าน** เป้า 60) · GC pause 9–12 ms บน 33 MB (ผ่าน) · jslight10 9.4 MB/แท็บ (ผ่าน, debug) · `js.interp_ratio` ยังไม่วัด (ไม่มี QuickJS) |
 | §21 ข้อ 8 | `opt-level = "s"` ช้ากว่า `3` ≈ 9% (geomean ของ `benches/js`), parse และ GC ไม่ต่าง · คงไว้ จนกว่า ratio ที่วัดได้จะเกิน 3.0 เพราะ opt-level (กติกาใน ADR 0035) |
-| ยังไม่ทำ | QuickJS ที่ pin ไว้, Octane, สำเนาเว็บของเจ้าของ, p99 ของ GC จากตัวอย่างมากกว่านี้, ตัวเลข release บน R1 |
+| ภาคผนวก (2026-12-09) | QuickJS 2025-04-26 (pin, นอก git), Octane 4 ตัวใน `benches/js/octane/`, สำเนา `rscraft.resincore.tech` ใน `benches/data/sites/rscraft/` (`mem.rscraft_tab` 41.2 MB debug) · `js.interp_ratio` = 2.63 บน main และ **2.22 หลัง VM2** (ผ่าน ≤ 3.0), 2.06 ด้วย `opt-level = 3` → คง `"s"` |
+| ยังไม่ทำ | สำเนา `resincore.ai` (ยัง 502), p99 ของ GC จากตัวอย่างมากกว่านี้, ตัวเลข release บน R1 |
