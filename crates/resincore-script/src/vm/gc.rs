@@ -485,7 +485,7 @@ pub(crate) fn collect(rt: &mut Runtime) {
                 bytes += c.approx_bytes();
                 if let Some(l) = &c.lazy {
                     if lazy_scripts.insert(std::rc::Rc::as_ptr(&l.script)) {
-                        bytes += l.script.bytes.get();
+                        bytes += l.script.bytes;
                     }
                 }
             }

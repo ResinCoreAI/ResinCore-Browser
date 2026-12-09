@@ -827,11 +827,6 @@ impl Interner {
     pub(crate) fn get(&self, n: Name) -> &str {
         self.list.get(n.0 as usize).map(|s| &**s).unwrap_or("")
     }
-
-    /// Estimated bytes held (each name is stored twice: map key and list entry).
-    pub(crate) fn approx_bytes(&self) -> usize {
-        self.list.iter().map(|s| 2 * (s.len() + 24)).sum::<usize>() + self.list.len() * 8
-    }
 }
 
 /// UTF-16 string literal values.
@@ -847,16 +842,6 @@ impl StrPool {
         self.data.extend_from_slice(units);
         self.ranges.push((start, units.len() as u32));
         StrId(self.ranges.len() as u32 - 1)
-    }
-
-    pub(crate) fn shrink_to_fit(&mut self) {
-        self.data.shrink_to_fit();
-        self.ranges.shrink_to_fit();
-    }
-
-    /// Estimated bytes held.
-    pub(crate) fn approx_bytes(&self) -> usize {
-        self.data.capacity() * 2 + self.ranges.capacity() * 8
     }
 
     pub(crate) fn get(&self, s: StrId) -> &[u16] {
@@ -883,23 +868,19 @@ pub struct Ast {
     /// Eval code: private names used outside any class of the eval code, which the
     /// calling code's classes must declare (`AllPrivateIdentifiersValid`).
     pub(crate) outer_privates: Vec<Name>,
+    /// Byte offset of the `(` of each method's parameters, by method `Function` node, in
+    /// node order (lazy compilation re-parses a method from there).
+    pub(crate) method_parens: Vec<(NodeId, u32)>,
 }
 
 impl Ast {
-    /// Give back spare capacity of the node and list arrays and the string pool.
-    pub(crate) fn shrink_to_fit(&mut self) {
-        self.nodes.shrink_to_fit();
-        self.lists.shrink_to_fit();
-        self.strings.shrink_to_fit();
-    }
-
-    /// Estimated bytes held by the tree, its lists, names and string literals.
-    pub(crate) fn approx_bytes(&self) -> usize {
-        std::mem::size_of::<Ast>()
-            + self.nodes.capacity() * std::mem::size_of::<Node>()
-            + self.lists.capacity() * std::mem::size_of::<NodeId>()
-            + self.names.approx_bytes()
-            + self.strings.approx_bytes()
+    /// Byte offset of the `(` that opens the parameters of method `f`.
+    pub(crate) fn method_paren(&self, f: NodeId) -> Option<u32> {
+        let i = self
+            .method_parens
+            .binary_search_by_key(&f.index(), |&(n, _)| n.index())
+            .ok()?;
+        self.method_parens.get(i).map(|&(_, p)| p)
     }
 
     pub(crate) fn new(module: bool) -> Ast {
@@ -912,6 +893,7 @@ impl Ast {
             module,
             strict: module,
             outer_privates: Vec::new(),
+            method_parens: Vec::new(),
         }
     }
 

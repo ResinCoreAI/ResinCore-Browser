@@ -154,8 +154,12 @@ pub(crate) struct Unit<'a> {
     synth_init: bool,
     /// The module the code belongs to ([`NONE`] for scripts).
     module: u32,
-    /// The parsed script nested functions compile from lazily (`None`: compile eagerly).
+    /// Nested functions become lazy stubs ([`lazy`]).
+    lazy: bool,
+    /// The scope table stubs of this script share (made with the first stub).
     script: Option<Rc<lazy::LazyScript>>,
+    /// Scope and function ids of this compilation in the script's scope table.
+    ids: lazy::IdMap,
 }
 
 /// Parse and compile `src`.
@@ -211,13 +215,12 @@ pub(crate) fn compile_ast(
         .last()
         .and_then(|f| rt.heap.code(f.code))
         .map_or(NONE, |c| c.module);
-    let source: Rc<str> = Rc::from(src);
-    let script = Rc::new(lazy::LazyScript::new(ast, Rc::clone(&source), module));
+    let lazy = rt.lazy_compile;
     let mut u = Unit {
         rt,
-        ast: &script.ast,
+        ast: &ast,
         an,
-        source,
+        source: Rc::from(src),
         fs: Fs::new(0, kind, strict, 0),
         err: None,
         depth: 0,
@@ -225,7 +228,9 @@ pub(crate) fn compile_ast(
         body_hint: None,
         synth_init: false,
         module,
-        script: Some(Rc::clone(&script)),
+        lazy,
+        script: None,
+        ids: lazy::IdMap::default(),
     };
     if let Mode::Eval { ctx, .. } = mode {
         u.fs.eval_ctx = ctx;
@@ -238,10 +243,6 @@ pub(crate) fn compile_ast(
     if let Some(e) = u.err.take() {
         return Err(e);
     }
-    let Unit {
-        rt, an, derived, ..
-    } = u;
-    script.park(rt, an, derived);
     Ok(code)
 }
 
@@ -864,16 +865,26 @@ impl Unit<'_> {
             eval_ctx |= scope::EVAL_NO_ARGUMENTS;
         }
         let source = Some((self.source.clone(), span.start, span.end));
-        let code = match &self.script {
-            // Lazy: a stub that compiles its body on first use (`lazy::ensure_compiled`).
-            Some(script) => {
-                let lazy = lazy::LazyFn {
-                    script: Rc::clone(script),
-                    node,
-                    func: fid,
-                    depth: self.depth,
-                    body_hint: self.body_hint.take(),
-                };
+        let code = if self.lazy {
+            // A stub that compiles its body on first use (`lazy::ensure_compiled`).
+            let script = self.lazy_script();
+            let func = self.ids.func(fid);
+            if kind == CodeKind::ClassDerived {
+                script.table.set_derived(func);
+            }
+            let own = self.an.funcs.get(fid as usize).map_or(0, |fi| fi.scope);
+            let lazy = lazy::LazyFn {
+                script,
+                start: span.start,
+                end: span.end,
+                syntax: lazy::syntax_of(self.ast, node, f.flags),
+                flags: f.flags.0,
+                scope: self.ids.scope(own),
+                func,
+                depth: self.depth,
+                body_hint: self.body_hint.take().map(Vec::into_boxed_slice),
+            };
+            {
                 let mut code = empty_code(kind, name_v, length, self.module);
                 code.flavor = flavor;
                 code.strict = strict;
@@ -882,16 +893,31 @@ impl Unit<'_> {
                 code.lazy = Some(Box::new(lazy));
                 self.rt.heap.alloc_code(code)
             }
-            None => {
-                let mut code = self.function_code(
-                    node, &f, fid, kind, flavor, strict, eval_ctx, name_v, length,
-                );
-                code.source = source;
-                self.rt.heap.alloc_code(code)
-            }
+        } else {
+            let mut code = self.function_code(
+                node, &f, fid, kind, flavor, strict, eval_ctx, name_v, length,
+            );
+            code.source = source;
+            self.rt.heap.alloc_code(code)
         };
         self.ascend();
         code
+    }
+
+    /// The scope table of this script (built from the analysis on first use).
+    fn lazy_script(&mut self) -> Rc<lazy::LazyScript> {
+        if let Some(s) = &self.script {
+            return Rc::clone(s);
+        }
+        let s = Rc::new(lazy::LazyScript::new(
+            self.rt,
+            self.ast,
+            &self.an,
+            self.source.clone(),
+            self.module,
+        ));
+        self.script = Some(Rc::clone(&s));
+        s
     }
 
     /// Emit the body of function `node` (analysis function `fid`) into a new [`Code`]

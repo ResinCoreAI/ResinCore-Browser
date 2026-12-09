@@ -132,8 +132,15 @@ fn measure_one_mib_bundle() {
         let mut rt = Runtime::new(RuntimeLimits::default());
         let r = eval(&mut rt, &kept);
         rt.collect_garbage();
+        let kept_heap = rt.heap_bytes();
+        // Then compile every function once, as a first call of each would.
+        let t = Instant::now();
+        let n = rt.compile_pending_functions();
+        let all_ms = t.elapsed().as_secs_f64() * 1e3;
+        rt.collect_garbage();
         eprintln!(
-            "round {round}: kept + collected: heap {} bytes ({r})",
+            "round {round}: kept + collected: heap {kept_heap} bytes ({r}); compiling all \
+             {n} functions: {all_ms:.1} ms, heap then {} bytes",
             rt.heap_bytes()
         );
     }

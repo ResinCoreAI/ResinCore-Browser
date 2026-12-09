@@ -105,9 +105,77 @@ impl Parser<'_> {
         let saved = self.ctx;
         self.ctx.super_prop = true;
         self.ctx.super_call = super_call;
+        let paren = self.tok.start;
         let r = self.parse_function_rest(start, None, flags | FnFlags::METHOD, accessor);
         self.ctx = saved;
+        if let Ok(f) = r {
+            self.ast.method_parens.push((f, paren));
+        }
         r
+    }
+
+    /// Parse one function again from its syntax (lazy compilation); the current token is
+    /// where `syntax` says the function's text starts to be parsed.
+    pub(super) fn reparse_function(
+        &mut self,
+        start: u32,
+        flags: u16,
+        syntax: super::FnSyntax,
+    ) -> PResult<NodeId> {
+        let is_async = flags & FnFlags::ASYNC != 0;
+        match syntax {
+            super::FnSyntax::Method { .. } => {
+                let f = flags & (FnFlags::ASYNC | FnFlags::GENERATOR);
+                self.parse_method(start, f, PLAIN, true)
+            }
+            super::FnSyntax::Field => {
+                // `=`
+                self.next()?;
+                self.parse_field_initializer(start)
+            }
+            super::FnSyntax::StaticBlock => {
+                // `static`
+                self.next()?;
+                let b = self.parse_static_block(start)?;
+                match self.kind(b) {
+                    NodeKind::StaticBlock { body } => Ok(body),
+                    _ => self.unexpected(),
+                }
+            }
+            super::FnSyntax::Arrow => {
+                if is_async {
+                    self.next()?;
+                }
+                let (params, simple) = if self.at(Tok::LParen) {
+                    self.parse_formal_params()?
+                } else {
+                    let p = self.parse_binding_ident()?;
+                    (self.ast.push_list(&[p]), true)
+                };
+                if !self.at(Tok::Arrow) {
+                    return self.unexpected();
+                }
+                self.parse_arrow_rest(start, params, is_async, simple)
+            }
+            super::FnSyntax::Plain => {
+                if is_async {
+                    self.next()?;
+                }
+                if flags & FnFlags::DECLARATION == 0 {
+                    return self.parse_function_expr(start, is_async);
+                }
+                // A declaration's name is in the enclosing context, so bind it like one.
+                self.next()?;
+                self.eat(Tok::Star)?;
+                let id = if self.at(Tok::Ident) {
+                    Some(self.parse_binding_ident()?)
+                } else {
+                    None
+                };
+                let keep = FnFlags::DECLARATION | FnFlags::ASYNC | FnFlags::GENERATOR;
+                self.parse_function_rest(start, id, flags & keep, PLAIN)
+            }
+        }
     }
 
     /// Parameters and body of a non-arrow function (one nesting level).

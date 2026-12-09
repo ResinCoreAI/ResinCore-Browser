@@ -257,6 +257,59 @@ pub(crate) fn parse_eval(
     parse_with(src, limits, false, ctx)
 }
 
+/// Where [`parse_function_at`] starts parsing a function again.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum FnSyntax {
+    /// `function` / `async function` (expression or declaration), at the node's start.
+    Plain,
+    /// A method, getter, setter or class constructor, at the `(` of its parameters.
+    Method { paren: u32 },
+    /// An arrow function, at the node's start.
+    Arrow,
+    /// A class field initializer, at its `=`.
+    Field,
+    /// A class static block, at `static`.
+    StaticBlock,
+}
+
+/// Parse the one function of already-checked source `src` that starts at byte `start`
+/// (lazy compilation). The context is permissive (strictness comes from `flags`; `super`,
+/// `new.target` and any private name are allowed): every early error was reported when the
+/// whole source was parsed. Spans are offsets into `src`.
+pub(crate) fn parse_function_at(
+    src: &str,
+    limits: &ParseLimits,
+    module: bool,
+    start: u32,
+    flags: u16,
+    syntax: FnSyntax,
+) -> Result<(Ast, NodeId), SyntaxError> {
+    let ctx = Ctx {
+        strict: flags & crate::ast::FnFlags::STRICT != 0,
+        new_target: true,
+        super_prop: true,
+        super_call: true,
+        eval_private: true,
+        ..Ctx::default()
+    };
+    let at = match syntax {
+        FnSyntax::Method { paren } => paren,
+        _ => start,
+    };
+    if at as usize >= src.len() {
+        return Err(SyntaxError::new(src, ErrorKind::Syntax, "bad function", at));
+    }
+    let mut p = new_parser(src, limits, module, ctx);
+    p.lx.reset(at as usize);
+    let f = p
+        .next()
+        .and_then(|()| p.reparse_function(start, flags, syntax))
+        .map_err(|e| *e)?;
+    p.ast.names = std::mem::take(&mut p.lx.names);
+    p.ast.strings = std::mem::take(&mut p.lx.strings);
+    Ok((p.ast, f))
+}
+
 pub(crate) fn parse(src: &str, limits: &ParseLimits, module: bool) -> Result<Ast, SyntaxError> {
     let ctx = Ctx {
         strict: module,
@@ -282,6 +335,14 @@ fn parse_with(src: &str, limits: &ParseLimits, module: bool, ctx: Ctx) -> Result
             0,
         ));
     }
+    let mut p = new_parser(src, limits, module, ctx);
+    p.next().and_then(|()| p.parse_program()).map_err(|e| *e)?;
+    p.ast.names = std::mem::take(&mut p.lx.names);
+    p.ast.strings = std::mem::take(&mut p.lx.strings);
+    Ok(p.ast)
+}
+
+fn new_parser<'s>(src: &'s str, limits: &ParseLimits, module: bool, ctx: Ctx) -> Parser<'s> {
     let mut lx = Lexer::new(src, limits, module);
     for k in KEYWORDS {
         lx.names.intern(k);
@@ -296,7 +357,7 @@ fn parse_with(src: &str, limits: &ParseLimits, module: bool, ctx: Ctx) -> Result
         aux: 0,
         num: 0.0,
     };
-    let mut p = Parser {
+    Parser {
         lx,
         src,
         tok: dummy,
@@ -321,11 +382,7 @@ fn parse_with(src: &str, limits: &ParseLimits, module: bool, ctx: Ctx) -> Result
         bin_stack: Vec::new(),
         unary_stack: Vec::new(),
         privates: Vec::new(),
-    };
-    p.next().and_then(|()| p.parse_program()).map_err(|e| *e)?;
-    p.ast.names = std::mem::take(&mut p.lx.names);
-    p.ast.strings = std::mem::take(&mut p.lx.strings);
-    Ok(p.ast)
+    }
 }
 
 impl<'s> Parser<'s> {

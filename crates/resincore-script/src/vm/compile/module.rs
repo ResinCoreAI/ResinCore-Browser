@@ -6,7 +6,6 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use super::lazy::LazyScript;
 use super::scope::{self, Analysis, BKind, BName, Mode};
 use super::{Fs, Unit};
 use crate::ast::{Ast, NodeId, NodeKind};
@@ -61,13 +60,12 @@ pub(crate) fn compile_module(
     let ast = crate::parse_module(src, &limits)?;
     let an = scope::analyze(&ast, Mode::Module);
     let mut info = module_info(&ast, &an);
-    let source: Rc<str> = Rc::from(src);
-    let script = Rc::new(LazyScript::new(ast, Rc::clone(&source), module));
+    let lazy = rt.lazy_compile;
     let mut u = Unit {
         rt,
-        ast: &script.ast,
+        ast: &ast,
         an,
-        source,
+        source: Rc::from(src),
         fs: Fs::new(0, CodeKind::Module, true, 0),
         err: None,
         depth: 0,
@@ -75,7 +73,9 @@ pub(crate) fn compile_module(
         body_hint: None,
         synth_init: false,
         module,
-        script: Some(Rc::clone(&script)),
+        lazy,
+        script: None,
+        ids: super::lazy::IdMap::default(),
     };
     info.desc = u.module_top_level();
     info.nslots = u.scope(0).nslots;
@@ -86,10 +86,6 @@ pub(crate) fn compile_module(
     if let Some(e) = u.err.take() {
         return Err(e);
     }
-    let Unit {
-        rt, an, derived, ..
-    } = u;
-    script.park(rt, an, derived);
     Ok((code, info))
 }
 

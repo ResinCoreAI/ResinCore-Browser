@@ -165,40 +165,6 @@ pub(crate) struct Analysis {
     pub(crate) arguments_name: Option<Name>,
 }
 
-impl Analysis {
-    /// Give back spare capacity (the analysis is kept for lazy compilation).
-    pub(crate) fn shrink_to_fit(&mut self) {
-        self.scopes.shrink_to_fit();
-        self.funcs.shrink_to_fit();
-        self.scope_of.shrink_to_fit();
-        self.func_of.shrink_to_fit();
-        self.res.shrink_to_fit();
-        self.meta.shrink_to_fit();
-        self.annexb.shrink_to_fit();
-    }
-
-    /// Estimated bytes held (hash map entries count key, value and control overhead).
-    pub(crate) fn approx_bytes(&self) -> usize {
-        let scopes: usize = self
-            .scopes
-            .iter()
-            .map(|s| {
-                std::mem::size_of::<Scope>()
-                    + s.bindings.capacity() * std::mem::size_of::<Binding>()
-            })
-            .sum();
-        let entry = |k: usize, v: usize| k + v + 8;
-        scopes
-            + self.funcs.capacity() * std::mem::size_of::<FuncInfo>()
-            + self.scope_of.capacity() * entry(4, 4)
-            + self.func_of.capacity() * entry(4, 4)
-            + self.res.capacity() * entry(4, std::mem::size_of::<Res>())
-            + self.meta.capacity() * entry(4, std::mem::size_of::<MetaRes>())
-            + self.annexb.capacity() * entry(4, std::mem::size_of::<Res>())
-            + (self.top.vars.capacity() + self.top.funcs.capacity() + self.top.lex.capacity()) * 8
-    }
-}
-
 struct Ref {
     node: NodeId,
     scope: ScopeId,
@@ -248,6 +214,56 @@ struct Builder<'a> {
     func: FuncId,
     tasks: Vec<Task>,
     kids: Vec<NodeId>,
+    /// Scopes and functions below these ids were analysed before (the enclosing scopes of
+    /// a lazily compiled function): their storage is fixed.
+    frozen_scopes: usize,
+    frozen_funcs: usize,
+    /// The function analysed alone (lazy compilation): its declaration binds outside.
+    root: Option<NodeId>,
+}
+
+/// Analyse function `f` of a re-parsed `ast` alone (lazy compilation, phase-4 design
+/// §5.3). `scopes`/`funcs` are its enclosing scopes and their functions as the analysis of
+/// the whole script left them (only bindings that are environment slots; parents point to
+/// earlier entries); `at` is the scope `f` is in. The function gets function id
+/// `funcs.len()` and its scopes ids from `scopes.len()`, in the order the whole-script
+/// analysis created them.
+pub(crate) fn analyze_function(
+    ast: &Ast,
+    f: NodeId,
+    scopes: Vec<Scope>,
+    funcs: Vec<FuncInfo>,
+    at: ScopeId,
+) -> Analysis {
+    let func = scopes.get(at as usize).map_or(0, |s| s.func);
+    let (frozen_scopes, frozen_funcs) = (scopes.len(), funcs.len());
+    let mut b = Builder {
+        ast,
+        a: Analysis {
+            scopes,
+            funcs,
+            scope_of: HashMap::new(),
+            func_of: HashMap::new(),
+            res: HashMap::new(),
+            meta: HashMap::new(),
+            annexb: HashMap::new(),
+            top: TopDecls::default(),
+            arguments_name: ast.names.lookup("arguments"),
+        },
+        refs: Vec::new(),
+        metas: Vec::new(),
+        annexb_pending: Vec::new(),
+        scope: at,
+        func,
+        tasks: vec![Task::Visit(f)],
+        kids: Vec::new(),
+        frozen_scopes,
+        frozen_funcs,
+        root: Some(f),
+    };
+    b.run();
+    b.finish();
+    b.a
 }
 
 pub(crate) fn analyze(ast: &Ast, mode: Mode) -> Analysis {
@@ -278,6 +294,9 @@ pub(crate) fn analyze(ast: &Ast, mode: Mode) -> Analysis {
         func: 0,
         tasks: Vec::new(),
         kids: Vec::new(),
+        frozen_scopes: 0,
+        frozen_funcs: 0,
+        root: None,
     };
     b.a.funcs.push(FuncInfo {
         node: None,
@@ -731,7 +750,7 @@ impl Builder<'_> {
             NodeKind::Identifier { name } => Some(name),
             _ => None,
         });
-        if f.flags.contains(FnFlags::DECLARATION) {
+        if f.flags.contains(FnFlags::DECLARATION) && self.root != Some(n) {
             if let Some(name) = fname {
                 self.declare_function(n, name, node.span.end);
                 // The function node's own entry resolves the declared binding.
@@ -915,7 +934,7 @@ impl Builder<'_> {
         }
         // Tainted functions get pseudo-bindings for `this`, `new.target` and `arguments`
         // so eval code can find them by name.
-        for f in 0..self.a.funcs.len() {
+        for f in self.frozen_funcs..self.a.funcs.len() {
             if !self.a.funcs[f].tainted || self.a.funcs[f].arrow {
                 continue;
             }
@@ -975,7 +994,7 @@ impl Builder<'_> {
             }
         }
         // Storage.
-        for s in 0..self.a.scopes.len() {
+        for s in self.frozen_scopes..self.a.scopes.len() {
             let f = self.a.scopes[s].func as usize;
             let tainted = self.a.funcs[f].tainted;
             let sloppy_eval = self.a.funcs[f].sloppy_eval;
