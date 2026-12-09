@@ -264,6 +264,17 @@ fn serve(mut stream: TcpStream, conn: usize, handler: &Handler, seen: &Mutex<Vec
                 Ok(0) | Err(_) => return,
                 Ok(n) => pending.extend_from_slice(&buf[..n]),
             }
+            // A TLS ClientHello (the network service's HTTPS-first attempt of an `http:`
+            // URL) gets bytes that are not TLS, so it falls back to `http:` at once instead
+            // of waiting for the read timeout.
+            if pending.first() == Some(&0x16) {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 400 Bad Request
+
+",
+                );
+                return;
+            }
         };
         let head = String::from_utf8_lossy(&pending[..end]).into_owned();
         pending.drain(..end);

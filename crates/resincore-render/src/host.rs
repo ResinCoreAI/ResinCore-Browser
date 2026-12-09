@@ -468,6 +468,9 @@ pub struct RendererHost {
     dom: dom_events::DomInput,
     /// Status and headers of fetches whose body has not arrived (`FetchHead`).
     fetch_heads: BTreeMap<ReqId, resincore_webapi::FetchResponse>,
+    /// Committed pages match `prefers-reduced-motion: reduce` (the embedder's choice, as
+    /// `RESINCORE_REDUCED_MOTION=1` is).
+    reduced_motion: bool,
 }
 
 impl std::fmt::Debug for RendererHost {
@@ -511,7 +514,29 @@ impl RendererHost {
             title: String::new(),
             dom: dom_events::DomInput::default(),
             fetch_heads: BTreeMap::new(),
+            reduced_motion: false,
         }
+    }
+
+    /// Make this page and every page committed later match `prefers-reduced-motion:
+    /// reduce` (`resincore render --reduced-motion`).
+    pub fn set_reduced_motion(&mut self, reduce: bool) {
+        self.reduced_motion = reduce;
+        if let Some(p) = self.page.as_mut() {
+            p.set_reduced_motion(reduce);
+            self.invalidate();
+        }
+    }
+
+    /// The committed page, mutably (an embedder in this process that draws it itself, as
+    /// `resincore render --scripts` does). Only between messages: script never holds it then.
+    pub fn page_mut(&mut self) -> Option<&mut Page> {
+        self.page.as_mut()
+    }
+
+    /// Whether the committed page's `load` event has fired.
+    pub fn load_fired(&self) -> bool {
+        self.page.is_some() && self.js.as_ref().is_some_and(|s| s.loaded)
     }
 
     /// The committed page's event loop (it has a realm only if a script ran).
@@ -1742,7 +1767,9 @@ impl RendererHost {
         page.set_lifecycle(self.lifecycle);
         // `RESINCORE_REDUCED_MOTION=1`: match `prefers-reduced-motion: reduce` (reading the
         // OS setting is follow-up work; css-animations design §7).
-        if std::env::var_os("RESINCORE_REDUCED_MOTION").is_some_and(|v| v == "1") {
+        if self.reduced_motion
+            || std::env::var_os("RESINCORE_REDUCED_MOTION").is_some_and(|v| v == "1")
+        {
             page.set_reduced_motion(true);
         }
         page.set_animations_enabled(true);
