@@ -170,3 +170,65 @@ fn match_media_sees_reduced_motion_while_parsing_and_after_load() {
     }
     let _ = std::fs::remove_file(&png);
 }
+
+/// A page of CJK words under a web font stack (as rscraft's card of languages): `font-family`
+/// names a web font that fails to load, then generic families. The words are drawn with a
+/// platform fallback font, with and without scripts: two pages whose CJK words differ are
+/// different pictures, where `.notdef` boxes (tofu) would make them the same. Skipped when
+/// the machine has no CJK font.
+#[test]
+fn cjk_under_a_web_font_stack_draws_with_a_system_font() {
+    use resincore_text::font::fallback::{FallbackClass, load_fallback};
+    let installed = [
+        (FallbackClass::Japanese, '日'),
+        (FallbackClass::Korean, '한'),
+        (FallbackClass::ChineseSimplified, '中'),
+    ]
+    .iter()
+    .all(|&(class, c)| load_fallback(class, &[c]).is_some());
+    if !installed {
+        eprintln!("skipped: no CJK system font installed");
+        return;
+    }
+    let page = |words: &str| {
+        format!(
+            "<!doctype html><meta charset=utf-8><style>\
+             @font-face{{font-family:Site Mono;src:url(/missing.woff2) format('woff2')}}\
+             body{{margin:0;background:#fff}}\
+             p{{margin:20px;font:40px/1.2 'Site Mono',ui-monospace,monospace;color:#000}}\
+             </style><p>English, {words}, Tiếng Việt</p>"
+        )
+    };
+    let a = page("日本語, 한국어, 中文");
+    let b = page("中文語, 어한국, 日本");
+    let server = Server::start(move |req| {
+        let body = match req.path() {
+            "/a" => &a,
+            "/b" => &b,
+            _ => return Reply::Send(response("404 Not Found", "", b"")),
+        };
+        Reply::Send(response(
+            "200 OK",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            body.as_bytes(),
+        ))
+    });
+    for extra in [&[][..], &["--scripts", "--wait", "2000"][..]] {
+        let pa = temp("cjk-a.png");
+        let pb = temp("cjk-b.png");
+        for (path, png) in [("/a", &pa), ("/b", &pb)] {
+            let out = render(&server.url(path), png, extra);
+            assert_eq!(code(&out), 0, "{extra:?}: {}", stderr(&out));
+        }
+        let (a, b) = (Picture::read(&pa), Picture::read(&pb));
+        // Ink on the line of text.
+        assert!(a.rows(20, 80).chunks(4).any(|p| p[0] < 128), "{extra:?}");
+        // The CJK glyphs differ between the pages; tofu boxes would not.
+        assert!(
+            a.rows(20, 80) != b.rows(20, 80),
+            "{extra:?}: CJK drawn as .notdef boxes"
+        );
+        let _ = std::fs::remove_file(&pa);
+        let _ = std::fs::remove_file(&pb);
+    }
+}

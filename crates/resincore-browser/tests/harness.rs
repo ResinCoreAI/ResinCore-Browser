@@ -978,3 +978,39 @@ fn color_scheme_reaches_renderers_and_system_fonts_stay_local() {
     assert_eq!(n.fetched().len(), before);
     assert!(h.browser().bad_messages().is_empty());
 }
+
+/// An embedder on a test environment (`render --scripts`) can still answer `SystemFont`
+/// requests from the OS fonts; skipped when no Japanese font is installed.
+#[test]
+fn system_fonts_can_be_turned_on_for_a_test_environment() {
+    use resincore_browser::ShellEvent;
+    use resincore_text::font::fallback::{FallbackClass, load_fallback};
+    let (mut h, n) = harness();
+    assert!(!h.browser().system_fonts());
+    h.browser_mut().set_system_fonts(true);
+    assert!(h.browser().system_fonts());
+    if load_fallback(FallbackClass::Japanese, &['日', '本']).is_none() {
+        eprintln!("skipped: no Japanese system font installed");
+        return;
+    }
+    go(&mut h, "a.test");
+    let rid = active(&h).renderer.expect("renderer");
+    h.clear_log();
+    let before = n.fetched().len();
+    let req = resincore_ipc::types::ReqId(0x2000_0001);
+    h.event(ShellEvent::Renderer(
+        rid,
+        FromRenderer::RequestResource {
+            req,
+            url: resincore_ipc::codec::BoundedString::truncated("resincore-font:ja?65e5,672c"),
+            kind: resincore_ipc::types::ResourceKind::SystemFont,
+        },
+    ));
+    assert!(
+        h.sent().iter().any(|(id, m)| *id == rid
+            && matches!(m, ToRenderer::ResourceData { req: r, .. } if *r == req)),
+        "no font answer"
+    );
+    assert_eq!(n.fetched().len(), before);
+    assert!(h.browser().bad_messages().is_empty());
+}

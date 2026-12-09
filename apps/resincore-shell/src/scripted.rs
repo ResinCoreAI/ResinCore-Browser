@@ -128,6 +128,10 @@ pub fn render(opts: &Options<'_>) -> Result<Outcome, Failure> {
     let height = opts.height.unwrap_or(opts.layout_height);
     let size = Size::new(opts.width, height.saturating_add(CHROME_H));
     let mut h = BrowserHarness::with_factory(size, Box::new(net), factory);
+    // The harness's environment serves no system fonts (tests stay independent of the fonts
+    // installed); the picture is the window's, so characters no face of the page maps (CJK,
+    // Thai) are drawn with an OS font as `render` without scripts and the window draw them.
+    h.browser_mut().set_system_fonts(true);
     let address = crate::open::initial_address(opts.target);
     h.command(Command::Navigate(address));
 

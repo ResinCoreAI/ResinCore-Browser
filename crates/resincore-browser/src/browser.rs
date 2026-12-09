@@ -1699,6 +1699,18 @@ impl Browser {
         ok.then(|| u.as_str().to_owned())
     }
 
+    /// Answer renderers' `SystemFont` requests from the OS font directories from now on (an
+    /// embedder whose [`Environment`] is a test one, such as `render --scripts`, still draws
+    /// with the installed fonts, as the window does).
+    pub fn set_system_fonts(&mut self, on: bool) {
+        self.system_fonts = on;
+    }
+
+    /// Whether `SystemFont` requests are answered ([`Browser::set_system_fonts`]).
+    pub fn system_fonts(&self) -> bool {
+        self.system_fonts
+    }
+
     /// A `SystemFont` request: a subset of an OS font with the characters `url` names
     /// (`resincore_text::font::fallback`), read here because renderers cannot open files.
     fn system_font(&mut self, id: RendererId, req: ReqId, url: &str) {
