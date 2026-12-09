@@ -489,6 +489,8 @@ pub struct EventLoop {
     history_length: u32,
     /// The document's Content Security Policy (SEC).
     csp: PolicySet,
+    /// The renderer's "stop script" flag, given to the realm (phase-4 design §10.4).
+    kill: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl std::fmt::Debug for EventLoop {
@@ -536,6 +538,7 @@ impl EventLoop {
             started: Vec::new(),
             history_length: 1,
             csp: PolicySet::default(),
+            kill: None,
         }
     }
 
@@ -601,6 +604,35 @@ impl EventLoop {
             r.set_csp(csp.clone());
         }
         self.csp = csp;
+    }
+
+    /// The flag that stops this loop's scripts at their next safepoint while it is set.
+    pub fn set_kill_switch(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        let same = self
+            .kill
+            .as_ref()
+            .is_some_and(|k| std::sync::Arc::ptr_eq(k, &flag));
+        if same {
+            return;
+        }
+        if let Some(r) = self.realm.as_mut() {
+            r.runtime().set_kill_switch(flag.clone());
+        }
+        self.kill = Some(flag);
+    }
+
+    /// The user stopped this page's script: drop the realm and run none until the page is
+    /// loaded again.
+    pub fn stop_scripts(&mut self) {
+        if self.broken {
+            return;
+        }
+        self.broken = true;
+        self.realm = None;
+        self.log(
+            ConsoleLevel::Warn,
+            "Script on this page was stopped; reload the page to run it again",
+        );
     }
 
     /// The document's Content Security Policy.
@@ -732,6 +764,9 @@ impl EventLoop {
                     r.set_visible(!lock(&self.shared).background);
                     r.set_history_length(self.history_length);
                     r.set_csp(self.csp.clone());
+                    if let Some(k) = &self.kill {
+                        r.runtime().set_kill_switch(k.clone());
+                    }
                     self.realm = Some(r);
                 }
                 Err(e) => {

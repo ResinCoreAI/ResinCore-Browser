@@ -26,6 +26,7 @@ use resincore_ipc::renderer::MAX_SELECTION;
 use resincore_ipc::types::{RendererId, ShmId};
 use resincore_platform::ShmMapping;
 use resincore_render::host::{HostMemory, TILE_PIXELS};
+use resincore_render::watch::ScriptWatch;
 
 /// Most tile regions in one channel (the protocol's `MAX_TILES`).
 pub const MAX_TILE_REGIONS: usize = resincore_ipc::renderer::MAX_TILES;
@@ -39,6 +40,18 @@ pub const TILE_BYTES: usize = TILE_PIXELS * 4;
 /// Bytes of the section a renderer process gets: [`POOL_TILES`] × [`TILE_BYTES`] (48 MiB of
 /// address space; pages are used only when a tile is drawn).
 pub const POOL_BYTES: usize = POOL_TILES * TILE_BYTES;
+/// Bytes after the tiles of a section for the control words (phase-4 design §10.4): the
+/// renderer's busy count ([`ScriptWatch`]) at [`POOL_BYTES`], the browser's stop request
+/// 64 bytes later.
+pub const CONTROL_BYTES: usize = 4096;
+/// Bytes of the section a renderer process gets.
+pub const SECTION_BYTES: usize = POOL_BYTES + CONTROL_BYTES;
+/// Offset of the busy count in a section.
+const BUSY_AT: usize = POOL_BYTES;
+/// Offset of the stop request in a section.
+const STOP_AT: usize = POOL_BYTES + 64;
+/// How often a renderer process copies its busy count out and the stop request in.
+const WATCH_PERIOD: std::time::Duration = std::time::Duration::from_millis(20);
 /// Renderer processes of a machine whose memory is not known (design §16.4; 8 GB → 12). The
 /// cap in use is `MemoryPolicy::renderer_cap` ([`TilePools::process_cap`]).
 pub const MAX_RENDERER_PROCESSES: usize = 12;
@@ -88,7 +101,7 @@ struct TilePool {
 
 impl TilePool {
     fn create() -> io::Result<TilePool> {
-        let shm = resincore_platform::SharedMemory::create(POOL_BYTES)?;
+        let shm = resincore_platform::SharedMemory::create(SECTION_BYTES)?;
         let view = shm.map()?;
         let free: Vec<u32> = (0..POOL_TILES as u32).rev().collect();
         Ok(TilePool {
@@ -130,6 +143,22 @@ impl TilePool {
         true
     }
 
+    /// The renderer process's busy count.
+    fn busy_count(&self) -> u32 {
+        let mut word = [0; 4];
+        let guard = lock(&self.view);
+        match guard.0.read_at(BUSY_AT, &mut word) {
+            Ok(()) => u32::from_le_bytes(word),
+            Err(_) => 0,
+        }
+    }
+
+    /// Ask the renderer process to stop its script.
+    fn request_stop(&self) {
+        let mut guard = lock(&self.view);
+        let _ = guard.0.write_at(STOP_AT, &1u32.to_le_bytes());
+    }
+
     fn write(&self, slot: u32, pixels: &[u32]) -> bool {
         let Some(at) = slot_offset(slot) else {
             return false;
@@ -161,6 +190,8 @@ struct Regions {
     pool: Option<Arc<TilePool>>,
     /// Pixels of the last slot read.
     pixels: Vec<u32>,
+    /// The renderer thread's busy count and stop flag (in process only).
+    watch: Arc<ScriptWatch>,
 }
 
 impl Regions {
@@ -233,6 +264,7 @@ impl SharedMemory {
             blob_bytes: 0,
             pool: Some(pool),
             pixels: Vec::new(),
+            watch: Arc::default(),
         })))
     }
 
@@ -312,6 +344,29 @@ impl SharedMemory {
     pub fn in_process_section(&self) -> bool {
         self.lock().pool.is_some()
     }
+
+    /// The renderer's busy count: odd while it handles a message ([`ScriptWatch`]).
+    pub fn script_count(&self) -> u32 {
+        let r = self.lock();
+        match &r.pool {
+            Some(pool) => pool.busy_count(),
+            None => r.watch.count(),
+        }
+    }
+
+    /// Press "stop script" for the renderer.
+    pub fn stop_script(&self) {
+        let r = self.lock();
+        match &r.pool {
+            Some(pool) => pool.request_stop(),
+            None => r.watch.request_stop(),
+        }
+    }
+
+    /// The watch a renderer thread of this channel updates (in process).
+    pub fn script_watch(&self) -> Arc<ScriptWatch> {
+        self.lock().watch.clone()
+    }
 }
 
 impl HostMemory for SharedMemory {
@@ -337,6 +392,11 @@ impl HostMemory for SharedMemory {
 
     fn put_bytes(&self, bytes: &[u8]) -> Option<ShmId> {
         self.put_blob(bytes)
+    }
+
+    fn script_watch(&self) -> Option<Arc<ScriptWatch>> {
+        let r = self.lock();
+        r.pool.is_none().then(|| r.watch.clone())
     }
 }
 
@@ -565,7 +625,7 @@ impl TilePools {
 
 /// A renderer process's view of its tile section (`--shm=`), shared by its channels.
 #[derive(Clone)]
-pub struct ChildTiles(Rc<RefCell<(ShmMapping, Vec<u8>)>>);
+pub struct ChildTiles(Rc<RefCell<(ShmMapping, Vec<u8>)>>, Arc<ScriptWatch>);
 
 impl std::fmt::Debug for ChildTiles {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -574,16 +634,24 @@ impl std::fmt::Debug for ChildTiles {
 }
 
 impl ChildTiles {
-    /// Wraps the writable mapping of the section; fails if it is shorter than [`POOL_BYTES`]
-    /// or read-only.
+    /// Wraps the writable mapping of the section; fails if it is shorter than
+    /// [`SECTION_BYTES`] or read-only.
     pub fn new(view: ShmMapping) -> io::Result<ChildTiles> {
-        if view.len() < POOL_BYTES || !view.is_writable() {
+        if view.len() < SECTION_BYTES || !view.is_writable() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "tile section too small or read-only",
             ));
         }
-        Ok(ChildTiles(Rc::new(RefCell::new((view, Vec::new())))))
+        Ok(ChildTiles(
+            Rc::new(RefCell::new((view, Vec::new()))),
+            ScriptWatch::new(),
+        ))
+    }
+
+    /// The process's busy count and stop flag, shared by its channels.
+    pub fn watch(&self) -> Arc<ScriptWatch> {
+        self.1.clone()
     }
 
     fn write(&self, slot: u32, pixels: &[u32]) -> bool {
@@ -600,6 +668,32 @@ impl ChildTiles {
         pixels_to_bytes(pixels, bytes);
         view.write_at(at, bytes.as_slice()).is_ok()
     }
+}
+
+/// Start the thread of a renderer process that copies `watch`'s busy count into the control
+/// words of its section (`view`, a second writable mapping of it) and the browser's stop
+/// request out of them (phase-4 design §10.4). It runs for the life of the process.
+pub fn watch_section(mut view: ShmMapping, watch: Arc<ScriptWatch>) -> io::Result<()> {
+    if view.len() < SECTION_BYTES || !view.is_writable() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "tile section too small or read-only",
+        ));
+    }
+    std::thread::Builder::new()
+        .name("script-watch".into())
+        .spawn(move || {
+            loop {
+                let _ = view.write_at(BUSY_AT, &watch.count().to_le_bytes());
+                let mut word = [0; 4];
+                if view.read_at(STOP_AT, &mut word).is_ok() && u32::from_le_bytes(word) != 0 {
+                    watch.request_stop();
+                    let _ = view.write_at(STOP_AT, &0u32.to_le_bytes());
+                }
+                std::thread::sleep(WATCH_PERIOD);
+            }
+        })
+        .map(|_| ())
 }
 
 /// The memory of one channel in a renderer process: tiles in the process's section, large
@@ -678,6 +772,10 @@ impl HostMemory for ChildMemory {
         self.next.set(id.wrapping_add(1));
         map.insert(id, bytes.to_vec());
         Some(ShmId(id))
+    }
+
+    fn script_watch(&self) -> Option<Arc<ScriptWatch>> {
+        Some(self.tiles.watch())
     }
 }
 

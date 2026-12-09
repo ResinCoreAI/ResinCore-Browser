@@ -428,7 +428,9 @@ impl Runtime {
                 return Err(Abrupt::Terminate(Termination::StepLimit));
             }
         }
-        if self.interrupt.load(Ordering::Relaxed) {
+        if self.interrupt.load(Ordering::Relaxed)
+            || self.kill.as_ref().is_some_and(|k| k.load(Ordering::Relaxed))
+        {
             return Err(Abrupt::Terminate(Termination::Interrupted));
         }
         if self.limits.gc_stress || self.heap.since_gc > self.gc_threshold {
@@ -449,7 +451,9 @@ impl Runtime {
                 return Err(Abrupt::Terminate(Termination::StepLimit));
             }
         }
-        if self.interrupt.load(Ordering::Relaxed) {
+        if self.interrupt.load(Ordering::Relaxed)
+            || self.kill.as_ref().is_some_and(|k| k.load(Ordering::Relaxed))
+        {
             return Err(Abrupt::Terminate(Termination::Interrupted));
         }
         if self.heap.bytes > self.limits.max_heap_bytes.saturating_mul(2) {

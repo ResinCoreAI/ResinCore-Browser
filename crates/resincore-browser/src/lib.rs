@@ -48,7 +48,8 @@ pub use address::{AddressBar, EditKey, MAX_ADDRESS_CHARS, Typed, classify};
 pub use browser::{
     Browser, DownloadInfo, Environment, ErrorKind, FakeEnvironment, Focus, LAST_UPDATE_CHECK,
     MAX_ACTIVE_DOWNLOADS, MAX_PAGE_ITEMS, MAX_RESOURCE_BYTES, MAX_RESOURCES_PER_RENDERER,
-    MAX_SUGGESTIONS, MAX_TABS, PRODUCT, ShellPage, TabContent, TabInfo, UPDATE_INTERVAL_MS,
+    HANG_AFTER_MS, KILL_AFTER_STOP_MS, MAX_SUGGESTIONS, MAX_TABS, PRODUCT, ShellPage, TabContent,
+    TabInfo, UPDATE_INTERVAL_MS,
 };
 pub use chrome::{
     BAR_H, BarAction, BarItem, BarView, CHROME_H, CaptionRegions, CaptionStyle, Hit, Layout,
@@ -67,9 +68,11 @@ pub use lifecycle::{
     Pressure, RendererProcessMemory, physical_memory,
 };
 pub use link::{InProcessRenderer, RendererLink};
-pub use memory::{ChildMemory, ChildTiles, TilePools};
+pub use memory::{ChildMemory, ChildTiles, TilePools, watch_section};
 pub use memory::{MAX_BLOB_BYTES, MAX_TILE_REGIONS, SharedMemory};
-pub use memory::{MAX_RENDERER_PROCESSES, POOL_BYTES, POOL_TILES, TILE_BYTES};
+pub use memory::{
+    CONTROL_BYTES, MAX_RENDERER_PROCESSES, POOL_BYTES, POOL_TILES, SECTION_BYTES, TILE_BYTES,
+};
 pub use net::{FakeNet, FakeResponse, NetLink};
 pub use profile::{
     BookmarkItem, DOWNLOADS_SUBDIR, MAX_MEMORY_BOOKMARKS, MAX_MEMORY_DOWNLOADS, MAX_MEMORY_HISTORY,

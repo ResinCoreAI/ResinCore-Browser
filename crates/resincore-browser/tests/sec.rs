@@ -69,3 +69,84 @@ fn no_policy_changes_nothing() {
     );
     assert!(h.title().starts_with("2 "), "{}", h.title());
 }
+
+/// A renderer stuck in one message (its busy count stays odd; here the test holds it, as a
+/// `while (true) {}` would) gets the "not responding" bar after 5 s; "stop script" sets the
+/// flag the renderer's realms check; still busy 2 s later, it is ended.
+#[test]
+fn hung_renderer_gets_the_bar_then_stop_then_is_ended() {
+    use resincore_browser::{BarAction, HANG_AFTER_MS, KILL_AFTER_STOP_MS, TabContent};
+    let (mut h, _) = open("", "<title>t</title>");
+    let id = h.browser().active_tab().expect("tab");
+    let tab = |h: &BrowserHarness| {
+        h.browser()
+            .tabs()
+            .into_iter()
+            .find(|t| t.id == id)
+            .expect("tab")
+    };
+    let rid = tab(&h).renderer.expect("renderer");
+    let watch = h
+        .browser()
+        .renderer_memory(rid)
+        .expect("memory")
+        .script_watch();
+    let hang_bar = |h: &BrowserHarness| {
+        h.browser()
+            .bars()
+            .iter()
+            .any(|b| b.close == BarAction::CloseHang)
+    };
+    watch.begin();
+    // The shell ticks soon after (`next_wake`); the browser sees the count then.
+    assert!(h.browser().next_wake().is_some());
+    h.tick(1);
+    h.tick(HANG_AFTER_MS - 100);
+    assert!(!hang_bar(&h));
+    h.tick(200);
+    assert!(hang_bar(&h));
+    assert!(
+        h.browser().bars()[0]
+            .items
+            .iter()
+            .any(|i| i.action == Some(BarAction::StopScript))
+    );
+    h.command(Command::StopScript);
+    assert!(watch.stop_requested());
+    h.tick(KILL_AFTER_STOP_MS - 100);
+    assert_eq!(tab(&h).content, TabContent::Page);
+    h.tick(200);
+    assert_eq!(tab(&h).content, TabContent::Crashed);
+    assert!(!hang_bar(&h));
+}
+
+/// A renderer that answers after the stop keeps its page; the bar goes away.
+#[test]
+fn renderer_that_comes_back_keeps_its_page() {
+    use resincore_browser::{BarAction, HANG_AFTER_MS, TabContent};
+    let (mut h, _) = open("", "<title>t</title>");
+    let id = h.browser().active_tab().expect("tab");
+    let rid = h
+        .browser()
+        .tabs()
+        .into_iter()
+        .find(|t| t.id == id)
+        .and_then(|t| t.renderer)
+        .expect("renderer");
+    let watch = h
+        .browser()
+        .renderer_memory(rid)
+        .expect("memory")
+        .script_watch();
+    watch.begin();
+    h.tick(1);
+    h.tick(HANG_AFTER_MS + 100);
+    assert!(h.browser().bars().iter().any(|b| b.close == BarAction::CloseHang));
+    h.command(Command::StopScript);
+    watch.end();
+    let _ = watch.take_stop();
+    h.tick(3_000);
+    let t = h.browser().tabs().into_iter().find(|t| t.id == id).expect("tab");
+    assert_eq!(t.content, TabContent::Page);
+    assert!(!h.browser().bars().iter().any(|b| b.close == BarAction::CloseHang));
+}

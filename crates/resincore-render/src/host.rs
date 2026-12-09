@@ -134,6 +134,11 @@ pub trait HostMemory {
     fn take_bytes(&self, shm: ShmId, len: u32) -> Option<Vec<u8>>;
     /// Put `bytes` in a new one-shot region for the browser; `None` if there is no room.
     fn put_bytes(&self, bytes: &[u8]) -> Option<ShmId>;
+    /// The busy count and stop flag the browser watches (phase-4 design §10.4); `None`:
+    /// nobody watches.
+    fn script_watch(&self) -> Option<std::sync::Arc<crate::watch::ScriptWatch>> {
+        None
+    }
 }
 
 /// Memory with no regions: tiles cannot be written and large bodies are lost.
@@ -536,6 +541,33 @@ impl RendererHost {
 
     /// Handle one message; returns the messages for the browser, in order.
     pub fn handle(&mut self, msg: ToRenderer, mem: &dyn HostMemory) -> Vec<FromRenderer> {
+        let Some(watch) = mem.script_watch() else {
+            return self.handle_message(msg, mem);
+        };
+        // Realms stop at their next safepoint once the user presses "stop script".
+        let flag = watch.stop_flag();
+        if let Some(l) = self.loading.as_mut() {
+            l.js.js.set_kill_switch(flag.clone());
+        }
+        if let Some(s) = self.js.as_mut() {
+            s.js.set_kill_switch(flag);
+        }
+        watch.begin();
+        let out = self.handle_message(msg, mem);
+        if watch.take_stop() {
+            // Script stays off for this page until it is loaded again.
+            if let Some(l) = self.loading.as_mut() {
+                l.js.js.stop_scripts();
+            }
+            if let Some(s) = self.js.as_mut() {
+                s.js.stop_scripts();
+            }
+        }
+        watch.end();
+        out
+    }
+
+    fn handle_message(&mut self, msg: ToRenderer, mem: &dyn HostMemory) -> Vec<FromRenderer> {
         let mut out = Vec::new();
         if self.shut_down {
             return out;
@@ -2235,6 +2267,7 @@ mod tests {
     struct Mem {
         tiles: RefCell<BTreeMap<u32, Vec<u32>>>,
         blobs: RefCell<BTreeMap<u32, Vec<u8>>>,
+        watch: Option<std::sync::Arc<crate::watch::ScriptWatch>>,
     }
 
     impl HostMemory for Mem {
@@ -2255,6 +2288,9 @@ mod tests {
             let id = 1000 + blobs.len() as u32;
             blobs.insert(id, bytes.to_vec());
             Some(ShmId(id))
+        }
+        fn script_watch(&self) -> Option<std::sync::Arc<crate::watch::ScriptWatch>> {
+            self.watch.clone()
         }
     }
 
@@ -2895,6 +2931,49 @@ mod tests {
             },
             bytes: Bytes::Inline(BoundedVec::new(src.as_bytes().to_vec()).unwrap_or_default()),
         }
+    }
+
+    #[test]
+    fn stop_script_ends_an_endless_loop_and_turns_script_off() {
+        let watch = crate::watch::ScriptWatch::new();
+        let mem = Mem {
+            watch: Some(watch.clone()),
+            ..Mem::default()
+        };
+        let mut host = RendererHost::new(BuildId([7; 32]));
+        start(&mut host, &mem, 16);
+        assert_eq!(watch.count() % 2, 0);
+        // The browser's side: the same busy count seen twice → press "stop script".
+        let browser = {
+            let watch = watch.clone();
+            std::thread::spawn(move || {
+                let mut last = None;
+                for _ in 0..400 {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                    let n = watch.count();
+                    if n % 2 == 1 && last == Some(n) {
+                        watch.request_stop();
+                        return true;
+                    }
+                    last = Some(n);
+                }
+                false
+            })
+        };
+        navigate(
+            &mut host,
+            &mem,
+            "https://a.test/",
+            "<title>t</title><script>window.x = 1; while (true) {}</script>             <script>window.y = 2;</script>",
+        );
+        assert!(browser.join().unwrap_or(false));
+        assert_eq!(watch.count() % 2, 0);
+        assert!(!watch.stop_requested());
+        // The page keeps its document but runs no script until it is loaded again.
+        assert_eq!(page_eval(&mut host, "typeof y"), "");
+        let out = navigate(&mut host, &mem, "https://a.test/", "<script>1</script>");
+        assert!(!out.is_empty());
+        assert_eq!(page_eval(&mut host, "1 + 1"), "2");
     }
 
     fn script_requests(out: &[FromRenderer]) -> Vec<(ReqId, String)> {
