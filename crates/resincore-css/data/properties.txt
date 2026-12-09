@@ -135,6 +135,11 @@ longhand transform             no  tokens
 longhand translate             no  tokens
 longhand rotate                no  tokens
 longhand scale                 no  tokens
+# CSS Transforms 2: 3D placement (one transformed box projected flat; no preserve-3d)
+longhand transform-origin      no  tokens
+longhand perspective           no  tokens
+longhand perspective-origin    no  tokens
+longhand backface-visibility   no  kw
 # CSS animations and transitions (css-animations design §2)
 longhand animation-name             no  tokens
 longhand animation-duration         no  tokens

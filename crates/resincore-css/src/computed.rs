@@ -978,6 +978,17 @@ pub struct ComputedStyle {
     /// `transform`, `translate`, `rotate` and `scale` (in that order: the used transform is
     /// `translate · rotate · scale · transform`).
     pub transforms: [crate::transform::Transform; 4],
+    /// The same four properties as 3D functions, each `Some` when its list has a 3D
+    /// function (`rotateY()`, `perspective()`, `translateZ()`...).
+    pub transforms_3d: [Option<Arc<[crate::transform::Op3]>>; 4],
+    /// `transform-origin`.
+    pub transform_origin: crate::transform::Origin,
+    /// `perspective` in 1/64 px (`None` = `none`).
+    pub perspective: Option<i32>,
+    /// `perspective-origin` (z is 0).
+    pub perspective_origin: crate::transform::Origin,
+    /// `backface-visibility: hidden`.
+    pub backface_hidden: bool,
     /// `text-transform` (inherited).
     pub text_transform: TextTransform,
     /// `text-wrap-style` (inherited).
@@ -1103,6 +1114,11 @@ impl ComputedStyle {
             motion: None,
             svg: crate::svgpaint::SvgStyle::default(),
             transforms: [crate::transform::Transform::IDENTITY; 4],
+            transforms_3d: [None, None, None, None],
+            transform_origin: crate::transform::Origin::CENTER,
+            perspective: None,
+            perspective_origin: crate::transform::Origin::CENTER,
+            backface_hidden: false,
         }
     }
 

@@ -92,8 +92,15 @@ pub enum Item {
         /// Group opacity, 0–255.
         opacity: u8,
     },
-    /// Close the matching [`Item::PushStackingContext`].
+    /// Close the matching [`Item::PushStackingContext`] or [`Item::PushTransform`].
     PopStackingContext,
+    /// Open a stacking context drawn flat into a layer and then mapped onto the target
+    /// through a projective warp (a 3D transform, CSS Transforms 2). Closed by
+    /// [`Item::PopStackingContext`].
+    PushTransform {
+        /// The warp and the group opacity.
+        warp: Box<Warp>,
+    },
     /// Selection highlight behind selected text (phase-3 design §8).
     SelectionHighlight {
         /// Highlighted area.
@@ -156,6 +163,21 @@ pub enum Item {
         /// `inset` (then `shape` is the inner edge of the shadow).
         inset: bool,
     },
+}
+
+/// A projective warp of a group ([`Item::PushTransform`]).
+#[derive(Clone, PartialEq, Debug)]
+pub struct Warp {
+    /// Homography, row-major on `(x, y, 1)` in CSS px of display-list space: a point of the
+    /// content as drawn flat goes to `(m0 x + m1 y + m2, m3 x + m4 y + m5) / (m6 x + m7 y +
+    /// m8)`. Where that divisor is not positive the content is behind the viewer and not
+    /// drawn.
+    pub matrix: [f64; 9],
+    /// The area the flat content may cover (display-list coordinates, 1/64 px); the
+    /// rasterizer's layer covers no more than it.
+    pub bounds: Rect,
+    /// Group opacity, 0–255.
+    pub opacity: u8,
 }
 
 /// Most color stops a [`GradientPaint`] may have.
@@ -250,6 +272,11 @@ pub enum ValidateError {
         /// Offending item.
         item: usize,
     },
+    /// A warp matrix that is not finite.
+    BadWarp {
+        /// Offending item.
+        item: usize,
+    },
 }
 
 impl fmt::Display for ValidateError {
@@ -262,6 +289,7 @@ impl fmt::Display for ValidateError {
             Self::ClipTooDeep { item } => write!(f, "item {item}: clip nesting too deep"),
             Self::UnbalancedGroup { item } => write!(f, "item {item}: closes the wrong group"),
             Self::NegativeScroll { item } => write!(f, "item {item}: negative scroll offset"),
+            Self::BadWarp { item } => write!(f, "item {item}: warp matrix not finite"),
             Self::GlyphRangeOutOfBounds { item } => {
                 write!(f, "item {item}: glyph range out of bounds")
             }
@@ -319,6 +347,7 @@ const TAG_FILL_ROUNDED: u8 = 13;
 const TAG_GRADIENT: u8 = 14;
 const TAG_ROUNDED_BORDER: u8 = 15;
 const TAG_SHADOW: u8 = 16;
+const TAG_PUSH_TRANSFORM: u8 = 17;
 
 impl DisplayList {
     /// An empty list.
@@ -398,7 +427,15 @@ impl DisplayList {
                     }
                     open.pop();
                 }
-                Item::PushStackingContext { .. } => {
+                Item::PushStackingContext { .. } | Item::PushTransform { .. } => {
+                    if let Item::PushTransform { warp } = item {
+                        if neg(&warp.bounds) {
+                            return Err(ValidateError::NegativeSize { item: i });
+                        }
+                        if !warp.matrix.iter().all(|v| v.is_finite()) {
+                            return Err(ValidateError::BadWarp { item: i });
+                        }
+                    }
                     open.push(TAG_PUSH_STACK);
                     if open.len() - clip_levels(&open) > limits.max_clip_depth {
                         return Err(ValidateError::ClipTooDeep { item: i });
@@ -513,6 +550,14 @@ impl DisplayList {
                     out.push(*opacity);
                 }
                 Item::PopStackingContext => out.push(TAG_POP_STACK),
+                Item::PushTransform { warp } => {
+                    out.push(TAG_PUSH_TRANSFORM);
+                    for v in warp.matrix {
+                        out.extend_from_slice(&v.to_bits().to_le_bytes());
+                    }
+                    put_rect(out, &warp.bounds);
+                    out.push(warp.opacity);
+                }
                 Item::SelectionHighlight { rect, color } => {
                     out.push(TAG_SELECTION);
                     put_rect(out, rect);
@@ -651,6 +696,21 @@ impl DisplayList {
                 TAG_POP_SCROLL => Item::PopScroll,
                 TAG_PUSH_STACK => Item::PushStackingContext { opacity: r.u8()? },
                 TAG_POP_STACK => Item::PopStackingContext,
+                TAG_PUSH_TRANSFORM => {
+                    let mut matrix = [0.0; 9];
+                    for v in &mut matrix {
+                        let lo = u64::from(r.u32()?);
+                        let hi = u64::from(r.u32()?);
+                        *v = f64::from_bits(lo | (hi << 32));
+                    }
+                    Item::PushTransform {
+                        warp: Box::new(Warp {
+                            matrix,
+                            bounds: r.rect()?,
+                            opacity: r.u8()?,
+                        }),
+                    }
+                }
                 TAG_SELECTION => Item::SelectionHighlight {
                     rect: r.rect()?,
                     color: r.rgba()?,

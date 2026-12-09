@@ -450,7 +450,11 @@ fn phase3_fields(cs: &ComputedStyle) -> LayoutStyle {
     // translate · rotate · scale · transform (CSS Transforms 2 §6).
     let [t, translate, rotate, scale] = &cs.transforms;
     let used = translate.then(rotate).then(scale).then(t);
-    let transformed = !used.is_identity();
+    // A 3D function or a `perspective` makes a stacking context too, even when the 2D part
+    // is the identity (`rotateY(-6deg)`).
+    let transformed = !used.is_identity()
+        || cs.transforms_3d.iter().any(Option::is_some)
+        || cs.perspective.is_some();
     let shift = |s: css::transform::Shift| {
         [s.px, s.w, s.h].map(|v| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
     };

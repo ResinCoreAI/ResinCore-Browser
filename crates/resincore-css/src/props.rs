@@ -499,6 +499,17 @@ pub(crate) fn parse_longhand(
             };
             return ok.then(|| Value::Tokens(data.push_items(items, s, e)));
         }
+        P::TransformOrigin | P::PerspectiveOrigin | P::Perspective => {
+            use crate::transform as t;
+            let ok = match p {
+                P::Perspective => t::parse_perspective(items, s, e, &grid_len_check).is_some(),
+                _ => {
+                    let z = p == P::TransformOrigin;
+                    t::parse_origin(items, s, e, &grid_len_check, z).is_some()
+                }
+            };
+            return ok.then(|| Value::Tokens(data.push_items(items, s, e)));
+        }
         P::BackgroundImage
         | P::BackgroundPosition
         | P::BackgroundSize
@@ -719,6 +730,7 @@ fn longhand_component(
         P::CaptionSide => kw_in(it, &[Kw::Top, Kw::Bottom]),
         P::EmptyCells => kw_in(it, &[Kw::Show, Kw::Hide]),
         P::PointerEvents => kw_in(it, &[Kw::Auto, Kw::None]),
+        P::BackfaceVisibility => kw_in(it, &[Kw::Visible, Kw::Hidden]),
         P::JustifyItems => kw_in(it, ALIGN_ITEMS)
             .or_else(|| kw_in(it, &[Kw::Left, Kw::Right, Kw::SelfStart, Kw::SelfEnd])),
         P::JustifySelf => kw_in(it, &[Kw::Auto])
@@ -755,6 +767,9 @@ fn longhand_component(
         | P::Translate
         | P::Rotate
         | P::Scale
+        | P::TransformOrigin
+        | P::Perspective
+        | P::PerspectiveOrigin
         | P::AnimationName
         | P::AnimationDuration
         | P::AnimationTimingFunction

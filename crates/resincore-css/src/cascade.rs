@@ -1248,10 +1248,15 @@ pub(crate) fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId)
             }
         }
         P::BoxShadow => dst.box_shadow = src.box_shadow.clone(),
-        P::Transform => dst.transforms[0] = src.transforms[0],
-        P::Translate => dst.transforms[1] = src.transforms[1],
-        P::Rotate => dst.transforms[2] = src.transforms[2],
-        P::Scale => dst.transforms[3] = src.transforms[3],
+        P::Transform | P::Translate | P::Rotate | P::Scale => {
+            let i = transform_slot(p);
+            dst.transforms[i] = src.transforms[i];
+            dst.transforms_3d[i] = src.transforms_3d[i].clone();
+        }
+        P::TransformOrigin => dst.transform_origin = src.transform_origin,
+        P::Perspective => dst.perspective = src.perspective,
+        P::PerspectiveOrigin => dst.perspective_origin = src.perspective_origin,
+        P::BackfaceVisibility => dst.backface_hidden = src.backface_hidden,
         P::BorderTopLeftRadius => dst.border_radius[0] = src.border_radius[0],
         P::BorderTopRightRadius => dst.border_radius[1] = src.border_radius[1],
         P::BorderBottomRightRadius => dst.border_radius[2] = src.border_radius[2],
@@ -1281,6 +1286,16 @@ pub(crate) fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId)
 }
 
 /// Copy one `animation-*`/`transition-*` list (see [`crate::anim::Motion`]).
+/// Index in [`ComputedStyle::transforms`] of `transform`, `translate`, `rotate`, `scale`.
+fn transform_slot(p: PropId) -> usize {
+    match p {
+        PropId::Translate => 1,
+        PropId::Rotate => 2,
+        PropId::Scale => 3,
+        _ => 0,
+    }
+}
+
 fn copy_motion(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId) {
     use PropId as P;
     let from = src.motion.as_deref().cloned().unwrap_or_default();
@@ -2171,14 +2186,42 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
             let items = view.tokens(r);
             let n = items.len();
             let len = |items: &[crate::syntax::Item], k: usize| grid_len(items, k, em, ctx);
-            let (i, v) = match p {
-                P::Transform => (0, t::parse_transform(items, 0, n, &len)),
-                P::Translate => (1, t::parse_translate(items, 0, n, &len)),
-                P::Rotate => (2, t::parse_rotate(items, 0, n)),
-                _ => (3, t::parse_scale(items, 0, n)),
+            let v = match p {
+                P::Transform => t::parse_transform_3d(items, 0, n, &len),
+                P::Translate => t::parse_translate_3d(items, 0, n, &len),
+                P::Rotate => t::parse_rotate_3d(items, 0, n),
+                _ => t::parse_scale_3d(items, 0, n),
             };
             if let Some(v) = v {
-                s.transforms[i] = v;
+                let i = transform_slot(p);
+                s.transforms[i] = v.flat;
+                s.transforms_3d[i] = v.ops;
+            }
+        }
+        P::TransformOrigin | P::PerspectiveOrigin => {
+            let Value::Tokens(r) = v else { return };
+            let items = view.tokens(r);
+            let len = |items: &[crate::syntax::Item], k: usize| grid_len(items, k, em, ctx);
+            let z = p == P::TransformOrigin;
+            if let Some(o) = crate::transform::parse_origin(items, 0, items.len(), &len, z) {
+                if z {
+                    s.transform_origin = o;
+                } else {
+                    s.perspective_origin = o;
+                }
+            }
+        }
+        P::Perspective => {
+            let Value::Tokens(r) = v else { return };
+            let items = view.tokens(r);
+            let len = |items: &[crate::syntax::Item], k: usize| grid_len(items, k, em, ctx);
+            if let Some(d) = crate::transform::parse_perspective(items, 0, items.len(), &len) {
+                s.perspective = d;
+            }
+        }
+        P::BackfaceVisibility => {
+            if let Some(k) = kw {
+                s.backface_hidden = k == Kw::Hidden;
             }
         }
         P::JustifyItems => {
@@ -2525,6 +2568,12 @@ mod tests {
             let mut t = crate::transform::Transform::IDENTITY;
             t.linear[1] = 7;
             parent.transforms = [t; 4];
+            let op = crate::transform::Op3::Scale([1, 2, 3]);
+            parent.transforms_3d = core::array::from_fn(|_| Some(Arc::from(vec![op])));
+            parent.transform_origin.z = 5;
+            parent.perspective = Some(9);
+            parent.perspective_origin.z = 5;
+            parent.backface_hidden = true;
         }
         {
             use crate::decor::*;

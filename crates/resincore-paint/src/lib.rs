@@ -31,6 +31,6 @@ pub use fragment::{
 pub use layout::{FRAGMENT_STYLE, LayoutTree};
 pub use list::{
     DecodeError, DisplayList, GlyphInstance, GradientPaint, Item, MAX_GLYPH_SIZE_PX,
-    MAX_GRADIENT_STOPS, PaintLimits, ValidateError,
+    MAX_GRADIENT_STOPS, PaintLimits, ValidateError, Warp,
 };
 pub use types::{FontId, Point, Rect, Rgba, StyleId, UNITS_PER_PX};

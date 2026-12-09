@@ -65,9 +65,24 @@ pub(crate) fn eval(
         &Env {
             to_px,
             check: false,
+            angle: false,
         },
         0,
     )
+}
+
+/// Evaluate the math function at `items[k]` as an `<angle>`, in degrees (`calc(-6deg + 0 *
+/// 4deg)`); `None` if it is not a well-formed angle.
+pub(crate) fn eval_angle(items: &[Item], k: usize) -> Option<f64> {
+    let env = Env {
+        to_px: &|v, _| Some(v),
+        check: false,
+        angle: true,
+    };
+    match function(items, k, &env, 0)? {
+        Calc::Len { px, pct } => (pct == 0.0).then_some(px),
+        Calc::Num(_) => None,
+    }
 }
 
 /// Evaluation settings.
@@ -75,6 +90,8 @@ struct Env<'a> {
     to_px: &'a dyn Fn(f64, Unit) -> Option<f64>,
     /// Type checking only: a comparison that mixes percentages and lengths is well-typed.
     check: bool,
+    /// Dimensions are angles (folded into degrees where lengths fold into pixels).
+    angle: bool,
 }
 
 /// Check that the math function at `items[k]` is a well-formed `<length-percentage>` (or
@@ -84,6 +101,7 @@ pub(crate) fn valid_length(items: &[Item], k: usize, pct: bool) -> bool {
     let env = Env {
         to_px: &|v, _| Some(v),
         check: true,
+        angle: false,
     };
     match function(items, k, &env, 0) {
         Some(Calc::Len { pct: p, .. }) => pct || p == 0.0,
@@ -260,10 +278,23 @@ fn sum(items: &[Item], s: usize, e: usize, env: &Env<'_>, depth: u32) -> Option<
 fn value(items: &[Item], k: usize, env: &Env<'_>, depth: u32) -> Option<Calc> {
     match items.get(k)? {
         Item::Token(Token::Number(n)) => Some(Calc::Num(n.value)),
-        Item::Token(Token::Percentage(n)) => Some(Calc::Len {
+        Item::Token(Token::Percentage(n)) if !env.angle => Some(Calc::Len {
             px: 0.0,
             pct: n.value,
         }),
+        Item::Token(Token::Dimension(n, u)) if env.angle => {
+            let deg = match u.to_ascii_lowercase().as_str() {
+                "deg" => 1.0,
+                "grad" => 0.9,
+                "rad" => 180.0 / core::f64::consts::PI,
+                "turn" => 360.0,
+                _ => return None,
+            };
+            Some(Calc::Len {
+                px: n.value * deg,
+                pct: 0.0,
+            })
+        }
         Item::Token(Token::Dimension(n, u)) => {
             let unit = Unit::from_name(u)?;
             if unit == Unit::Percent {

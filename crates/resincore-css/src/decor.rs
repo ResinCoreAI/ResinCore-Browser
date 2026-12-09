@@ -221,6 +221,8 @@ pub struct BoxDecor {
     pub shadows: Arc<[Shadow]>,
     /// Corner radii (top-left, top-right, bottom-right, bottom-left), horizontal and vertical.
     pub radii: [[Length; 2]; 4],
+    /// 3D placement (a 3D transform or a `perspective` for the children).
+    pub space: Option<Arc<crate::transform::Space3d>>,
 }
 
 impl BoxDecor {
@@ -231,11 +233,13 @@ impl BoxDecor {
             && cs.box_shadow.is_empty()
             && cs.border_radius.iter().flatten().all(zero)
             && cs.background_clip == BgBox::Border;
-        (!none).then(|| BoxDecor {
+        let space = crate::transform::Space3d::of(cs).map(Arc::new);
+        (!none || space.is_some()).then(|| BoxDecor {
             images: cs.background_image.clone(),
             color_clip: cs.background_clip,
             shadows: cs.box_shadow.clone(),
             radii: cs.border_radius,
+            space,
         })
     }
 }

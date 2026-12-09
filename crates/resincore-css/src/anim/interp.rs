@@ -8,7 +8,7 @@
 use crate::cascade::copy_prop;
 use crate::computed::{ComputedStyle, LineHeight, Visibility};
 use crate::generated::PropId;
-use crate::transform::{ONE, Shift, Transform, sin_cos};
+use crate::transform::{ONE, Op3, Shift, Transform, sin_cos};
 use crate::values::{Length, Rgba};
 
 /// `true` if `p` interpolates (otherwise it is discrete; CSS transitions only run for these).
@@ -152,6 +152,65 @@ fn lerp_shift(a: Shift, b: Shift, t: f64) -> Shift {
         w: lerp_i64(a.w, b.w, t),
         h: lerp_i64(a.h, b.h, t),
     }
+}
+
+/// Two 3D function lists of the same shape, function by function (CSS Transforms 2 §16);
+/// `None` when the shapes differ.
+fn lerp_ops(a: &[Op3], b: &[Op3], t: f64) -> Option<std::sync::Arc<[Op3]>> {
+    if a.len() != b.len() {
+        return None;
+    }
+    let ang = |x: i32, y: i32| {
+        // The shorter way round (angles are kept in [0, 360)).
+        let mut d = i64::from(y) - i64::from(x);
+        if d > 180 * 64 {
+            d -= 360 * 64;
+        } else if d < -180 * 64 {
+            d += 360 * 64;
+        }
+        lerp_i64(i64::from(x), i64::from(x) + d, t).rem_euclid(360 * 64) as i32
+    };
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| {
+            Some(match (*x, *y) {
+                (Op3::Flat(p), Op3::Flat(q)) => Op3::Flat(lerp_transform(&p, &q, t)),
+                (
+                    Op3::Translate {
+                        x: x0,
+                        y: y0,
+                        z: z0,
+                    },
+                    Op3::Translate {
+                        x: x1,
+                        y: y1,
+                        z: z1,
+                    },
+                ) => Op3::Translate {
+                    x: lerp_shift(x0, x1, t),
+                    y: lerp_shift(y0, y1, t),
+                    z: lerp_i64(z0, z1, t),
+                },
+                (Op3::Scale(p), Op3::Scale(q)) => {
+                    Op3::Scale([0, 1, 2].map(|i| lerp_i64(p[i], q[i], t)))
+                }
+                (Op3::Rotate { axis: p, angle: m }, Op3::Rotate { axis: q, angle: n })
+                    if p == q =>
+                {
+                    Op3::Rotate {
+                        axis: p,
+                        angle: ang(m, n),
+                    }
+                }
+                (Op3::Perspective(Some(p)), Op3::Perspective(Some(q))) => {
+                    Op3::Perspective(Some(lerp_i64(p, q, t)))
+                }
+                (p, q) if p == q => p,
+                _ => return None,
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(std::sync::Arc::from)
 }
 
 /// A 2D matrix's linear part decomposed (CSS Transforms 1 §interpolation of matrices):
@@ -384,10 +443,24 @@ pub(crate) fn interpolate(
         P::FlexShrink => int!(flex_shrink, 0),
         P::RowGap => len!(row_gap, true),
         P::ColumnGap => len!(column_gap, true),
-        P::Transform => dst.transforms[0] = lerp_transform(&a.transforms[0], &b.transforms[0], t),
-        P::Translate => dst.transforms[1] = lerp_transform(&a.transforms[1], &b.transforms[1], t),
-        P::Rotate => dst.transforms[2] = lerp_transform(&a.transforms[2], &b.transforms[2], t),
-        P::Scale => dst.transforms[3] = lerp_transform(&a.transforms[3], &b.transforms[3], t),
+        P::Transform | P::Translate | P::Rotate | P::Scale => {
+            let i = match p {
+                P::Translate => 1,
+                P::Rotate => 2,
+                P::Scale => 3,
+                _ => 0,
+            };
+            dst.transforms[i] = lerp_transform(&a.transforms[i], &b.transforms[i], t);
+            dst.transforms_3d[i] = match (&a.transforms_3d[i], &b.transforms_3d[i]) {
+                (None, None) => None,
+                (Some(x), Some(y)) => match lerp_ops(x, y, t) {
+                    Some(v) => Some(v),
+                    None => (if t < 0.5 { x } else { y }).clone().into(),
+                },
+                // One end is flat: the 3D functions switch at the midpoint.
+                (x, y) => (if t < 0.5 { x } else { y }).clone(),
+            };
+        }
         P::BorderTopLeftRadius
         | P::BorderTopRightRadius
         | P::BorderBottomRightRadius

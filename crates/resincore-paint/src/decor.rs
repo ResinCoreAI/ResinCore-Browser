@@ -591,6 +591,7 @@ mod tests {
             color_clip: resincore_css::decor::BgBox::Border,
             shadows: Vec::new().into(),
             radii: [[Length::Percent(i32::MAX), Length::Calc(i32::MAX, i32::MAX)]; 4],
+            space: None,
         };
         assert!(radii(&d, i32::MAX, i32::MAX).iter().all(|&r| r >= 0));
     }

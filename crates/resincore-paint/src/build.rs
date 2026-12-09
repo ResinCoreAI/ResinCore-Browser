@@ -26,7 +26,7 @@ use crate::fragment::{
     BoxStyle, DecorationMetrics, FragmentKindView, FragmentSource, FragmentView, ImageKeys,
     LayerView, NO_FRAGMENT, NoImageKeys, StyleSource, TextView,
 };
-use crate::list::{DisplayList, GlyphInstance, Item, MAX_GLYPH_SIZE_PX, PaintLimits};
+use crate::list::{DisplayList, GlyphInstance, Item, MAX_GLYPH_SIZE_PX, PaintLimits, Warp};
 use crate::types::{Rect, Rgba};
 use resincore_css::decor::{BgBox, Gradient};
 
@@ -467,6 +467,11 @@ impl Shape {
         ))
     }
 
+    /// The translation of fragment `f` (see [`Shape::trans`]).
+    fn trans_of(&self, f: u32) -> (i32, i32) {
+        self.trans.get(f as usize).copied().unwrap_or((0, 0))
+    }
+
     /// The members of context `c`: those with negative `z-index`, then the rest.
     fn members_of(&self, c: u32) -> (Range<usize>, Range<usize>) {
         let lo = self.members.partition_point(|m| m.0 < c);
@@ -609,7 +614,16 @@ where
         if opacity == 0 {
             return;
         }
-        if opacity < 255 {
+        // A 3D transform: the context is drawn flat into a layer that the rasterizer warps.
+        let group = match self.warp_of(f, &v) {
+            Some(None) => return,
+            Some(Some(mut w)) => {
+                w.opacity = opacity;
+                Some(Item::PushTransform { warp: Box::new(w) })
+            }
+            None => (opacity < 255).then_some(Item::PushStackingContext { opacity }),
+        };
+        if let Some(item) = group {
             if self.groups >= self.limits.max_clip_depth {
                 return;
             }
@@ -617,7 +631,7 @@ where
             if !self.room(2) {
                 return;
             }
-            self.list.items.push(Item::PushStackingContext { opacity });
+            self.list.items.push(item);
             self.open.push(Open::Group);
             self.bases.push(self.base);
             self.base = self.open.len();
@@ -633,6 +647,95 @@ where
             tasks.push(Task::Members(neg));
         }
         self.paint_box(f, &v);
+    }
+
+    /// The 3D placement of stacking context `f` (CSS Transforms 2): `None` when it has no 3D
+    /// transform or the transform leaves it where layout put it (`translate3d(0, -4px, 0)`),
+    /// `Some(None)` when nothing of it shows (its back faces the viewer with
+    /// `backface-visibility: hidden`, or the matrix is not usable), else the warp from its
+    /// flat painting (where layout already moved it by the 2D translation) to the screen.
+    fn warp_of(&self, f: u32, v: &FragmentView<'_>) -> Option<Option<Warp>> {
+        use resincore_css::transform::{
+            Mat4, mat4_back_facing, mat4_flatten, mat4_mul, mat4_translate,
+        };
+        let FragmentKindView::Box { style, border_box } = &v.kind else {
+            return None;
+        };
+        let st = self.styles.box_style(*style)?;
+        let space = st.decor.as_ref()?.space.clone()?;
+        let (w, h) = (border_box.width, border_box.height);
+        let m = space.matrix(w, h)?;
+        let r = translate(border_box, self.shape.trans_of(f));
+        let px = |v: i64| v as f64 / 64.0;
+        // Layout moved the box by the 2D translation: undo it, then place the box in 3D.
+        let (tx, ty) = (space.flat.tx.resolve(w, h), space.flat.ty.resolve(w, h));
+        let (bx, by) = (px(i64::from(r.x) - tx), px(i64::from(r.y) - ty));
+        let about = |m: &Mat4, x: f64, y: f64| {
+            mat4_mul(
+                &mat4_mul(&mat4_translate(x, y, 0.0), m),
+                &mat4_translate(-x, -y, 0.0),
+            )
+        };
+        let mut full = mat4_mul(&about(&m, bx, by), &mat4_translate(-px(tx), -px(ty), 0.0));
+        if let Some(p) = self.perspective_of(f) {
+            full = mat4_mul(&p, &full);
+        }
+        if !full.iter().all(|v| v.is_finite()) {
+            return Some(None);
+        }
+        if space.backface_hidden && mat4_back_facing(&full) {
+            return Some(None);
+        }
+        let hm = mat4_flatten(&full);
+        // Only a 2D translation of zero is left: layout already placed the box.
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        if hm[8] > 0.0
+            && hm
+                .iter()
+                .zip(identity)
+                .all(|(a, b)| (a / hm[8] - b).abs() < 1e-9)
+        {
+            return None;
+        }
+        // The flat painting may overflow the border box (shadows, overflowing children).
+        let margin = (i64::from(w.max(h)) / 2 + 256 * 64).min(i64::from(i32::MAX / 4));
+        let c = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        let bounds = Rect {
+            x: c(i64::from(r.x) - margin),
+            y: c(i64::from(r.y) - margin),
+            width: c(i64::from(r.width) + 2 * margin),
+            height: c(i64::from(r.height) + 2 * margin),
+        };
+        Some(Some(Warp {
+            matrix: hm,
+            bounds,
+            opacity: 255,
+        }))
+    }
+
+    /// The `perspective` that `f`'s parent box gives it, in display-list px, or `None`.
+    fn perspective_of(&self, f: u32) -> Option<resincore_css::transform::Mat4> {
+        use resincore_css::transform::{mat4_mul, mat4_translate};
+        // The nearest ancestor box with a style (skipping anonymous boxes).
+        let mut p = get(&self.shape.parent, f);
+        for _ in 0..8 {
+            if p == NONE {
+                return None;
+            }
+            let v = self.tree.fragment(p)?;
+            if let FragmentKindView::Box { style, border_box } = &v.kind {
+                if let Some(st) = self.styles.box_style(*style) {
+                    let space = st.decor.as_ref()?.space.clone()?;
+                    let pm = space.perspective_matrix(border_box.width, border_box.height)?;
+                    let r = translate(border_box, self.shape.trans_of(p));
+                    let (x, y) = (f64::from(r.x) / 64.0, f64::from(r.y) / 64.0);
+                    let m = mat4_mul(&mat4_translate(x, y, 0.0), &pm);
+                    return Some(mat4_mul(&m, &mat4_translate(-x, -y, 0.0)));
+                }
+            }
+            p = get(&self.shape.parent, p);
+        }
+        None
     }
 
     fn close_group(&mut self) {
