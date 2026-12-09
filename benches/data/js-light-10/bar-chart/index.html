@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><title>ปริมาณน้ำฝนรายเดือน</title>
+<style>body{font:14px sans-serif;margin:1.5em}.chart{display:flex;align-items:flex-end;gap:6px;height:260px;border-bottom:1px solid #333;padding:0 4px}.bar{flex:1;background:#3b82f6;position:relative}.bar span{position:absolute;top:-1.4em;width:100%;text-align:center;font-size:11px}.labels{display:flex;gap:6px;padding:0 4px}.labels div{flex:1;text-align:center;font-size:12px}select{margin:.5em 0}</style>
+</head><body>
+<h1>ปริมาณน้ำฝนรายเดือน (มม.)</h1>
+<select id="city"></select>
+<div class="chart" id="chart"></div>
+<div class="labels" id="labels"></div>
+<p id="summary"></p>
+<script>
+var months = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+var cities = { 'กรุงเทพฯ': 1, 'เชียงใหม่': 2, 'ภูเก็ต': 3, 'ขอนแก่น': 4, 'สงขลา': 5 };
+function data(seed) {
+  var out = [];
+  for (var m = 0; m < 12; m++) { var wet = m >= 4 && m <= 9 ? 180 : 30; out.push(Math.round(wet + 90 * Math.abs(Math.sin(seed * 1.7 + m * 0.9)))); }
+  return out;
+}
+var sel = document.getElementById('city');
+Object.keys(cities).forEach(function (c) { sel.add(new Option(c, c)); });
+var labels = document.getElementById('labels');
+months.forEach(function (m) { var d = document.createElement('div'); d.textContent = m; labels.appendChild(d); });
+function draw() {
+  var v = data(cities[sel.value]), max = Math.max.apply(null, v), chart = document.getElementById('chart');
+  chart.textContent = '';
+  v.forEach(function (x) {
+    var b = document.createElement('div'); b.className = 'bar'; b.style.height = (x / max * 100) + '%';
+    var s = document.createElement('span'); s.textContent = x; b.appendChild(s); chart.appendChild(b);
+  });
+  var total = v.reduce(function (a, b) { return a + b; }, 0);
+  document.getElementById('summary').textContent = 'รวมทั้งปี ' + total.toLocaleString() + ' มม. เดือนที่ฝนตกมากที่สุด: ' + months[v.indexOf(max)];
+}
+sel.addEventListener('change', draw);
+draw();
+</script>
+</body></html>

@@ -102,6 +102,8 @@ fn answer(mut s: TcpStream) {
         .nth(1)
         .unwrap_or("/")
         .trim_start_matches('/');
+    let name = name.split(['?', '#']).next().unwrap_or("");
+    let mut content_type = "text/html";
     let (status, body) = if name == "blank" {
         ("200 OK", b"<!doctype html><title>blank</title>".to_vec())
     } else if PAGES.contains(&name) {
@@ -109,16 +111,69 @@ fn answer(mut s: TcpStream) {
             "200 OK",
             std::fs::read(common::static10(name)).expect("page"),
         )
+    } else if let Some(file) = name.strip_prefix("js-light-10/").and_then(js_light_file) {
+        content_type = mime_of(&file);
+        match std::fs::read(&file) {
+            Ok(b) => ("200 OK", b),
+            Err(_) => ("404 Not Found", Vec::new()),
+        }
     } else {
         ("404 Not Found", Vec::new())
     };
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
          Connection: close\r\n\r\n",
         body.len()
     );
     let _ = s.write_all(head.as_bytes());
     let _ = s.write_all(&body);
+}
+
+/// The js-light-10 set (phase-4 design §17, WP-BN4): `benches/data/js-light-10/`, one folder
+/// per page; `pages.txt` lists each page's entry file relative to that folder.
+fn js_light_dir() -> std::path::PathBuf {
+    common::root().join("benches/data/js-light-10")
+}
+
+/// The entry files of the js-light-10 pages, in order.
+fn js_light_pages() -> Vec<String> {
+    let list = std::fs::read_to_string(js_light_dir().join("pages.txt")).expect("pages.txt");
+    list.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The file of js-light-10 path `rel`, if it stays inside the folder.
+fn js_light_file(rel: &str) -> Option<std::path::PathBuf> {
+    let rel = if rel.is_empty() || rel.ends_with('/') {
+        format!("{rel}index.html")
+    } else {
+        rel.to_owned()
+    };
+    if rel
+        .split('/')
+        .any(|c| c == ".." || c.contains('\\') || c.contains(':'))
+    {
+        return None;
+    }
+    Some(js_light_dir().join(rel))
+}
+
+fn mime_of(path: &std::path::Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "js" | "mjs" => "text/javascript",
+        "css" => "text/css",
+        "json" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "woff2" => "font/woff2",
+        "ico" => "image/x-icon",
+        _ => "text/html",
+    }
 }
 
 fn log(line: &str) {
@@ -392,4 +447,53 @@ fn the_runtime_reports_every_process_and_the_browser_acts_on_it() {
     assert_eq!(s.browser.memory_report(), Some(r));
     let (own, child) = *fake.0.lock().expect("fake");
     assert!(own >= 1 && child >= 2, "{own} {child}");
+}
+
+/// `mem.jslight10_tab_mean` (phase-4 design §16, M4.5): the ten js-light-10 pages, one tab
+/// each, after their scripts ran; the renderer side grows by what the tabs cost (budget
+/// < 60 MB on R1's release build).
+#[test]
+fn memory_of_js_light_10() {
+    let _serial = serial();
+    let pages = js_light_pages();
+    assert_eq!(pages.len(), 10, "js-light-10 lists {} pages", pages.len());
+    let mut s = Session::new(|rt| rt);
+    let base = serve();
+    s.open(0, &format!("{base}blank"));
+    s.draw();
+    let spare = s.pump_until(WAIT, |_| {}, |s| s.rt.renderer_process_count() >= 2);
+    assert!(spare, "no spare renderer process");
+    s.settle(Duration::from_millis(300));
+    let blank = s.rt.sample_memory();
+    for (i, page) in pages.iter().enumerate() {
+        let url = format!("{base}js-light-10/{page}");
+        s.open(i + 1, &url);
+        s.draw();
+        // Scripts, timers and the fetches they start.
+        s.settle(Duration::from_millis(1500));
+        s.draw();
+    }
+    s.settle(Duration::from_millis(500));
+    let ten = s.rt.sample_memory();
+    let tab_mean = renderer_side(&ten).saturating_sub(renderer_side(&blank)) / 10;
+    log(&format!(
+        "mem.jslight10_tab_mean {} ({})",
+        mb(tab_mean),
+        describe(&ten)
+    ));
+    let broken = s
+        .tabs()
+        .iter()
+        .filter(|t| t.content != TabContent::Page)
+        .count();
+    assert_eq!(broken, 0, "{:?}", s.tabs());
+    if cfg!(target_os = "macos") {
+        log("mem.jslight10 target not asserted on macOS (debug phys_footprint; see design §24 LC)");
+        return;
+    }
+    assert!(
+        tab_mean < 60 * MB,
+        "mem.jslight10_tab_mean {}",
+        mb(tab_mean)
+    );
 }

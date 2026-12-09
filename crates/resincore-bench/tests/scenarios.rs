@@ -38,6 +38,10 @@ const DESIGN_KEYS: &[&str] = &[
     "layout.incremental_boxes",
     "image.decode_mpx_ms",
     "store.open_10k_history_ms",
+    // phase 4 (phase-4 design §16)
+    "js.realm_bytes",
+    "js.parse_compile_1mb_ms",
+    "js.gc_pause_ms_p99",
 ];
 
 #[test]

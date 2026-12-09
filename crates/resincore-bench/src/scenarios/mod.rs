@@ -19,6 +19,7 @@ mod image;
 mod incremental;
 mod inflate;
 pub mod ipc;
+pub mod js;
 mod layout;
 mod static10;
 mod store;
@@ -119,6 +120,11 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "store",
         about: "opening a 10,000-URL history: clean, half superseded, damaged (§17)",
         run: store::run,
+    },
+    Scenario {
+        name: "js",
+        about: "JavaScript engine: empty realm, 1 MiB parse + compile, GC pause, benches/js (M4.5)",
+        run: js::run,
     },
 ];
 

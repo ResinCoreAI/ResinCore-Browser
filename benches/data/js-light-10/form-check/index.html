@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Create an account</title>
+<style>body{font:15px sans-serif;max-width:480px;margin:2em auto}label{display:block;margin-top:.75em}input,select{width:100%;padding:.4em}.err{color:#b00;font-size:13px;min-height:1.2em}.ok{color:#070}</style>
+</head><body>
+<h1>Create an account</h1>
+<form id="f" novalidate>
+<label>Name <input name="name" autocomplete="name"></label><div class="err" data-for="name"></div>
+<label>Email <input name="email" type="email"></label><div class="err" data-for="email"></div>
+<label>Password <input name="password" type="password"></label><div class="err" data-for="password"></div>
+<label>Province <select name="province"></select></label><div class="err" data-for="province"></div>
+<label>Postcode <input name="postcode" inputmode="numeric"></label><div class="err" data-for="postcode"></div>
+<label><input type="checkbox" name="terms" style="width:auto"> I accept the terms</label><div class="err" data-for="terms"></div>
+<p><button>Sign up</button> <span id="status"></span></p>
+</form>
+<script>
+var provinces = ['Bangkok', 'Chiang Mai', 'Chiang Rai', 'Khon Kaen', 'Nakhon Ratchasima', 'Phuket', 'Songkhla', 'Surat Thani', 'Udon Thani', 'Ubon Ratchathani'];
+var sel = document.querySelector('[name=province]');
+sel.add(new Option('Choose…', ''));
+provinces.forEach(function (p) { sel.add(new Option(p, p)); });
+var rules = {
+  name: function (v) { return v.trim().length >= 2 || 'Enter your name'; },
+  email: function (v) { return /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(v) || 'Enter a valid email address'; },
+  password: function (v) { return v.length < 8 ? 'At least 8 characters' : !/\d/.test(v) ? 'Include a number' : true; },
+  province: function (v) { return !!v || 'Choose a province'; },
+  postcode: function (v) { return /^\d{5}$/.test(v) || 'Five digits'; },
+  terms: function (v, el) { return el.checked || 'Please accept the terms'; }
+};
+var form = document.getElementById('f');
+function check(name) {
+  var el = form.elements[name], r = rules[name](el.value, el);
+  form.querySelector('[data-for=' + name + ']').textContent = r === true ? '' : r;
+  return r === true;
+}
+Object.keys(rules).forEach(function (n) {
+  form.elements[n].addEventListener(n === 'terms' || n === 'province' ? 'change' : 'input', function () { check(n); });
+});
+form.addEventListener('submit', function (e) {
+  e.preventDefault();
+  var ok = Object.keys(rules).map(check).every(Boolean);
+  var s = document.getElementById('status');
+  s.textContent = ok ? 'Account created' : 'Please fix the errors above';
+  s.className = ok ? 'ok' : 'err';
+});
+</script>
+</body></html>
