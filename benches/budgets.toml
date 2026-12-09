@@ -58,6 +58,13 @@
 # child process over a real OS pipe (ipc.roundtrip_loopback_us, the in-process one, is info).
 "ipc.frame_alloc" = 0
 "ipc.roundtrip_us" = 100  # R1 < 50
+# Phase 4 (docs/design/phase-4.md §16), WP-BN4. js.realm_bytes is deterministic (gate from
+# WP-VM2); the wall-clock ones are at 2x the R1 target like the others. js.interp_ratio is
+# measured by `cargo xtask bench-js --qjs <path>` on a developer machine, not here.
+"js.realm_bytes" = 1_572_864
+"js.parse_compile_1mb_ms" = 120  # R1 < 60
+"js.gc_pause_ms_p99" = 40  # R1 < 20
+"mem.jslight10_tab_mean" = 60_000_000
 # WP-L2: flex-static.html (32 KB, 616 elements) layout; same gate as layout.static10_ms.
 "layout.flex_static_ms" = 60  # R1 < 30
 # WP-L4: one text-node edit, slowest static-10 page (WP-BN: 4.7 -> about 2 ms; see phase-3.md §20.8).

@@ -55,10 +55,11 @@ const STATIC10_RSS_KEY: &str = "mem.static10_rss_mean";
 /// Phase-3 memory budgets summed over every process (design §16.7, §17, ADR 0012): printed by
 /// WP-LC's `apps/resincore-shell/tests/memory.rs` (real child processes, measured with the
 /// per-process memory API of `resincore-platform`), run in release by [`mem_totals`].
-const MEM_TOTAL_KEYS: [&str; 3] = [
+const MEM_TOTAL_KEYS: [&str; 4] = [
     "mem.blank_total",
     "mem.static10_tab_mean",
     "mem.tabs20_total",
+    "mem.jslight10_tab_mean",
 ];
 /// Metrics that need a window: measured unless `--no-shell` or `--from`.
 const FIRST_FRAME_KEYS: [&str; 2] = ["startup.first_frame_cold_ms", "startup.first_frame_warm_ms"];
@@ -821,7 +822,7 @@ fn peak_working_set(pid: u32) -> std::result::Result<f64, String> {
 
 /// Run WP-LC's memory test in release and read its `mem.*` lines ([`MEM_TOTAL_KEYS`]).
 fn mem_totals(root: &Path, cargo: &str) -> std::result::Result<Vec<(String, f64)>, String> {
-    let test = "memory_of_blank_static10_and_twenty_tabs";
+    // `memory_of_blank_static10_and_twenty_tabs` and `memory_of_js_light_10`.
     let args = [
         "test",
         "--release",
@@ -830,8 +831,7 @@ fn mem_totals(root: &Path, cargo: &str) -> std::result::Result<Vec<(String, f64)
         "--test",
         "memory",
         "--",
-        test,
-        "--exact",
+        "memory_of_",
         "--nocapture",
     ];
     eprintln!("bench: cargo {}", args.join(" "));

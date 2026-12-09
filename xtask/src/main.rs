@@ -44,6 +44,7 @@ use resincore_update::manifest::{self, AssetEntry, Manifest, SCHEMA};
 use resincore_update::{Version, keys::TRUSTED_KEYS};
 
 mod bench;
+mod benchjs;
 #[path = "gen/mod.rs"]
 mod codegen;
 mod data;
@@ -74,7 +75,8 @@ fn main() -> ExitCode {
         Some("fetch-data") => data::fetch(&workspace_root(), &args[1..]),
         Some("verify-unicode") => data::verify_unicode(&workspace_root(), &args[1..]),
         Some("bench" | "bench-phase1") => bench::run(&workspace_root(), &args[1..]),
-        _ => Err("usage: cargo xtask <ci|gen|vendor-check|fetch-data|verify-unicode|bench|keygen|pubkey|make-manifest|sign-manifest|verify-manifest|bench-startup> [options]".into()),
+        Some("bench-js") => benchjs::run(&workspace_root(), &args[1..]),
+        _ => Err("usage: cargo xtask <ci|gen|vendor-check|fetch-data|verify-unicode|bench|bench-js|keygen|pubkey|make-manifest|sign-manifest|verify-manifest|bench-startup> [options]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
