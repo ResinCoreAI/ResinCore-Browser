@@ -265,14 +265,15 @@ fn builtin_exec(rt: &mut Runtime, r: ObjRef, re: &Regex, s: StrRef) -> JsResult<
     if !g_or_y {
         last = 0.0;
     }
-    let len = rt.heap.str_units(s).len();
+    let len = rt.heap.str_len(s);
     if last > len as f64 {
         if g_or_y {
             rt.set(r, lk, Value::number(0.0), true)?;
         }
         return Ok(Value::NULL);
     }
-    let result = re.exec(rt.heap.str_units(s), last as usize);
+    let input = rt.heap.wide_units(s);
+    let result = re.exec(&input, last as usize);
     let m = match result {
         Ok(Some(m)) => m,
         Ok(None) => {
@@ -291,10 +292,7 @@ fn builtin_exec(rt: &mut Runtime, r: ObjRef, re: &Regex, s: StrRef) -> JsResult<
     let mut items = Vec::with_capacity(n + 1);
     for g in 0..=n {
         let v = match m.group(g) {
-            Some((a, b)) => {
-                let u = rt.heap.str_units(s)[a..b].to_vec();
-                Value::string(rt.new_string_units(u))
-            }
+            Some((a, b)) => Value::string(rt.substring_of(s, a, b)),
             None => Value::UNDEFINED,
         };
         items.push(v);
@@ -527,15 +525,23 @@ fn get_last_index(rt: &mut Runtime, rx: ObjRef) -> JsResult<f64> {
 /// After an empty match: `lastIndex = AdvanceStringIndex(S, ToLength(lastIndex), u)`.
 fn bump_last_index(rt: &mut Runtime, rx: ObjRef, s: StrRef, full_unicode: bool) -> JsResult<()> {
     let this_index = get_last_index(rt, rx)?;
-    let next = advance_index(rt.heap.str_units(s), this_index, full_unicode);
+    let next = advance_index(rt, s, this_index, full_unicode);
     set_last_index(rt, rx, next)
 }
 
-fn advance_index(s: &[u16], i: f64, unicode: bool) -> f64 {
-    if i + 1.0 >= s.len() as f64 || !unicode {
+fn advance_index(rt: &mut Runtime, s: StrRef, i: f64, unicode: bool) -> f64 {
+    if i + 1.0 >= rt.heap.str_len(s) as f64 || !unicode {
         return i + 1.0;
     }
-    crate::regexp::advance(s, i as usize, unicode) as f64
+    // Only a lead surrogate followed by a trail surrogate advances by two.
+    let i = i as usize;
+    let a = rt.heap.unit_at(s, i).unwrap_or(0);
+    let b = rt.heap.unit_at(s, i + 1).unwrap_or(0);
+    if (0xD800..0xDC00).contains(&a) && (0xDC00..0xE000).contains(&b) {
+        (i + 2) as f64
+    } else {
+        (i + 1) as f64
+    }
 }
 
 fn match_string(rt: &mut Runtime, result: Value) -> JsResult<Vec<u16>> {
@@ -700,7 +706,7 @@ fn sym_split(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     if lim == 0 {
         return Ok(Value::object(rt.new_array(parts)));
     }
-    let size = rt.heap.str_units(s).len();
+    let size = rt.heap.str_len(s);
     if size == 0 {
         let z = regexp_exec(rt, sp, s)?;
         if z == Value::NULL {
@@ -715,16 +721,15 @@ fn sym_split(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
         let z = regexp_exec(rt, sp, s)?;
         rt.check_native_tick()?;
         let Some(zo) = z.as_object() else {
-            q = advance_index(rt.heap.str_units(s), q as f64, unicode_matching) as usize;
+            q = advance_index(rt, s, q as f64, unicode_matching) as usize;
             continue;
         };
         let e = get_last_index(rt, sp)?.min(size as f64) as usize;
         if e == p {
-            q = advance_index(rt.heap.str_units(s), q as f64, unicode_matching) as usize;
+            q = advance_index(rt, s, q as f64, unicode_matching) as usize;
             continue;
         }
-        let t = rt.heap.str_units(s)[p..q].to_vec();
-        let tv = Value::string(rt.new_string_units(t));
+        let tv = Value::string(rt.substring_of(s, p, q));
         parts.push(tv);
         if parts.len() as u32 == lim {
             return Ok(Value::object(rt.new_array(parts)));
@@ -742,8 +747,7 @@ fn sym_split(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
         }
         q = p;
     }
-    let t = rt.heap.str_units(s)[p.min(size)..].to_vec();
-    let tv = Value::string(rt.new_string_units(t));
+    let tv = Value::string(rt.substring_of(s, p.min(size), size));
     parts.push(tv);
     Ok(Value::object(rt.new_array(parts)))
 }

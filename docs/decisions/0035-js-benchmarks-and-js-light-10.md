@@ -56,7 +56,7 @@ M4.5 มี gate ด้านความเร็วและหน่วยค
 
 - **QuickJS ที่ pin ไว้:** `quickjs-win-x86_64-2025-04-26.zip` จาก bellard.org (zip sha256 `093e0ea8f38c38600dfe251dad82eb9097e3a67e7e56a23b5099ae3fb6a3bf06`, `qjs.exe` sha256 `110369a7a4746712a084ca3141fd08157330db4dfa84cce03cda1138b16c415a`) · ไม่อยู่ใน git · ใช้ผ่าน `cargo xtask bench-js --qjs <path>`
 - **Octane:** `base.js`, `richards.js`, `deltablue.js`, `navier-stokes.js`, `crypto.js` จาก chromium/octane commit `570ad1cc` (BSD-3-Clause, ไม่แก้ไข) ใน `benches/js/octane/` + `adapter.js` ที่เขียนเอง (รันแต่ละ benchmark จำนวนรอบคงที่, Octane ตรวจผลเอง) · ชื่อ `octane-<x>` ใน `BENCHES`
-- **สำเนา `rscraft.resincore.tech`:** `benches/data/sites/rscraft/` (ไม่แก้ไข, JavaScript ≈ 610 KB เกินเพดาน 300 KB ของ js-light-10 จึงไม่แทนหน้าใน js-light-10) · test `memory_of_site_snapshots` (`mem.rscraft_tab`, ข้อมูลเท่านั้น): 41.2 MB (debug) · `resincore.ai` ยังตอบ 502
+- **สำเนา `rscraft.resincore.tech`:** `benches/data/sites/rscraft/` (ไม่แก้ไข, JavaScript ≈ 610 KB เกินเพดาน 300 KB ของ js-light-10 จึงไม่แทนหน้าใน js-light-10) · test `memory_of_site_snapshots` (`mem.rscraft_tab`, ข้อมูลเท่านั้น): 41.2 MB บน main, 33.7 MB หลัง VM2 (debug) · `resincore.ai` ยังตอบ 502
 - **`js.interp_ratio` (13 benchmark, Windows x64, release):**
 
 | build | ratio | Octane 4 ตัวอย่างเดียว |

@@ -405,15 +405,14 @@ impl Runtime {
             get.map_or(Value::UNDEFINED, Value::object),
             set.map_or(Value::UNDEFINED, Value::object),
         );
-        if let Some(obj) = self.heap.obj_mut(o) {
-            obj.props.set(
-                key,
-                Prop {
-                    slot,
-                    flags: attrs & (ENUMERABLE | CONFIGURABLE),
-                },
-            );
-        }
+        self.heap.prop_set(
+            o,
+            key,
+            Prop {
+                slot,
+                flags: attrs & (ENUMERABLE | CONFIGURABLE),
+            },
+        );
     }
 
     /// `Get(o, name)` (may run getters).

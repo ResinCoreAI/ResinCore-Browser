@@ -217,10 +217,10 @@ impl Runtime {
             }
             ObjClass::String(s) => {
                 let s = *s;
-                let len = self.heap.str_units(s).len();
+                let len = self.heap.str_len(s);
                 if let PropKey::Index(i) = key {
                     if (i as usize) < len {
-                        let unit = self.heap.str_units(s).get(i as usize).copied().unwrap_or(0);
+                        let unit = self.heap.unit_at(s, i as usize).unwrap_or(0);
                         let r = self.single_unit_string(unit);
                         return Some(Prop::data(Value::string(r), ENUMERABLE));
                     }
@@ -323,7 +323,7 @@ impl Runtime {
             }
         }
         if let Some(ObjClass::String(s)) = self.heap.obj(o).map(|x| &x.class) {
-            let len = self.heap.str_units(*s).len();
+            let len = self.heap.str_len(*s);
             let virtual_prop = match key {
                 PropKey::Index(i) => (i as usize) < len,
                 k => k == len_key,
@@ -342,12 +342,8 @@ impl Runtime {
             }
             // The stored value must be current before validation.
             let cur = self.mapped_value(e, slot);
-            if let Some(obj) = self.heap.obj_mut(o) {
-                if let Some(p) = obj.props.get_mut(key) {
-                    if let Slot::Data(_) = p.slot {
-                        p.slot = Slot::Data(cur);
-                    }
-                }
+            if let Some((cell, _)) = self.heap.obj_mut(o).and_then(|x| x.props.data_mut(key)) {
+                *cell = cur;
             }
             if !self.ordinary_define(o, key, d2) {
                 return Ok(false);
@@ -378,9 +374,7 @@ impl Runtime {
                 if cur.is_none() {
                     self.heap.charge(super::heap::PROP_BYTES);
                 }
-                if let Some(obj) = self.heap.obj_mut(o) {
-                    obj.props.set(key, p);
-                }
+                self.heap.prop_set(o, key, p);
                 true
             }
             None => false,
@@ -416,7 +410,10 @@ impl Runtime {
             return false;
         };
         let plain = matches!(p.slot, Slot::Data(_)) && p.flags == WEC;
-        let Some(obj) = self.heap.obj_mut(o) else {
+        let super::heap::Heap {
+            objects, shapes, ..
+        } = &mut self.heap;
+        let Some(obj) = objects.get_mut(o.0) else {
             return false;
         };
         let ObjClass::Array { dense, length, .. } = &mut obj.class else {
@@ -436,7 +433,7 @@ impl Runtime {
                 dense.push(v);
                 charged = (dense.capacity() - before) * 8;
             } else {
-                obj.props.set(PropKey::Index(i), p);
+                obj.props.set(shapes, PropKey::Index(i), p);
                 charged = super::heap::PROP_BYTES;
             }
         } else {
@@ -445,7 +442,7 @@ impl Runtime {
                     *slot = Value::EMPTY;
                 }
             }
-            obj.props.set(PropKey::Index(i), p);
+            obj.props.set(shapes, PropKey::Index(i), p);
             charged = super::heap::PROP_BYTES;
         }
         if i >= *length {
@@ -513,7 +510,7 @@ impl Runtime {
             };
             let mut sparse: Vec<(u32, bool)> = obj
                 .props
-                .entries
+                .entries()
                 .iter()
                 .filter_map(|(k, p)| match k {
                     PropKey::Index(i) if *i >= new_len => Some((*i, p.configurable())),
@@ -527,9 +524,7 @@ impl Runtime {
                     ok = false;
                     break;
                 }
-                if let Some(obj) = self.heap.obj_mut(o) {
-                    obj.props.remove(PropKey::Index(i));
-                }
+                self.heap.prop_remove(o, PropKey::Index(i));
             }
         }
         if let Some(obj) = self.heap.obj_mut(o) {
@@ -731,13 +726,14 @@ impl Runtime {
             Kind::Object(o) => self.get_with(o, key, v),
             Kind::String(s) => {
                 let len_key = self.len_key();
-                let len = self.heap.str_units(s).len();
+                let len = self.heap.str_len(s);
                 if key == len_key {
                     return Ok(Value::number(len as f64));
                 }
                 if let PropKey::Index(i) = key {
                     if (i as usize) < len {
-                        let u = self.heap.str_units(s)[i as usize];
+                        self.heap.flatten(s);
+                        let u = self.heap.unit_at(s, i as usize).unwrap_or(0);
                         return Ok(Value::string(self.single_unit_string(u)));
                     }
                 }
@@ -807,12 +803,10 @@ impl Runtime {
                     | ObjClass::Proxy { .. }
                     | ObjClass::TypedArray(_) => {}
                     _ => {
-                        if let Some(p) = obj.props.get_mut(key) {
-                            if let Slot::Data(_) = p.slot {
-                                if p.writable() {
-                                    p.slot = Slot::Data(v);
-                                    return Ok(true);
-                                }
+                        if let Some((cell, flags)) = obj.props.data_mut(key) {
+                            if flags & WRITABLE != 0 {
+                                *cell = v;
+                                return Ok(true);
                             }
                         }
                     }
@@ -926,10 +920,7 @@ impl Runtime {
                 if base.as_string().is_some() {
                     // String indices and length are read-only own properties.
                     let len_key = self.len_key();
-                    let len = base
-                        .as_string()
-                        .map(|s| self.heap.str_units(s).len())
-                        .unwrap_or(0);
+                    let len = base.as_string().map(|s| self.heap.str_len(s)).unwrap_or(0);
                     let own =
                         key == len_key || matches!(key, PropKey::Index(i) if (i as usize) < len);
                     if own {
@@ -983,7 +974,7 @@ impl Runtime {
             }
             ObjClass::String(s) => {
                 let s = *s;
-                let len = self.heap.str_units(s).len();
+                let len = self.heap.str_len(s);
                 if key == len_key || matches!(key, PropKey::Index(i) if (i as usize) < len) {
                     return Ok(false);
                 }
@@ -996,7 +987,7 @@ impl Runtime {
         match obj.props.get(key) {
             None => Ok(true),
             Some(p) if p.configurable() => {
-                obj.props.remove(key);
+                self.heap.prop_remove(o, key);
                 self.unmap_argument(o, key);
                 Ok(true)
             }
@@ -1032,7 +1023,7 @@ impl Runtime {
                 strs.push(len_key);
             }
             ObjClass::String(s) => {
-                let len = self.heap.str_units(*s).len() as u32;
+                let len = self.heap.str_len(*s) as u32;
                 idx.extend(0..len);
                 strs.push(len_key);
             }
@@ -1041,7 +1032,7 @@ impl Runtime {
             _ => {}
         }
         let dense_count = idx.len();
-        for (k, _) in &obj.props.entries {
+        for (k, _) in obj.props.entries() {
             match k {
                 PropKey::Index(i) => idx.push(*i),
                 PropKey::Str(_) => strs.push(*k),

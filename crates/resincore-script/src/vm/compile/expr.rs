@@ -497,6 +497,7 @@ impl Unit<'_> {
                                 dst: val,
                                 obj,
                                 name,
+                                ic: 0,
                             });
                         }
                     }
@@ -1164,6 +1165,7 @@ impl Unit<'_> {
             scopes: Vec::new(),
             templates: Vec::new(),
             template_cache: Vec::new(),
+            ics: Vec::new(),
             nregs,
             nparams: 0,
             length: 0,
@@ -1182,6 +1184,7 @@ impl Unit<'_> {
                 },
             source: None,
             module: self.module,
+            lazy: None,
         };
         self.rt.heap.alloc_code(code)
     }

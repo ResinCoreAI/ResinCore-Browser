@@ -13,8 +13,6 @@ mod parse;
 #[rustfmt::skip]
 mod tables;
 
-pub(crate) use exec::advance;
-
 /// Deepest group nesting accepted in a pattern.
 pub(crate) const MAX_DEPTH: u32 = 256;
 /// Most capturing groups in a pattern.

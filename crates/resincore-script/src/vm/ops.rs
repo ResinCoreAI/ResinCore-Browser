@@ -101,7 +101,7 @@ impl Runtime {
             Kind::Undefined | Kind::Null | Kind::Empty => false,
             Kind::Bool(b) => b,
             Kind::Number(n) => !(n == 0.0 || n.is_nan()),
-            Kind::String(s) => !self.heap.str_units(s).is_empty(),
+            Kind::String(s) => self.heap.str_len(s) != 0,
             Kind::Symbol(_) | Kind::Object(_) => true,
             Kind::BigInt(b) => !self.heap.big(b).is_zero(),
         }
@@ -152,7 +152,10 @@ impl Runtime {
             Kind::Undefined | Kind::Empty => Ok(f64::NAN),
             Kind::Null => Ok(0.0),
             Kind::Bool(b) => Ok(if b { 1.0 } else { 0.0 }),
-            Kind::String(s) => Ok(numconv::string_to_number(self.heap.str_units(s))),
+            Kind::String(s) => {
+                self.heap.flatten(s);
+                Ok(numconv::string_to_number(&self.heap.str_units(s)))
+            }
             Kind::Symbol(_) => Err(self.type_error("Cannot convert a Symbol value to a number")),
             Kind::BigInt(_) => Err(self.type_error("Cannot convert a BigInt value to a number")),
             Kind::Object(_) => {
@@ -185,10 +188,22 @@ impl Runtime {
         Ok(n.clamp(0.0, 9_007_199_254_740_991.0))
     }
 
+    /// `ToString` without flattening a rope (for concatenation, which keeps ropes).
+    pub(crate) fn to_string_lazy(&mut self, v: Value) -> JsResult<StrRef> {
+        match v.as_string() {
+            Some(s) => Ok(s),
+            None => self.to_string(v),
+        }
+    }
+
     /// `ToString`.
+    /// A rope result is flattened: callers read the units next.
     pub(crate) fn to_string(&mut self, v: Value) -> JsResult<StrRef> {
         match v.kind() {
-            Kind::String(s) => Ok(s),
+            Kind::String(s) => {
+                self.heap.flatten(s);
+                Ok(s)
+            }
             Kind::Symbol(_) => Err(self.type_error("Cannot convert a Symbol value to a string")),
             Kind::Object(_) => {
                 let p = self.to_primitive(v, Hint::String)?;
@@ -210,17 +225,14 @@ impl Runtime {
                     if n < 1000.0 {
                         return self.intern(&s);
                     }
-                    let u: Vec<u16> = s.encode_utf16().collect();
-                    return self.new_string_units(u);
+                    return self.new_ascii_string(&s);
                 }
                 let s = numconv::number_to_string(n);
-                let u: Vec<u16> = s.encode_utf16().collect();
-                self.new_string_units(u)
+                self.new_ascii_string(&s)
             }
             Kind::BigInt(b) => {
                 let s = self.heap.big(b).to_string_radix(10);
-                let u: Vec<u16> = s.encode_utf16().collect();
-                self.new_string_units(u)
+                self.new_ascii_string(&s)
             }
             Kind::String(s) => s,
             Kind::Symbol(_) | Kind::Object(_) => self.names.empty,
@@ -240,7 +252,7 @@ impl Runtime {
     /// `ToString` returning code units.
     pub(crate) fn to_units(&mut self, v: Value) -> JsResult<Vec<u16>> {
         let s = self.to_string(v)?;
-        Ok(self.heap.str_units(s).to_vec())
+        Ok(self.heap.view(s).to_utf16())
     }
 
     /// `ToObject`.
@@ -299,15 +311,13 @@ impl Runtime {
 
     /// Key for a string (array index or interned string).
     pub(crate) fn str_key(&mut self, s: StrRef) -> PropKey {
+        self.heap.flatten(s);
         let interned = self.heap.strings.get(s.0).is_some_and(|x| x.interned);
-        if !interned {
-            if let Some(i) = super::runtime::array_index_of(self.heap.str_units(s)) {
-                return PropKey::Index(i);
-            }
-            return PropKey::Str(self.heap.intern_ref(s));
-        }
-        if let Some(i) = super::runtime::array_index_of(self.heap.str_units(s)) {
+        if let Some(i) = super::runtime::array_index_of_view(&self.heap.view(s)) {
             return PropKey::Index(i);
+        }
+        if !interned {
+            return PropKey::Str(self.heap.intern_ref(s));
         }
         PropKey::Str(s)
     }
@@ -355,7 +365,10 @@ impl Runtime {
                     return true;
                 }
                 match (a.as_string(), b.as_string()) {
-                    (Some(x), Some(y)) => self.heap.str_units(x) == self.heap.str_units(y),
+                    (Some(x), Some(y)) => {
+                        self.heap.str_len(x) == self.heap.str_len(y)
+                            && self.heap.view(x) == self.heap.view(y)
+                    }
                     _ => false,
                 }
             }
@@ -441,9 +454,10 @@ impl Runtime {
             (x, y)
         };
         if let (Some(x), Some(y)) = (px.as_string(), py.as_string()) {
-            let xs = self.heap.str_units(x);
-            let ys = self.heap.str_units(y);
-            return Ok(Some(xs < ys));
+            self.heap.flatten(x);
+            self.heap.flatten(y);
+            let ord = self.heap.view(x).cmp_units(&self.heap.view(y));
+            return Ok(Some(ord == std::cmp::Ordering::Less));
         }
         if px.as_bigint().is_some() || py.as_bigint().is_some() {
             return self.bigint_less_than(px, py);
@@ -458,8 +472,8 @@ impl Runtime {
 
     /// String concatenation with the length limit.
     pub(crate) fn concat(&mut self, a: StrRef, b: StrRef) -> JsResult<StrRef> {
-        let la = self.heap.str_units(a).len();
-        let lb = self.heap.str_units(b).len();
+        let la = self.heap.str_len(a);
+        let lb = self.heap.str_len(b);
         if la == 0 {
             return Ok(b);
         }
@@ -469,10 +483,9 @@ impl Runtime {
         if la + lb > MAX_STRING_LEN {
             return Err(self.range_error("Invalid string length"));
         }
-        let mut u = Vec::with_capacity(la + lb);
-        u.extend_from_slice(self.heap.str_units(a));
-        u.extend_from_slice(self.heap.str_units(b));
-        Ok(self.new_string_units(u))
+        let r = self.heap.concat(a, b);
+        self.scope_roots.push(Value::string(r));
+        Ok(r)
     }
 
     /// The `+` operator.
@@ -483,8 +496,8 @@ impl Runtime {
         let pa = self.to_primitive(a, Hint::Default)?;
         let pb = self.to_primitive(b, Hint::Default)?;
         if pa.as_string().is_some() || pb.as_string().is_some() {
-            let sa = self.to_string(pa)?;
-            let sb = self.to_string(pb)?;
+            let sa = self.to_string_lazy(pa)?;
+            let sb = self.to_string_lazy(pb)?;
             return Ok(Value::string(self.concat(sa, sb)?));
         }
         self.add_numeric(pa, pb)
