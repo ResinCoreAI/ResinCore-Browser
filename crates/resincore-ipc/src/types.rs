@@ -289,6 +289,9 @@ pub enum ResourceKind {
     Font,
     /// A classic `<script src>` (phase-4 design §11).
     Script,
+    /// A module script or one it imports (phase-4 design §11): a CORS request whose response
+    /// must have a JavaScript MIME type.
+    ModuleScript,
 }
 
 /// Editing commands the browser forwards to the page.
@@ -477,6 +480,7 @@ wire_enum!(ResourceKind: u8 {
     1 => Image,
     2 => Font,
     3 => Script,
+    4 => ModuleScript,
 });
 
 wire_enum!(EditCommand: u8 {

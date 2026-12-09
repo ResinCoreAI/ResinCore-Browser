@@ -1680,13 +1680,14 @@ impl Browser {
             ResourceKind::Stylesheet => Destination::Stylesheet,
             ResourceKind::Image => Destination::Image,
             ResourceKind::Font => Destination::Font,
-            ResourceKind::Script => Destination::Script,
+            ResourceKind::Script | ResourceKind::ModuleScript => Destination::Script,
         };
         let mut headers = BoundedVec::default();
         let mut credentials = Credentials::Include;
-        if kind == ResourceKind::Font {
-            // Web fonts are CORS requests in `anonymous` mode (CSS Fonts 4 §4.8.2): cookies
-            // only same-origin, and a cross-origin response must allow the document's origin.
+        if matches!(kind, ResourceKind::Font | ResourceKind::ModuleScript) {
+            // Web fonts (CSS Fonts 4 §4.8.2) and module scripts (HTML "fetch a single module
+            // script": `cors` mode, `same-origin` credentials) are CORS requests: cookies only
+            // same-origin, and a cross-origin response must allow the document's origin.
             credentials = Credentials::SameOrigin;
             let target_origin = origin_of(&target);
             if target_origin.as_str() != site.as_str() {

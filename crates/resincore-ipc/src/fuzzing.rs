@@ -397,6 +397,7 @@ pub fn sample_from_renderer() -> Vec<FromRenderer> {
         ResourceKind::Image,
         ResourceKind::Font,
         ResourceKind::Script,
+        ResourceKind::ModuleScript,
     ]
     .into_iter()
     .enumerate()

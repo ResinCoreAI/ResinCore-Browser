@@ -38,6 +38,13 @@ use crate::Page;
 pub const MAX_PAGE_REQUESTS: usize = 4096;
 /// Most cookies the page's local view holds.
 const MAX_LOCAL_COOKIES: usize = 300;
+/// `us` in ms, rounded down to [`TIMER_RESOLUTION_US`].
+fn coarse_ms(us: u64) -> f64 {
+    (us - us % TIMER_RESOLUTION_US) as f64 / 1000.0
+}
+
+/// Resolution of the clock script sees (`performance.now()`, event time stamps), in µs.
+pub const TIMER_RESOLUTION_US: u64 = 100;
 /// Most module loads that wait for the host to start them (WP-W4).
 const MAX_MODULE_REQUESTS: usize = 4096;
 
@@ -293,7 +300,9 @@ struct Hooks(Arc<Mutex<Shared>>);
 
 impl HostHooks for Hooks {
     fn now(&self) -> f64 {
-        lock(&self.0).now_us() as f64 / 1000.0
+        // Coarsened against timing side channels (phase-4 design §14.3, M4.4): pages that
+        // are not cross-origin isolated see 100 µs steps, as in other browsers.
+        coarse_ms(lock(&self.0).now_us())
     }
 
     fn time_origin(&self) -> f64 {
@@ -1077,6 +1086,14 @@ mod tests {
             r.runtime().display(v)
         })
         .unwrap_or_default()
+    }
+
+    #[test]
+    fn script_clock_is_coarse() {
+        assert_eq!(coarse_ms(0), 0.0);
+        assert_eq!(coarse_ms(1_234_567), 1234.5);
+        assert_eq!(coarse_ms(99), 0.0);
+        assert_eq!(coarse_ms(100), 0.1);
     }
 
     #[test]
