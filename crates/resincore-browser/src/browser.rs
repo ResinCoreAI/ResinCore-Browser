@@ -22,6 +22,7 @@ use resincore_render::host::TILE_SIDE;
 use resincore_store::downloads::{DownloadRecord, DownloadState};
 use resincore_store::session::{MAX_ENTRIES_PER_TAB, SessionEntry, SessionStub, TabSnapshot};
 use resincore_url::Url;
+use resincore_url::csp::{Directive, PolicySet};
 
 use crate::address::{AddressBar, EditKey, Typed, classify};
 use crate::chrome::{
@@ -53,6 +54,13 @@ pub const MAX_WINDOW_SIDE: u32 = resincore_gfx::MAX_CANVAS_SIDE;
 const MAX_COPIES_PENDING: u32 = 64;
 /// Most abandoned navigations remembered per renderer.
 const MAX_STALE_NAVS: usize = 16;
+/// A renderer busy with one message this long shows the "not responding" bar (ms; phase-4
+/// design §10.4).
+pub const HANG_AFTER_MS: u64 = 5_000;
+/// A renderer still busy this long after "stop script" is ended (ms).
+pub const KILL_AFTER_STOP_MS: u64 = 2_000;
+/// How often the shell ticks while a renderer is busy, to watch it (ms).
+const HANG_POLL_MS: u64 = 250;
 /// Product name in the window title.
 pub const PRODUCT: &str = "ResinCore Browser";
 
@@ -377,6 +385,15 @@ struct Channel {
     frame_pending: bool,
     /// When the renderer's next timer is due (`FromRenderer::WakeAfter`; ADR 0028).
     wake_at: Option<Monotonic>,
+    /// The Content Security Policy of the document (SEC): checked for every subresource
+    /// and `fetch()` it asks for.
+    csp: PolicySet,
+    /// The renderer's busy count when it was first seen busy, and when (design §10.4).
+    busy: Option<(u32, Monotonic)>,
+    /// When "stop script" was pressed for the busy count in `busy`.
+    stop_at: Option<Monotonic>,
+    /// The hang bar was closed for this busy count.
+    hang_dismissed: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -471,6 +488,8 @@ pub struct Browser {
     last_update_check: Option<i64>,
     update: Option<UpdateStatus>,
     update_dismissed: bool,
+    /// The "not responding" bar is shown (its state when last drawn).
+    hang_shown: Option<bool>,
     downloads: Vec<Download>,
     next_download: u64,
     download_bar: bool,
@@ -737,6 +756,7 @@ impl Browser {
             last_update_check,
             update: None,
             update_dismissed: false,
+            hang_shown: None,
             downloads: Vec::new(),
             next_download: 1,
             download_bar: false,
@@ -1278,6 +1298,10 @@ impl Browser {
                 animating: false,
                 frame_pending: false,
                 wake_at: None,
+                csp: PolicySet::default(),
+                busy: None,
+                stop_at: None,
+                hang_dismissed: None,
             },
         );
         let (w, h) = self.viewport();
@@ -1383,6 +1407,11 @@ impl Browser {
         if self.bad_messages.len() < 64 {
             self.bad_messages.push((id, why));
         }
+        self.crash_renderer(id);
+    }
+
+    /// End renderer `id` and show the crash page in its tab.
+    fn crash_renderer(&mut self, id: RendererId) {
         let tab = self.channels.get(&id).map(|c| c.tab);
         self.close_renderer(id);
         if let Some(ti) = tab.and_then(|t| self.tab_index(t)) {
@@ -1660,7 +1689,15 @@ impl Browser {
             .channels
             .get(&id)
             .is_none_or(|c| c.outstanding >= MAX_RESOURCES_PER_RENDERER);
-        let target = self.allowed_url(id, url, false);
+        let directive = match kind {
+            ResourceKind::Stylesheet => Directive::StyleSrc,
+            ResourceKind::Image => Directive::ImgSrc,
+            ResourceKind::Font => Directive::FontSrc,
+            ResourceKind::Script | ResourceKind::ModuleScript => Directive::ScriptSrc,
+        };
+        let target = self
+            .allowed_url(id, url, false)
+            .filter(|t| self.csp_allows(id, directive, t));
         let Some(target) = target.filter(|_| !over) else {
             self.send_renderer(
                 id,
@@ -1680,13 +1717,14 @@ impl Browser {
             ResourceKind::Stylesheet => Destination::Stylesheet,
             ResourceKind::Image => Destination::Image,
             ResourceKind::Font => Destination::Font,
-            ResourceKind::Script => Destination::Script,
+            ResourceKind::Script | ResourceKind::ModuleScript => Destination::Script,
         };
         let mut headers = BoundedVec::default();
         let mut credentials = Credentials::Include;
-        if kind == ResourceKind::Font {
-            // Web fonts are CORS requests in `anonymous` mode (CSS Fonts 4 §4.8.2): cookies
-            // only same-origin, and a cross-origin response must allow the document's origin.
+        if matches!(kind, ResourceKind::Font | ResourceKind::ModuleScript) {
+            // Web fonts (CSS Fonts 4 §4.8.2) and module scripts (HTML "fetch a single module
+            // script": `cors` mode, `same-origin` credentials) are CORS requests: cookies only
+            // same-origin, and a cross-origin response must allow the document's origin.
             credentials = Credentials::SameOrigin;
             let target_origin = origin_of(&target);
             if target_origin.as_str() != site.as_str() {
@@ -1710,6 +1748,21 @@ impl Browser {
             initiator_site: Some(site),
             credentials,
         }));
+    }
+
+    /// Whether the Content Security Policy of renderer `id`'s document allows a load of
+    /// `url` governed by `directive` (SEC).
+    pub(super) fn csp_allows(&self, id: RendererId, directive: Directive, url: &str) -> bool {
+        let Some(c) = self.channels.get(&id) else {
+            return false;
+        };
+        if c.csp.is_empty() {
+            return true;
+        }
+        match (Url::parse(url), Url::parse(&c.doc_url)) {
+            (Ok(u), Ok(d)) => c.csp.allows_url(directive, &u, &d, false),
+            _ => false,
+        }
     }
 
     fn new_net_request(&mut self, purpose: NetPurpose) -> ReqId {
@@ -1868,7 +1921,16 @@ impl Browser {
                         if (200..300).contains(&status) && (attachment || !renderable(&mime)) {
                             return self.document_to_download(ti, req, &meta, disposition);
                         }
-                        self.start_document(ti, req, meta);
+                        let csp: Vec<&str> = headers
+                            .as_slice()
+                            .iter()
+                            .filter(|(k, _)| {
+                                k.as_str().eq_ignore_ascii_case("content-security-policy")
+                            })
+                            .map(|(_, v)| v.as_str())
+                            .collect();
+                        let csp = csp.join(",");
+                        self.start_document(ti, req, meta, csp);
                     }
                     NetPurpose::Resource { .. } => {
                         let mut fetch = false;
@@ -2340,7 +2402,7 @@ impl Browser {
     }
 
     /// Response headers of a document arrived: hand the navigation to the tab's renderer.
-    fn start_document(&mut self, ti: usize, req: ReqId, meta: ResponseMeta) {
+    fn start_document(&mut self, ti: usize, req: ReqId, meta: ResponseMeta, csp: String) {
         let current = self.tabs[ti]
             .loading
             .as_ref()
@@ -2382,12 +2444,19 @@ impl Browser {
         let body = BodyId(c.next_body);
         c.next_body = c.next_body.wrapping_add(1).max(1);
         c.doc_url = meta.url.as_str().to_owned();
+        c.csp = PolicySet::parse([csp.as_str()]);
         if let Some(p) = self.tabs[ti].loading.as_mut() {
             p.nav = Some(nav);
             p.renderer_body = Some(body);
         }
         let url = meta.url.as_str().to_owned();
         self.send_renderer(rid, ToRenderer::Navigate { nav, meta, body });
+        if !csp.trim().is_empty() {
+            self.send_renderer(
+                rid,
+                ToRenderer::ContentSecurityPolicy(BoundedString::truncated(&csp)),
+            );
+        }
         let cookies = self.net.get_mut(&req).and_then(|r| r.script_cookies.take());
         self.send_document_state(rid, ti, &url, cookies);
     }
@@ -3181,6 +3250,7 @@ impl Browser {
         self.freeze_idle();
         self.begin_frame(t);
         self.wake_renderers(t);
+        self.watch_scripts(t);
         let frame = t.0 / 50;
         if self
             .tabs
@@ -3234,9 +3304,59 @@ impl Browser {
         }
     }
 
-    /// When the next renderer timer is due (the shell ticks then); `None` if none waits.
+    /// Watch every renderer's busy count (design §10.4): one busy with the same message for
+    /// [`HANG_AFTER_MS`] gets the "not responding" bar while its tab is active; one still busy
+    /// [`KILL_AFTER_STOP_MS`] after "stop script" is ended like a crashed one.
+    fn watch_scripts(&mut self, t: Monotonic) {
+        let mut kill = Vec::new();
+        for (&id, c) in self.channels.iter_mut() {
+            let n = c.memory.script_count();
+            if !c.ready || n % 2 == 0 {
+                c.busy = None;
+                c.stop_at = None;
+                continue;
+            }
+            if c.busy.is_none_or(|(m, _)| m != n) {
+                c.busy = Some((n, t));
+                c.stop_at = None;
+            }
+            if c.stop_at
+                .is_some_and(|s| t.0.saturating_sub(s.0) >= KILL_AFTER_STOP_MS)
+            {
+                kill.push(id);
+            }
+        }
+        for id in kill {
+            self.crash_renderer(id);
+        }
+        let shown = self.hang_state().is_some();
+        if self.hang_shown != Some(shown) {
+            self.hang_shown = Some(shown);
+            self.refresh_bars();
+        }
+    }
+
+    /// The active page's renderer while it has not responded for [`HANG_AFTER_MS`] (and the
+    /// bar was not closed), and whether "stop script" was pressed.
+    fn hang_state(&self) -> Option<(RendererId, bool)> {
+        let r = self.active_page_renderer()?;
+        let c = self.channels.get(&r)?;
+        let (n, since) = c.busy?;
+        let hung =
+            self.now.0.saturating_sub(since.0) >= HANG_AFTER_MS && c.hang_dismissed != Some(n);
+        hung.then_some((r, c.stop_at.is_some()))
+    }
+
+    /// When the next renderer timer is due, or the next look at a busy renderer (the shell
+    /// ticks then); `None` if none waits.
     pub fn next_wake(&self) -> Option<Monotonic> {
-        self.channels
+        let busy = self
+            .channels
+            .values()
+            .any(|c| c.ready && c.memory.script_count() % 2 == 1);
+        let watch = busy.then(|| Monotonic(self.now.0.saturating_add(HANG_POLL_MS)));
+        let timer = self
+            .channels
             .values()
             .filter(|c| c.ready)
             .filter(|c| {
@@ -3244,7 +3364,11 @@ impl Browser {
                     .is_some_and(|ti| self.tabs[ti].lifecycle != Lifecycle::Frozen)
             })
             .filter_map(|c| c.wake_at)
-            .min()
+            .min();
+        match (timer, watch) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     /// `true` while the active page animates: the shell should tick at the frame rate.
@@ -3809,6 +3933,7 @@ impl Browser {
                 };
             }
             Command::DismissUpdateBar => self.update_dismissed = true,
+            Command::StopScript => self.stop_script(),
             Command::DismissDownloadBar => self.download_bar = false,
         }
     }
@@ -3867,6 +3992,16 @@ impl Browser {
                 .out
                 .push(ShellEffect::System(SystemRequest::RestartToUpdate)),
             Some(BarAction::CloseUpdate) => self.update_dismissed = true,
+            Some(BarAction::StopScript) => self.stop_script(),
+            Some(BarAction::CloseHang) => {
+                if let Some(c) = self
+                    .active_page_renderer()
+                    .and_then(|r| self.channels.get_mut(&r))
+                {
+                    c.hang_dismissed = c.busy.map(|(n, _)| n);
+                }
+                self.refresh_bars();
+            }
             None => {}
         }
     }
@@ -4307,9 +4442,51 @@ impl Browser {
         lines
     }
 
+    /// "Stop script" for the active page (design §10.4): the renderer sees the flag at its
+    /// next safepoint; if it is still busy [`KILL_AFTER_STOP_MS`] later it is ended.
+    fn stop_script(&mut self) {
+        let Some(r) = self.active_page_renderer() else {
+            return;
+        };
+        let now = self.now;
+        if let Some(c) = self.channels.get_mut(&r) {
+            if c.busy.is_some() && c.stop_at.is_none() {
+                c.memory.stop_script();
+                c.stop_at = Some(now);
+            }
+        }
+        self.refresh_bars();
+    }
+
     /// The bars to show, bottom first; changes are drawn again.
     fn refresh_bars(&mut self) {
         let mut bars = Vec::new();
+        if let Some((_, stopping)) = self.hang_state() {
+            let items = if stopping {
+                vec![BarItem {
+                    text: "Stopping the script of this page…".into(),
+                    button: false,
+                    action: None,
+                }]
+            } else {
+                vec![
+                    BarItem {
+                        text: "This page is not responding.".into(),
+                        button: false,
+                        action: None,
+                    },
+                    BarItem {
+                        text: "Stop script".into(),
+                        button: true,
+                        action: Some(BarAction::StopScript),
+                    },
+                ]
+            };
+            bars.push(BarView {
+                items,
+                close: BarAction::CloseHang,
+            });
+        }
         let latest = self.downloads.last().filter(|_| self.download_bar);
         if let Some(d) = latest {
             let name = if d.info.name.is_empty() {

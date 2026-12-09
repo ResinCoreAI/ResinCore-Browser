@@ -1439,6 +1439,10 @@ pub enum BarAction {
     Restart,
     /// Hide the update bar.
     CloseUpdate,
+    /// Stop the script of the page that does not respond (phase-4 design §10.4).
+    StopScript,
+    /// Hide the "page is not responding" bar.
+    CloseHang,
 }
 
 /// One item of a bar, left to right.

@@ -337,7 +337,8 @@ impl RendererChannelState {
             | ToRenderer::BeginFrame { .. }
             | ToRenderer::Wake
             | ToRenderer::Cookies(_)
-            | ToRenderer::HistoryLength(_) => {}
+            | ToRenderer::HistoryLength(_)
+            | ToRenderer::ContentSecurityPolicy(_) => {}
         }
         Ok(())
     }

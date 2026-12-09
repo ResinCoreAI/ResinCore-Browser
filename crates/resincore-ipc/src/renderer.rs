@@ -24,6 +24,8 @@ pub const MAX_FORM_STATE: usize = 256 * 1024;
 
 /// Longest `document.cookie` snapshot (bytes).
 pub const MAX_COOKIE_STRING: usize = 64 * 1024;
+/// Longest `Content-Security-Policy` text sent to a renderer (bytes).
+pub const MAX_CSP_TEXT: usize = 64 * 1024;
 /// Longest cookie a script sets in one assignment (bytes).
 pub const MAX_SET_COOKIE: usize = 8 * 1024;
 /// Longest storage key or value sent as one change (bytes); larger values stay in the
@@ -212,6 +214,10 @@ pub enum ToRenderer {
     },
     /// `history.length` of the tab when the document commits.
     HistoryLength(u32),
+    /// The document's `Content-Security-Policy` header values joined with `,` (SEC), sent
+    /// after `Navigate` when there are any: the renderer enforces the inline-script, event
+    /// handler and `eval` parts; the browser enforces the URL parts.
+    ContentSecurityPolicy(BoundedString<MAX_CSP_TEXT>),
 }
 
 /// `fetch()` request mode.
@@ -482,6 +488,7 @@ wire_enum!(ToRenderer: u16 {
     21 => Cookies(cookies),
     22 => Storage { session, items },
     23 => HistoryLength(n),
+    24 => ContentSecurityPolicy(policy),
 });
 
 wire_enum!(FetchMode: u8 {
@@ -527,7 +534,7 @@ wire_enum!(SandboxReport: u8 {
 
 impl ToRenderer {
     /// Highest message id; ids run from 1 to this.
-    pub const MAX_ID: u16 = 23;
+    pub const MAX_ID: u16 = 24;
 }
 
 impl FromRenderer {

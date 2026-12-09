@@ -121,6 +121,8 @@ pub enum Command {
     UpdateResult(UpdateStatus),
     /// Hide the update bar until the next result.
     DismissUpdateBar,
+    /// "Stop script" for the active page while it does not respond (phase-4 design §10.4).
+    StopScript,
     /// Hide the download bar until the next download starts.
     DismissDownloadBar,
 }

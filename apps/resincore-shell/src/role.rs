@@ -26,7 +26,7 @@ use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use resincore_browser::{ChildMemory, ChildTiles};
+use resincore_browser::{ChildMemory, ChildTiles, watch_section};
 use resincore_ipc::codec::BoundedString;
 use resincore_ipc::handshake::{HandshakeError, renderer_handshake};
 use resincore_ipc::net::{FromNet, NetError, ToNet};
@@ -248,6 +248,11 @@ fn renderer(opts: &Options) -> ExitCode {
         Ok(t) => t,
         Err(e) => return setup_error("tile section", e),
     };
+    // Before the sandbox: the browser's "stop script" reaches a hung renderer through the
+    // section, not the pipe (phase-4 design §10.4).
+    if let Err(e) = section.map().and_then(|v| watch_section(v, tiles.watch())) {
+        return setup_error("script watch", e);
+    }
     let build = match build_id() {
         Ok(b) => b,
         Err(e) => return setup_error("build id", e),

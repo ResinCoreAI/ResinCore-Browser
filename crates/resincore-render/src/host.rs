@@ -40,6 +40,7 @@ use resincore_ipc::types::{
     ReqId, ResourceKind, ShmId, TileId, WheelMode,
 };
 use resincore_url::Url;
+use resincore_url::csp::PolicySet;
 use resincore_webapi::{
     ConsoleLevel, DocumentInfo, EventTarget, FetchRequest, NavigatorInfo, ReadyState, StorageChange,
 };
@@ -133,6 +134,11 @@ pub trait HostMemory {
     fn take_bytes(&self, shm: ShmId, len: u32) -> Option<Vec<u8>>;
     /// Put `bytes` in a new one-shot region for the browser; `None` if there is no room.
     fn put_bytes(&self, bytes: &[u8]) -> Option<ShmId>;
+    /// The busy count and stop flag the browser watches (phase-4 design §10.4); `None`:
+    /// nobody watches.
+    fn script_watch(&self) -> Option<std::sync::Arc<crate::watch::ScriptWatch>> {
+        None
+    }
 }
 
 /// Memory with no regions: tiles cannot be written and large bodies are lost.
@@ -175,8 +181,13 @@ enum Pending {
     Sheet { nav: NavId, index: usize },
     /// A request of the page, under the page's own id.
     Page(ReqId),
-    /// External script `index` of navigation `nav` (WP-W1).
-    Script { nav: NavId, index: usize },
+    /// External script `index` of navigation `nav` (WP-W1); `module`: a module script or an
+    /// import, which needs a JavaScript MIME type.
+    Script {
+        nav: NavId,
+        index: usize,
+        module: bool,
+    },
     /// `fetch()` `id` of the realm of navigation `nav` (WP-W3).
     Fetch { nav: NavId, id: u32 },
 }
@@ -308,6 +319,29 @@ impl Scripting {
             self.run_fetched(doc, i);
         }
     }
+}
+
+/// A JavaScript MIME type essence (MIME Sniffing §4.6).
+fn is_javascript_mime(m: &str) -> bool {
+    matches!(
+        m,
+        "application/ecmascript"
+            | "application/javascript"
+            | "application/x-ecmascript"
+            | "application/x-javascript"
+            | "text/ecmascript"
+            | "text/javascript"
+            | "text/javascript1.0"
+            | "text/javascript1.1"
+            | "text/javascript1.2"
+            | "text/javascript1.3"
+            | "text/javascript1.4"
+            | "text/javascript1.5"
+            | "text/jscript"
+            | "text/livescript"
+            | "text/x-ecmascript"
+            | "text/x-javascript"
+    )
 }
 
 /// What `navigator` reports in this renderer.
@@ -507,6 +541,33 @@ impl RendererHost {
 
     /// Handle one message; returns the messages for the browser, in order.
     pub fn handle(&mut self, msg: ToRenderer, mem: &dyn HostMemory) -> Vec<FromRenderer> {
+        let Some(watch) = mem.script_watch() else {
+            return self.handle_message(msg, mem);
+        };
+        // Realms stop at their next safepoint once the user presses "stop script".
+        let flag = watch.stop_flag();
+        if let Some(l) = self.loading.as_mut() {
+            l.js.js.set_kill_switch(flag.clone());
+        }
+        if let Some(s) = self.js.as_mut() {
+            s.js.set_kill_switch(flag);
+        }
+        watch.begin();
+        let out = self.handle_message(msg, mem);
+        if watch.take_stop() {
+            // Script stays off for this page until it is loaded again.
+            if let Some(l) = self.loading.as_mut() {
+                l.js.js.stop_scripts();
+            }
+            if let Some(s) = self.js.as_mut() {
+                s.js.stop_scripts();
+            }
+        }
+        watch.end();
+        out
+    }
+
+    fn handle_message(&mut self, msg: ToRenderer, mem: &dyn HostMemory) -> Vec<FromRenderer> {
         let mut out = Vec::new();
         if self.shut_down {
             return out;
@@ -594,8 +655,13 @@ impl RendererHost {
                     .iter()
                     .any(|p| mime.starts_with(p))
                     || mime == "text/csv";
-                let blocked =
-                    not_script && matches!(self.requests.get(&req), Some(Pending::Script { .. }));
+                let blocked = match self.requests.get(&req) {
+                    // HTML "fetch a single module script": anything but a JavaScript MIME
+                    // type fails.
+                    Some(Pending::Script { module: true, .. }) => !is_javascript_mime(&mime),
+                    Some(Pending::Script { .. }) => not_script,
+                    _ => false,
+                };
                 let result = data.filter(|_| !blocked).ok_or(if blocked {
                     ResourceError::Blocked
                 } else {
@@ -654,6 +720,11 @@ impl RendererHost {
             ToRenderer::HistoryLength(n) => {
                 if let Some(js) = self.newest_loop() {
                     js.set_history_length(n);
+                }
+            }
+            ToRenderer::ContentSecurityPolicy(text) => {
+                if let Some(js) = self.newest_loop() {
+                    js.set_csp(PolicySet::parse([text.as_str()]));
                 }
             }
             ToRenderer::Resize { width, height, .. } => {
@@ -838,9 +909,14 @@ impl RendererHost {
         l.parser = Some(parser);
         for p in preloads {
             match p {
-                Preload::Script { src, .. } => {
+                Preload::Script { src, module } => {
                     if let Some(u) = resolve(url.as_ref(), &src) {
-                        self.fetch_script(true, u, false, None, out);
+                        let kind = if module {
+                            FetchKind::Module
+                        } else {
+                            FetchKind::Classic
+                        };
+                        self.fetch_script(true, u, kind, false, None, out);
                     }
                 }
                 Preload::Stylesheet { href } => self.request_sheet(href, out),
@@ -897,11 +973,12 @@ impl RendererHost {
 
     /// Fetch script `url` for the loading document (`loading`) or the committed page. A
     /// parser-inserted `<script>` (`claim`) takes a preloaded fetch of the same URL if one is
-    /// unused. Returns the fetch's index.
+    /// unused (and of the same kind). Returns the fetch's index.
     fn fetch_script(
         &mut self,
         loading: bool,
         url: Url,
+        kind: FetchKind,
         claim: bool,
         element: Option<NodeId>,
         out: &mut Vec<FromRenderer>,
@@ -915,7 +992,7 @@ impl RendererHost {
             if let Some(f) = s
                 .fetches
                 .iter_mut()
-                .position(|f| !f.claimed && f.url == url.as_str())
+                .position(|f| !f.claimed && f.kind == kind && f.url == url.as_str())
             {
                 if let Some(x) = s.fetches.get_mut(f) {
                     x.claimed = true;
@@ -930,7 +1007,7 @@ impl RendererHost {
         }
         s.fetches.push(ScriptFetch {
             url: url.as_str().to_owned(),
-            kind: FetchKind::Classic,
+            kind,
             text: None,
             done: false,
             claimed: claim,
@@ -938,11 +1015,16 @@ impl RendererHost {
         });
         let index = s.fetches.len() - 1;
         let nav = s.nav;
-        match self.new_request(Pending::Script { nav, index }) {
+        let module = kind != FetchKind::Classic;
+        match self.new_request(Pending::Script { nav, index, module }) {
             Some(req) => out.push(FromRenderer::RequestResource {
                 req,
                 url: BoundedString::truncated(url.as_str()),
-                kind: ResourceKind::Script,
+                kind: if module {
+                    ResourceKind::ModuleScript
+                } else {
+                    ResourceKind::Script
+                },
             }),
             None => {
                 let s = if loading {
@@ -973,9 +1055,9 @@ impl RendererHost {
             .unwrap_or_default();
             any |= !urls.is_empty();
             for key in urls {
-                let index = Url::parse(&key)
-                    .ok()
-                    .and_then(|u| self.fetch_script(loading, u, false, None, out));
+                let index = Url::parse(&key).ok().and_then(|u| {
+                    self.fetch_script(loading, u, FetchKind::Import, false, None, out)
+                });
                 let s = if loading {
                     self.loading.as_mut().map(|l| &mut l.js)
                 } else {
@@ -1040,7 +1122,9 @@ impl RendererHost {
                         .and_then(|src| resolve(base.as_ref(), src))
                 };
                 let index = match url {
-                    Some(u) => self.fetch_script(loading, u, false, Some(node), out),
+                    Some(u) => {
+                        self.fetch_script(loading, u, FetchKind::Classic, false, Some(node), out)
+                    }
                     None => None,
                 };
                 match index {
@@ -1150,6 +1234,7 @@ impl RendererHost {
         let src = n.attr(atoms::SRC).map(str::to_owned);
         let is_async = n.attr(atoms::ASYNC).is_some();
         let defer = n.attr(atoms::DEFER).is_some();
+        let nonce = n.attr(atoms::NONCE).map(str::to_owned);
         let mut inline = String::new();
         if src.is_none() {
             for c in n.children() {
@@ -1164,6 +1249,21 @@ impl RendererHost {
             Some(ScriptKind::Module) => true,
             Some(ScriptKind::Classic) => false,
         };
+        // CSP: an inline script runs only with a matching nonce or hash, or
+        // `'unsafe-inline'` (SEC; external ones are checked by the browser).
+        if src.is_none()
+            && !l
+                .js
+                .js
+                .csp()
+                .allows_inline_script(nonce.as_deref(), &inline)
+        {
+            l.js.js.log(
+                ConsoleLevel::Error,
+                "Refused to execute an inline script because it violates the Content Security                  Policy",
+            );
+            return;
+        }
         // A module script is deferred unless `async` (HTML §4.12.1.1); an inline one waits
         // for its turn like an external one that already arrived.
         if module && src.is_none() {
@@ -1202,19 +1302,17 @@ impl RendererHost {
         else {
             return;
         };
-        let Some(index) = self.fetch_script(true, url, true, Some(node), out) else {
+        let fetch_kind = if module {
+            FetchKind::Module
+        } else {
+            FetchKind::Classic
+        };
+        let Some(index) = self.fetch_script(true, url, fetch_kind, true, Some(node), out) else {
             return;
         };
         let Some(l) = self.loading.as_mut() else {
             return;
         };
-        if let Some(f) = l.js.fetches.get_mut(index) {
-            f.kind = if module {
-                FetchKind::Module
-            } else {
-                FetchKind::Classic
-            };
-        }
         if is_async {
             l.js.asyncs.push(index);
         } else if defer || module {
@@ -1709,7 +1807,7 @@ impl RendererHost {
                     self.outputs(outputs, out);
                 }
             }
-            Pending::Script { nav, index } => {
+            Pending::Script { nav, index, .. } => {
                 let text = result
                     .ok()
                     .filter(|b| b.len() <= MAX_SCRIPT_BYTES)
@@ -2175,6 +2273,7 @@ mod tests {
     struct Mem {
         tiles: RefCell<BTreeMap<u32, Vec<u32>>>,
         blobs: RefCell<BTreeMap<u32, Vec<u8>>>,
+        watch: Option<std::sync::Arc<crate::watch::ScriptWatch>>,
     }
 
     impl HostMemory for Mem {
@@ -2195,6 +2294,9 @@ mod tests {
             let id = 1000 + blobs.len() as u32;
             blobs.insert(id, bytes.to_vec());
             Some(ShmId(id))
+        }
+        fn script_watch(&self) -> Option<std::sync::Arc<crate::watch::ScriptWatch>> {
+            self.watch.clone()
         }
     }
 
@@ -2837,13 +2939,56 @@ mod tests {
         }
     }
 
+    #[test]
+    fn stop_script_ends_an_endless_loop_and_turns_script_off() {
+        let watch = crate::watch::ScriptWatch::new();
+        let mem = Mem {
+            watch: Some(watch.clone()),
+            ..Mem::default()
+        };
+        let mut host = RendererHost::new(BuildId([7; 32]));
+        start(&mut host, &mem, 16);
+        assert_eq!(watch.count() % 2, 0);
+        // The browser's side: the same busy count seen twice → press "stop script".
+        let browser = {
+            let watch = watch.clone();
+            std::thread::spawn(move || {
+                let mut last = None;
+                for _ in 0..400 {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                    let n = watch.count();
+                    if n % 2 == 1 && last == Some(n) {
+                        watch.request_stop();
+                        return true;
+                    }
+                    last = Some(n);
+                }
+                false
+            })
+        };
+        navigate(
+            &mut host,
+            &mem,
+            "https://a.test/",
+            "<title>t</title><script>window.x = 1; while (true) {}</script>             <script>window.y = 2;</script>",
+        );
+        assert!(browser.join().unwrap_or(false));
+        assert_eq!(watch.count() % 2, 0);
+        assert!(!watch.stop_requested());
+        // The page keeps its document but runs no script until it is loaded again.
+        assert_eq!(page_eval(&mut host, "typeof y"), "");
+        let out = navigate(&mut host, &mem, "https://a.test/", "<script>1</script>");
+        assert!(!out.is_empty());
+        assert_eq!(page_eval(&mut host, "1 + 1"), "2");
+    }
+
     fn script_requests(out: &[FromRenderer]) -> Vec<(ReqId, String)> {
         out.iter()
             .filter_map(|m| match m {
                 FromRenderer::RequestResource {
                     req,
                     url,
-                    kind: ResourceKind::Script,
+                    kind: ResourceKind::Script | ResourceKind::ModuleScript,
                 } => Some((*req, url.as_str().to_owned())),
                 _ => None,
             })
@@ -2968,14 +3113,27 @@ mod tests {
                 "https://a.test/app/assets/dep.js"
             ]
         );
+        // Module requests are CORS requests of their own kind.
+        assert!(out.iter().any(|m| matches!(
+            m,
+            FromRenderer::RequestResource {
+                kind: ResourceKind::ModuleScript,
+                ..
+            }
+        )));
         host.handle(script_data(reqs[0].0, "export const n = 7;"), &mem);
-        host.handle(script_data(reqs[1].0, "export const n = 8;"), &mem);
+        // A module served with a type that is not JavaScript fails to load.
+        let mut html = script_data(reqs[1].0, "export const n = 8;");
+        if let ToRenderer::ResourceData { meta, .. } = &mut html {
+            meta.mime = BoundedString::truncated("text/html");
+        }
+        host.handle(html, &mem);
         assert_eq!(
             page_eval(
                 &mut host,
-                "document.getElementById('root').textContent + ',' + inline"
+                "document.getElementById('root').textContent + ',' + typeof inline"
             ),
-            "n=7 https://a.test/assets/index.js,8"
+            "n=7 https://a.test/assets/index.js,undefined"
         );
     }
 

@@ -25,6 +25,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use resincore_dom::{Document, NodeId};
 use resincore_script::vm::{DateHost, EvalError, RuntimeLimits};
+use resincore_url::csp::PolicySet;
 use resincore_webapi::{
     ConsoleLevel, ControlState, DocumentInfo, ElementGeometry, EventTarget, FetchRequest,
     FetchResponse, HostHooks, ModuleLoadError, ModuleRequest, NavigatorInfo, ReadyState,
@@ -38,6 +39,13 @@ use crate::Page;
 pub const MAX_PAGE_REQUESTS: usize = 4096;
 /// Most cookies the page's local view holds.
 const MAX_LOCAL_COOKIES: usize = 300;
+/// `us` in ms, rounded down to [`TIMER_RESOLUTION_US`].
+fn coarse_ms(us: u64) -> f64 {
+    (us - us % TIMER_RESOLUTION_US) as f64 / 1000.0
+}
+
+/// Resolution of the clock script sees (`performance.now()`, event time stamps), in µs.
+pub const TIMER_RESOLUTION_US: u64 = 100;
 /// Most module loads that wait for the host to start them (WP-W4).
 const MAX_MODULE_REQUESTS: usize = 4096;
 
@@ -293,7 +301,9 @@ struct Hooks(Arc<Mutex<Shared>>);
 
 impl HostHooks for Hooks {
     fn now(&self) -> f64 {
-        lock(&self.0).now_us() as f64 / 1000.0
+        // Coarsened against timing side channels (phase-4 design §14.3, M4.4): pages that
+        // are not cross-origin isolated see 100 µs steps, as in other browsers.
+        coarse_ms(lock(&self.0).now_us())
     }
 
     fn time_origin(&self) -> f64 {
@@ -477,6 +487,10 @@ pub struct EventLoop {
     started: Vec<NodeId>,
     /// `history.length` when the document committed.
     history_length: u32,
+    /// The document's Content Security Policy (SEC).
+    csp: PolicySet,
+    /// The renderer's "stop script" flag, given to the realm (phase-4 design §10.4).
+    kill: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl std::fmt::Debug for EventLoop {
@@ -523,6 +537,8 @@ impl EventLoop {
             stats: LoopStats::default(),
             started: Vec::new(),
             history_length: 1,
+            csp: PolicySet::default(),
+            kill: None,
         }
     }
 
@@ -579,6 +595,49 @@ impl EventLoop {
     /// The browser's storage items (`session`: `sessionStorage`), before script reads them.
     pub fn set_storage(&mut self, session: bool, items: Vec<(String, String)>) {
         lock(&self.shared).storage[usize::from(session)] = items;
+    }
+
+    /// The document's Content Security Policy: `eval` follows it at once; the host asks
+    /// [`EventLoop::csp`] before running inline scripts.
+    pub fn set_csp(&mut self, csp: PolicySet) {
+        if let Some(r) = self.realm.as_mut() {
+            r.set_csp(csp.clone());
+        }
+        self.csp = csp;
+    }
+
+    /// The flag that stops this loop's scripts at their next safepoint while it is set.
+    pub fn set_kill_switch(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        let same = self
+            .kill
+            .as_ref()
+            .is_some_and(|k| std::sync::Arc::ptr_eq(k, &flag));
+        if same {
+            return;
+        }
+        if let Some(r) = self.realm.as_mut() {
+            r.runtime().set_kill_switch(flag.clone());
+        }
+        self.kill = Some(flag);
+    }
+
+    /// The user stopped this page's script: drop the realm and run none until the page is
+    /// loaded again.
+    pub fn stop_scripts(&mut self) {
+        if self.broken {
+            return;
+        }
+        self.broken = true;
+        self.realm = None;
+        self.log(
+            ConsoleLevel::Warn,
+            "Script on this page was stopped; reload the page to run it again",
+        );
+    }
+
+    /// The document's Content Security Policy.
+    pub fn csp(&self) -> &PolicySet {
+        &self.csp
     }
 
     /// `history.length` of the tab.
@@ -704,6 +763,10 @@ impl EventLoop {
                     r.set_navigator(self.navigator.clone());
                     r.set_visible(!lock(&self.shared).background);
                     r.set_history_length(self.history_length);
+                    r.set_csp(self.csp.clone());
+                    if let Some(k) = &self.kill {
+                        r.runtime().set_kill_switch(k.clone());
+                    }
                     self.realm = Some(r);
                 }
                 Err(e) => {
@@ -1077,6 +1140,14 @@ mod tests {
             r.runtime().display(v)
         })
         .unwrap_or_default()
+    }
+
+    #[test]
+    fn script_clock_is_coarse() {
+        assert_eq!(coarse_ms(0), 0.0);
+        assert_eq!(coarse_ms(1_234_567), 1234.5);
+        assert_eq!(coarse_ms(99), 0.0);
+        assert_eq!(coarse_ms(100), 0.1);
     }
 
     #[test]

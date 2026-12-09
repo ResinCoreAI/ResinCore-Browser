@@ -17,6 +17,7 @@ pub(crate) enum ErrorType {
     Reference,
     Syntax,
     Uri,
+    Eval,
 }
 
 impl Runtime {
@@ -29,6 +30,7 @@ impl Runtime {
             ErrorType::Reference => self.intr.reference_error_proto,
             ErrorType::Syntax => self.intr.syntax_error_proto,
             ErrorType::Uri => self.intr.uri_error_proto,
+            ErrorType::Eval => self.intr.eval_error_proto,
         };
         let o = self.alloc_obj(Some(proto), ObjClass::Error);
         if !msg.is_empty() {

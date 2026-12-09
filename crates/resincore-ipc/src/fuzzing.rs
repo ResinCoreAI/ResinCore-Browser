@@ -238,6 +238,9 @@ pub fn sample_to_renderer() -> Vec<ToRenderer> {
             )]))),
         },
         ToRenderer::HistoryLength(3),
+        ToRenderer::ContentSecurityPolicy(BoundedString::truncated(
+            "default-src 'self'; script-src 'nonce-abc'",
+        )),
     ];
     for error in [
         ResourceError::Network,
@@ -397,6 +400,7 @@ pub fn sample_from_renderer() -> Vec<FromRenderer> {
         ResourceKind::Image,
         ResourceKind::Font,
         ResourceKind::Script,
+        ResourceKind::ModuleScript,
     ]
     .into_iter()
     .enumerate()

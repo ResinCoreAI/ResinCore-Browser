@@ -233,6 +233,9 @@ pub struct Runtime {
     pub(crate) intr: Intrinsics,
     pub(crate) limits: RuntimeLimits,
     pub(crate) interrupt: Arc<AtomicBool>,
+    /// A second stop flag the embedder owns and the runtime never clears
+    /// ([`Runtime::set_kill_switch`]).
+    pub(crate) kill: Option<Arc<AtomicBool>>,
     /// Clock and time zone of `Date`.
     pub(crate) date_host: Box<dyn super::builtins::date::DateHost>,
     /// Compiled patterns by (source, flags), shared by RegExp objects (bounded).
@@ -332,6 +335,7 @@ impl Runtime {
             intr,
             limits,
             interrupt: Arc::new(AtomicBool::new(false)),
+            kill: None,
             regexp_cache: std::collections::HashMap::new(),
             date_host: Box::new(super::builtins::date::SystemDateHost),
             steps: 0,
@@ -361,6 +365,13 @@ impl Runtime {
     /// The flag that stops running scripts at the next safepoint (phase-4 design §14.2).
     pub fn interrupt_handle(&self) -> Arc<AtomicBool> {
         self.interrupt.clone()
+    }
+
+    /// Also stop at the next safepoint whenever `flag` is set (the browser's "stop script"
+    /// button, phase-4 design §10.4). Unlike [`Runtime::interrupt_handle`], entering the
+    /// runtime does not clear it: every call terminates until the embedder clears it.
+    pub fn set_kill_switch(&mut self, flag: Arc<AtomicBool>) {
+        self.kill = Some(flag);
     }
 
     /// Estimated heap bytes in use.

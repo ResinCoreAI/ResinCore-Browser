@@ -213,9 +213,10 @@ pub(crate) fn prepare(rt: &mut Runtime, el: NodeId) -> Result<(), Exception> {
             return None;
         }
         let kind = script_kind(n.attr(atoms::TYPE), n.attr(atoms::LANGUAGE));
-        Some((kind, n.attr(atoms::SRC).is_some(), child_text(n)))
+        let nonce = n.attr(atoms::NONCE).map(str::to_owned);
+        Some((kind, n.attr(atoms::SRC).is_some(), child_text(n), nonce))
     })?;
-    let Some((kind, has_src, text)) = info else {
+    let Some((kind, has_src, text, nonce)) = info else {
         return Ok(());
     };
     if !has_src && text.is_empty() {
@@ -240,6 +241,19 @@ pub(crate) fn prepare(rt: &mut Runtime, el: NodeId) -> Result<(), Exception> {
                 s.inserted_scripts.push(el);
             }
         });
+    }
+    let allowed = with_state(rt, |s| {
+        let ok = s.csp.allows_inline_script(nonce.as_deref(), &text);
+        if !ok {
+            s.hooks.console(
+                ConsoleLevel::Error,
+                "Refused to execute an inline script because it violates the Content Security                  Policy",
+            );
+        }
+        ok
+    })?;
+    if !allowed {
+        return Ok(());
     }
     let prev = with_state(rt, |s| s.current_script.replace(el))?;
     let r = rt.run_nested_script(&text).map(|_| ());

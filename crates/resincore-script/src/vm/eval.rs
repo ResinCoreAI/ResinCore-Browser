@@ -27,6 +27,7 @@ impl Runtime {
         let Some(s) = src.as_string() else {
             return Ok(None);
         };
+        self.ensure_can_compile_strings()?;
         let text = self.rust_string(s);
         match compile::compile_with_privates(self, &text, Mode::Eval { strict, ctx }) {
             Ok((c, privates)) => {
@@ -170,6 +171,24 @@ impl Runtime {
         r.map(|v| self.root(v))
     }
 
+    /// Throw an `EvalError` if the host refuses compiling strings (CSP without
+    /// `'unsafe-eval'`).
+    fn ensure_can_compile_strings(&mut self) -> JsResult<()> {
+        let allowed = self
+            .host
+            .state
+            .as_mut()
+            .is_none_or(|h| h.can_compile_strings());
+        if allowed {
+            Ok(())
+        } else {
+            Err(self.throw(
+                ErrorType::Eval,
+                "Refused to evaluate a string as JavaScript because 'unsafe-eval' is not an                  allowed source of script in the Content Security Policy",
+            ))
+        }
+    }
+
     /// `CreateDynamicFunction` for `Function(...)`: parameters and body source.
     pub(crate) fn create_dynamic_function(
         &mut self,
@@ -177,6 +196,7 @@ impl Runtime {
         body: &str,
         flavor: super::bytecode::Flavor,
     ) -> JsResult<Value> {
+        self.ensure_can_compile_strings()?;
         let prefix = match flavor {
             super::bytecode::Flavor::Normal => "function",
             super::bytecode::Flavor::Generator => "function*",

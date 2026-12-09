@@ -424,6 +424,16 @@ impl WebRealm {
         }
     }
 
+    /// The document's Content Security Policy: without `'unsafe-eval'`, `eval` and the
+    /// `Function` constructors throw an `EvalError`; inline scripts that script inserts run
+    /// only if it allows them.
+    pub fn set_csp(&mut self, csp: resincore_url::csp::PolicySet) {
+        if let Some(s) = self.state_mut() {
+            s.allow_eval = csp.allows_eval();
+            s.csp = csp;
+        }
+    }
+
     /// Set `document.visibilityState`.
     pub fn set_visible(&mut self, visible: bool) {
         if let Some(s) = self.state_mut() {
