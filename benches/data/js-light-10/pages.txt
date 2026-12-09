@@ -1,0 +1,12 @@
+# js-light-10 (phase-4 design §17, WP-BN4): entry file of each page, relative to this folder.
+# Every page is self-contained (no network); scripts are under 300 KB.
+vite-react/index.html
+todo/index.html
+tabs-faq/index.html
+blog-comments/index.html
+table-sort/index.html
+form-check/index.html
+carousel/index.html
+bar-chart/index.html
+search-list/index.html
+shop-cart/index.html

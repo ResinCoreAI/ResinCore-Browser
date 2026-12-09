@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><title>บันทึกการเดินทาง: เชียงใหม่ในฤดูฝน</title>
+<style>body{font:17px/1.7 serif;max-width:680px;margin:2em auto;padding:0 1em}.c{border-left:3px solid #ccc;padding-left:.75em;margin:.75em 0}.c .who{font:bold 14px sans-serif}.c .when{color:#888;font-size:13px}</style>
+</head><body>
+<article id="post"></article>
+<h2>ความคิดเห็น (<span id="n">0</span>)</h2>
+<div id="comments"></div>
+<script>
+(function () {
+  var para = 'ฝนตกพรำตั้งแต่เช้า ถนนในเมืองเก่าเงียบกว่าปกติ ร้านกาแฟเล็ก ๆ ริมคูเมืองเปิดไฟสีส้ม กลิ่นดินหลังฝนลอยมากับลม เราเดินจากประตูท่าแพไปทางวัดเจดีย์หลวงโดยไม่รีบ ';
+  var post = document.getElementById('post');
+  var h = document.createElement('h1'); h.textContent = document.title; post.appendChild(h);
+  for (var i = 0; i < 12; i++) { var p = document.createElement('p'); p.textContent = para.repeat(3); post.appendChild(p); }
+  var names = ['นก', 'ต้น', 'แพร', 'บอส', 'มิ้นท์', 'เจ', 'ฝน', 'ปอ'];
+  var now = new Date(2026, 5, 1).getTime();
+  var comments = [];
+  for (var k = 0; k < 60; k++) comments.push({ who: names[k % names.length], at: now - k * 3600e3 * 7, text: 'ชอบตอนที่ ' + (k % 12 + 1) + ' มากครับ อยากไปบ้างแล้ว'.repeat(1 + k % 3), parent: k > 5 && k % 4 === 0 ? k - 3 : -1 });
+  var box = document.getElementById('comments');
+  var nodes = [];
+  comments.forEach(function (c, i) {
+    var d = document.createElement('div'); d.className = 'c';
+    d.innerHTML = '<div class="who"></div><div class="when"></div><p></p>';
+    d.children[0].textContent = c.who;
+    d.children[1].textContent = new Date(c.at).toISOString().slice(0, 16).replace('T', ' ');
+    d.children[2].textContent = c.text;
+    nodes.push(d);
+    (c.parent >= 0 ? nodes[c.parent] : box).appendChild(d);
+  });
+  document.getElementById('n').textContent = String(comments.length);
+})();
+</script>
+</body></html>
