@@ -1,14 +1,14 @@
 //! Acceptance of WP-SF (phase-3 design §15, §20.7): history and suggestions, bookmarks,
-//! downloads, session restore, the four error pages, the update bar and `resincore://sandbox`,
-//! driven through `BrowserHarness` with in-process renderers and a fake network. Profiles on
+//! downloads, session restore, the four error pages, the update bar, `resincore://sandbox` and
+//! the search engine of `resincore://settings`, driven through `BrowserHarness` with in-process renderers and a fake network. Profiles on
 //! disk live in fresh directories under the system temp folder, removed afterwards.
 
 use std::path::{Path, PathBuf};
 
 use resincore_browser::{
-    BrowserHarness, Command, ErrorKind, FakeNet, FakeResponse, LAST_UPDATE_CHECK, Layout,
-    MAX_SUGGESTIONS, Profile, ShellEvent, ShellPage, Size, SystemRequest, TabContent, TabInfo,
-    Typed, UPDATE_INTERVAL_MS, UpdateStatus, classify,
+    BrowserHarness, Command, ErrorKind, FakeNet, FakeResponse, Focus, LAST_UPDATE_CHECK, Layout,
+    MAX_SUGGESTIONS, Profile, SEARCH_ENGINE_SETTING, SearchChoice, ShellEvent, ShellPage, Size,
+    SystemRequest, TabContent, TabInfo, Typed, UPDATE_INTERVAL_MS, UpdateStatus, classify,
 };
 use resincore_ipc::codec::BoundedString;
 use resincore_ipc::net::{FromNet, NetError};
@@ -221,7 +221,7 @@ fn history_page_and_address_bar_suggestions() {
     h.type_text("s");
     assert_eq!(h.browser().suggestions().len(), MAX_SUGGESTIONS);
     assert_screen(&mut h);
-    // No default search engine: text that is not an address still asks.
+    // No search engine by default: text that is not an address still asks.
     h.key(NamedKey::Escape, 0);
     go(&mut h, "hello world");
     assert_eq!(h.browser().prompt(), Some("https://hello world"));
@@ -879,4 +879,113 @@ fn pages_cannot_open_browser_pages() {
         Some(ShellPage::Downloads)
     );
     assert_eq!(ShellPage::from_url("resincore:/history"), None);
+}
+
+#[test]
+fn search_engine_is_chosen_on_the_settings_page_and_kept() {
+    let dir = TempDir::new("search");
+    let n = net();
+    n.add_html(
+        "https://duckduckgo.com/?q=hello%20world",
+        &page("Duck results"),
+    );
+    n.add_html(
+        "https://s.test/find?q=%E0%B9%84%E0%B8%97%E0%B8%A2%20a%2Bb",
+        &page("Mine"),
+    );
+    {
+        let mut h = on_profile(&n, dir.path());
+        assert_eq!(h.browser().search_choice(), &SearchChoice::None);
+        go(&mut h, "hello world");
+        assert_eq!(h.browser().prompt(), Some("https://hello world"));
+        h.key(NamedKey::Escape, 0);
+
+        // The toolbar button opens the settings page in a new tab; Ctrl+, finds it again.
+        let tabs = h.browser().tabs().len();
+        let (x, y) = centre(Layout::new(W, &[false]).settings);
+        h.click(x, y);
+        assert_eq!(h.browser().tabs().len(), tabs + 1);
+        assert_eq!(active(&h).content, TabContent::Shell(ShellPage::Settings));
+        h.chord("t", CTRL);
+        h.chord(",", CTRL);
+        assert_eq!(h.browser().tabs().len(), tabs + 2);
+        assert_eq!(active(&h).content, TabContent::Shell(ShellPage::Settings));
+        let texts = page_texts(&h);
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.starts_with("In use: No search engine"))
+        );
+        assert!(texts.iter().any(|t| t.starts_with("Startpage")));
+
+        // Keyboard: Tab reaches the first engine (DuckDuckGo), Enter picks it.
+        assert_eq!(h.browser().focus(), Focus::Content);
+        h.key(NamedKey::Tab, 0);
+        let focused = h
+            .browser()
+            .page()
+            .and_then(|p| p.focused)
+            .expect("focus ring");
+        assert!(page_texts(&h)[focused].starts_with("DuckDuckGo"));
+        assert_screen(&mut h);
+        h.key(NamedKey::Enter, 0);
+        assert_eq!(h.browser().search_choice().id(), "duckduckgo");
+        assert!(
+            page_texts(&h)
+                .iter()
+                .any(|t| t.starts_with("In use: DuckDuckGo"))
+        );
+        assert_screen(&mut h);
+
+        // Text searches; addresses still open.
+        go(&mut h, "hello world");
+        assert_eq!(h.browser().prompt(), None);
+        assert_eq!(active(&h).url, "https://duckduckgo.com/?q=hello%20world");
+        go(&mut h, "alpha.test");
+        assert_eq!(active(&h).url, "https://alpha.test/");
+
+        // A custom engine, typed in the address bar: a bad one is refused with a reason.
+        h.chord(",", CTRL);
+        click_line(&mut h, "Set your own search engine");
+        assert_eq!(h.browser().focus(), Focus::Address);
+        h.type_text("Mine http://s.test/find?q=%s");
+        h.key(NamedKey::Enter, 0);
+        assert!(
+            page_texts(&h)
+                .iter()
+                .any(|t| t.contains("must start with https://"))
+        );
+        assert_eq!(h.browser().search_choice().id(), "duckduckgo");
+        assert!(h.browser().suggestions().is_empty());
+        // Esc leaves the entry; clicking the button again starts it afresh.
+        h.key(NamedKey::Escape, 0);
+        assert!(
+            !page_texts(&h)
+                .iter()
+                .any(|t| t.contains("must start with https://"))
+        );
+        click_line(&mut h, "Set your own search engine");
+        h.type_text("Mine https://s.test/find?q=%s");
+        h.key(NamedKey::Enter, 0);
+        assert_eq!(h.browser().search_choice().id(), "custom");
+        assert!(
+            page_texts(&h)
+                .iter()
+                .any(|t| t.starts_with("In use: Mine (your own)"))
+        );
+        assert_eq!(active(&h).content, TabContent::Shell(ShellPage::Settings));
+        go(&mut h, "ไทย a+b");
+        assert_eq!(
+            active(&h).url,
+            "https://s.test/find?q=%E0%B9%84%E0%B8%97%E0%B8%A2%20a%2Bb"
+        );
+    }
+    // Kept in the profile.
+    {
+        let p = Profile::open(dir.path()).expect("profile");
+        assert_eq!(p.setting_str(SEARCH_ENGINE_SETTING), Some("custom"));
+    }
+    let h = on_profile(&n, dir.path());
+    let e = h.browser().search_choice().engine().expect("engine");
+    assert_eq!(e.name, "Mine");
 }

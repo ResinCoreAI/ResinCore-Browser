@@ -1,10 +1,14 @@
 //! The address bar: a one-line text field, and what its text means (design §15).
 //!
-//! Phase 3 has no default search engine (owner default, design §23 item 9): text that is a
-//! URL (or a host name, which is a URL without its scheme) is opened; any other text makes the
-//! browser ask whether to open `https://<text>` ([`Typed::Ask`]).
+//! Text that is a URL (or a host name, which is a URL without its scheme) is opened. Any other
+//! text goes to the search engine the user chose on `resincore://settings`
+//! ([`Typed::Search`], see [`crate::search`]); with no engine, which is the default (owner
+//! default, design §23 item 9), the browser asks whether to open `https://<text>`
+//! ([`Typed::Ask`]). A leading `?` always searches when there is an engine (`?example.com`).
 
 use resincore_url::Url;
+
+use crate::search::SearchEngine;
 
 /// Most characters the field holds.
 pub const MAX_ADDRESS_CHARS: usize = 8192;
@@ -151,8 +155,10 @@ pub enum Typed {
     Nothing,
     /// Open this URL.
     Open(String),
-    /// Not a URL: ask whether to open this `https://` URL (no search engine in phase 3).
+    /// Not a URL and no search engine: ask whether to open this `https://` URL.
     Ask(String),
+    /// Not a URL: open this search URL of the chosen engine.
+    Search(String),
     /// Has a scheme but does not parse.
     Invalid,
 }
@@ -189,11 +195,23 @@ fn host_like(t: &str) -> bool {
     })
 }
 
-/// Classify address-bar text (see the module docs).
+/// Classify address-bar text without a search engine (see the module docs).
 pub fn classify(input: &str) -> Typed {
+    classify_with(input, None)
+}
+
+/// Classify address-bar text; text that is not a URL goes to `engine` if there is one.
+pub fn classify_with(input: &str, engine: Option<&SearchEngine>) -> Typed {
     let t = input.trim();
     if t.is_empty() {
         return Typed::Nothing;
+    }
+    if let (Some(e), Some(q)) = (engine, t.strip_prefix('?')) {
+        return if q.trim().is_empty() {
+            Typed::Nothing
+        } else {
+            Typed::Search(e.url(q))
+        };
     }
     if let Some((scheme, _)) = t.split_once(':') {
         if SCHEMES.iter().any(|s| s.eq_ignore_ascii_case(scheme)) {
@@ -209,7 +227,10 @@ pub fn classify(input: &str) -> Typed {
             return Typed::Open(u.as_str().to_owned());
         }
     }
-    Typed::Ask(guess)
+    match engine {
+        Some(e) => Typed::Search(e.url(t)),
+        None => Typed::Ask(guess),
+    }
 }
 
 #[cfg(test)]
@@ -243,6 +264,44 @@ mod tests {
         assert_eq!(classify("intranet"), Typed::Ask("https://intranet".into()));
         assert_eq!(classify("a..b"), Typed::Ask("https://a..b".into()));
         assert_eq!(classify("http://[bad"), Typed::Invalid);
+    }
+
+    #[test]
+    fn classify_with_an_engine() {
+        let e = SearchEngine {
+            name: "S".into(),
+            template: "https://s.test/?q=%s".into(),
+        };
+        let c = |t: &str| classify_with(t, Some(&e));
+        let search = |q: &str| Typed::Search(format!("https://s.test/?q={q}"));
+        assert_eq!(c("hello world"), search("hello%20world"));
+        assert_eq!(c("intranet"), search("intranet"));
+        assert_eq!(c("a..b"), search("a..b"));
+        assert_eq!(c("what is 2+2?"), search("what%20is%202%2B2%3F"));
+        assert_eq!(
+            c("ค้นหา"),
+            search("%E0%B8%84%E0%B9%89%E0%B8%99%E0%B8%AB%E0%B8%B2")
+        );
+        assert_eq!(c("?example.com"), search("example.com"));
+        assert_eq!(c("  ?  "), Typed::Nothing);
+        assert_eq!(c(""), Typed::Nothing);
+        // Addresses still open.
+        assert_eq!(c("example.com"), Typed::Open("https://example.com/".into()));
+        assert_eq!(c("localhost"), Typed::Open("https://localhost/".into()));
+        assert_eq!(
+            c("localhost:8000/x"),
+            Typed::Open("https://localhost:8000/x".into())
+        );
+        assert_eq!(c("127.0.0.1"), Typed::Open("https://127.0.0.1/".into()));
+        assert_eq!(c("[::1]:8080"), Typed::Open("https://[::1]:8080/".into()));
+        assert_eq!(c("http://a.test/"), Typed::Open("http://a.test/".into()));
+        assert_eq!(c("about:blank"), Typed::Open("about:blank".into()));
+        assert!(
+            matches!(c("resincore://settings"), Typed::Open(u) if u.starts_with("resincore://settings"))
+        );
+        assert_eq!(c("http://[bad"), Typed::Invalid);
+        // A colon that is not a known scheme or a port is text.
+        assert_eq!(c("note:this"), search("note%3Athis"));
     }
 
     #[test]
