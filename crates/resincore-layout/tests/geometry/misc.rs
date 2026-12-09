@@ -299,4 +299,54 @@ pub const CASES: &[Case] = &[
         r#"<h1 id=h style="font-size:32px">Title</h1><p id=p>body</p>"#,
         ["h = 0 0 800 32", "p = 0 32 800 16"]
     ),
+    // HTML §15.5.3: a button's content is centred in the block direction when the button is
+    // taller than it (text 16 px tall, ascent 12 px).
+    case!(
+        "misc-button-block-height-centres-content",
+        800,
+        r#"<button id=a style="display:block;height:40px"><span id=t>Hi</span></button>"#,
+        ["a = 0 0 800 40", "t = 0 12 16 16", "a.line1 = 0 24 16"]
+    ),
+    case!(
+        "misc-button-inline-block-min-height-centres-content",
+        800,
+        r#"<div id=d><button id=a style="display:inline-block;min-height:40px;padding:2px 0;border:3px solid">Hi</button>x</div>"#,
+        ["a = 0 0 22 50", "a.line1 = 3 29 16", "d.line1 = 3 29 27"]
+    ),
+    case!(
+        "misc-button-content-taller-than-button-stays-at-top",
+        800,
+        r#"<button id=a style="display:block;height:8px"><span id=t>Hi</span></button>"#,
+        ["a = 0 0 800 8", "t = 0 0 16 16"]
+    ),
+    case!(
+        "misc-button-auto-height-unchanged",
+        800,
+        r#"<button id=a style="display:block"><span id=t>Hi</span></button>"#,
+        ["a = 0 0 800 16", "t = 0 0 16 16"]
+    ),
+    case!(
+        "misc-button-centres-block-children",
+        800,
+        r#"<button id=a style="display:block;height:50px"><div id=b style="height:10px"></div><div id=c style="height:20px"></div></button>"#,
+        ["b = 0 10 800 10", "c = 0 20 800 20"]
+    ),
+    case!(
+        "misc-button-flex-not-centred",
+        800,
+        r#"<button id=a style="display:flex;height:40px"><span id=t>Hi</span></button>"#,
+        ["a = 0 0 800 40", "t = 0 0 16 16"]
+    ),
+    case!(
+        "misc-button-inline-flex-not-centred",
+        800,
+        r#"<button id=a style="display:inline-flex;height:40px"><span id=t>Hi</span></button>"#,
+        ["t = 0 0 16 16"]
+    ),
+    case!(
+        "misc-div-with-height-not-centred",
+        800,
+        r#"<div id=a style="height:40px"><span id=t>Hi</span></div>"#,
+        ["t = 0 0 16 16"]
+    ),
 ];

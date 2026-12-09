@@ -13,7 +13,9 @@ use std::sync::Arc;
 use libfuzzer_sys::fuzz_target;
 use resincore_css as css;
 use resincore_css::Length;
-use resincore_css::decor::{BoxDecor, ColorStop, Gradient, LinearDir, RadialSize, Shadow};
+use resincore_css::decor::{
+    BgBox, BgPlace, BoxDecor, ColorStop, Gradient, LinearDir, RadialSize, Shadow,
+};
 use resincore_paint::fixture::{FixtureFragment, FixtureKind, FixtureStyles, FixtureText, FixtureTree};
 use resincore_paint::{
     BoxStyle, Decoration, DisplayList, FontId, PaintLimits, Point, Rect, Rgba, StyleId,
@@ -70,6 +72,16 @@ fn decor(b: &mut Bytes<'_>) -> Option<Arc<BoxDecor>> {
         });
     }
     let stops: Arc<[ColorStop]> = Arc::from(stops);
+    let bg_box = |b: &mut Bytes<'_>| match b.u8() % 3 {
+        0 => BgBox::Border,
+        1 => BgBox::Padding,
+        _ => BgBox::Content,
+    };
+    let place = |b: &mut Bytes<'_>| BgPlace {
+        origin: bg_box(b),
+        clip: bg_box(b),
+        ..BgPlace::default()
+    };
     let mut images = Vec::new();
     for _ in 0..(b.u8() % 3) {
         let repeating = b.u8() & 1 != 0;
@@ -86,6 +98,7 @@ fn decor(b: &mut Bytes<'_>) -> Option<Arc<BoxDecor>> {
                 },
                 stops: stops.clone(),
                 repeating,
+                place: place(b),
             }),
             _ => Some(Gradient::Radial {
                 circle: b.u8() & 1 != 0,
@@ -99,6 +112,7 @@ fn decor(b: &mut Bytes<'_>) -> Option<Arc<BoxDecor>> {
                 at: [len(b), len(b)],
                 stops: stops.clone(),
                 repeating,
+                place: place(b),
             }),
         });
     }
@@ -115,8 +129,10 @@ fn decor(b: &mut Bytes<'_>) -> Option<Arc<BoxDecor>> {
     let radii = [[len(b), len(b)], [len(b), len(b)], [len(b), len(b)], [len(b), len(b)]];
     Some(Arc::new(BoxDecor {
         images: Arc::from(images),
+        color_clip: bg_box(b),
         shadows: Arc::from(shadows),
         radii,
+        space: None,
     }))
 }
 
@@ -135,6 +151,7 @@ fn tree_case(data: &[u8]) {
             border_colors: [b.rgba(), b.rgba(), b.rgba(), b.rgba()],
             border_solid: [b.u8() & 1 != 0, b.u8() & 1 != 0, true, b.u8() & 1 != 0],
             visible: b.u8() & 3 != 0,
+            padding: [b.small(), b.small(), b.small(), b.small()],
             decor: decor(&mut b),
         });
     }

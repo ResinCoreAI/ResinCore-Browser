@@ -292,6 +292,10 @@ pub enum ResourceKind {
     /// A module script or one it imports (phase-4 design §11): a CORS request whose response
     /// must have a JavaScript MIME type.
     ModuleScript,
+    /// A platform fallback font: the URL is a `resincore-font:` request naming characters
+    /// no face of the page maps (`resincore_text::font::fallback`). The browser answers it
+    /// from the OS font directories, never from the network.
+    SystemFont,
 }
 
 /// Editing commands the browser forwards to the page.
@@ -481,6 +485,7 @@ wire_enum!(ResourceKind: u8 {
     2 => Font,
     3 => Script,
     4 => ModuleScript,
+    5 => SystemFont,
 });
 
 wire_enum!(EditCommand: u8 {

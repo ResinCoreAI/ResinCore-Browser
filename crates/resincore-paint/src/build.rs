@@ -26,9 +26,9 @@ use crate::fragment::{
     BoxStyle, DecorationMetrics, FragmentKindView, FragmentSource, FragmentView, ImageKeys,
     LayerView, NO_FRAGMENT, NoImageKeys, StyleSource, TextView,
 };
-use crate::list::{DisplayList, GlyphInstance, Item, MAX_GLYPH_SIZE_PX, PaintLimits};
+use crate::list::{DisplayList, GlyphInstance, Item, MAX_GLYPH_SIZE_PX, PaintLimits, Warp};
 use crate::types::{Rect, Rgba};
-use resincore_css::decor::Gradient;
+use resincore_css::decor::{BgBox, Gradient};
 
 /// Most fragments the builder tracks. Fragments with a higher index are skipped.
 pub const MAX_FRAGMENTS: usize = 1 << 26;
@@ -46,6 +46,21 @@ pub struct PaintParams {
     pub scroll_y: i32,
     /// Viewport width and height. `None`: sticky boxes in the viewport stay in place.
     pub viewport: Option<(i32, i32)>,
+    /// The background of the root element or `<body>` that propagates to the canvas.
+    pub canvas: Option<CanvasBackground>,
+}
+
+/// A background that propagates to the canvas (CSS Backgrounds 3 §2.11.2): the root
+/// element's, or `<body>`'s when the root has none. Its layers cover the whole canvas,
+/// placed as if they were the root element's; the box it came from paints no background.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CanvasBackground {
+    /// The root element's fragment (its boxes are the positioning areas).
+    pub root: u32,
+    /// The fragment whose background propagates (the root element or `<body>`).
+    pub from: u32,
+    /// The canvas area to cover, document coordinates (1/64 px).
+    pub area: Rect,
 }
 
 /// Builds the display list for `tree` with the default [`PaintLimits`] (phase-2 design §8.1).
@@ -83,6 +98,7 @@ where
         shift: scroll_y,
         scroll_y: 0,
         viewport: None,
+        canvas: None,
     };
     build_display_list_params(tree, styles, &NoImageKeys, &params, limits)
 }
@@ -118,6 +134,8 @@ where
         full: false,
         tmp: Vec::new(),
         painted: vec![0u64; shape.parent.len().div_ceil(64)],
+        canvas: params.canvas,
+        layer_items: Vec::new(),
     };
     b.run();
     b.close_all();
@@ -174,6 +192,43 @@ fn set_bit(set: &mut [u64], i: u32) {
 
 fn get(v: &[u32], i: u32) -> u32 {
     v.get(i as usize).copied().unwrap_or(NONE)
+}
+
+/// Index in [`box_areas`] of a `background-origin` / `-clip` box.
+fn box_index(b: BgBox) -> usize {
+    match b {
+        BgBox::Border => 0,
+        BgBox::Padding => 1,
+        BgBox::Content => 2,
+    }
+}
+
+/// The border box `rect` (radii `radii`) of a box with style `st`, its padding box and its
+/// content box, each with its corner radii (the outer radii reduced by the insets).
+fn box_areas(st: &BoxStyle, rect: Rect, radii: [i32; 8]) -> [(Rect, [i32; 8]); 3] {
+    let inset = |r: &Rect, rr: &[i32; 8], w: [i32; 4]| -> (Rect, [i32; 8]) {
+        let w = w.map(|v| v.max(0));
+        let b = Rect {
+            x: r.x.saturating_add(w[3]),
+            y: r.y.saturating_add(w[0]),
+            width: r.width.saturating_sub(w[1].saturating_add(w[3])).max(0),
+            height: r.height.saturating_sub(w[0].saturating_add(w[2])).max(0),
+        };
+        let rr = [
+            rr[0].saturating_sub(w[3]).max(0),
+            rr[1].saturating_sub(w[0]).max(0),
+            rr[2].saturating_sub(w[1]).max(0),
+            rr[3].saturating_sub(w[0]).max(0),
+            rr[4].saturating_sub(w[1]).max(0),
+            rr[5].saturating_sub(w[2]).max(0),
+            rr[6].saturating_sub(w[3]).max(0),
+            rr[7].saturating_sub(w[2]).max(0),
+        ];
+        (b, rr)
+    };
+    let (pad, pad_radii) = inset(&rect, &radii, st.border_widths);
+    let content = inset(&pad, &pad_radii, st.padding);
+    [(rect, radii), (pad, pad_radii), content]
 }
 
 fn translate(r: &Rect, t: (i32, i32)) -> Rect {
@@ -412,6 +467,11 @@ impl Shape {
         ))
     }
 
+    /// The translation of fragment `f` (see [`Shape::trans`]).
+    fn trans_of(&self, f: u32) -> (i32, i32) {
+        self.trans.get(f as usize).copied().unwrap_or((0, 0))
+    }
+
     /// The members of context `c`: those with negative `z-index`, then the rest.
     fn members_of(&self, c: u32) -> (Range<usize>, Range<usize>) {
         let lo = self.members.partition_point(|m| m.0 < c);
@@ -466,6 +526,10 @@ struct Builder<'a, T: ?Sized, S: ?Sized, I: ?Sized> {
     full: bool,
     tmp: Vec<u32>,
     painted: Vec<u64>,
+    /// The background that propagates to the canvas.
+    canvas: Option<CanvasBackground>,
+    /// Scratch for the items of one background layer.
+    layer_items: Vec<Item>,
 }
 
 impl<T, S, I> Builder<'_, T, S, I>
@@ -475,6 +539,7 @@ where
     I: ImageKeys + ?Sized,
 {
     fn run(&mut self) {
+        self.paint_canvas();
         let mut tasks = vec![Task::Context(self.shape.root)];
         while let Some(task) = tasks.pop() {
             if self.full {
@@ -549,7 +614,16 @@ where
         if opacity == 0 {
             return;
         }
-        if opacity < 255 {
+        // A 3D transform: the context is drawn flat into a layer that the rasterizer warps.
+        let group = match self.warp_of(f, &v) {
+            Some(None) => return,
+            Some(Some(mut w)) => {
+                w.opacity = opacity;
+                Some(Item::PushTransform { warp: Box::new(w) })
+            }
+            None => (opacity < 255).then_some(Item::PushStackingContext { opacity }),
+        };
+        if let Some(item) = group {
             if self.groups >= self.limits.max_clip_depth {
                 return;
             }
@@ -557,7 +631,7 @@ where
             if !self.room(2) {
                 return;
             }
-            self.list.items.push(Item::PushStackingContext { opacity });
+            self.list.items.push(item);
             self.open.push(Open::Group);
             self.bases.push(self.base);
             self.base = self.open.len();
@@ -573,6 +647,95 @@ where
             tasks.push(Task::Members(neg));
         }
         self.paint_box(f, &v);
+    }
+
+    /// The 3D placement of stacking context `f` (CSS Transforms 2): `None` when it has no 3D
+    /// transform or the transform leaves it where layout put it (`translate3d(0, -4px, 0)`),
+    /// `Some(None)` when nothing of it shows (its back faces the viewer with
+    /// `backface-visibility: hidden`, or the matrix is not usable), else the warp from its
+    /// flat painting (where layout already moved it by the 2D translation) to the screen.
+    fn warp_of(&self, f: u32, v: &FragmentView<'_>) -> Option<Option<Warp>> {
+        use resincore_css::transform::{
+            Mat4, mat4_back_facing, mat4_flatten, mat4_mul, mat4_translate,
+        };
+        let FragmentKindView::Box { style, border_box } = &v.kind else {
+            return None;
+        };
+        let st = self.styles.box_style(*style)?;
+        let space = st.decor.as_ref()?.space.clone()?;
+        let (w, h) = (border_box.width, border_box.height);
+        let m = space.matrix(w, h)?;
+        let r = translate(border_box, self.shape.trans_of(f));
+        let px = |v: i64| v as f64 / 64.0;
+        // Layout moved the box by the 2D translation: undo it, then place the box in 3D.
+        let (tx, ty) = (space.flat.tx.resolve(w, h), space.flat.ty.resolve(w, h));
+        let (bx, by) = (px(i64::from(r.x) - tx), px(i64::from(r.y) - ty));
+        let about = |m: &Mat4, x: f64, y: f64| {
+            mat4_mul(
+                &mat4_mul(&mat4_translate(x, y, 0.0), m),
+                &mat4_translate(-x, -y, 0.0),
+            )
+        };
+        let mut full = mat4_mul(&about(&m, bx, by), &mat4_translate(-px(tx), -px(ty), 0.0));
+        if let Some(p) = self.perspective_of(f) {
+            full = mat4_mul(&p, &full);
+        }
+        if !full.iter().all(|v| v.is_finite()) {
+            return Some(None);
+        }
+        if space.backface_hidden && mat4_back_facing(&full) {
+            return Some(None);
+        }
+        let hm = mat4_flatten(&full);
+        // Only a 2D translation of zero is left: layout already placed the box.
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        if hm[8] > 0.0
+            && hm
+                .iter()
+                .zip(identity)
+                .all(|(a, b)| (a / hm[8] - b).abs() < 1e-9)
+        {
+            return None;
+        }
+        // The flat painting may overflow the border box (shadows, overflowing children).
+        let margin = (i64::from(w.max(h)) / 2 + 256 * 64).min(i64::from(i32::MAX / 4));
+        let c = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        let bounds = Rect {
+            x: c(i64::from(r.x) - margin),
+            y: c(i64::from(r.y) - margin),
+            width: c(i64::from(r.width) + 2 * margin),
+            height: c(i64::from(r.height) + 2 * margin),
+        };
+        Some(Some(Warp {
+            matrix: hm,
+            bounds,
+            opacity: 255,
+        }))
+    }
+
+    /// The `perspective` that `f`'s parent box gives it, in display-list px, or `None`.
+    fn perspective_of(&self, f: u32) -> Option<resincore_css::transform::Mat4> {
+        use resincore_css::transform::{mat4_mul, mat4_translate};
+        // The nearest ancestor box with a style (skipping anonymous boxes).
+        let mut p = get(&self.shape.parent, f);
+        for _ in 0..8 {
+            if p == NONE {
+                return None;
+            }
+            let v = self.tree.fragment(p)?;
+            if let FragmentKindView::Box { style, border_box } = &v.kind {
+                if let Some(st) = self.styles.box_style(*style) {
+                    let space = st.decor.as_ref()?.space.clone()?;
+                    let pm = space.perspective_matrix(border_box.width, border_box.height)?;
+                    let r = translate(border_box, self.shape.trans_of(p));
+                    let (x, y) = (f64::from(r.x) / 64.0, f64::from(r.y) / 64.0);
+                    let m = mat4_mul(&mat4_translate(x, y, 0.0), &pm);
+                    return Some(mat4_mul(&m, &mat4_translate(-x, -y, 0.0)));
+                }
+            }
+            p = get(&self.shape.parent, p);
+        }
+        None
     }
 
     fn close_group(&mut self) {
@@ -764,7 +927,14 @@ where
         }
         let border = widths.iter().any(|w| *w > 0);
         let decor = st.decor.as_deref();
-        if st.background.a == 0 && !border && decor.is_none() {
+        // A background that propagates to the canvas is painted there (`paint_canvas`).
+        let canvas = self.canvas.is_some_and(|c| c.from == f);
+        let background = if canvas {
+            Rgba::TRANSPARENT
+        } else {
+            st.background
+        };
+        if background.a == 0 && !border && decor.is_none() {
             return;
         }
         if !self.clip_to(f) {
@@ -773,30 +943,10 @@ where
         let rect = snap(&translate(&border_box, self.trans(f)));
         let radii = decor.map_or([0; 8], |d| crate::decor::radii(d, rect.width, rect.height));
         let rounded = radii.iter().any(|r| *r > 0);
-        // The padding box (where inset shadows and the gradients' positioning area are).
-        let bw = st.border_widths.map(|w| w.max(0));
-        let pad = Rect {
-            x: rect.x.saturating_add(bw[3]),
-            y: rect.y.saturating_add(bw[0]),
-            width: rect
-                .width
-                .saturating_sub(bw[1].saturating_add(bw[3]))
-                .max(0),
-            height: rect
-                .height
-                .saturating_sub(bw[0].saturating_add(bw[2]))
-                .max(0),
-        };
-        let pad_radii = [
-            radii[0].saturating_sub(bw[3]).max(0),
-            radii[1].saturating_sub(bw[0]).max(0),
-            radii[2].saturating_sub(bw[1]).max(0),
-            radii[3].saturating_sub(bw[0]).max(0),
-            radii[4].saturating_sub(bw[1]).max(0),
-            radii[5].saturating_sub(bw[2]).max(0),
-            radii[6].saturating_sub(bw[3]).max(0),
-            radii[7].saturating_sub(bw[2]).max(0),
-        ];
+        // The border, padding and content boxes (backgrounds are placed in and clipped to
+        // one of them; inset shadows are in the padding box).
+        let boxes = box_areas(&st, rect, radii);
+        let (pad, pad_radii) = boxes[1];
         // Outer shadows below everything, the first one on top.
         if let Some(d) = decor {
             for s in d.shadows.iter().rev().filter(|s| !s.inset) {
@@ -809,40 +959,27 @@ where
                 self.push(item, b);
             }
         }
-        if st.background.a != 0 {
-            let item = if rounded {
+        if background.a != 0 {
+            // Clipped like the bottom layer (CSS Backgrounds 3 §3.10).
+            let clip = decor.map_or(BgBox::Border, |d| d.color_clip);
+            let (area, area_radii) = boxes[box_index(clip)];
+            let item = if area_radii.iter().any(|r| *r > 0) {
                 Item::FillRounded {
-                    rect,
-                    radii,
-                    color: st.background,
+                    rect: area,
+                    radii: area_radii,
+                    color: background,
                 }
             } else {
                 Item::FillRect {
-                    rect,
-                    color: st.background,
+                    rect: area,
+                    color: background,
                 }
             };
-            self.push(item, rect);
+            self.push(item, area);
         }
         if let Some(d) = decor {
-            // The bottom layer first.
-            for (layer, g) in d.images.iter().enumerate().rev() {
-                let Some(g) = g else { continue };
-                if let Gradient::Image(bg) = g {
-                    self.paint_background_image(f, layer, bg, &pad, &rect);
-                    continue;
-                }
-                let (ox, oy) = (pad.x - rect.x, pad.y - rect.y);
-                if let Some(gradient) = crate::decor::gradient(g, pad.width, pad.height, ox, oy) {
-                    self.push(
-                        Item::Gradient {
-                            rect,
-                            radii,
-                            gradient: Box::new(gradient),
-                        },
-                        rect,
-                    );
-                }
+            if !canvas {
+                self.paint_layers(f, d, &boxes, None);
             }
             for s in d.shadows.iter().rev().filter(|s| s.inset) {
                 let item = crate::decor::shadow(s, &rect, &radii, &pad, &pad_radii);
@@ -868,8 +1005,75 @@ where
         }
     }
 
-    /// A `url()` background layer: its tiles inside the border box `area` (square corners),
-    /// positioned in the padding box `pad`.
+    /// The background layers of `d` (fragment `f`), the bottom one first, each placed in its
+    /// `background-origin` box and clipped to its `background-clip` box among `boxes`
+    /// (border, padding and content box with their radii), or to `canvas` (the canvas area a
+    /// root background covers).
+    fn paint_layers(
+        &mut self,
+        f: u32,
+        d: &resincore_css::decor::BoxDecor,
+        boxes: &[(Rect, [i32; 8]); 3],
+        canvas: Option<Rect>,
+    ) {
+        let mut items = std::mem::take(&mut self.layer_items);
+        for (layer, g) in d.images.iter().enumerate().rev() {
+            let Some(g) = g else { continue };
+            let place = g.place();
+            let origin = boxes[box_index(place.origin)].0;
+            let (clip, radii) = match canvas {
+                Some(c) => (c, [0; 8]),
+                None => boxes[box_index(place.clip)],
+            };
+            if let Gradient::Image(bg) = g {
+                self.paint_background_image(f, layer, bg, &origin, &clip);
+                continue;
+            }
+            items.clear();
+            crate::decor::gradient_layer(g, &origin, &clip, &radii, &mut items);
+            if !self.room(items.len()) {
+                break;
+            }
+            for item in items.drain(..) {
+                self.push(item, clip);
+            }
+        }
+        self.layer_items = items;
+    }
+
+    /// The background that propagates to the canvas (CSS Backgrounds 3 §2.11.2): its layers
+    /// over the whole canvas, placed in the root element's boxes. Its color is the canvas
+    /// color, which the page fills before drawing the list.
+    fn paint_canvas(&mut self) {
+        let Some(c) = self.canvas else { return };
+        let Some(from) = self.tree.fragment(c.from) else {
+            return;
+        };
+        let Some((st, _)) = self.style(&from) else {
+            return;
+        };
+        let Some(d) = st.decor.clone() else { return };
+        if d.images.iter().all(Option::is_none) {
+            return;
+        }
+        let Some(root) = self.tree.fragment(c.root) else {
+            return;
+        };
+        let Some((root_style, root_box)) = self.style(&root) else {
+            return;
+        };
+        let t = self.trans(c.root);
+        let rect = snap(&translate(&root_box, t));
+        let boxes = box_areas(&root_style, rect, [0; 8]);
+        let area = translate(&c.area, t);
+        if area.is_empty() {
+            return;
+        }
+        self.paint_layers(c.from, &d, &boxes, Some(area));
+    }
+
+    /// A `url()` background layer: its tiles inside the painting area `area` (square
+    /// corners), positioned in the positioning area `pad`.
     fn paint_background_image(
         &mut self,
         f: u32,

@@ -27,7 +27,7 @@ use resincore_url::csp::{Directive, PolicySet};
 use crate::address::{AddressBar, EditKey, Typed, classify};
 use crate::chrome::{
     self, BAR_H, BarAction, BarItem, BarView, CHROME_H, CaptionRegions, CaptionStyle, ChromeView,
-    Fonts, Hit, Layout, LineStyle, PageAction, PageLine, PageView, TabView, WindowButton,
+    Fonts, Hit, Layout, LineStyle, PageAction, PageLine, PageView, TabView, Theme, WindowButton,
 };
 use crate::event::{
     Command, DamageRect, ImeEvent, Monotonic, ShellEffect, ShellEvent, Size, SystemRequest, TabId,
@@ -100,6 +100,12 @@ pub trait Environment {
     /// design §16.4. `None` (the default): not known, the 8 GB policy with 12 renderers.
     fn physical_memory(&self) -> Option<u64> {
         None
+    }
+    /// Whether renderers' `SystemFont` requests (platform fallback fonts for characters no
+    /// face of the page maps) are answered from the OS font directories. `false` (the
+    /// default, and in tests): they fail, so output does not depend on the fonts installed.
+    fn system_fonts(&self) -> bool {
+        false
     }
 }
 
@@ -533,6 +539,8 @@ pub struct Browser {
     discards: u64,
     /// Renderer processes started past the cap (a site with cookies, nothing to discard).
     over_cap: u64,
+    /// Answer `SystemFont` requests ([`Environment::system_fonts`]).
+    system_fonts: bool,
 }
 
 impl std::fmt::Debug for Browser {
@@ -785,6 +793,7 @@ impl Browser {
             local_storage: script::LocalStorage::default(),
             discards: 0,
             over_cap: 0,
+            system_fonts: env.system_fonts(),
         };
         b.restore_stub();
         b.refresh_page();
@@ -944,6 +953,15 @@ impl Browser {
             ShellEvent::Memory(report) => self.on_memory(report),
             ShellEvent::WindowState(w) => {
                 if self.window != w {
+                    if self.window.theme != w.theme {
+                        // The OS colour scheme changed: every page matches
+                        // `prefers-color-scheme` again.
+                        let dark = w.theme == Theme::Dark;
+                        let ids: Vec<RendererId> = self.channels.keys().copied().collect();
+                        for id in ids {
+                            self.send_renderer(id, ToRenderer::ColorScheme { dark });
+                        }
+                    }
                     self.window = w;
                     self.caption_hover = None;
                     self.redraw_all();
@@ -1333,6 +1351,10 @@ impl Browser {
             },
         );
         self.send_renderer(id, ToRenderer::SetLifecycle(lifecycle));
+        if self.window.theme == Theme::Dark {
+            // Renderers start light (`prefers-color-scheme`).
+            self.send_renderer(id, ToRenderer::ColorScheme { dark: true });
+        }
         if let Some(t) = self.tabs.get_mut(ti) {
             t.renderer = Some(id);
             t.tiles.clear();
@@ -1677,7 +1699,59 @@ impl Browser {
         ok.then(|| u.as_str().to_owned())
     }
 
+    /// Answer renderers' `SystemFont` requests from the OS font directories from now on (an
+    /// embedder whose [`Environment`] is a test one, such as `render --scripts`, still draws
+    /// with the installed fonts, as the window does).
+    pub fn set_system_fonts(&mut self, on: bool) {
+        self.system_fonts = on;
+    }
+
+    /// Whether `SystemFont` requests are answered ([`Browser::set_system_fonts`]).
+    pub fn system_fonts(&self) -> bool {
+        self.system_fonts
+    }
+
+    /// A `SystemFont` request: a subset of an OS font with the characters `url` names
+    /// (`resincore_text::font::fallback`), read here because renderers cannot open files.
+    fn system_font(&mut self, id: RendererId, req: ReqId, url: &str) {
+        let found = self
+            .system_fonts
+            .then(|| resincore_text::font::fallback::parse_request(url))
+            .flatten()
+            .and_then(|(class, chars)| {
+                resincore_text::font::fallback::load_fallback(class, &chars)
+            });
+        let msg = found
+            .and_then(|data| {
+                let bytes = if data.len() <= resincore_ipc::MAX_INLINE_BYTES {
+                    BoundedVec::new(data).map(Bytes::Inline)
+                } else {
+                    let len = u32::try_from(data.len()).ok()?;
+                    self.channels
+                        .get(&id)?
+                        .memory
+                        .put_blob(&data)
+                        .map(|shm| Bytes::Shared { shm, len })
+                };
+                let meta = ResponseMeta {
+                    status: 200,
+                    url: BoundedString::truncated(url),
+                    mime: BoundedString::truncated("font/ttf"),
+                    charset: None,
+                };
+                bytes.map(|bytes| ToRenderer::ResourceData { req, meta, bytes })
+            })
+            .unwrap_or(ToRenderer::ResourceFailed {
+                req,
+                error: ResourceError::Blocked,
+            });
+        self.send_renderer(id, msg);
+    }
+
     fn request_resource(&mut self, id: RendererId, req: ReqId, url: &str, kind: ResourceKind) {
+        if kind == ResourceKind::SystemFont {
+            return self.system_font(id, req, url);
+        }
         let busy = self
             .net
             .values()
@@ -1694,6 +1768,7 @@ impl Browser {
             ResourceKind::Image => Directive::ImgSrc,
             ResourceKind::Font => Directive::FontSrc,
             ResourceKind::Script | ResourceKind::ModuleScript => Directive::ScriptSrc,
+            ResourceKind::SystemFont => Directive::FontSrc,
         };
         let target = self
             .allowed_url(id, url, false)
@@ -1718,6 +1793,7 @@ impl Browser {
             ResourceKind::Image => Destination::Image,
             ResourceKind::Font => Destination::Font,
             ResourceKind::Script | ResourceKind::ModuleScript => Destination::Script,
+            ResourceKind::SystemFont => Destination::Font,
         };
         let mut headers = BoundedVec::default();
         let mut credentials = Credentials::Include;

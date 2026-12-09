@@ -192,6 +192,9 @@ impl ProcessPlan {
         };
         let pools = TilePools::new();
         let mut runtime = ProcessRuntime::new(exe, pools.clone()).no_sandbox(self.no_sandbox);
+        if let Some(spec) = crate::timezone::spec() {
+            runtime = runtime.child_env(crate::timezone::TZ_ENV, spec);
+        }
         if let Some(dir) = &self.profile {
             runtime = runtime.profile_dir(network_dir(dir));
         }
@@ -263,7 +266,7 @@ fn path_to_file_url(path: &str) -> String {
 
 /// What the address bar opens for a command-line target: an existing path as a `file:` URL,
 /// anything else as typed.
-fn initial_address(target: &str) -> String {
+pub(crate) fn initial_address(target: &str) -> String {
     let path = Path::new(target);
     if !path.exists() {
         return target.to_owned();

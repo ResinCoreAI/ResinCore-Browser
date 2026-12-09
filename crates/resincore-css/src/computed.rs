@@ -173,8 +173,10 @@ pub enum LineHeight {
 }
 
 impl LineHeight {
-    /// Scale of [`LineHeight::Number`].
-    pub const NUMBER_SCALE: i32 = 1024;
+    /// Scale of [`LineHeight::Number`]: 1/65536, fine enough that the used line height of a
+    /// number like `1.62` truncates to the same 1/64 px as Chrome's (`16px * 1.62` is
+    /// 25.90625 px, not 25.921875 px as a 1/1024 number would give).
+    pub const NUMBER_SCALE: i32 = 65536;
 }
 
 /// `text-align` (`start`/`end` are left/right in phase 2, which is LTR only;
@@ -235,6 +237,20 @@ pub enum TextTransform {
     Lowercase,
     /// `capitalize`.
     Capitalize,
+}
+
+/// `text-wrap-style` (CSS Text 4 §6.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum TextWrapStyle {
+    /// `auto`: greedy line breaking.
+    #[default]
+    Auto,
+    /// `balance`: lines of about equal length (short blocks only).
+    Balance,
+    /// `stable`: like `auto` (no reflow on edit to avoid).
+    Stable,
+    /// `pretty`: avoid a last line of a single short word.
+    Pretty,
 }
 
 /// `white-space`.
@@ -586,6 +602,31 @@ pub enum BorderCollapse {
     Collapse,
 }
 
+/// `color-scheme` (CSS Color Adjustment 1 §2): the colour schemes an element supports.
+/// `normal` supports neither scheme explicitly and is drawn light.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub struct ColorSchemes {
+    /// `light` is listed.
+    pub light: bool,
+    /// `dark` is listed.
+    pub dark: bool,
+    /// `only` is given (the UA may not force another scheme).
+    pub only: bool,
+}
+
+impl ColorSchemes {
+    /// The scheme the element is drawn in for the user's preference `pref`: the preferred
+    /// scheme when it is supported, else the one supported scheme, else light.
+    pub fn used(self, pref: crate::media::ColorScheme) -> crate::media::ColorScheme {
+        use crate::media::ColorScheme;
+        match (self.light, self.dark) {
+            (true, true) => pref,
+            (false, true) => ColorScheme::Dark,
+            _ => ColorScheme::Light,
+        }
+    }
+}
+
 /// `column-fill` (CSS Multi-column 1 §7.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum ColumnFill {
@@ -883,6 +924,8 @@ pub struct ComputedStyle {
     pub column_width: Length,
     /// `column-fill`.
     pub column_fill: ColumnFill,
+    /// `color-scheme` (inherited).
+    pub color_scheme: ColorSchemes,
     /// `caption-side`.
     pub caption_side: CaptionSide,
     /// `empty-cells`.
@@ -926,6 +969,9 @@ pub struct ComputedStyle {
     /// `background-image` layers, top first (`None` = `none`, an image or an unsupported
     /// gradient), colors computed.
     pub background_image: Arc<[Option<crate::decor::Gradient>]>,
+    /// `background-clip` of the final layer, which clips `background-color` too (the layers
+    /// keep their own in [`Self::background_image`]).
+    pub background_clip: crate::decor::BgBox,
     /// `box-shadow`, first on top.
     pub box_shadow: Arc<[crate::decor::Shadow]>,
     /// `border-*-radius` (top-left, top-right, bottom-right, bottom-left), horizontal and
@@ -934,8 +980,21 @@ pub struct ComputedStyle {
     /// `transform`, `translate`, `rotate` and `scale` (in that order: the used transform is
     /// `translate · rotate · scale · transform`).
     pub transforms: [crate::transform::Transform; 4],
+    /// The same four properties as 3D functions, each `Some` when its list has a 3D
+    /// function (`rotateY()`, `perspective()`, `translateZ()`...).
+    pub transforms_3d: [Option<Arc<[crate::transform::Op3]>>; 4],
+    /// `transform-origin`.
+    pub transform_origin: crate::transform::Origin,
+    /// `perspective` in 1/64 px (`None` = `none`).
+    pub perspective: Option<i32>,
+    /// `perspective-origin` (z is 0).
+    pub perspective_origin: crate::transform::Origin,
+    /// `backface-visibility: hidden`.
+    pub backface_hidden: bool,
     /// `text-transform` (inherited).
     pub text_transform: TextTransform,
+    /// `text-wrap-style` (inherited).
+    pub text_wrap_style: TextWrapStyle,
     /// `letter-spacing` in 1/64 px (`normal` = 0; inherited).
     pub letter_spacing: i32,
 
@@ -943,6 +1002,19 @@ pub struct ComputedStyle {
     /// `animation-*` and `transition-*` (css-animations design §2); `None` when every one of
     /// them has its initial value. Not inherited.
     pub motion: Option<Arc<crate::anim::Motion>>,
+
+    // ---------------------------------------------------------------- svg paint
+    /// `fill`, `stroke` and the other SVG paint properties (inherited; read only by the
+    /// inline SVG renderer).
+    pub svg: crate::svgpaint::SvgStyle,
+
+    // ---------------------------------------------------------------- generated content
+    /// `content`: `None` for `normal` and `none` (a `::before`/`::after` with it generates no
+    /// box), otherwise the content list. Not inherited.
+    pub content: Option<Arc<[crate::content::ContentItem]>>,
+    /// `counter-reset`, `counter-set` and `counter-increment`; `None` when all are `none`.
+    /// Not inherited.
+    pub counters: Option<Arc<crate::content::CounterOps>>,
 }
 
 /// Initial `font-size` (`medium`) in 1/64 px.
@@ -1020,6 +1092,11 @@ impl ComputedStyle {
             column_count: None,
             column_width: Length::Auto,
             column_fill: ColumnFill::Balance,
+            color_scheme: ColorSchemes {
+                light: false,
+                dark: false,
+                only: false,
+            },
             caption_side: CaptionSide::Top,
             empty_cells: EmptyCells::Show,
             aspect_ratio: AspectRatio::AUTO,
@@ -1038,12 +1115,22 @@ impl ComputedStyle {
             justify_items: AlignItems::Normal,
             justify_self: None,
             background_image: crate::decor::no_images(),
+            background_clip: crate::decor::BgBox::Border,
             box_shadow: crate::decor::no_shadows(),
             border_radius: [[Length::Px(0); 2]; 4],
             text_transform: TextTransform::None,
+            text_wrap_style: TextWrapStyle::Auto,
             letter_spacing: 0,
             motion: None,
+            svg: crate::svgpaint::SvgStyle::default(),
             transforms: [crate::transform::Transform::IDENTITY; 4],
+            transforms_3d: [None, None, None, None],
+            transform_origin: crate::transform::Origin::CENTER,
+            perspective: None,
+            perspective_origin: crate::transform::Origin::CENTER,
+            backface_hidden: false,
+            content: None,
+            counters: None,
         }
     }
 
@@ -1069,6 +1156,7 @@ impl ComputedStyle {
         self.text_indent = parent.text_indent;
         self.white_space = parent.white_space;
         self.text_transform = parent.text_transform;
+        self.text_wrap_style = parent.text_wrap_style;
         self.letter_spacing = parent.letter_spacing;
         self.word_break = parent.word_break;
         self.overflow_wrap = parent.overflow_wrap;
@@ -1081,6 +1169,8 @@ impl ComputedStyle {
         self.empty_cells = parent.empty_cells;
         self.cursor = parent.cursor;
         self.pointer_events = parent.pointer_events;
+        self.svg = parent.svg.clone();
+        self.color_scheme = parent.color_scheme;
     }
 
     /// Used line height in 1/64 px for a `normal` value of `normal_px`.
@@ -1089,7 +1179,12 @@ impl ComputedStyle {
             LineHeight::Normal => normal_px,
             LineHeight::Px(v) => v,
             LineHeight::Number(n) => {
-                let v = (self.font_size as i64 * n as i64) / LineHeight::NUMBER_SCALE as i64;
+                // Truncated to 1/64 px like Chrome's LayoutUnit. Half a step of the number is
+                // added first so that a number stored a hair below its decimal value (`1.2`)
+                // still gives a whole product (`20px * 1.2` = 24 px, not 24 px - 1/64).
+                let scale = i64::from(LineHeight::NUMBER_SCALE);
+                let fs = i64::from(self.font_size);
+                let v = (fs * (2 * i64::from(n) + 1)) / (2 * scale);
                 v.clamp(0, crate::values::MAX_LENGTH as i64) as i32
             }
         }

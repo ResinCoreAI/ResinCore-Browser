@@ -4,6 +4,9 @@
 //! - [`MonoShaper`]: every character advances a fixed fraction of the font size (default
 //!   0.5 em); Thai characters (U+0E00–U+0E7F) use a second, taller "Thai" font (`FontId(1)`,
 //!   ascent 1 em, descent 0.5 em) so line-height behavior with fallback fonts is testable.
+//!   Kana, CJK ideographs and Hangul (U+3040–U+9FFF, U+AC00–U+D7AF) use a third "CJK" font
+//!   (`FontId(2)`, ascent 1 em, descent 0.25 em) whose ascent/descent split differs from the
+//!   Latin font's.
 //!   Thai combining marks and zero-width characters advance 0.
 //! - [`SimpleBreaker`]: breaks after runs of spaces, after ZWSP, around U+FFFC, and (for
 //!   `word-break: break-all` / `line-break: anywhere`) between any two characters. U+2060
@@ -34,6 +37,8 @@ use crate::text::{
 pub const LATIN: FontId = FontId(0);
 /// Thai test font (taller metrics).
 pub const THAI: FontId = FontId(1);
+/// CJK test font (taller ascent than the Latin font, same descent).
+pub const CJK: FontId = FontId(2);
 
 /// Fixed-advance shaper (see the module docs).
 #[derive(Clone, Copy, Debug)]
@@ -64,6 +69,10 @@ fn is_thai(c: char) -> bool {
     ('\u{0E00}'..='\u{0E7F}').contains(&c)
 }
 
+fn is_cjk(c: char) -> bool {
+    ('\u{3040}'..='\u{9FFF}').contains(&c) || ('\u{AC00}'..='\u{D7AF}').contains(&c)
+}
+
 impl Shaper for MonoShaper {
     fn primary_font(&self, _font: &FontQuery) -> FontId {
         LATIN
@@ -74,6 +83,8 @@ impl Shaper for MonoShaper {
         for (i, c) in text.char_indices() {
             let f = if is_thai(c) {
                 THAI
+            } else if is_cjk(c) {
+                CJK
             } else if is_zero_width(c) || is_thai_mark(c) {
                 cur.unwrap_or(LATIN)
             } else {
@@ -94,6 +105,15 @@ impl Shaper for MonoShaper {
             FontMetrics {
                 ascent: size,
                 descent: size / 2,
+                line_gap: 0,
+                underline_offset: size / 8,
+                underline_thickness: size / 16,
+                strikeout_offset: size * 3 / 8,
+            }
+        } else if font == CJK {
+            FontMetrics {
+                ascent: size,
+                descent: size / 4,
                 line_gap: 0,
                 underline_offset: size / 8,
                 underline_thickness: size / 16,
@@ -497,10 +517,14 @@ fn apply_one(s: &mut LayoutStyle, parent: &LayoutStyle, n: &str, v: &str) {
             s.display = match v {
                 "none" => Display::None,
                 "inline" => Display::Inline,
-                "inline-block" => Display::InlineBlock,
+                "inline-block" | "inline-flex" => Display::InlineBlock,
                 "list-item" => Display::ListItem,
                 _ => Display::Block,
-            }
+            };
+            s.display_inside = match v {
+                "flex" | "inline-flex" => crate::style::DisplayInside::Flex,
+                _ => crate::style::DisplayInside::Flow,
+            };
         }
         "position" => {
             s.position = match v {

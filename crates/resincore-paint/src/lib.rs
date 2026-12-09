@@ -21,7 +21,7 @@ mod list;
 mod types;
 
 pub use build::{
-    MAX_FRAGMENTS, PaintParams, build_display_list, build_display_list_params,
+    CanvasBackground, MAX_FRAGMENTS, PaintParams, build_display_list, build_display_list_params,
     build_display_list_with,
 };
 pub use fragment::{
@@ -31,6 +31,6 @@ pub use fragment::{
 pub use layout::{FRAGMENT_STYLE, LayoutTree};
 pub use list::{
     DecodeError, DisplayList, GlyphInstance, GradientPaint, Item, MAX_GLYPH_SIZE_PX,
-    MAX_GRADIENT_STOPS, PaintLimits, ValidateError,
+    MAX_GRADIENT_STOPS, PaintLimits, ValidateError, Warp,
 };
 pub use types::{FontId, Point, Rect, Rgba, StyleId, UNITS_PER_PX};

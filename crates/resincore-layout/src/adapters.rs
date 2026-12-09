@@ -38,7 +38,8 @@ use crate::geom::{MAX_COORD, PX};
 use crate::style::{
     BorderStyle, BoxSizing, Clear, DecorationLines, Display, Float, FontQuery, LayoutStyle, Length,
     LineBreakStrictness, LineHeight, ListStyleType, Overflow, OverflowWrap, Position, Rgba,
-    StyleId, StyleSource, TextAlign, TextTransform, Translation, Visibility, WhiteSpace, WordBreak,
+    StyleId, StyleSource, TextAlign, TextTransform, TextWrapStyle, Translation, Visibility,
+    WhiteSpace, WordBreak,
 };
 use crate::text::{
     BreakKind, FontId, FontMetrics, GlyphRun, LineBreakOptions, LineBreaker, Shaper,
@@ -144,6 +145,18 @@ impl StyleSource for CssStyles<'_> {
 
     fn box_decor(&self, id: StyleId) -> Option<Arc<css::decor::BoxDecor>> {
         self.decors.get(id.0 as usize).cloned().flatten()
+    }
+
+    fn maps_size_attributes(&self) -> bool {
+        self.styles.presentational_hints()
+    }
+
+    fn pseudo(&self, node: NodeId, after: bool) -> Option<(StyleId, Arc<str>)> {
+        let (id, text) = self.styles.pseudo(node, after)?;
+        let id = u32::try_from(id.index())
+            .ok()
+            .filter(|&i| i != StyleId::ANONYMOUS.0)?;
+        Some((StyleId(id), Arc::from(text)))
     }
 }
 
@@ -356,6 +369,11 @@ pub fn convert_style(cs: &ComputedStyle, family: u32) -> LayoutStyle {
                 .contains(css::TextDecorationLine::LINE_THROUGH),
         },
         white_space,
+        text_wrap_style: match cs.text_wrap_style {
+            css::TextWrapStyle::Balance => TextWrapStyle::Balance,
+            css::TextWrapStyle::Pretty => TextWrapStyle::Pretty,
+            css::TextWrapStyle::Auto | css::TextWrapStyle::Stable => TextWrapStyle::Auto,
+        },
         text_transform: match cs.text_transform {
             css::TextTransform::None => TextTransform::None,
             css::TextTransform::Uppercase => TextTransform::Uppercase,
@@ -440,7 +458,11 @@ fn phase3_fields(cs: &ComputedStyle) -> LayoutStyle {
     // translate · rotate · scale · transform (CSS Transforms 2 §6).
     let [t, translate, rotate, scale] = &cs.transforms;
     let used = translate.then(rotate).then(scale).then(t);
-    let transformed = !used.is_identity();
+    // A 3D function or a `perspective` makes a stacking context too, even when the 2D part
+    // is the identity (`rotateY(-6deg)`).
+    let transformed = !used.is_identity()
+        || cs.transforms_3d.iter().any(Option::is_some)
+        || cs.perspective.is_some();
     let shift = |s: css::transform::Shift| {
         [s.px, s.w, s.h].map(|v| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
     };
@@ -983,10 +1005,14 @@ impl TextShaper<'_> {
         let size_px = size.clamp(0, MAX_COORD) as f32 / PX as f32;
         let px = |u: i32| m.to_px64(u, size_px);
         let thickness = px(m.underline_thickness).max(1);
+        // Ascent, descent and line gap are whole pixels, each rounded on its own, as in
+        // Chrome (`SkScalarRoundToScalar` in its `FontMetrics`): line boxes, half-leading and
+        // baselines then match Chrome's to the pixel.
+        let whole = |v: i32| v.saturating_add(PX / 2).div_euclid(PX).saturating_mul(PX);
         FontMetrics {
-            ascent: px(m.ascender),
-            descent: px(m.descender).saturating_neg(),
-            line_gap: px(m.line_gap).max(0),
+            ascent: whole(px(m.ascender)),
+            descent: whole(px(m.descender).saturating_neg()),
+            line_gap: whole(px(m.line_gap).max(0)),
             // `post.underlinePosition` is the top of the underline, y up.
             underline_offset: px(m.underline_position).saturating_neg(),
             underline_thickness: thickness,

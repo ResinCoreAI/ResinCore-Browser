@@ -21,6 +21,7 @@ mod ffi;
 #[allow(unsafe_code)]
 mod shm;
 
+pub mod appearance;
 pub mod caption;
 pub mod clipboard;
 pub mod dirs;
@@ -28,6 +29,7 @@ mod handle;
 pub mod memory;
 pub mod pipe;
 pub mod process;
+pub mod timezone;
 mod token;
 
 pub use caption::{CaptionHook, CaptionMap, CaptionNotice, CaptionRect};

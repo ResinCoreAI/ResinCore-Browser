@@ -26,6 +26,7 @@ mod path;
 mod png;
 pub mod present;
 mod raster;
+mod warp;
 
 pub use canvas::{Canvas, CanvasError, MAX_CANVAS_SIDE, pack, premultiply, unpack};
 pub use glyph::{
@@ -39,4 +40,6 @@ pub use raster::{
     MAX_CLIP_DEPTH, MAX_LAYER_BYTES, MAX_LAYERS, MAX_RASTER_ITEMS, Rasterizer, raster,
 };
 
-pub use resincore_paint::{DisplayList, FontId, GlyphInstance, GradientPaint, Item, Rect, Rgba};
+pub use resincore_paint::{
+    DisplayList, FontId, GlyphInstance, GradientPaint, Item, Rect, Rgba, Warp,
+};

@@ -432,6 +432,20 @@ pub const CASES: &[Case] = &[
         r#"<p id=p style="line-height:10px">ab</p>"#,
         ["p = 0 0 800 10", "p.line1 = 0 9 16"]
     ),
+    // Half-leading is floored to a whole pixel (Chrome's `FontHeight::AddLeading`); the line
+    // box keeps its height.
+    case!(
+        "il-line-height-half-pixel-leading",
+        800,
+        r#"<p id=p style="line-height:25px">ab</p>"#,
+        ["p = 0 0 800 25", "p.line1 = 0 16 16"]
+    ),
+    case!(
+        "il-line-height-negative-half-pixel-leading",
+        800,
+        r#"<p id=p style="line-height:13px">ab</p>"#,
+        ["p = 0 0 800 13", "p.line1 = 0 10 16"]
+    ),
     case!(
         "il-line-height-two-lines",
         100,
@@ -520,6 +534,43 @@ pub const CASES: &[Case] = &[
         800,
         "<p id=p style=\"font-size:24px\">\u{0E01}\u{0E02}</p>",
         ["p = 0 0 800 36", "p.line1 = 0 24 24"]
+    ),
+    // A fallback font grows the line box only with `line-height: normal` (CSS 2.1 §10.8.1).
+    // CJK fixture font at 16 px: ascent 16, descent 4.
+    case!(
+        "il-cjk-fallback-line-height-normal",
+        800,
+        "<p id=p>ab\u{65E5}\u{672C}</p>",
+        ["p = 0 0 800 20", "p.line1 = 0 16 32"]
+    ),
+    case!(
+        "il-cjk-fallback-line-height-px",
+        800,
+        "<p id=p style=\"line-height:20px\">ab\u{65E5}\u{672C}</p>",
+        ["p = 0 0 800 20", "p.line1 = 0 14 32"]
+    ),
+    case!(
+        "il-cjk-fallback-line-height-number",
+        800,
+        "<p id=p style=\"line-height:1.5\">\u{D55C}\u{AD6D}</p>",
+        ["p = 0 0 800 24", "p.line1 = 0 16 16"]
+    ),
+    case!(
+        "il-cjk-fallback-line-height-two-lines",
+        30,
+        "<p id=p style=\"line-height:20px\">\u{65E5}\u{672C} \u{4E2D}\u{6587}</p>",
+        [
+            "p.lines = 2",
+            "p.line1 = 0 14 16",
+            "p.line2 = 0 34 16",
+            "p = 0 0 30 40"
+        ]
+    ),
+    case!(
+        "il-cjk-fallback-span-line-height-px",
+        800,
+        "<p id=p style=\"line-height:20px\">ab<span id=s>\u{65E5}</span></p>",
+        ["p = 0 0 800 20", "s = 16 2 8 16"]
     ),
     case!(
         "il-thai-span-in-latin",

@@ -28,6 +28,8 @@ windows-sys = { workspace = true, features = [
     "Win32_System_ProcessStatus",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    # The local time zone for `Date` (src/timezone.rs).
+    "Win32_System_Time",
     # The custom caption (src/caption.rs): window subclassing and non-client hit testing.
     "Win32_Graphics_Gdi",
     "Win32_UI_HiDpi",

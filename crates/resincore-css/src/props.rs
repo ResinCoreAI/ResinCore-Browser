@@ -311,6 +311,7 @@ const WHITE_SPACE: &[Kw] = &[
 ];
 const WORD_BREAK: &[Kw] = &[Kw::Normal, Kw::BreakAll, Kw::KeepAll, Kw::BreakWord];
 const OVERFLOW_WRAP: &[Kw] = &[Kw::Normal, Kw::BreakWord, Kw::Anywhere];
+const TEXT_WRAP_STYLE: &[Kw] = &[Kw::Auto, Kw::Balance, Kw::Stable, Kw::Pretty];
 const LINE_BREAK: &[Kw] = &[Kw::Auto, Kw::Loose, Kw::Normal, Kw::Strict, Kw::Anywhere];
 pub(crate) const LIST_STYLE_TYPE: &[Kw] = &[
     Kw::Disc,
@@ -475,6 +476,7 @@ pub(crate) fn parse_longhand(
         P::BorderSpacing => return border_spacing(items, s, e),
         P::AspectRatio => return aspect_ratio(items, s, e),
         P::Cursor => return cursor(items, s, e),
+        P::ColorScheme => return color_scheme(items, s, e),
         P::GridTemplateColumns
         | P::GridTemplateRows
         | P::GridTemplateAreas
@@ -497,10 +499,23 @@ pub(crate) fn parse_longhand(
             };
             return ok.then(|| Value::Tokens(data.push_items(items, s, e)));
         }
+        P::TransformOrigin | P::PerspectiveOrigin | P::Perspective => {
+            use crate::transform as t;
+            let ok = match p {
+                P::Perspective => t::parse_perspective(items, s, e, &grid_len_check).is_some(),
+                _ => {
+                    let z = p == P::TransformOrigin;
+                    t::parse_origin(items, s, e, &grid_len_check, z).is_some()
+                }
+            };
+            return ok.then(|| Value::Tokens(data.push_items(items, s, e)));
+        }
         P::BackgroundImage
         | P::BackgroundPosition
         | P::BackgroundSize
         | P::BackgroundRepeat
+        | P::BackgroundOrigin
+        | P::BackgroundClip
         | P::BoxShadow
         | P::BorderTopLeftRadius
         | P::BorderTopRightRadius
@@ -513,6 +528,27 @@ pub(crate) fn parse_longhand(
             if let Some(v) = two_word_baseline(items, s, e) {
                 return Some(v);
             }
+        }
+        p if crate::svgpaint::is_svg_prop(p) => {
+            let mut probe = crate::svgpaint::SvgStyle::default();
+            return crate::svgpaint::apply(&mut probe, p, items, s, e, &grid_len_check)
+                .then(|| Value::Tokens(data.push_items(items, s, e)));
+        }
+        P::Content => {
+            return crate::content::parse_content(items, s, e)
+                .is_some()
+                .then(|| Value::Tokens(data.push_items(items, s, e)));
+        }
+        P::CounterReset | P::CounterSet | P::CounterIncrement => {
+            use crate::content::CounterProp;
+            let prop = match p {
+                P::CounterReset => CounterProp::Reset,
+                P::CounterSet => CounterProp::Set,
+                _ => CounterProp::Increment,
+            };
+            return crate::content::parse_counter_list(items, s, e, prop)
+                .is_some()
+                .then(|| Value::Tokens(data.push_items(items, s, e)));
         }
         p if crate::anim::is_motion_prop(p) => {
             return crate::anim::valid_longhand(p, items, s, e)
@@ -538,12 +574,14 @@ fn grid_len_check(items: &[Item], k: usize) -> Option<crate::values::Length> {
     }
 }
 
-/// Which background longhand `p` is (one of the three placement longhands).
+/// Which background longhand `p` is (one of the placement longhands).
 pub(crate) fn bg_longhand(p: PropId) -> crate::decor::BgLonghand {
     use crate::decor::BgLonghand;
     match p {
         PropId::BackgroundPosition => BgLonghand::Position,
         PropId::BackgroundSize => BgLonghand::Size,
+        PropId::BackgroundOrigin => BgLonghand::Origin,
+        PropId::BackgroundClip => BgLonghand::Clip,
         _ => BgLonghand::Repeat,
     }
 }
@@ -561,7 +599,11 @@ fn valid_decor(p: PropId, items: &[Item], s: usize, e: usize) -> bool {
         P::BackgroundImage => {
             decor::parse_images(items, s, e, false, &grid_len_check, &color_check).is_some()
         }
-        P::BackgroundPosition | P::BackgroundSize | P::BackgroundRepeat => {
+        P::BackgroundPosition
+        | P::BackgroundSize
+        | P::BackgroundRepeat
+        | P::BackgroundOrigin
+        | P::BackgroundClip => {
             decor::parse_bg_longhand(bg_longhand(p), items, s, e, &grid_len_check).is_some()
         }
         P::BoxShadow => decor::parse_shadows(
@@ -664,6 +706,7 @@ fn longhand_component(
         P::LetterSpacing => {
             kw_in(it, &[Kw::Normal]).or_else(|| length(data, items, k, false, false))
         }
+        P::TextWrapStyle => kw_in(it, TEXT_WRAP_STYLE),
         P::WordBreak => kw_in(it, WORD_BREAK),
         P::OverflowWrap => kw_in(it, OVERFLOW_WRAP),
         P::LineBreak => kw_in(it, LINE_BREAK),
@@ -703,6 +746,7 @@ fn longhand_component(
         P::CaptionSide => kw_in(it, &[Kw::Top, Kw::Bottom]),
         P::EmptyCells => kw_in(it, &[Kw::Show, Kw::Hide]),
         P::PointerEvents => kw_in(it, &[Kw::Auto, Kw::None]),
+        P::BackfaceVisibility => kw_in(it, &[Kw::Visible, Kw::Hidden]),
         P::JustifyItems => kw_in(it, ALIGN_ITEMS)
             .or_else(|| kw_in(it, &[Kw::Left, Kw::Right, Kw::SelfStart, Kw::SelfEnd])),
         P::JustifySelf => kw_in(it, &[Kw::Auto])
@@ -713,6 +757,7 @@ fn longhand_component(
         | P::BorderSpacing
         | P::AspectRatio
         | P::Cursor
+        | P::ColorScheme
         | P::GridTemplateColumns
         | P::GridTemplateRows
         | P::GridTemplateAreas
@@ -727,6 +772,8 @@ fn longhand_component(
         | P::BackgroundPosition
         | P::BackgroundSize
         | P::BackgroundRepeat
+        | P::BackgroundOrigin
+        | P::BackgroundClip
         | P::BoxShadow
         | P::BorderTopLeftRadius
         | P::BorderTopRightRadius
@@ -736,6 +783,9 @@ fn longhand_component(
         | P::Translate
         | P::Rotate
         | P::Scale
+        | P::TransformOrigin
+        | P::Perspective
+        | P::PerspectiveOrigin
         | P::AnimationName
         | P::AnimationDuration
         | P::AnimationTimingFunction
@@ -747,7 +797,20 @@ fn longhand_component(
         | P::TransitionProperty
         | P::TransitionDuration
         | P::TransitionTimingFunction
-        | P::TransitionDelay => None,
+        | P::TransitionDelay
+        | P::Fill
+        | P::FillOpacity
+        | P::FillRule
+        | P::Stroke
+        | P::StrokeWidth
+        | P::StrokeOpacity
+        | P::StrokeLinecap
+        | P::StrokeLinejoin
+        | P::StrokeMiterlimit
+        | P::Content
+        | P::CounterReset
+        | P::CounterSet
+        | P::CounterIncrement => None,
     }
 }
 
@@ -1112,6 +1175,57 @@ fn aspect_ratio(items: &[Item], s: usize, e: usize) -> Option<Value> {
 }
 
 /// `cursor: [ <url> [<x> <y>]? , ]* <keyword>`: images are skipped, the keyword is kept.
+/// `color-scheme`: `normal | [ light | dark | <custom-ident> ]+ && only?` (CSS Color
+/// Adjustment 1 §2), as an [`Value::Int`] of bits: 1 `light`, 2 `dark`, 4 `only`. Unknown
+/// idents are allowed and ignored; `only` alone is invalid.
+fn color_scheme(items: &[Item], s: usize, e: usize) -> Option<Value> {
+    let c = comps(items, s, e);
+    let mut bits = 0i32;
+    let mut names = 0usize;
+    let mut only_at = None;
+    for (i, &k) in c.iter().enumerate() {
+        let Item::Token(Token::Ident(n)) = &items[k] else {
+            return None;
+        };
+        if n.eq_ignore_ascii_case("normal") {
+            if c.len() != 1 {
+                return None;
+            }
+            return Some(Value::Int(0));
+        }
+        if n.eq_ignore_ascii_case("only") {
+            if only_at.is_some() {
+                return None;
+            }
+            only_at = Some(i);
+            bits |= 4;
+            continue;
+        }
+        if [
+            "initial",
+            "inherit",
+            "unset",
+            "revert",
+            "revert-layer",
+            "default",
+        ]
+        .iter()
+        .any(|w| n.eq_ignore_ascii_case(w))
+        {
+            return None;
+        }
+        names += 1;
+        if n.eq_ignore_ascii_case("light") {
+            bits |= 1;
+        } else if n.eq_ignore_ascii_case("dark") {
+            bits |= 2;
+        }
+    }
+    // `only` must come first or last, next to at least one scheme name.
+    let only_ok = only_at.is_none_or(|i| i == 0 || i + 1 == c.len());
+    (names > 0 && only_ok).then_some(Value::Int(bits))
+}
+
 fn cursor(items: &[Item], s: usize, e: usize) -> Option<Value> {
     let c = comps(items, s, e);
     let (&last, rest) = c.split_last()?;
@@ -1435,12 +1549,15 @@ pub(crate) fn parse_shorthand(
                 P::BackgroundImage,
                 Value::Tokens(data.push_items(items, s, e)),
             ));
-            // The layers carry their own position, size and repeat (parsed with the images);
-            // the longhands are reset so an earlier longhand does not override them.
+            // The layers carry their own position, size, repeat, origin and clip (parsed with
+            // the images); the longhands are reset so an earlier longhand does not override
+            // them.
             for p in [
                 P::BackgroundPosition,
                 P::BackgroundSize,
                 P::BackgroundRepeat,
+                P::BackgroundOrigin,
+                P::BackgroundClip,
             ] {
                 out.push((p, init));
             }
@@ -1624,6 +1741,27 @@ pub(crate) fn parse_shorthand(
             };
             out.push((la, va));
             out.push((lb, vb));
+            true
+        }
+        // `text-wrap: <'text-wrap-mode'> || <'text-wrap-style'>` (CSS Text 4 §6.1). The mode
+        // (`wrap`/`nowrap`) is accepted and not applied: `white-space` decides wrapping here.
+        Sh::TextWrap => {
+            let c = comps(items, s, e);
+            let mut mode = false;
+            let mut style = None;
+            for k in c {
+                match ident_kw(&items[k]) {
+                    Some(Kw::Wrap | Kw::Nowrap) if !mode => mode = true,
+                    Some(kw) if TEXT_WRAP_STYLE.contains(&kw) && style.is_none() => {
+                        style = Some(Value::Kw(kw))
+                    }
+                    _ => return false,
+                }
+            }
+            if !mode && style.is_none() {
+                return false;
+            }
+            out.push((P::TextWrapStyle, style.unwrap_or(init)));
             true
         }
         Sh::ListStyle => {

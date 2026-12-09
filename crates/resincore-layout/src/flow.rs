@@ -629,7 +629,12 @@ impl Engine<'_> {
         let spec = s.width.resolve(cb_w).map(|v| content_from_spec(s, v, pb));
         let w = match spec {
             Some(w) => clamp_width(s, w, Some(cb_w), pb),
-            None if replaced => self.replaced_width(bx, sub(avail, add(pb, e.margin.horizontal()))),
+            // CSS 2.1 §10.4: `min-width` / `max-width` apply to the natural width too; the
+            // height then follows the ratio from the used width (`spec_height`).
+            None if replaced => {
+                let w = self.replaced_width(bx, sub(avail, add(pb, e.margin.horizontal())));
+                clamp_width(st.style(bx), w, Some(cb_w), pb)
+            }
             // `width: fit-content` (CSS Sizing 3 §3.2; min-/max-content are lengths already,
             // `measure::resolve_size_keywords`).
             // A table-internal box outside a table is laid out as a block (no anonymous table
@@ -1079,6 +1084,12 @@ impl Engine<'_> {
             content_h = crate::multicol::finish(self, fi, content_h);
         }
         let f = &self.frames[fi];
+        // The content height of a button's anonymous content box, floats included (it is
+        // an independent formatting context).
+        let button_content = b.button.then(|| {
+            let floats = self.bfcs.get(f.bfc as usize).map_or(0, |c| c.max_bottom);
+            content_h.max(floats).max(0)
+        });
         let pb_v = add(f.padding.vertical(), f.border.vertical());
         if let Some(h) = f.spec_h {
             // `min-height` / `max-height` given as an intrinsic size keyword: in the block
@@ -1113,6 +1124,20 @@ impl Engine<'_> {
         if b.kind == BoxKind::Viewport {
             content_h = self.vh;
         }
+        // HTML §15.5.3: the anonymous button content box is centred in the block direction
+        // when the button is taller than its content. Chrome centres with auto margins, so
+        // content taller than the button stays at the top (safe centring).
+        if let Some(natural) = button_content {
+            let dy = (content_h - natural) / 2;
+            if dy > 0 {
+                let frag = self.frames[fi].frag;
+                crate::table::shift_children(self, frag, dy);
+                let f = &mut self.frames[fi];
+                f.first_baseline = f.first_baseline.map(|v| add(v, dy));
+                f.last_baseline = f.last_baseline.map(|v| add(v, dy));
+            }
+        }
+        let f = &self.frames[fi];
         let frag = f.frag;
         let pb_h = add(f.padding.horizontal(), f.border.horizontal());
         let w = add(f.w, pb_h);
@@ -1181,10 +1206,10 @@ impl Engine<'_> {
             if crate::positioned::layout_out_of_flow(self, fi, ei) {
                 return;
             }
-            let (pw, ph) = self.padding_box(fi);
-            let (w, m) = self.abs_width(a.bx, pw, ei, fi);
+            let (_, _, cw, ch) = self.abs_cb(a.bx, fi);
+            let (w, m) = self.abs_width(a.bx, cw, ei, fi);
             self.frames[fi].waiting = Waiting::Abs { entry: ei };
-            self.push_indep(a.bx, pw, Some(ph), Some((w, m)));
+            self.push_indep(a.bx, cw, Some(ch), Some((w, m)));
             return;
         }
         self.frames[fi].abs_next = i;
@@ -1202,6 +1227,71 @@ impl Engine<'_> {
             add(f.w, f.padding.horizontal()),
             add(f.content_h, f.padding.vertical()),
         )
+    }
+
+    /// The containing block of absolutely positioned box `bx` laid out by frame `fi`:
+    /// (x, y, width, height) relative to the frame's padding box. That is the padding box
+    /// itself, unless the containing block is a positioned inline box inside the frame
+    /// (CSS 2.1 §10.1 item 4): then the box around the padding boxes of its first and last
+    /// fragments.
+    pub(crate) fn abs_cb(&self, bx: u32, fi: usize) -> (i32, i32, i32, i32) {
+        let (pw, ph) = self.padding_box(fi);
+        let inline = self.st.bx(bx).map_or(NONE, |b| b.cb_inline);
+        if inline == NONE {
+            return (0, 0, pw, ph);
+        }
+        match self.inline_cb_rect(inline, fi) {
+            Some(r) => r,
+            None => (0, 0, pw, ph),
+        }
+    }
+
+    /// The containing block formed by inline box `inline` among the fragments of frame `fi`
+    /// (see [`Engine::abs_cb`]).
+    fn inline_cb_rect(&self, inline: u32, fi: usize) -> Option<(i32, i32, i32, i32)> {
+        let f = &self.frames[fi];
+        let root = self.frags.get(f.frag as usize)?;
+        // Pre-order walk of the frame's fragments with their offsets from its border box.
+        let mut stack: Vec<(u32, i32, i32)> = vec![(root.first, 0, 0)];
+        let mut first: Option<(i32, i32, i32, i32)> = None;
+        let mut last: Option<(i32, i32, i32, i32)> = None;
+        let mut steps = 0usize;
+        while let Some((id, ox, oy)) = stack.pop() {
+            steps += 1;
+            if steps > 1_000_000 {
+                break;
+            }
+            let Some(fr) = self.frags.get(id as usize) else {
+                continue;
+            };
+            stack.push((fr.next, ox, oy));
+            let (x, y) = (add(ox, fr.x), add(oy, fr.y));
+            if fr.bx == inline && matches!(fr.kind, IKind::Box { .. }) {
+                // Padding box of this fragment.
+                let r = (
+                    add(x, fr.border.left),
+                    add(y, fr.border.top),
+                    sub(fr.w, fr.border.left + fr.border.right).max(0),
+                    sub(fr.h, fr.border.top + fr.border.bottom).max(0),
+                );
+                if first.is_none() {
+                    first = Some(r);
+                }
+                last = Some(r);
+            }
+            stack.push((fr.first, x, y));
+        }
+        let (a, b) = (first?, last?);
+        let x0 = a.0.min(b.0);
+        let x1 = add(a.0, a.2).max(add(b.0, b.2));
+        let y0 = a.1.min(b.1);
+        let y1 = add(a.1, a.3).max(add(b.1, b.3));
+        Some((
+            sub(x0, f.border.left),
+            sub(y0, f.border.top),
+            sub(x1, x0),
+            sub(y1, y0),
+        ))
     }
 
     /// Static position of abs entry `entry` relative to frame `fi`'s padding box.
@@ -1267,7 +1357,7 @@ impl Engine<'_> {
             (None, l, r) => {
                 let left = match l {
                     Some(v) => v,
-                    None if r.is_none() => self.static_pos(entry, fi).0,
+                    None if r.is_none() => sub(self.static_pos(entry, fi).0, self.abs_cb(bx, fi).0),
                     None => 0,
                 };
                 let avail = sub(sub(sub(sub(cb_w, left), r.unwrap_or(0)), add(ml, mr)), pb);
@@ -1355,15 +1445,17 @@ impl Engine<'_> {
     fn place_abs(&mut self, pi: usize, entry: usize, f: &Frame, fr_h: i32) {
         let st = self.st;
         let s = *st.style(f.bx);
-        let (pw, ph) = self.padding_box(pi);
+        let (cx, cy, pw, ph) = self.abs_cb(f.bx, pi);
         let p = &self.frames[pi];
-        let (bl, bt) = (p.border.left, p.border.top);
+        let (bl, bt) = (add(p.border.left, cx), add(p.border.top, cy));
         let fr_w = add(f.w, add(f.padding.horizontal(), f.border.horizontal()));
         let l = s.inset[3].resolve(pw);
         let r = s.inset[1].resolve(pw);
         let t = s.inset[0].resolve(ph);
         let b = s.inset[2].resolve(ph);
         let (sx, sy) = self.static_pos(entry, pi);
+        // Static positions are relative to the frame's padding box.
+        let (sx, sy) = (sub(sx, cx), sub(sy, cy));
         let x = match (l, r) {
             (Some(l), _) => add(l, f.margin.left),
             (None, Some(r)) => sub(sub(pw, r), add(fr_w, f.margin.right)),

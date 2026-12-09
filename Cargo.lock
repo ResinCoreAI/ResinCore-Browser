@@ -1186,6 +1186,7 @@ dependencies = [
  "resincore-sandbox",
  "resincore-store",
  "resincore-testutil",
+ "resincore-text",
  "resincore-url",
 ]
 
@@ -1369,16 +1370,20 @@ dependencies = [
  "resincore-encoding",
  "resincore-gfx",
  "resincore-html",
+ "resincore-image",
  "resincore-inflate",
  "resincore-ipc",
  "resincore-net",
  "resincore-platform",
  "resincore-render",
  "resincore-sandbox",
+ "resincore-script",
  "resincore-store",
  "resincore-testutil",
+ "resincore-text",
  "resincore-update",
  "resincore-url",
+ "resincore-webapi",
  "winit",
 ]
 

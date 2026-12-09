@@ -23,7 +23,7 @@
 //!   `Block` (`flex`, `grid`, `table-*`) or `InlineBlock` (`inline-flex`, …).
 //! - Text nodes map to their parent element's style ([`Styles::get`] on a text node id).
 //! - Anonymous boxes: use [`ComputedStyle::anonymous_child`].
-//! - `line-height: <number>` is kept as a number ([`LineHeight::Number`], 1/1024 units) and
+//! - `line-height: <number>` is kept as a number ([`LineHeight::Number`], 1/65536 units) and
 //!   resolved per element with [`ComputedStyle::line_height_px`].
 //! - Phase 3 (WP-L0) only adds fields: [`ComputedStyle::display_inside`] carries what
 //!   `display` drops (`flex`, `table`, the internal table types, `flow-root`, `contents`),
@@ -48,17 +48,19 @@ mod calc;
 mod cascade;
 pub mod color;
 mod computed;
+pub mod content;
 pub mod decor;
 pub mod fontface;
 pub mod grid;
 mod media;
-pub use media::media_matches;
+pub use media::{ColorScheme, MediaPrefs, media_matches};
 mod presentational;
 mod props;
 mod query;
 mod selector;
 mod sheet;
 mod stylesheet;
+mod svgpaint;
 pub mod syntax;
 pub mod transform;
 mod values;
@@ -70,14 +72,15 @@ mod ua_drift;
 pub use cascade::{StyleEngine, StyleId, StyleOptions, Styles, Viewport};
 pub use computed::{
     AlignContent, AlignItems, AspectRatio, BorderCollapse, BorderStyle, BoxSizing, CaptionSide,
-    Clear, ColumnFill, ComputedStyle, Cursor, Display, DisplayInside, EmptyCells, FlexBasis,
-    FlexDirection, FlexWrap, Float, FontFamily, FontStyle, JustifyContent, LineBreak, LineHeight,
-    ListStyleType, MAX_COLUMN_COUNT, MAX_FLEX_FACTOR, MEDIUM_BORDER, MEDIUM_FONT_SIZE,
+    Clear, ColorSchemes, ColumnFill, ComputedStyle, Cursor, Display, DisplayInside, EmptyCells,
+    FlexBasis, FlexDirection, FlexWrap, Float, FontFamily, FontStyle, JustifyContent, LineBreak,
+    LineHeight, ListStyleType, MAX_COLUMN_COUNT, MAX_FLEX_FACTOR, MEDIUM_BORDER, MEDIUM_FONT_SIZE,
     NUMBER_SCALE, Overflow, OverflowWrap, PointerEvents, Position, Sides, SizeKeyword,
-    SizeKeywords, TableLayout, TextAlign, TextDecorationLine, TextTransform, VerticalAlign,
-    Visibility, WhiteSpace, WordBreak,
+    SizeKeywords, TableLayout, TextAlign, TextDecorationLine, TextTransform, TextWrapStyle,
+    VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
 pub use query::{MAX_QUERY_BYTES, SelectorQuery};
+pub use svgpaint::{FillRule, StrokeLinecap, StrokeLinejoin, SvgPaint, SvgStyle};
 
 /// The names of the CSS properties the style engine knows (longhands and shorthands), for
 /// the CSSOM property attributes of `CSSStyleDeclaration`.

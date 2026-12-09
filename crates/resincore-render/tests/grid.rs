@@ -160,3 +160,31 @@ fn multi_column_through_the_pipeline() {
     assert_eq!(bbox(&p, "f"), (240, 20, 100, 20));
     assert_eq!(bbox(&p, "after").1, 40);
 }
+
+#[test]
+fn auto_rows_stretch_into_min_height() {
+    // §11.8: with `height: auto`, a definite `min-height` is the space `auto` rows stretch
+    // into, so `align-items: center` centres the items in it (a `display: grid` button with
+    // `min-height`, as on tab bars). Content box 60 - 2 * 5 padding = 50 px.
+    let p = page(
+        "<body style='margin:0'>\
+         <button id=g style='display:grid;align-items:center;min-height:60px;padding:5px;\
+         border:0;box-sizing:border-box;width:200px'><span id=a style='display:block;height:20px'></span></button>\
+         <div id=two style='display:grid;min-height:100px'><div id=b style='height:10px'></div>\
+         <div id=c style='height:30px'></div></div>\
+         <div id=keep style='display:grid;align-content:start;min-height:100px'>\
+         <div id=d style='height:10px'></div></div>",
+    );
+    assert_eq!(bbox(&p, "g").3, 60);
+    // Row 50 px: the 20 px item 15 px below the content-box top.
+    assert_eq!(bbox(&p, "a").1, 5 + 15);
+    // Two auto rows share the 60 px left: 10 + 30 and 30 + 30, items stretched.
+    let two = bbox(&p, "two").1;
+    assert_eq!(bbox(&p, "two").3, 100);
+    assert_eq!(bbox(&p, "b").1 - two, 0);
+    assert_eq!(bbox(&p, "c").1 - two, 40);
+    // `align-content: start` does not stretch the rows.
+    let keep = bbox(&p, "keep").1;
+    assert_eq!(bbox(&p, "d").1 - keep, 0);
+    assert_eq!(bbox(&p, "d").3, 10);
+}

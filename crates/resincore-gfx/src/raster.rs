@@ -229,6 +229,7 @@ impl Rasterizer {
                 | Item::PushScroll { .. }
                 | Item::PopScroll
                 | Item::PushStackingContext { .. }
+                | Item::PushTransform { .. }
                 | Item::PopStackingContext => {}
             }
         }
@@ -389,6 +390,8 @@ struct Layer {
     x: i32,
     y: i32,
     opacity: u8,
+    /// A 3D-transform layer: the homography (frame px) it is warped by when it closes.
+    warp: Option<Box<[f64; 9]>>,
 }
 
 /// What a push saved.
@@ -483,6 +486,7 @@ impl Groups {
             }
             Item::PopClip | Item::PopScroll => self.pop_clip(),
             Item::PushStackingContext { opacity } => self.push_group(*opacity),
+            Item::PushTransform { warp } => self.push_transform(warp),
             Item::PopStackingContext => {
                 if self.ignored > 0 {
                     self.ignored -= 1;
@@ -536,12 +540,91 @@ impl Groups {
                 x: c.x0,
                 y: c.y0,
                 opacity,
+                warp: None,
             });
         }
         self.stack.push(Entry::Group {
             clip: saved,
             layer: opened,
         });
+    }
+
+    /// Opens a 3D-transform group: its content goes into a layer over the part of
+    /// `warp.bounds` that lands inside the clip, warped onto the layer below when it closes.
+    /// Without room for the layer the content is drawn flat; with a singular matrix or
+    /// nothing in the clip it is not drawn.
+    fn push_transform(&mut self, warp: &resincore_paint::Warp) {
+        if self.ignored > 0 || self.group_levels >= MAX_CLIP_DEPTH {
+            self.ignored += 1;
+            return;
+        }
+        let saved = self.clip;
+        self.group_levels += 1;
+        // Items inside are moved by the scroll offset: so is the warp.
+        let px = |v: i64| v as f64 / 64.0;
+        let m = crate::warp::conjugate(&warp.matrix, px(self.scroll.0), px(self.scroll.1));
+        let c = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        let b = &warp.bounds;
+        let bounds = IRect {
+            x0: c((i64::from(b.x) + self.scroll.0).div_euclid(64)),
+            y0: c((i64::from(b.y) + self.scroll.1).div_euclid(64)),
+            x1: c((b.right() + self.scroll.0 + 63).div_euclid(64)),
+            y1: c((b.bottom() + self.scroll.1 + 63).div_euclid(64)),
+        };
+        let area = crate::warp::invert(&m).map(|inv| {
+            let src = match crate::warp::inverse_box(&m, &inv, &saved) {
+                Some(r) => bounds.intersect(&r),
+                None => bounds,
+            };
+            let shown = crate::warp::forward_box(&m, &src).intersect(&saved);
+            (src, shown)
+        });
+        let visible = area.filter(|(s, d)| !s.is_empty() && !d.is_empty() && warp.opacity > 0);
+        let Some((src, _)) = visible else {
+            // Nothing of it shows.
+            self.stack.push(Entry::Group {
+                clip: saved,
+                layer: false,
+            });
+            self.clip = IRect::default();
+            return;
+        };
+        let (w, h) = (
+            i64::from(src.x1) - i64::from(src.x0),
+            i64::from(src.y1) - i64::from(src.y0),
+        );
+        let bytes = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+        let fits = self.layers.len() < MAX_LAYERS
+            && self.bytes.saturating_add(bytes) <= MAX_LAYER_BYTES
+            && w <= i64::from(crate::canvas::MAX_CANVAS_SIDE)
+            && h <= i64::from(crate::canvas::MAX_CANVAS_SIDE);
+        let canvas = if fits {
+            Canvas::new(w as u32, h as u32).ok()
+        } else {
+            None
+        };
+        let Some(canvas) = canvas else {
+            // No room for a layer: the content is drawn flat.
+            self.stack.push(Entry::Group {
+                clip: saved,
+                layer: false,
+            });
+            return;
+        };
+        self.bytes += bytes;
+        self.layers.push(Layer {
+            canvas,
+            x: src.x0,
+            y: src.y0,
+            opacity: warp.opacity,
+            warp: Some(Box::new(m)),
+        });
+        self.stack.push(Entry::Group {
+            clip: saved,
+            layer: true,
+        });
+        // Inside, the frame is the flat content's: only the layer's area is drawn.
+        self.clip = src;
     }
 
     /// Pops the innermost entry (composing its layer onto the one below); false when none is
@@ -562,12 +645,15 @@ impl Groups {
                 if layer {
                     if let Some(l) = self.layers.pop() {
                         self.bytes = self.bytes.saturating_sub(l.canvas.pixels.len() * 4);
-                        match self.layers.last_mut() {
-                            Some(parent) => {
-                                let (px, py) = (parent.x, parent.y);
-                                compose(&mut parent.canvas, px, py, &l);
-                            }
-                            None => compose(target, 0, 0, &l),
+                        let (dst, px, py) = match self.layers.last_mut() {
+                            Some(parent) => (&mut parent.canvas, parent.x, parent.y),
+                            None => (&mut *target, 0, 0),
+                        };
+                        match &l.warp {
+                            Some(m) => crate::warp::compose(
+                                dst, px, py, &l.canvas, l.x, l.y, m, l.opacity, clip,
+                            ),
+                            None => compose(dst, px, py, &l),
                         }
                     }
                 }

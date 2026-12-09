@@ -11,6 +11,7 @@ pub(crate) mod date;
 pub(crate) mod error;
 pub(crate) mod function;
 pub(crate) mod global;
+pub(crate) mod intl;
 pub(crate) mod iterator;
 pub(crate) mod json;
 pub(crate) mod math;
@@ -23,6 +24,7 @@ pub(crate) mod regexp;
 pub(crate) mod string;
 pub(crate) mod symbol;
 pub(crate) mod typed;
+pub(crate) mod tz;
 pub(crate) mod weakref;
 
 use super::heap::{PropKey, WC};

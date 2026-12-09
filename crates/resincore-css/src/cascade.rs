@@ -55,6 +55,13 @@ impl StyleId {
     }
 }
 
+/// A generated `::before`/`::after` box: its style and its resolved `content` text.
+type PseudoBox = (StyleId, Arc<str>);
+
+/// Key of the pseudo-element style-sharing cache: (element style, address of its custom
+/// properties, matched rules as (sheet, rule)).
+type PseudoShareKey = (u32, usize, Box<[(u16, u32)]>);
+
 /// Computed styles of a document: node → [`StyleId`] → interned [`ComputedStyle`].
 #[derive(Clone, Debug, Default)]
 pub struct Styles {
@@ -65,9 +72,21 @@ pub struct Styles {
     /// Elements with `animation-*`/`transition-*` values, in document order, with the
     /// computed keyframes of their animations (css-animations design §2).
     motion: Vec<(NodeId, Option<crate::anim::ElementKeyframes>)>,
+    /// Computed with [`StyleOptions::presentational_hints`] on.
+    hints: bool,
+    /// Generated `::before` (`[0]`) and `::after` (`[1]`) boxes per element: style and
+    /// resolved `content` text.
+    pseudo: HashMap<NodeId, [Option<PseudoBox>; 2]>,
 }
 
 impl Styles {
+    /// The styles were computed with [`StyleOptions::presentational_hints`] on: the `width`
+    /// and `height` attributes of replaced elements are already in their computed `width`,
+    /// `height` and `aspect-ratio` (and an author `height: auto` has overridden them).
+    pub fn presentational_hints(&self) -> bool {
+        self.hints
+    }
+
     /// The computed style of an element, or of a text node (its parent element's style).
     pub fn get(&self, node: NodeId) -> Option<&ComputedStyle> {
         self.style(self.style_id(node)?)
@@ -81,7 +100,7 @@ impl Styles {
     /// The style id of an element or text node.
     pub fn style_id(&self, node: NodeId) -> Option<StyleId> {
         let &(gen_, s) = self.nodes.get(node.index() as usize)?;
-        (s != 0 && gen_ == node.generation().get()).then_some(StyleId(s - 1))
+        (s != 0 && gen_ == node.generation().get()).then(|| StyleId(s - 1))
     }
 
     /// The computed style of a group.
@@ -120,6 +139,20 @@ impl Styles {
     /// document order, with the computed keyframes of each `animation-name` entry.
     pub fn motion_nodes(&self) -> &[(NodeId, Option<crate::anim::ElementKeyframes>)] {
         &self.motion
+    }
+
+    /// The `::before` (`after == false`) or `::after` pseudo-element of element `node`, when
+    /// it generates a box (its `content` is not `normal`/`none` and its `display` is not
+    /// `none`): its style and its `content` resolved to text (counters, `attr()` and quotes
+    /// substituted).
+    pub fn pseudo(&self, node: NodeId, after: bool) -> Option<(StyleId, &str)> {
+        let p = self.pseudo.get(&node)?[after as usize].as_ref()?;
+        Some((p.0, &*p.1))
+    }
+
+    /// Number of elements with a generated `::before` or `::after` box.
+    pub fn pseudo_count(&self) -> usize {
+        self.pseudo.len()
     }
 
     /// Add a style group (animated styles; not interned).
@@ -162,8 +195,9 @@ pub struct StyleEngine {
     controls_index: RuleIndex,
     sheets: Vec<Stylesheet>,
     options: StyleOptions,
-    /// `prefers-reduced-motion: reduce` (css-animations design §4).
-    reduced_motion: bool,
+    /// The user's preferences for `@media` (`prefers-reduced-motion`, css-animations
+    /// design §4; `prefers-color-scheme`).
+    prefs: crate::media::MediaPrefs,
 }
 
 /// A matched rule (or the `style=""` block) during the cascade.
@@ -188,6 +222,8 @@ struct Ctx<'a> {
     parent: &'a ComputedStyle,
     root_font: i32,
     viewport: Viewport,
+    /// The user's colour scheme (for the root's default text colour).
+    scheme: crate::media::ColorScheme,
 }
 
 impl StyleEngine {
@@ -205,7 +241,7 @@ impl StyleEngine {
             controls_index: RuleIndex::build(&crate::generated::UA_CONTROLS_SHEET.view()),
             sheets: Vec::new(),
             options: StyleOptions::default(),
-            reduced_motion: false,
+            prefs: crate::media::MediaPrefs::default(),
         }
     }
 
@@ -235,12 +271,29 @@ impl StyleEngine {
     /// Set the user's motion preference: `true` makes `@media (prefers-reduced-motion:
     /// reduce)` match (re-run [`StyleEngine::style_document`] afterwards).
     pub fn set_reduced_motion(&mut self, reduce: bool) {
-        self.reduced_motion = reduce;
+        self.prefs.reduced_motion = reduce;
     }
 
     /// The motion preference ([`StyleEngine::set_reduced_motion`]).
     pub fn reduced_motion(&self) -> bool {
-        self.reduced_motion
+        self.prefs.reduced_motion
+    }
+
+    /// Set the user's colour scheme: `@media (prefers-color-scheme: …)` matches it, and a
+    /// root element whose `color-scheme` allows it is drawn in it (re-run
+    /// [`StyleEngine::style_document`] afterwards).
+    pub fn set_color_scheme(&mut self, scheme: crate::media::ColorScheme) {
+        self.prefs.color_scheme = scheme;
+    }
+
+    /// The colour scheme preference ([`StyleEngine::set_color_scheme`]).
+    pub fn color_scheme(&self) -> crate::media::ColorScheme {
+        self.prefs.color_scheme
+    }
+
+    /// All the user preferences media queries see.
+    pub fn media_prefs(&self) -> crate::media::MediaPrefs {
+        self.prefs
     }
 
     /// The current viewport.
@@ -289,16 +342,38 @@ impl StyleEngine {
         doc: &Document,
         state: Option<&ElementState>,
     ) -> Styles {
+        let hints = self.options.presentational_hints;
         let mut pass = Pass::new(self, doc, state);
-        let mut styles = Styles::default();
-        // Stack of (node, parent style, parent custom properties).
+        let mut styles = Styles {
+            hints,
+            ..Styles::default()
+        };
+        // Stack of walk items (node, parent style, parent custom properties, depth, ...).
         let initial = Arc::new(ComputedStyle::initial());
         let empty_env = Arc::new(CustomEnv::default());
-        let mut stack: Vec<(NodeRef<'_>, Option<u32>, Arc<CustomEnv>)> = Vec::new();
+        let mut stack: Vec<WalkItem<'_>> = Vec::new();
         if let Some(root) = doc.get(doc.root()) {
-            push_children(&mut stack, root, None, &empty_env);
+            push_children(&mut stack, root, None, &empty_env, 0, false);
         }
-        while let Some((node, parent, env)) = stack.pop() {
+        let mut counters = crate::content::Counters::default();
+        while let Some(item) = stack.pop() {
+            let WalkItem {
+                node,
+                parent,
+                env,
+                depth,
+                hidden,
+                after,
+            } = item;
+            if let Some(after_id) = after {
+                // The `::after` of `node` (its last child): every descendant is styled.
+                counters.enter(depth);
+                if let Some(text) = pass.pseudo_text(&mut counters, node, after_id, depth) {
+                    styles.pseudo.entry(node.id()).or_default()[1] =
+                        Some((StyleId(after_id), text));
+                }
+                continue;
+            }
             match node.kind() {
                 NodeKind::Element => {
                     let parent_style = match parent {
@@ -315,6 +390,39 @@ impl StyleEngine {
                     let (id, child_env, keyframes) =
                         pass.style_element(node, parent, &parent_style, &env, is_root);
                     styles.set(node.id(), StyleId(id));
+                    // Counters and generated content (CSS Lists 3 §4, CSS Generated Content 3
+                    // §2): an element that is not rendered changes no counter.
+                    let style = pass.groups.get(id as usize).cloned();
+                    let hidden =
+                        hidden || style.as_ref().is_none_or(|g| g.display == Display::None);
+                    counters.enter(depth);
+                    if !hidden {
+                        if let Some(ops) = style.as_ref().and_then(|g| g.counters.clone()) {
+                            counters.apply(&ops, depth);
+                        }
+                    }
+                    let (before, after_style) = if hidden {
+                        (None, None)
+                    } else {
+                        pass.style_pseudos(id, &child_env)
+                    };
+                    if let Some(b) = before {
+                        counters.enter(depth + 1);
+                        if let Some(text) = pass.pseudo_text(&mut counters, node, b, depth + 1) {
+                            styles.pseudo.entry(node.id()).or_default()[0] =
+                                Some((StyleId(b), text));
+                        }
+                    }
+                    if let Some(a) = after_style {
+                        stack.push(WalkItem {
+                            node,
+                            parent: Some(id),
+                            env: child_env.clone(),
+                            depth: depth + 1,
+                            hidden,
+                            after: Some(a),
+                        });
+                    }
                     styles.elements += 1;
                     if pass
                         .groups
@@ -323,7 +431,7 @@ impl StyleEngine {
                     {
                         styles.motion.push((node.id(), keyframes));
                     }
-                    push_children(&mut stack, node, Some(id), &child_env);
+                    push_children(&mut stack, node, Some(id), &child_env, depth + 1, hidden);
                 }
                 NodeKind::Text => {
                     if let Some(p) = parent {
@@ -331,7 +439,7 @@ impl StyleEngine {
                     }
                 }
                 NodeKind::DocumentFragment | NodeKind::Document => {
-                    push_children(&mut stack, node, parent, &env);
+                    push_children(&mut stack, node, parent, &env, depth, hidden);
                 }
                 NodeKind::Comment | NodeKind::DocumentType => {}
             }
@@ -341,16 +449,40 @@ impl StyleEngine {
     }
 }
 
+/// One item of the style engine's document walk.
+struct WalkItem<'d> {
+    node: NodeRef<'d>,
+    /// Style group of the parent element.
+    parent: Option<u32>,
+    /// Custom properties of the parent element.
+    env: Arc<CustomEnv>,
+    /// Number of element ancestors (counter scopes).
+    depth: u32,
+    /// Inside an element with `display: none` (changes no counter, generates nothing).
+    hidden: bool,
+    /// `Some(style)`: the `::after` of `node` with that style, after its descendants.
+    after: Option<u32>,
+}
+
 fn push_children<'d>(
-    stack: &mut Vec<(NodeRef<'d>, Option<u32>, Arc<CustomEnv>)>,
+    stack: &mut Vec<WalkItem<'d>>,
     node: NodeRef<'d>,
     parent: Option<u32>,
     env: &Arc<CustomEnv>,
+    depth: u32,
+    hidden: bool,
 ) {
     // Reverse order so that children are styled in document order.
     let mut c = node.last_child();
     while let Some(n) = c {
-        stack.push((n, parent, env.clone()));
+        stack.push(WalkItem {
+            node: n,
+            parent,
+            env: env.clone(),
+            depth,
+            hidden,
+            after: None,
+        });
         c = n.prev_sibling();
     }
 }
@@ -383,6 +515,13 @@ struct Pass<'e, 'd> {
     scratch: SheetData,
     root_font: i32,
     matched: Vec<Matched>,
+    /// Rules matched by the `::before` (`[0]`) and `::after` (`[1]`) of the element styled
+    /// last.
+    matched_pseudo: [Vec<Matched>; 2],
+    /// Style-sharing cache of pseudo-elements: (element style, its custom properties,
+    /// matched rules) → style. The value keeps the custom properties alive (their address
+    /// is part of the key).
+    pseudo_share: HashMap<PseudoShareKey, (u32, Arc<CustomEnv>)>,
 }
 
 impl<'e, 'd> Pass<'e, 'd> {
@@ -391,12 +530,12 @@ impl<'e, 'd> Pass<'e, 'd> {
         let h = engine.viewport.height as f64 / PX as f64;
         let mut media_ok = vec![Vec::new()];
         for s in &engine.sheets {
-            let rm = engine.reduced_motion;
+            let prefs = engine.prefs;
             media_ok.push(
                 s.data
                     .media
                     .iter()
-                    .map(|m| m.matches_with(w, h, rm))
+                    .map(|m| m.matches_with(w, h, prefs))
                     .collect(),
             );
         }
@@ -412,6 +551,8 @@ impl<'e, 'd> Pass<'e, 'd> {
             scratch: SheetData::default(),
             root_font: MEDIUM_FONT_SIZE,
             matched: Vec::new(),
+            matched_pseudo: [Vec::new(), Vec::new()],
+            pseudo_share: HashMap::new(),
         }
     }
 
@@ -471,13 +612,25 @@ impl<'e, 'd> Pass<'e, 'd> {
                 if !rule.media.range().is_empty() && !self.rule_media_ok(sheet, &view, rule.media) {
                     continue;
                 }
-                if self.matcher.matches(&view, sel, el) {
-                    self.matched.push(Matched {
-                        origin,
-                        specificity: sel.specificity,
-                        sheet,
-                        rule: e.rule,
-                    });
+                let m = Matched {
+                    origin,
+                    specificity: sel.specificity,
+                    sheet,
+                    rule: e.rule,
+                };
+                match crate::selector::selector_pseudo(&view, sel) {
+                    0 => {
+                        if self.matcher.matches(&view, sel, el) {
+                            self.matched.push(m);
+                        }
+                    }
+                    p => {
+                        if self.matcher.matches_pseudo(&view, sel, el, p) {
+                            if let Some(list) = self.matched_pseudo.get_mut(p as usize - 1) {
+                                list.push(m);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -492,6 +645,8 @@ impl<'e, 'd> Pass<'e, 'd> {
         is_root: bool,
     ) -> (u32, Arc<CustomEnv>, Keyframes) {
         self.matched.clear();
+        self.matched_pseudo[0].clear();
+        self.matched_pseudo[1].clear();
         self.collect(0, 0, el);
         if self.engine.options.form_controls {
             self.collect(CONTROLS, 0, el);
@@ -516,6 +671,9 @@ impl<'e, 'd> Pass<'e, 'd> {
         self.hints.clear();
         let hints_range = if self.engine.options.presentational_hints {
             presentational::collect(el, &mut self.hints)
+        } else if el.namespace() == Namespace::Svg {
+            // SVG presentation attributes are not optional hints.
+            presentational::svg_presentation(el, &mut self.hints)
         } else {
             R32::EMPTY
         };
@@ -658,6 +816,7 @@ impl<'e, 'd> Pass<'e, 'd> {
             parent,
             root_font: self.root_font,
             viewport: engine.viewport,
+            scheme: engine.prefs.color_scheme,
         };
         let s = compute_values(
             &cascaded,
@@ -721,6 +880,160 @@ impl<'e, 'd> Pass<'e, 'd> {
         (id, env, keyframes)
     }
 
+    /// The styles of the `::before` and `::after` of the element styled last (style group
+    /// `el_id`, custom properties `env`), when rules for them matched and they generate a box
+    /// (`content` other than `normal`/`none`, `display` other than `none`).
+    fn style_pseudos(&mut self, el_id: u32, env: &Arc<CustomEnv>) -> (Option<u32>, Option<u32>) {
+        let before = self.style_pseudo(0, el_id, env);
+        let after = self.style_pseudo(1, el_id, env);
+        (before, after)
+    }
+
+    fn style_pseudo(
+        &mut self,
+        which: usize,
+        el_id: u32,
+        parent_env: &Arc<CustomEnv>,
+    ) -> Option<u32> {
+        let mut matched = std::mem::take(&mut self.matched_pseudo[which]);
+        if matched.is_empty() {
+            return None;
+        }
+        // Cascade order: origin, specificity, sheet, rule; a rule counts once.
+        matched.sort();
+        matched.dedup_by(|a, b| a.sheet == b.sheet && a.rule == b.rule);
+        let key = (
+            el_id,
+            Arc::as_ptr(parent_env) as usize,
+            matched
+                .iter()
+                .map(|m| (m.sheet, m.rule))
+                .collect::<Box<[(u16, u32)]>>(),
+        );
+        let id = match self.pseudo_share.get(&key) {
+            Some((id, _)) => *id,
+            None => {
+                let parent = self.groups.get(el_id as usize)?.clone();
+                let s = self.cascade_pseudo(&matched, &parent, parent_env);
+                let id = match self.intern.get(&s) {
+                    Some(&id) => id,
+                    None => {
+                        let id = self.groups.len() as u32;
+                        let a = Arc::new(s);
+                        self.groups.push(a.clone());
+                        self.intern.insert(a, id);
+                        id
+                    }
+                };
+                self.pseudo_share.insert(key, (id, parent_env.clone()));
+                id
+            }
+        };
+        self.matched_pseudo[which] = matched;
+        let g = self.groups.get(id as usize)?;
+        (g.content.is_some() && g.display != Display::None).then_some(id)
+    }
+
+    /// The cascade and computed values of a pseudo-element whose rules are `matched` (in
+    /// cascade order) and whose originating element has style `parent`.
+    fn cascade_pseudo(
+        &mut self,
+        matched: &[Matched],
+        parent: &Arc<ComputedStyle>,
+        parent_env: &Arc<CustomEnv>,
+    ) -> ComputedStyle {
+        let engine = self.engine;
+        let mut cascaded: [Option<(Value, u16)>; PROP_COUNT] = [None; PROP_COUNT];
+        let mut custom: Vec<(R32, u16, Value)> = Vec::new();
+        let mut apply = |d: &Decl, src: u16| match d.target {
+            Target::Prop(p) => cascaded[p as usize] = Some((d.value, src)),
+            Target::Custom(name) => custom.push((name, src, d.value)),
+        };
+        let decls_of = |m: &Matched| -> &[Decl] {
+            let v = engine.view(m.sheet);
+            match v.rules.get(m.rule as usize) {
+                Some(r) => v.decls(r.decls),
+                None => &[],
+            }
+        };
+        for m in matched {
+            for d in decls_of(m).iter().filter(|d| !d.important) {
+                apply(d, m.sheet);
+            }
+        }
+        for m in matched.iter().filter(|m| m.origin == 1) {
+            for d in decls_of(m).iter().filter(|d| d.important) {
+                apply(d, m.sheet);
+            }
+        }
+        for m in matched.iter().filter(|m| m.origin == 0) {
+            for d in decls_of(m).iter().filter(|d| d.important) {
+                apply(d, m.sheet);
+            }
+        }
+        let env = if custom.is_empty() {
+            parent_env.clone()
+        } else {
+            let mut last: HashMap<&str, usize> = HashMap::new();
+            let mut declared: Vec<(&str, CustomDecl<'_>)> = Vec::new();
+            for (name, src, v) in &custom {
+                let view = engine.view(*src);
+                let n = view.str(*name);
+                let d = match v {
+                    Value::Tokens(r) => CustomDecl::Tokens(view.tokens(*r)),
+                    Value::Wide(Wide::Initial) => CustomDecl::Initial,
+                    _ => CustomDecl::Inherit,
+                };
+                match last.get(n) {
+                    Some(&i) => declared[i] = (n, d),
+                    None => {
+                        last.insert(n, declared.len());
+                        declared.push((n, d));
+                    }
+                }
+            }
+            compute_env(parent_env, &declared, &engine.limits)
+        };
+        let ctx = Ctx {
+            parent,
+            root_font: self.root_font,
+            viewport: engine.viewport,
+            scheme: engine.prefs.color_scheme,
+        };
+        let view_of = |s: u16| -> SheetView<'_> { engine.view(s) };
+        compute_values(
+            &cascaded,
+            &view_of,
+            &mut self.scratch,
+            &env,
+            &engine.limits,
+            &ctx,
+            false,
+        )
+    }
+
+    /// Apply the counter properties of pseudo-element style `id` (at `depth`) and resolve its
+    /// `content` for originating element `el`.
+    fn pseudo_text(
+        &self,
+        counters: &mut crate::content::Counters,
+        el: NodeRef<'d>,
+        id: u32,
+        depth: u32,
+    ) -> Option<Arc<str>> {
+        let g = self.groups.get(id as usize)?;
+        let list = g.content.as_deref()?;
+        if let Some(ops) = g.counters.as_deref() {
+            counters.apply(ops, depth);
+        }
+        let attr = |name: &str| -> Option<String> {
+            el.attrs()
+                .find(|a| a.ns == Namespace::None && a.name_str.eq_ignore_ascii_case(name))
+                .map(|a| a.value.to_string())
+        };
+        Some(Arc::from(counters.resolve(list, &attr)))
+    }
+
     /// The `@keyframes` rule named `name` that applies: the last one in the last sheet whose
     /// `@media` conditions match. Returns (sheet number, rule index).
     fn find_keyframes(&self, name: &str) -> Option<(u16, usize)> {
@@ -753,9 +1066,17 @@ fn compute_values<'v>(
     let parent = ctx.parent;
     let mut s = ComputedStyle::initial_with_family(parent.font_family.clone());
     s.inherit_from(parent);
-    let order = [PropId::FontSize, PropId::Color];
+    let order = [PropId::FontSize, PropId::ColorScheme, PropId::Color];
     let rest = ALL_PROPS.iter().copied().filter(|p| !order.contains(p));
     for p in order.into_iter().chain(rest) {
+        if p == PropId::Color
+            && is_root
+            && s.color_scheme.used(ctx.scheme) == crate::media::ColorScheme::Dark
+        {
+            // The initial `color` is `CanvasText`, light on a dark canvas (CSS Color
+            // Adjustment 1 §2.2): the root inherits it unless `color` is given.
+            s.color = Rgba::WHITE;
+        }
         if p == PropId::BorderTopColor {
             // `color` is computed by now; the initial border color is `currentcolor`.
             s.border_color = Sides::all(s.color);
@@ -1130,6 +1451,7 @@ pub(crate) fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId)
         P::TextDecorationLine => dst.text_decoration_line = src.text_decoration_line,
         P::WhiteSpace => dst.white_space = src.white_space,
         P::TextTransform => dst.text_transform = src.text_transform,
+        P::TextWrapStyle => dst.text_wrap_style = src.text_wrap_style,
         P::LetterSpacing => dst.letter_spacing = src.letter_spacing,
         P::WordBreak => dst.word_break = src.word_break,
         P::OverflowWrap => dst.overflow_wrap = src.overflow_wrap,
@@ -1160,6 +1482,7 @@ pub(crate) fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId)
         P::ColumnCount => dst.column_count = src.column_count,
         P::ColumnWidth => dst.column_width = src.column_width,
         P::ColumnFill => dst.column_fill = src.column_fill,
+        P::ColorScheme => dst.color_scheme = src.color_scheme,
         P::CaptionSide => dst.caption_side = src.caption_side,
         P::EmptyCells => dst.empty_cells = src.empty_cells,
         P::AspectRatio => dst.aspect_ratio = src.aspect_ratio,
@@ -1178,21 +1501,38 @@ pub(crate) fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId)
         P::JustifyItems => dst.justify_items = src.justify_items,
         P::JustifySelf => dst.justify_self = src.justify_self,
         P::BackgroundImage => dst.background_image = src.background_image.clone(),
-        // Kept inside the `url()` layers of `background-image`: copied layer by layer.
-        P::BackgroundPosition | P::BackgroundSize | P::BackgroundRepeat => {
-            let geometry = crate::decor::url_layer_geometry(&src.background_image);
+        // Kept inside the layers of `background-image`: copied layer by layer.
+        P::BackgroundPosition
+        | P::BackgroundSize
+        | P::BackgroundRepeat
+        | P::BackgroundOrigin
+        | P::BackgroundClip => {
+            let geometry = crate::decor::layer_places(&src.background_image);
             let which = crate::props::bg_longhand(p);
             if let Some(layers) =
                 crate::decor::apply_bg_longhand(&dst.background_image, which, &geometry)
             {
                 dst.background_image = layers;
             }
+            // Like the layers, a source without layers or clip (the initial value, which the
+            // `background` shorthand resets the longhand to) keeps the clip the shorthand set.
+            if p == P::BackgroundClip
+                && (!src.background_image.is_empty()
+                    || src.background_clip != crate::decor::BgBox::Border)
+            {
+                dst.background_clip = src.background_clip;
+            }
         }
         P::BoxShadow => dst.box_shadow = src.box_shadow.clone(),
-        P::Transform => dst.transforms[0] = src.transforms[0],
-        P::Translate => dst.transforms[1] = src.transforms[1],
-        P::Rotate => dst.transforms[2] = src.transforms[2],
-        P::Scale => dst.transforms[3] = src.transforms[3],
+        P::Transform | P::Translate | P::Rotate | P::Scale => {
+            let i = transform_slot(p);
+            dst.transforms[i] = src.transforms[i];
+            dst.transforms_3d[i] = src.transforms_3d[i].clone();
+        }
+        P::TransformOrigin => dst.transform_origin = src.transform_origin,
+        P::Perspective => dst.perspective = src.perspective,
+        P::PerspectiveOrigin => dst.perspective_origin = src.perspective_origin,
+        P::BackfaceVisibility => dst.backface_hidden = src.backface_hidden,
         P::BorderTopLeftRadius => dst.border_radius[0] = src.border_radius[0],
         P::BorderTopRightRadius => dst.border_radius[1] = src.border_radius[1],
         P::BorderBottomRightRadius => dst.border_radius[2] = src.border_radius[2],
@@ -1209,10 +1549,42 @@ pub(crate) fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId)
         | P::TransitionDuration
         | P::TransitionTimingFunction
         | P::TransitionDelay => copy_motion(dst, src, p),
+        P::Fill
+        | P::FillOpacity
+        | P::FillRule
+        | P::Stroke
+        | P::StrokeWidth
+        | P::StrokeOpacity
+        | P::StrokeLinecap
+        | P::StrokeLinejoin
+        | P::StrokeMiterlimit => crate::svgpaint::copy(&mut dst.svg, &src.svg, p),
+        P::Content => dst.content = src.content.clone(),
+        P::CounterReset | P::CounterSet | P::CounterIncrement => {
+            use crate::content::CounterOps;
+            let take = |o: &Option<Arc<CounterOps>>| o.as_deref().cloned().unwrap_or_default();
+            let mut ops = take(&dst.counters);
+            let from = take(&src.counters);
+            match p {
+                P::CounterReset => ops.reset = from.reset,
+                P::CounterSet => ops.set = from.set,
+                _ => ops.increment = from.increment,
+            }
+            dst.counters = (!ops.is_empty()).then(|| Arc::new(ops));
+        }
     }
 }
 
 /// Copy one `animation-*`/`transition-*` list (see [`crate::anim::Motion`]).
+/// Index in [`ComputedStyle::transforms`] of `transform`, `translate`, `rotate`, `scale`.
+fn transform_slot(p: PropId) -> usize {
+    match p {
+        PropId::Translate => 1,
+        PropId::Rotate => 2,
+        PropId::Scale => 3,
+        _ => 0,
+    }
+}
+
 fn copy_motion(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId) {
     use PropId as P;
     let from = src.motion.as_deref().cloned().unwrap_or_default();
@@ -1267,11 +1639,21 @@ fn apply_decor(
                 } else {
                     Arc::from(list)
                 };
+                s.background_clip = decor::final_layer_clip(t, 0, t.len());
             }
         }
-        P::BackgroundPosition | P::BackgroundSize | P::BackgroundRepeat => {
+        P::BackgroundPosition
+        | P::BackgroundSize
+        | P::BackgroundRepeat
+        | P::BackgroundOrigin
+        | P::BackgroundClip => {
             let which = crate::props::bg_longhand(p);
             if let Some(values) = decor::parse_bg_longhand(which, t, 0, t.len(), &len) {
+                if which == decor::BgLonghand::Clip {
+                    // The final layer's (a `none` image is a layer too).
+                    let n = s.background_image.len().max(1);
+                    s.background_clip = values[(n - 1) % values.len()].clip;
+                }
                 if let Some(layers) = decor::apply_bg_longhand(&s.background_image, which, &values)
                 {
                     s.background_image = layers;
@@ -1710,6 +2092,16 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
                 };
             }
         }
+        P::TextWrapStyle => {
+            if let Some(k) = kw {
+                s.text_wrap_style = match k {
+                    Kw::Balance => TextWrapStyle::Balance,
+                    Kw::Stable => TextWrapStyle::Stable,
+                    Kw::Pretty => TextWrapStyle::Pretty,
+                    _ => TextWrapStyle::Auto,
+                };
+            }
+        }
         P::LetterSpacing => {
             if kw == Some(Kw::Normal) {
                 s.letter_spacing = 0;
@@ -2002,6 +2394,15 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
             }
             _ => {}
         },
+        P::ColorScheme => {
+            if let Value::Int(bits) = v {
+                s.color_scheme = ColorSchemes {
+                    light: bits & 1 != 0,
+                    dark: bits & 2 != 0,
+                    only: bits & 4 != 0,
+                };
+            }
+        }
         P::ColumnFill => {
             if let Some(k) = kw {
                 s.column_fill = match k {
@@ -2047,25 +2448,69 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
         | P::BackgroundPosition
         | P::BackgroundSize
         | P::BackgroundRepeat
+        | P::BackgroundOrigin
+        | P::BackgroundClip
         | P::BoxShadow
         | P::BorderTopLeftRadius
         | P::BorderTopRightRadius
         | P::BorderBottomRightRadius
         | P::BorderBottomLeftRadius => apply_decor(s, p, v, view, em, ctx),
+        P::Fill
+        | P::FillOpacity
+        | P::FillRule
+        | P::Stroke
+        | P::StrokeWidth
+        | P::StrokeOpacity
+        | P::StrokeLinecap
+        | P::StrokeLinejoin
+        | P::StrokeMiterlimit => {
+            let Value::Tokens(r) = v else { return };
+            let items = view.tokens(r);
+            let len = |items: &[crate::syntax::Item], k: usize| grid_len(items, k, em, ctx);
+            crate::svgpaint::apply(&mut s.svg, p, items, 0, items.len(), &len);
+        }
         P::Transform | P::Translate | P::Rotate | P::Scale => {
             use crate::transform as t;
             let Value::Tokens(r) = v else { return };
             let items = view.tokens(r);
             let n = items.len();
             let len = |items: &[crate::syntax::Item], k: usize| grid_len(items, k, em, ctx);
-            let (i, v) = match p {
-                P::Transform => (0, t::parse_transform(items, 0, n, &len)),
-                P::Translate => (1, t::parse_translate(items, 0, n, &len)),
-                P::Rotate => (2, t::parse_rotate(items, 0, n)),
-                _ => (3, t::parse_scale(items, 0, n)),
+            let v = match p {
+                P::Transform => t::parse_transform_3d(items, 0, n, &len),
+                P::Translate => t::parse_translate_3d(items, 0, n, &len),
+                P::Rotate => t::parse_rotate_3d(items, 0, n),
+                _ => t::parse_scale_3d(items, 0, n),
             };
             if let Some(v) = v {
-                s.transforms[i] = v;
+                let i = transform_slot(p);
+                s.transforms[i] = v.flat;
+                s.transforms_3d[i] = v.ops;
+            }
+        }
+        P::TransformOrigin | P::PerspectiveOrigin => {
+            let Value::Tokens(r) = v else { return };
+            let items = view.tokens(r);
+            let len = |items: &[crate::syntax::Item], k: usize| grid_len(items, k, em, ctx);
+            let z = p == P::TransformOrigin;
+            if let Some(o) = crate::transform::parse_origin(items, 0, items.len(), &len, z) {
+                if z {
+                    s.transform_origin = o;
+                } else {
+                    s.perspective_origin = o;
+                }
+            }
+        }
+        P::Perspective => {
+            let Value::Tokens(r) = v else { return };
+            let items = view.tokens(r);
+            let len = |items: &[crate::syntax::Item], k: usize| grid_len(items, k, em, ctx);
+            if let Some(d) = crate::transform::parse_perspective(items, 0, items.len(), &len) {
+                s.perspective = d;
+            }
+        }
+        P::BackfaceVisibility => {
+            if let Some(k) = kw {
+                s.backface_hidden = k == Kw::Hidden;
             }
         }
         P::JustifyItems => {
@@ -2104,6 +2549,33 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
             if crate::anim::apply_longhand(&mut m, p, items, 0, items.len()) {
                 s.motion = (m != crate::anim::Motion::default()).then(|| Arc::new(m));
             }
+        }
+        P::Content => {
+            let Value::Tokens(r) = v else { return };
+            let items = view.tokens(r);
+            if let Some(c) = crate::content::parse_content(items, 0, items.len()) {
+                s.content = c;
+            }
+        }
+        P::CounterReset | P::CounterSet | P::CounterIncrement => {
+            use crate::content::CounterProp;
+            let Value::Tokens(r) = v else { return };
+            let items = view.tokens(r);
+            let prop = match p {
+                P::CounterReset => CounterProp::Reset,
+                P::CounterSet => CounterProp::Set,
+                _ => CounterProp::Increment,
+            };
+            let Some(list) = crate::content::parse_counter_list(items, 0, items.len(), prop) else {
+                return;
+            };
+            let mut ops = s.counters.as_deref().cloned().unwrap_or_default();
+            match prop {
+                CounterProp::Reset => ops.reset = list,
+                CounterProp::Set => ops.set = list,
+                CounterProp::Increment => ops.increment = list,
+            }
+            s.counters = (!ops.is_empty()).then(|| Arc::new(ops));
         }
     }
 }
@@ -2357,6 +2829,11 @@ mod tests {
         parent.column_count = Some(3);
         parent.column_width = Length::Px(1);
         parent.column_fill = ColumnFill::Auto;
+        parent.color_scheme = ColorSchemes {
+            light: true,
+            dark: true,
+            only: true,
+        };
         parent.border_collapse = BorderCollapse::Collapse;
         parent.border_spacing = (1, 2);
         parent.table_layout = TableLayout::Fixed;
@@ -2368,6 +2845,17 @@ mod tests {
         };
         parent.cursor = Cursor::Pointer;
         parent.pointer_events = PointerEvents::None;
+        parent.svg = crate::svgpaint::SvgStyle {
+            fill: crate::svgpaint::SvgPaint::None,
+            fill_opacity: 1,
+            fill_rule: crate::svgpaint::FillRule::EvenOdd,
+            stroke: crate::svgpaint::SvgPaint::CurrentColor,
+            stroke_width: Length::Px(7),
+            stroke_opacity: 2,
+            stroke_linecap: crate::svgpaint::StrokeLinecap::Round,
+            stroke_linejoin: crate::svgpaint::StrokeLinejoin::Bevel,
+            stroke_miterlimit: 9,
+        };
         {
             use crate::grid::*;
             let one = TrackSize {
@@ -2396,6 +2884,12 @@ mod tests {
             let mut t = crate::transform::Transform::IDENTITY;
             t.linear[1] = 7;
             parent.transforms = [t; 4];
+            let op = crate::transform::Op3::Scale([1, 2, 3]);
+            parent.transforms_3d = core::array::from_fn(|_| Some(Arc::from(vec![op])));
+            parent.transform_origin.z = 5;
+            parent.perspective = Some(9);
+            parent.perspective_origin.z = 5;
+            parent.backface_hidden = true;
         }
         {
             use crate::decor::*;
@@ -2410,6 +2904,7 @@ mod tests {
                 dir: LinearDir::Angle(0),
                 stops,
                 repeating: false,
+                place: BgPlace::default(),
             })]);
             parent.box_shadow = Arc::from(vec![Shadow {
                 offset: [1, 2],
@@ -2437,15 +2932,29 @@ mod tests {
                 transition_delay: Box::new([1]),
             }));
         }
+        {
+            use crate::content::*;
+            parent.content = Some(Arc::from(vec![ContentItem::Text("x".into())]));
+            let one = vec![(Arc::<str>::from("n"), 1)];
+            parent.counters = Some(Arc::new(CounterOps {
+                reset: one.clone(),
+                set: one.clone(),
+                increment: one,
+            }));
+        }
         let mut child = ComputedStyle::initial();
         child.inherit_from(&parent);
         let init = ComputedStyle::initial();
         for p in ALL_PROPS {
-            // Not fields of their own: they live in the `url()` layers of
-            // `background-image` (checked by `background_placement_inherits` instead).
+            // Not fields of their own: they live in the layers of `background-image`
+            // (checked by `background_placement_inherits` instead).
             if matches!(
                 p,
-                PropId::BackgroundPosition | PropId::BackgroundSize | PropId::BackgroundRepeat
+                PropId::BackgroundPosition
+                    | PropId::BackgroundSize
+                    | PropId::BackgroundRepeat
+                    | PropId::BackgroundOrigin
+                    | PropId::BackgroundClip
             ) {
                 continue;
             }
@@ -2460,13 +2969,14 @@ mod tests {
 
     #[test]
     fn background_placement_inherits() {
-        use crate::decor::{BgImage, BgSize, Gradient, Repeat};
+        use crate::decor::{BgImage, BgPlace, BgSize, Gradient};
         let layer = |size| {
             Some(Gradient::Image(Arc::new(BgImage {
                 url: "a.png".into(),
-                position: [Length::Px(0); 2],
-                size,
-                repeat: [Repeat::Repeat; 2],
+                place: BgPlace {
+                    size,
+                    ..BgPlace::default()
+                },
             })))
         };
         let mut src = ComputedStyle::initial();

@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use resincore_dom::{Document, NodeId};
-use resincore_script::vm::{DateHost, EvalError, RuntimeLimits};
+use resincore_script::vm::{DateHost, EvalError, RuntimeLimits, with_local_time_zone};
 use resincore_url::csp::PolicySet;
 use resincore_webapi::{
     ConsoleLevel, ControlState, DocumentInfo, ElementGeometry, EventTarget, FetchRequest,
@@ -149,6 +149,9 @@ struct Shared {
     scrolled: bool,
     /// Viewport size (CSS px) when no page is lent.
     viewport: (u32, u32),
+    /// `prefers-reduced-motion: reduce` and the colour scheme when no page is lent (scripts
+    /// that run while the document is parsed, before the page exists).
+    media: (bool, resincore_css::ColorScheme),
 }
 
 impl Shared {
@@ -361,11 +364,17 @@ impl HostHooks for Hooks {
             Some(p) => (p.viewport().width, p.viewport().height, p.root_scroll()),
             None => (s.viewport.0, s.viewport.1, 0),
         };
+        let (reduced_motion, color_scheme) = match &s.page {
+            Some(p) => (p.reduced_motion(), p.color_scheme()),
+            None => s.media,
+        };
         ViewportInfo {
             width: f64::from(width),
             height: f64::from(height),
             scroll_x: 0.0,
             scroll_y: f64::from(scroll_y),
+            reduced_motion,
+            color_scheme,
             ..ViewportInfo::default()
         }
     }
@@ -450,14 +459,22 @@ impl HostHooks for Hooks {
     }
 }
 
-/// `Date.now()` on the same clock as `performance.now()` (local time is UTC until the OS
-/// time zone is read; phase-4 design §22 WP-B2).
+/// `Date.now()` on the same clock as `performance.now()`; local time is the process's time
+/// zone (`resincore_script::vm::set_local_time_zone`, set by the embedder; UTC until then).
 struct DateClock(Arc<Mutex<Shared>>);
 
 impl DateHost for DateClock {
     fn now_ms(&self) -> f64 {
         let s = lock(&self.0);
         (s.time_origin + s.now_us() as f64 / 1000.0).floor()
+    }
+
+    fn local_offset_ms(&self, t_ms: f64) -> f64 {
+        with_local_time_zone(|tz| tz.offset_ms(t_ms))
+    }
+
+    fn time_zone_name(&self) -> String {
+        with_local_time_zone(|tz| tz.name().to_owned())
     }
 }
 
@@ -529,6 +546,7 @@ impl EventLoop {
                 fresh: None,
                 scrolled: false,
                 viewport: (1280, 800),
+                media: (false, resincore_css::ColorScheme::Light),
             })),
             realm: None,
             broken: false,
@@ -563,6 +581,16 @@ impl EventLoop {
     /// The viewport size (CSS px) script sees while no page is lent.
     pub fn set_viewport(&mut self, width: u32, height: u32) {
         lock(&self.shared).viewport = (width, height);
+    }
+
+    /// The media preferences script sees while no page is lent: `prefers-reduced-motion:
+    /// reduce` and the colour scheme.
+    pub fn set_media_prefs(
+        &mut self,
+        reduced_motion: bool,
+        color_scheme: resincore_css::ColorScheme,
+    ) {
+        lock(&self.shared).media = (reduced_motion, color_scheme);
     }
 
     /// The rendering update's script steps (`resize`/`scroll` events, media query changes,

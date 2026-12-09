@@ -1,6 +1,7 @@
 //! `@media` query lists (Media Queries 4 subset): media types `all`/`screen`/`print`,
 //! `not`/`only`, `and`-chains of features, and the features `width`, `height` (plain,
-//! `min-`/`max-` and range syntax), `orientation` and `prefers-reduced-motion`.
+//! `min-`/`max-` and range syntax), `orientation`, `prefers-reduced-motion` and
+//! `prefers-color-scheme` (the user's preferences come in [`MediaPrefs`]).
 //!
 //! Anything else makes that one query `not all` (Media Queries 4 §3.2 error handling); the
 //! other queries of the list are still evaluated.
@@ -25,6 +26,47 @@ enum Dim {
     Height,
 }
 
+/// A colour scheme: the user's `prefers-color-scheme`, or the scheme a page is drawn in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ColorScheme {
+    /// Light (the default).
+    #[default]
+    Light,
+    /// Dark.
+    Dark,
+}
+
+impl ColorScheme {
+    /// `"light"` or `"dark"`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ColorScheme::Light => "light",
+            ColorScheme::Dark => "dark",
+        }
+    }
+
+    /// Parses `light` or `dark` (ASCII case-insensitive).
+    pub fn parse(s: &str) -> Option<ColorScheme> {
+        if s.eq_ignore_ascii_case("light") {
+            Some(ColorScheme::Light)
+        } else if s.eq_ignore_ascii_case("dark") {
+            Some(ColorScheme::Dark)
+        } else {
+            None
+        }
+    }
+}
+
+/// The user preferences media queries test. The browser reads them from the OS and passes
+/// them to the renderer; the default is no reduced motion and a light scheme.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct MediaPrefs {
+    /// `prefers-reduced-motion: reduce`.
+    pub reduced_motion: bool,
+    /// `prefers-color-scheme`.
+    pub color_scheme: ColorScheme,
+}
+
 /// One feature test.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Feature {
@@ -34,8 +76,9 @@ enum Feature {
     Portrait(bool),
     /// `prefers-reduced-motion: reduce` (`true`, also the boolean form) or `no-preference`.
     ReducedMotion(bool),
-    /// A feature whose value is fixed for this browser (`prefers-color-scheme`, `hover`,
-    /// `pointer`, …).
+    /// `prefers-color-scheme: light` or `dark`.
+    PrefersScheme(ColorScheme),
+    /// A feature whose value is fixed for this browser (`hover`, `pointer`, …).
     Const(bool),
     /// Always false (unknown feature or value).
     False,
@@ -60,17 +103,12 @@ impl MediaQueryList {
     /// Evaluate for a viewport of `width` × `height` CSS px, with no motion preference.
     #[cfg(test)]
     pub fn matches(&self, width: f64, height: f64) -> bool {
-        self.matches_with(width, height, false)
+        self.matches_with(width, height, MediaPrefs::default())
     }
 
-    /// Evaluate for a viewport of `width` × `height` CSS px; `reduced_motion` is the user's
-    /// `prefers-reduced-motion: reduce`.
-    pub fn matches_with(&self, width: f64, height: f64, reduced_motion: bool) -> bool {
-        self.queries.is_empty()
-            || self
-                .queries
-                .iter()
-                .any(|q| q.matches(width, height, reduced_motion))
+    /// Evaluate for a viewport of `width` × `height` CSS px and the user's preferences.
+    pub fn matches_with(&self, width: f64, height: f64, prefs: MediaPrefs) -> bool {
+        self.queries.is_empty() || self.queries.iter().any(|q| q.matches(width, height, prefs))
     }
 }
 
@@ -83,7 +121,7 @@ impl MediaQuery {
         }
     }
 
-    fn matches(&self, width: f64, height: f64, reduced_motion: bool) -> bool {
+    fn matches(&self, width: f64, height: f64, prefs: MediaPrefs) -> bool {
         let type_ok = self.screen.unwrap_or(true);
         let feats = self.features.iter().all(|f| match *f {
             Feature::Range(d, c, v) => {
@@ -100,7 +138,8 @@ impl MediaQuery {
                 }
             }
             Feature::Portrait(p) => (height >= width) == p,
-            Feature::ReducedMotion(r) => r == reduced_motion,
+            Feature::ReducedMotion(r) => r == prefs.reduced_motion,
+            Feature::PrefersScheme(c) => c == prefs.color_scheme,
             Feature::Const(b) => b,
             Feature::False => false,
         });
@@ -193,6 +232,12 @@ fn feature(items: &[Item], s: usize, e: usize) -> Feature {
                 _ => Feature::False,
             };
         }
+        if name.eq_ignore_ascii_case("prefers-color-scheme") {
+            return match ident(toks[2]).and_then(ColorScheme::parse) {
+                Some(c) => Feature::PrefersScheme(c),
+                None => Feature::False,
+            };
+        }
         if name.eq_ignore_ascii_case("orientation") {
             return match ident(toks[2]) {
                 Some(v) if v.eq_ignore_ascii_case("portrait") => Feature::Portrait(true),
@@ -241,8 +286,8 @@ fn feature(items: &[Item], s: usize, e: usize) -> Feature {
     Feature::False
 }
 
-/// Features whose value is fixed for a desktop browser with a mouse and a light theme:
-/// `prefers-color-scheme: light`, `hover: hover`, `pointer: fine`, `any-*`, `color`,
+/// Features whose value is fixed for a desktop browser with a mouse:
+/// `prefers-color-scheme` in the boolean form (always true), `hover: hover`, `pointer: fine`, `any-*`, `color`,
 /// `scripting: enabled`, `display-mode: browser`, and the "no preference" values of the
 /// other user preferences. `value` is `None` in the boolean form `(feature)`.
 fn fixed_feature(name: &str, value: Option<&str>) -> Option<Feature> {
@@ -254,7 +299,7 @@ fn fixed_feature(name: &str, value: Option<&str>) -> Option<Feature> {
         None => None,
     };
     let yes: &[&str] = match name {
-        "prefers-color-scheme" => &["light"],
+        "prefers-color-scheme" => &["light", "dark"],
         "hover" | "any-hover" => &["hover"],
         "pointer" | "any-pointer" => &["fine"],
         "scripting" => &["enabled"],
@@ -287,10 +332,10 @@ fn fixed_feature(name: &str, value: Option<&str>) -> Option<Feature> {
 }
 
 /// Whether the media query list `text` (as given to `window.matchMedia`) matches a viewport
-/// of `width` × `height` CSS px; `reduced_motion` is the user's `prefers-reduced-motion`.
-pub fn media_matches(text: &str, width: f64, height: f64, reduced_motion: bool) -> bool {
+/// of `width` × `height` CSS px for a user with preferences `prefs`.
+pub fn media_matches(text: &str, width: f64, height: f64, prefs: MediaPrefs) -> bool {
     let (items, _) = syntax::tokenize_items(text, 10_000, 100);
-    parse_media_list(&items, 0, items.len()).matches_with(width, height, reduced_motion)
+    parse_media_list(&items, 0, items.len()).matches_with(width, height, prefs)
 }
 
 /// `true` if the item is a whitespace-free `and` ident.
@@ -426,8 +471,54 @@ mod tests {
         assert!(!eval("(hover: none)", 600.0));
         assert!(eval("(hover)", 600.0));
         assert!(!eval("(forced-colors)", 600.0));
-        assert!(media_matches("(min-width: 500px)", 600.0, 400.0, false));
+        assert!(media_matches(
+            "(min-width: 500px)",
+            600.0,
+            400.0,
+            MediaPrefs::default()
+        ));
         assert!(!eval("screen and", 600.0));
         assert!(eval("only screen and (orientation: landscape)", 1200.0));
+    }
+
+    #[test]
+    fn color_scheme_follows_the_preference() {
+        let dark = MediaPrefs {
+            color_scheme: ColorScheme::Dark,
+            ..MediaPrefs::default()
+        };
+        let light = MediaPrefs::default();
+        let m = |q: &str, p: MediaPrefs| media_matches(q, 800.0, 600.0, p);
+        assert!(m("(prefers-color-scheme: dark)", dark));
+        assert!(!m("(prefers-color-scheme: light)", dark));
+        assert!(m("(prefers-color-scheme: light)", light));
+        assert!(!m("(prefers-color-scheme: dark)", light));
+        assert!(m("(PREFERS-COLOR-SCHEME: Dark)", dark));
+        assert!(m("not all and (prefers-color-scheme: dark)", light));
+        assert!(m(
+            "screen and (prefers-color-scheme: dark) and (min-width: 500px)",
+            dark
+        ));
+        assert!(!m(
+            "(prefers-color-scheme: dark) and (min-width: 900px)",
+            dark
+        ));
+        // The boolean form is true for both values; unknown values never match.
+        assert!(m("(prefers-color-scheme)", dark) && m("(prefers-color-scheme)", light));
+        assert!(!m("(prefers-color-scheme: no-preference)", dark));
+        assert!(!m("(prefers-color-scheme: purple)", light));
+        // The other preferences are independent.
+        let both = MediaPrefs {
+            reduced_motion: true,
+            color_scheme: ColorScheme::Dark,
+        };
+        assert!(m(
+            "(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)",
+            both
+        ));
+        assert!(!m("(prefers-reduced-motion: reduce)", dark));
+        assert_eq!(ColorScheme::parse("DARK"), Some(ColorScheme::Dark));
+        assert_eq!(ColorScheme::parse("auto"), None);
+        assert_eq!(ColorScheme::Dark.as_str(), "dark");
     }
 }

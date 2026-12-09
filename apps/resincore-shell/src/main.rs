@@ -9,6 +9,7 @@
 //! resincore view [--exit-after-first-frame] [<url|path>]
 //!                                          open the single-page window of phase 2
 //! resincore render <url|path> --png <file> [--width <n>] [--height <n> | --full]
+//!                  [--scripts [--wait <ms>] [--console]]
 //!                                          draw a page offscreen into a PNG
 //! resincore dump <url|path> [--tree] [--width <n>] [--no-links] [--charset <label>]
 //!                [--locale <tag>] [-o <file>] [--stats] [--force-html]
@@ -46,6 +47,8 @@ mod licenses;
 mod open;
 mod render;
 mod role;
+mod scripted;
+mod timezone;
 mod window;
 
 const USAGE: &str = "\
@@ -61,7 +64,9 @@ usage:
   resincore view [--exit-after-first-frame] [<url|path>]
       open the single-page window of phase 2
   resincore render <url|path> --png <file> [--width <n>] [--height <n> | --full]
-      draw the page offscreen into a PNG (no window, no display needed)
+                   [--scripts [--wait <ms>] [--console]]
+      draw the page offscreen into a PNG (no window, no display needed); --scripts
+      runs the page's scripts first, as a tab does
   resincore dump <url|path> [--tree] [--width <n>] [--no-links] [--charset <label>]
                  [--locale <tag>] [-o|--output <file>] [--stats] [--force-html]
       print a page as text (or as a DOM tree with --tree); a path is read from disk
@@ -87,6 +92,13 @@ fn main() -> ExitCode {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Commands with their own exit codes (phase-1 design §9.4 and the phase-0 table).
+    // The local time zone of `Date`, for the commands that run scripts.
+    if matches!(
+        args.first().map(String::as_str),
+        Some("render" | "open" | "view")
+    ) {
+        timezone::init(false);
+    }
     let coded = match args.first().map(String::as_str) {
         Some("dump") => Some(dump::run(&args[1..])),
         Some("fetch") => Some(fetch(&args[1..])),

@@ -8,9 +8,10 @@
 //!
 //! Supported: `linear-gradient()`, `radial-gradient()` and their `repeating-` forms with
 //! color stops (one or two positions each; transition hints are ignored), several layers
-//! (the `background` shorthand's layers too); `url()` layers ([`Gradient::Image`]) with
-//! `background-position`, `background-size` and `background-repeat` (longhands, or the
-//! shorthand's components of the same layer). `conic-gradient()`, `image-set()` and
+//! (the `background` shorthand's layers too); `url()` layers ([`Gradient::Image`]). Every
+//! layer has its own placement ([`BgPlace`]): `background-position`, `-size`, `-repeat`,
+//! `-origin` and `-clip` (longhands, whose lists repeat over the layers, or the shorthand's
+//! components of the same layer). `conic-gradient()`, `image-set()` and
 //! interpolation color spaces (`in oklab`) are not supported: such a layer draws nothing.
 
 use std::sync::{Arc, OnceLock};
@@ -93,23 +94,58 @@ impl Default for BgSize {
     }
 }
 
-/// A `url()` background layer and how it is placed.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct BgImage {
-    /// The URL as written (relative URLs resolve against the document).
-    pub url: Arc<str>,
-    /// `background-position` (x, y), percentages of the room left by the image.
+/// A box of `background-origin` and `background-clip` (`<visual-box>`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BgBox {
+    /// `border-box`.
+    Border,
+    /// `padding-box`.
+    Padding,
+    /// `content-box`.
+    Content,
+}
+
+/// How one background layer is placed: `background-position`, `-size`, `-repeat`,
+/// `-origin` and `-clip` of that layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BgPlace {
+    /// `background-position` (x, y), percentages of the room left by the tile.
     pub position: [Length; 2],
     /// `background-size`.
     pub size: BgSize,
     /// `background-repeat` (x, y).
     pub repeat: [Repeat; 2],
+    /// `background-origin` (the positioning area).
+    pub origin: BgBox,
+    /// `background-clip` (the painting area; `text` clips like `border-box`).
+    pub clip: BgBox,
+}
+
+impl Default for BgPlace {
+    fn default() -> Self {
+        BgPlace {
+            position: [Length::Percent(0), Length::Percent(0)],
+            size: BgSize::default(),
+            repeat: [Repeat::Repeat; 2],
+            origin: BgBox::Padding,
+            clip: BgBox::Border,
+        }
+    }
+}
+
+/// A `url()` background layer and how it is placed.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BgImage {
+    /// The URL as written (relative URLs resolve against the document).
+    pub url: Arc<str>,
+    /// Position, size, repeat, origin and clip.
+    pub place: BgPlace,
 }
 
 /// Most bytes of a background URL kept (longer ones draw nothing).
 pub const MAX_URL: usize = 8192;
 
-/// One background image layer: a gradient or a `url()` image.
+/// One background image layer: a gradient or a `url()` image, with its placement.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Gradient {
     /// `url()`.
@@ -122,6 +158,8 @@ pub enum Gradient {
         stops: Arc<[ColorStop]>,
         /// `repeating-linear-gradient()`.
         repeating: bool,
+        /// Position, size, repeat, origin and clip of the layer.
+        place: BgPlace,
     },
     /// `radial-gradient()`.
     Radial {
@@ -135,7 +173,26 @@ pub enum Gradient {
         stops: Arc<[ColorStop]>,
         /// `repeating-radial-gradient()`.
         repeating: bool,
+        /// Position, size, repeat, origin and clip of the layer.
+        place: BgPlace,
     },
+}
+
+impl Gradient {
+    /// How the layer is placed.
+    pub fn place(&self) -> &BgPlace {
+        match self {
+            Gradient::Image(bg) => &bg.place,
+            Gradient::Linear { place, .. } | Gradient::Radial { place, .. } => place,
+        }
+    }
+
+    fn place_mut(&mut self) -> &mut BgPlace {
+        match self {
+            Gradient::Image(bg) => &mut Arc::make_mut(bg).place,
+            Gradient::Linear { place, .. } | Gradient::Radial { place, .. } => place,
+        }
+    }
 }
 
 /// One `box-shadow`.
@@ -158,10 +215,14 @@ pub struct Shadow {
 pub struct BoxDecor {
     /// `background-image` layers, top first.
     pub images: Arc<[Option<Gradient>]>,
+    /// The final layer's `background-clip`, which clips `background-color` too.
+    pub color_clip: BgBox,
     /// `box-shadow`, first on top.
     pub shadows: Arc<[Shadow]>,
     /// Corner radii (top-left, top-right, bottom-right, bottom-left), horizontal and vertical.
     pub radii: [[Length; 2]; 4],
+    /// 3D placement (a 3D transform or a `perspective` for the children).
+    pub space: Option<Arc<crate::transform::Space3d>>,
 }
 
 impl BoxDecor {
@@ -170,11 +231,15 @@ impl BoxDecor {
         let zero = |l: &Length| matches!(l, Length::Px(0) | Length::Percent(0));
         let none = cs.background_image.iter().all(Option::is_none)
             && cs.box_shadow.is_empty()
-            && cs.border_radius.iter().flatten().all(zero);
-        (!none).then(|| BoxDecor {
+            && cs.border_radius.iter().flatten().all(zero)
+            && cs.background_clip == BgBox::Border;
+        let space = crate::transform::Space3d::of(cs).map(Arc::new);
+        (!none || space.is_some()).then(|| BoxDecor {
             images: cs.background_image.clone(),
+            color_clip: cs.background_clip,
             shadows: cs.box_shadow.clone(),
             radii: cs.border_radius,
+            space,
         })
     }
 }
@@ -304,12 +369,8 @@ pub(crate) fn parse_images(
             }
         }
         if shorthand {
-            if let Some(Gradient::Image(bg)) = &mut image {
-                let g = layer_geometry(items, &rest, len);
-                let bg = Arc::make_mut(bg);
-                bg.position = g.position;
-                bg.size = g.size;
-                bg.repeat = g.repeat;
+            if let Some(g) = &mut image {
+                *g.place_mut() = layer_geometry(items, &rest, len);
             }
         }
         if !found && !shorthand {
@@ -394,25 +455,16 @@ fn url_layer(url: &str) -> Option<Gradient> {
     (!url.is_empty() && url.len() <= MAX_URL).then(|| {
         Gradient::Image(Arc::new(BgImage {
             url: Arc::from(url),
-            position: [Length::Percent(0), Length::Percent(0)],
-            size: BgSize::default(),
-            repeat: [Repeat::Repeat; 2],
+            place: BgPlace::default(),
         }))
     })
 }
 
-/// Position, size and repeat of one layer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct LayerGeometry {
-    pub(crate) position: [Length; 2],
-    pub(crate) size: BgSize,
-    pub(crate) repeat: [Repeat; 2],
-}
-
-/// The position, size and repeat among the components `c` of a `background` shorthand
-/// layer (`<position> [ / <size> ]? || <repeat-style>`, other components ignored); what is
-/// missing or not understood keeps its initial value.
-fn layer_geometry(items: &[Item], c: &[usize], len: LenFn<'_>) -> LayerGeometry {
+/// The placement among the components `c` of a `background` shorthand layer
+/// (`<position> [ / <size> ]? || <repeat-style> || <visual-box> || <visual-box>`, other
+/// components ignored); what is missing or not understood keeps its initial value. One box
+/// sets both the origin and the clip; with two, the first is the origin.
+fn layer_geometry(items: &[Item], c: &[usize], len: LenFn<'_>) -> BgPlace {
     let slash = c
         .iter()
         .position(|&k| matches!(items[k], Item::Token(Token::Delim('/'))));
@@ -422,11 +474,14 @@ fn layer_geometry(items: &[Item], c: &[usize], len: LenFn<'_>) -> LayerGeometry 
     };
     let mut pos = Vec::new();
     let mut rep = Vec::new();
+    let mut boxes = Vec::new();
     for &k in before {
         if position_part(items, k, len).is_some() {
             pos.push(k);
         } else if repeat_word(items, k).is_some() {
             rep.push(k);
+        } else if let Some(b) = box_word(items, k) {
+            boxes.push(b);
         }
     }
     let mut size_parts = Vec::new();
@@ -435,13 +490,53 @@ fn layer_geometry(items: &[Item], c: &[usize], len: LenFn<'_>) -> LayerGeometry 
             size_parts.push(k);
         } else if repeat_word(items, k).is_some() {
             rep.push(k);
+        } else if let Some(b) = box_word(items, k) {
+            boxes.push(b);
         }
     }
-    LayerGeometry {
-        position: bg_position(items, &pos, len).unwrap_or([Length::Percent(0), Length::Percent(0)]),
+    let init = BgPlace::default();
+    let (origin, clip) = match boxes[..] {
+        [b] => (b, b),
+        [o, c, ..] => (o, c),
+        [] => (init.origin, init.clip),
+    };
+    BgPlace {
+        position: bg_position(items, &pos, len).unwrap_or(init.position),
         size: size(items, &size_parts, len).unwrap_or_default(),
-        repeat: repeat(items, &rep).unwrap_or([Repeat::Repeat; 2]),
+        repeat: repeat(items, &rep).unwrap_or(init.repeat),
+        origin,
+        clip,
     }
+}
+
+/// The `background-clip` of the final layer of a `background` shorthand value (its last
+/// `<visual-box>` keyword when it has two, else its only one), `border-box` without one.
+pub(crate) fn final_layer_clip(items: &[Item], s: usize, e: usize) -> BgBox {
+    let c = comps(items, s, e);
+    let last = c
+        .iter()
+        .rposition(|&k| is_comma(&items[k]))
+        .map_or(0, |p| p + 1);
+    let boxes: Vec<BgBox> = c[last..]
+        .iter()
+        .filter_map(|&k| box_word(items, k))
+        .collect();
+    boxes
+        .get(1)
+        .or(boxes.first())
+        .copied()
+        .unwrap_or(BgBox::Border)
+}
+
+/// A `<visual-box>` keyword (`text`, only valid in `background-clip`, clips like
+/// `border-box`).
+fn box_word(items: &[Item], k: usize) -> Option<BgBox> {
+    Some(match ident(items, k)?.to_ascii_lowercase().as_str() {
+        "border-box" | "text" => BgBox::Border,
+        "padding-box" => BgBox::Padding,
+        "content-box" => BgBox::Content,
+        _ => return None,
+    })
 }
 
 /// A `background-repeat` keyword: (x, y) for one word.
@@ -597,31 +692,42 @@ pub(crate) enum BgLonghand {
     Size,
     /// `background-repeat`.
     Repeat,
+    /// `background-origin`.
+    Origin,
+    /// `background-clip`.
+    Clip,
 }
 
-/// One value per layer of `background-position`, `-size` or `-repeat` (`None` if invalid).
+/// One value per layer of a placement longhand (`None` if invalid).
 pub(crate) fn parse_bg_longhand(
     which: BgLonghand,
     items: &[Item],
     s: usize,
     e: usize,
     len: LenFn<'_>,
-) -> Option<Vec<LayerGeometry>> {
+) -> Option<Vec<BgPlace>> {
     let c = comps(items, s, e);
     if c.is_empty() {
         return None;
     }
+    let one_box = |layer: &[usize]| match layer {
+        [k] => box_word(items, *k),
+        _ => None,
+    };
     let mut out = Vec::new();
     for layer in groups(items, &c) {
-        let mut g = LayerGeometry {
-            position: [Length::Percent(0), Length::Percent(0)],
-            size: BgSize::default(),
-            repeat: [Repeat::Repeat; 2],
-        };
+        let mut g = BgPlace::default();
         match which {
             BgLonghand::Position => g.position = bg_position(items, &layer, len)?,
             BgLonghand::Size => g.size = size(items, &layer, len)?,
             BgLonghand::Repeat => g.repeat = repeat(items, &layer)?,
+            BgLonghand::Origin => {
+                if layer.len() == 1 && is_ident(items, layer[0], "text") {
+                    return None;
+                }
+                g.origin = one_box(&layer)?;
+            }
+            BgLonghand::Clip => g.clip = one_box(&layer)?,
         }
         if out.len() < MAX_LAYERS {
             out.push(g);
@@ -630,47 +736,42 @@ pub(crate) fn parse_bg_longhand(
     Some(out)
 }
 
-/// Applies longhand values to the `url()` layers of `layers` (value `i % n` to layer `i`).
+/// Applies longhand values to the layers of `layers` (value `i % n` to layer `i`: the list
+/// repeats up to the number of layers, CSS Backgrounds 3 §2.2).
 pub(crate) fn apply_bg_longhand(
     layers: &[Option<Gradient>],
     which: BgLonghand,
-    values: &[LayerGeometry],
+    values: &[BgPlace],
 ) -> Option<Arc<[Option<Gradient>]>> {
-    if values.is_empty() || !layers.iter().any(|l| matches!(l, Some(Gradient::Image(_)))) {
+    if values.is_empty() || layers.iter().all(Option::is_none) {
         return None;
     }
     let out: Vec<Option<Gradient>> = layers
         .iter()
         .enumerate()
-        .map(|(i, l)| match l {
-            Some(Gradient::Image(bg)) => {
-                let v = values[i % values.len()];
-                let mut bg = (**bg).clone();
-                match which {
-                    BgLonghand::Position => bg.position = v.position,
-                    BgLonghand::Size => bg.size = v.size,
-                    BgLonghand::Repeat => bg.repeat = v.repeat,
-                }
-                Some(Gradient::Image(Arc::new(bg)))
+        .map(|(i, l)| {
+            let mut g = l.clone()?;
+            let v = values[i % values.len()];
+            let p = g.place_mut();
+            match which {
+                BgLonghand::Position => p.position = v.position,
+                BgLonghand::Size => p.size = v.size,
+                BgLonghand::Repeat => p.repeat = v.repeat,
+                BgLonghand::Origin => p.origin = v.origin,
+                BgLonghand::Clip => p.clip = v.clip,
             }
-            other => other.clone(),
+            Some(g)
         })
         .collect();
     Some(Arc::from(out))
 }
 
-/// The position, size and repeat of each `url()` layer in `layers` (for `inherit`).
-pub(crate) fn url_layer_geometry(layers: &[Option<Gradient>]) -> Vec<LayerGeometry> {
+/// The placement of every layer of `layers` (for `inherit`; a layer that draws nothing has
+/// the initial placement).
+pub(crate) fn layer_places(layers: &[Option<Gradient>]) -> Vec<BgPlace> {
     layers
         .iter()
-        .filter_map(|l| match l {
-            Some(Gradient::Image(bg)) => Some(LayerGeometry {
-                position: bg.position,
-                size: bg.size,
-                repeat: bg.repeat,
-            }),
-            _ => None,
-        })
+        .map(|l| l.as_ref().map_or_else(BgPlace::default, |g| *g.place()))
         .collect()
 }
 
@@ -699,6 +800,7 @@ fn linear(
         dir,
         stops: stops(items, &g, len, color)?,
         repeating,
+        place: BgPlace::default(),
     })
 }
 
@@ -827,6 +929,7 @@ fn radial(
         at,
         stops: stops(items, &g, len, color)?,
         repeating,
+        place: BgPlace::default(),
     })
 }
 
@@ -1028,6 +1131,7 @@ mod tests {
             dir,
             stops,
             repeating,
+            ..
         }) = &g[0]
         else {
             panic!("{g:?}")
@@ -1127,21 +1231,27 @@ mod tests {
         let pct = |p: i32| Length::Percent(p * 64);
         let b = bg("url('i.svg') no-repeat right 2px bottom / 10px auto #fff");
         assert_eq!(&*b.url, "i.svg");
-        assert_eq!(b.repeat, [Repeat::NoRepeat; 2]);
-        assert_eq!(b.position, [Length::Calc(-2 * 64, 100 * 64), pct(100)]);
-        assert_eq!(b.size, BgSize::Explicit(Length::Px(10 * 64), Length::Auto));
+        assert_eq!(b.place.repeat, [Repeat::NoRepeat; 2]);
+        assert_eq!(
+            b.place.position,
+            [Length::Calc(-2 * 64, 100 * 64), pct(100)]
+        );
+        assert_eq!(
+            b.place.size,
+            BgSize::Explicit(Length::Px(10 * 64), Length::Auto)
+        );
         let b = bg("center / cover url(x.png) repeat-x");
-        assert_eq!(b.position, [pct(50), pct(50)]);
-        assert_eq!(b.size, BgSize::Cover);
-        assert_eq!(b.repeat, [Repeat::Repeat, Repeat::NoRepeat]);
+        assert_eq!(b.place.position, [pct(50), pct(50)]);
+        assert_eq!(b.place.size, BgSize::Cover);
+        assert_eq!(b.place.repeat, [Repeat::Repeat, Repeat::NoRepeat]);
         let b = bg("url(x.png) top left");
-        assert_eq!(b.position, [pct(0), pct(0)]);
+        assert_eq!(b.place.position, [pct(0), pct(0)]);
         let b = bg("url(x.png) bottom");
-        assert_eq!(b.position, [pct(50), pct(100)]);
+        assert_eq!(b.place.position, [pct(50), pct(100)]);
         let b = bg("url(x.png)");
-        assert_eq!(b.position, [pct(0), pct(0)]);
-        assert_eq!(b.size, BgSize::default());
-        assert_eq!(b.repeat, [Repeat::Repeat; 2]);
+        assert_eq!(b.place.position, [pct(0), pct(0)]);
+        assert_eq!(b.place.size, BgSize::default());
+        assert_eq!(b.place.repeat, [Repeat::Repeat; 2]);
         // An empty URL draws nothing.
         assert_eq!(images("url('')", true).unwrap(), vec![None]);
     }
@@ -1174,14 +1284,74 @@ mod tests {
         let (items, _) = tokenize_items("no-repeat", 4096, 16);
         let v = parse_bg_longhand(BgLonghand::Repeat, &items, 0, items.len(), &len).unwrap();
         let out = apply_bg_longhand(&layers, BgLonghand::Repeat, &v).unwrap();
-        for i in [0, 2] {
-            let Some(Gradient::Image(b)) = &out[i] else {
-                panic!()
-            };
-            assert_eq!(b.repeat, [Repeat::NoRepeat; 2]);
+        // Every layer, gradients too.
+        for l in out.iter() {
+            assert_eq!(l.as_ref().unwrap().place().repeat, [Repeat::NoRepeat; 2]);
         }
         assert!(matches!(out[1], Some(Gradient::Linear { .. })));
-        assert!(apply_bg_longhand(&layers[1..2], BgLonghand::Repeat, &v).is_none());
+        assert!(apply_bg_longhand(&[None], BgLonghand::Repeat, &v).is_none());
+    }
+
+    #[test]
+    fn gradient_grid_layers() {
+        // The graph-paper grid of rscraft.resincore.tech: four tiled layers.
+        let src = "linear-gradient(rgba(11,103,160,.1) 1px, transparent 1px), \
+                   linear-gradient(90deg, rgba(11,103,160,.1) 1px, transparent 1px), \
+                   linear-gradient(rgba(11,103,160,.05) 1px, transparent 1px), \
+                   linear-gradient(90deg, rgba(11,103,160,.05) 1px, transparent 1px)";
+        let layers = images(src, false).unwrap();
+        assert_eq!(layers.len(), 4);
+        let Some(Gradient::Linear { dir, stops, .. }) = &layers[1] else {
+            panic!("{layers:?}")
+        };
+        assert_eq!(*dir, LinearDir::Angle(90 * 64));
+        assert_eq!(stops[0].pos, Some(Length::Px(64)));
+        assert_eq!(stops[1].pos, Some(Length::Px(64)));
+        assert_eq!(stops[1].color.a, 0);
+        let (items, _) = tokenize_items("96px 96px, 96px 96px, 24px 24px, 24px 24px", 4096, 16);
+        let v = parse_bg_longhand(BgLonghand::Size, &items, 0, items.len(), &len).unwrap();
+        let out = apply_bg_longhand(&layers, BgLonghand::Size, &v).unwrap();
+        let sizes: Vec<_> = out
+            .iter()
+            .map(|l| l.as_ref().unwrap().place().size)
+            .collect();
+        let sq = |p: i32| BgSize::Explicit(Length::Px(p * 64), Length::Px(p * 64));
+        assert_eq!(sizes, [sq(96), sq(96), sq(24), sq(24)]);
+        // A shorter list repeats.
+        let (items, _) = tokenize_items("content-box, padding-box", 4096, 16);
+        let v = parse_bg_longhand(BgLonghand::Clip, &items, 0, items.len(), &len).unwrap();
+        let out = apply_bg_longhand(&out, BgLonghand::Clip, &v).unwrap();
+        let clips: Vec<_> = out
+            .iter()
+            .map(|l| l.as_ref().unwrap().place().clip)
+            .collect();
+        assert_eq!(
+            clips,
+            [
+                BgBox::Content,
+                BgBox::Padding,
+                BgBox::Content,
+                BgBox::Padding
+            ]
+        );
+        // The inherited placement is every layer's.
+        assert_eq!(layer_places(&out).len(), 4);
+        // Shorthand layers carry their own size and boxes.
+        let g = images(
+            "linear-gradient(red 1px, blue 1px) 0 0 / 24px 24px content-box, \
+             linear-gradient(red, blue) padding-box border-box no-repeat",
+            true,
+        )
+        .unwrap();
+        let p0 = g[0].as_ref().unwrap().place();
+        assert_eq!(p0.size, sq(24));
+        assert_eq!((p0.origin, p0.clip), (BgBox::Content, BgBox::Content));
+        let p1 = g[1].as_ref().unwrap().place();
+        assert_eq!((p1.origin, p1.clip), (BgBox::Padding, BgBox::Border));
+        assert_eq!(p1.repeat, [Repeat::NoRepeat; 2]);
+        let (items, _) = tokenize_items("text", 4096, 16);
+        assert!(parse_bg_longhand(BgLonghand::Origin, &items, 0, items.len(), &len).is_none());
+        assert!(parse_bg_longhand(BgLonghand::Clip, &items, 0, items.len(), &len).is_some());
     }
 
     #[test]

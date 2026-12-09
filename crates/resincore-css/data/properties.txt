@@ -118,6 +118,8 @@ longhand background-image      no  tokens
 longhand background-position   no  tokens
 longhand background-size       no  tokens
 longhand background-repeat     no  tokens
+longhand background-origin     no  tokens
+longhand background-clip       no  tokens
 longhand box-shadow            no  tokens
 longhand border-top-left-radius     no  tokens
 longhand border-top-right-radius    no  tokens
@@ -126,11 +128,18 @@ longhand border-bottom-left-radius  no  tokens
 # Modern CSS (modern-css design §6): text
 longhand text-transform        yes kw
 longhand letter-spacing        yes len
+# CSS Text 4 §6.2: `text-wrap-style` (`text-wrap` is its shorthand here)
+longhand text-wrap-style       yes kw
 # Modern CSS (modern-css design §7): transforms
 longhand transform             no  tokens
 longhand translate             no  tokens
 longhand rotate                no  tokens
 longhand scale                 no  tokens
+# CSS Transforms 2: 3D placement (one transformed box projected flat; no preserve-3d)
+longhand transform-origin      no  tokens
+longhand perspective           no  tokens
+longhand perspective-origin    no  tokens
+longhand backface-visibility   no  kw
 # CSS animations and transitions (css-animations design §2)
 longhand animation-name             no  tokens
 longhand animation-duration         no  tokens
@@ -148,6 +157,25 @@ longhand transition-delay           no  tokens
 longhand column-count          no  int
 longhand column-width          no  len
 longhand column-fill           no  kw
+# SVG paint of inline `<svg>` content (computed values are read by the page's inline SVG
+# renderer; HTML boxes ignore them)
+longhand fill                  yes tokens
+longhand fill-opacity          yes tokens
+longhand fill-rule             yes tokens
+longhand stroke                yes tokens
+longhand stroke-width          yes tokens
+longhand stroke-opacity        yes tokens
+longhand stroke-linecap        yes tokens
+longhand stroke-linejoin       yes tokens
+longhand stroke-miterlimit     yes tokens
+# Colour scheme of the element (css-color-adjust-1): the root's sets the canvas and default text colours
+longhand color-scheme          yes kw
+# Generated content of `::before` / `::after` and CSS counters (css-content-3, css-lists-3);
+# kept as component values and resolved when the pseudo-element's box is generated
+longhand content               no  tokens
+longhand counter-reset         no  tokens
+longhand counter-increment     no  tokens
+longhand counter-set           no  tokens
 
 shorthand margin        margin-top margin-right margin-bottom margin-left
 shorthand padding       padding-top padding-right padding-bottom padding-left
@@ -161,7 +189,7 @@ shorthand border-bottom border-bottom-width border-bottom-style border-bottom-co
 shorthand border-left   border-left-width border-left-style border-left-color
 shorthand border        border-top-width border-right-width border-bottom-width border-left-width border-top-style border-right-style border-bottom-style border-left-style border-top-color border-right-color border-bottom-color border-left-color
 shorthand font          font-style font-weight font-size line-height font-family
-shorthand background    background-color background-image background-position background-size background-repeat
+shorthand background    background-color background-image background-position background-size background-repeat background-origin background-clip
 shorthand text-decoration text-decoration-line text-decoration-color
 shorthand overflow      overflow-x overflow-y
 shorthand flex-flow     flex-direction flex-wrap
@@ -188,6 +216,7 @@ shorthand border-radius border-top-left-radius border-top-right-radius border-bo
 shorthand animation     animation-name animation-duration animation-timing-function animation-delay animation-iteration-count animation-direction animation-fill-mode animation-play-state
 shorthand transition    transition-property transition-duration transition-timing-function transition-delay
 shorthand columns       column-width column-count
+shorthand text-wrap     text-wrap-style
 
 alias word-wrap overflow-wrap
 alias grid-row-gap row-gap

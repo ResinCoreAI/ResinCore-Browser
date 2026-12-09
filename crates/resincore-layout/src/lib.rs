@@ -86,7 +86,7 @@ pub use style::{
     FlexBasis, FlexDirection, FlexWrap, Float, FontQuery, JustifyContent, LayoutStyle, Length,
     LineBreakStrictness, LineHeight, ListStyleType, Overflow, OverflowAxis, OverflowWrap, Position,
     Rgba, SizeKeyword, SizeKeywords, StyleId, StyleSource, TableLayout, TextAlign, TextTransform,
-    Translation, VerticalAlign, Visibility, WhiteSpace, WordBreak,
+    TextWrapStyle, Translation, VerticalAlign, Visibility, WhiteSpace, WordBreak,
 };
 pub use text::{
     BreakKind, FontId, FontMetrics, GlyphRun, LineBreakOptions, LineBreaker, MAX_GLYPHS_PER_RUN,

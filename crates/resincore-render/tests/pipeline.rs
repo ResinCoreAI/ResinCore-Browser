@@ -202,6 +202,22 @@ fn thai_50k_paragraph_is_shaped_in_pieces() {
     assert!(page.content_height() > 2000);
 }
 
+#[test]
+fn content_height_rounds_to_the_nearest_pixel() {
+    // Like Chrome's snapped scrollHeight: 1000.25 px -> 1000, 1000.5 px -> 1001.
+    let tall = |h: &str| {
+        Page::load(
+            &format!("<body style=margin:0><div style=height:{h}px></div>"),
+            Viewport::new(400, 300),
+        )
+        .content_height()
+    };
+    assert_eq!(tall("1000.25"), 1000);
+    assert_eq!(tall("1000.5"), 1001);
+    assert_eq!(tall("1000.75"), 1001);
+    assert_eq!(tall("10"), 300, "at least the viewport");
+}
+
 /// Records every text passed to `line_breaks`.
 struct Recording {
     calls: RefCell<Vec<String>>,

@@ -37,6 +37,7 @@ fn boxes_text_borders_and_clips() {
         border_widths: [64, 128, 0, 64],
         border_colors: [RED, BLUE, RED, Rgba::TRANSPARENT],
         border_solid: [true, true, true, false],
+        padding: [0; 4],
         visible: true,
         decor: None,
     });

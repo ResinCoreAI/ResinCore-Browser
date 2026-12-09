@@ -90,6 +90,7 @@ pub(crate) fn init(rt: &mut Runtime) {
     builtins::json::init(rt);
     builtins::regexp::init(rt);
     builtins::date::init(rt);
+    builtins::intl::init(rt);
     builtins::promise::init(rt);
     builtins::collections::init(rt);
     builtins::weakref::init(rt);

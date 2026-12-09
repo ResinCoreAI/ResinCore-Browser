@@ -1283,16 +1283,21 @@ fn size_tracks(
     // §11.8 stretch `auto` tracks.
     if stretch && intrinsic.is_none() {
         if let Some(av) = avail {
-            let free = sub(av, total(t, gap));
-            let autos: Vec<usize> = (0..t.len())
-                .filter(|&k| !t[k].collapsed && t[k].size.max == TrackBreadth::Auto)
-                .collect();
-            if free > 0 && !autos.is_empty() {
-                let each = free / autos.len() as i32;
-                for &k in &autos {
-                    t[k].base = add(t[k].base, each);
-                }
-            }
+            stretch_auto_tracks(t, av, gap);
+        }
+    }
+}
+
+/// §11.8: grow the `auto` tracks equally into the free space left in `avail`.
+fn stretch_auto_tracks(t: &mut [Track], avail: i32, gap: i32) {
+    let free = sub(avail, total(t, gap));
+    let autos: Vec<usize> = (0..t.len())
+        .filter(|&k| !t[k].collapsed && t[k].size.max == TrackBreadth::Auto)
+        .collect();
+    if free > 0 && !autos.is_empty() {
+        let each = free / autos.len() as i32;
+        for &k in &autos {
+            t[k].base = add(t[k].base, each);
         }
     }
 }
@@ -1515,6 +1520,17 @@ fn size_rows(engine: &mut Engine<'_>, c: &mut Container) {
         AlignContent::Normal | AlignContent::Stretch
     );
     size_tracks(&mut c.rows, &contribs, c.spec_h, c.row_gap, stretch, None);
+    if stretch && c.spec_h.is_none() {
+        // §11.8: with an indefinite height, a definite `min-height` gives the free space the
+        // `auto` rows stretch into (a `min-height: 42px` grid button centres its items).
+        if let Some(f) = engine.frames.get(c.fi) {
+            let pb_v = add(f.padding.vertical(), f.border.vertical());
+            let min_h = clamp_height(&c.style, 0, f.cb_h, pb_v);
+            if min_h > 0 {
+                stretch_auto_tracks(&mut c.rows, min_h, c.row_gap);
+            }
+        }
+    }
     let used = total(&c.rows, c.row_gap);
     c.inner_h = c.spec_h.unwrap_or(used);
     let free = sub(c.inner_h, used);

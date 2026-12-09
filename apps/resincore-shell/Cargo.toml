@@ -24,8 +24,13 @@ resincore-gfx.workspace = true
 resincore-html.workspace = true
 resincore-net.workspace = true
 resincore-render.workspace = true
+resincore-text.workspace = true
 resincore-update.workspace = true
 resincore-url.workspace = true
+# `render --scripts`: the console levels of the page's realm.
+resincore-webapi.workspace = true
+# The local time zone of `Date` (src/timezone.rs).
+resincore-script.workspace = true
 # WP-MP: the network process keeps cookies and HSTS entries in the profile's tables.
 resincore-store.workspace = true
 # ADR 0016: the window and input of `resincore open` only. No Wayland client-side decorations
@@ -33,6 +38,7 @@ resincore-store.workspace = true
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 
 [dev-dependencies]
+resincore-image.workspace = true
 resincore-inflate.workspace = true
 resincore-testutil.workspace = true
 

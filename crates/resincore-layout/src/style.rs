@@ -214,6 +214,20 @@ impl Translation {
     }
 }
 
+/// `text-wrap-style` (CSS Text 4 §6.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum TextWrapStyle {
+    /// `auto` (and `stable`): greedy line breaking.
+    #[default]
+    Auto,
+    /// `balance`: the narrowest line width that keeps the line count, for blocks of at most
+    /// [`crate::inline::BALANCE_MAX_LINES`] lines.
+    Balance,
+    /// `pretty`: greedy, but a last line of a single word takes a second one along when that
+    /// keeps the line count.
+    Pretty,
+}
+
 /// `text-transform` (modern-css design §6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum TextTransform {
@@ -776,6 +790,8 @@ pub struct LayoutStyle {
     pub white_space: WhiteSpace,
     /// `text-transform`.
     pub text_transform: TextTransform,
+    /// `text-wrap-style` (inherited).
+    pub text_wrap_style: TextWrapStyle,
     /// `letter-spacing` (1/64 px), added after every character.
     pub letter_spacing: i32,
     /// `word-break`.
@@ -898,6 +914,7 @@ impl Default for LayoutStyle {
             text_decoration: DecorationLines::NONE,
             white_space: WhiteSpace::Normal,
             text_transform: TextTransform::None,
+            text_wrap_style: TextWrapStyle::Auto,
             letter_spacing: 0,
             word_break: WordBreak::Normal,
             overflow_wrap: OverflowWrap::Normal,
@@ -960,6 +977,7 @@ impl LayoutStyle {
             text_indent: self.text_indent,
             white_space: self.white_space,
             text_transform: self.text_transform,
+            text_wrap_style: self.text_wrap_style,
             letter_spacing: self.letter_spacing,
             word_break: self.word_break,
             overflow_wrap: self.overflow_wrap,
@@ -1034,6 +1052,19 @@ pub trait StyleSource {
     /// `None` when it has none.
     fn box_decor(&self, id: StyleId) -> Option<std::sync::Arc<resincore_css::decor::BoxDecor>> {
         let _ = id;
+        None
+    }
+    /// The styles already map the `width`/`height` attributes of replaced elements (HTML
+    /// presentational hints: `width`, `height` and `aspect-ratio: auto w / h`), so layout
+    /// must not read the attributes again: an author `height: auto` has overridden them.
+    /// `false` (the default) keeps the phase-2 behaviour of sizing from the attributes.
+    fn maps_size_attributes(&self) -> bool {
+        false
+    }
+    /// The `::before` (`after == false`) or `::after` box of element `node`: its style group
+    /// and its `content` text. `None` when it generates no box.
+    fn pseudo(&self, node: NodeId, after: bool) -> Option<(StyleId, std::sync::Arc<str>)> {
+        let _ = (node, after);
         None
     }
 }

@@ -70,6 +70,11 @@ use windows_sys::Win32::System::Threading::{
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
     STARTUPINFOEXW, STARTUPINFOW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
+use windows_sys::Win32::System::Time::{
+    DYNAMIC_TIME_ZONE_INFORMATION, GetDynamicTimeZoneInformation,
+    GetDynamicTimeZoneInformationEffectiveYears, GetTimeZoneInformationForYear,
+    TIME_ZONE_ID_INVALID, TIME_ZONE_INFORMATION,
+};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
@@ -86,6 +91,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::caption::{CaptionNotice, CaptionShared, NcHit};
+use crate::timezone::{WinTransition, WinZone, WinZoneRule};
 
 /// `CF_UNICODETEXT` (`windows-sys` puts it behind the `Win32_System_Ole` feature, which pulls in
 /// much more than this one constant).
@@ -1266,6 +1272,91 @@ pub(crate) fn physical_memory() -> io::Result<u64> {
         return Err(last_error());
     }
     Ok(status.ullTotalPhys)
+}
+
+// --- Time zone (crate::timezone) ----------------------------------------------------------
+
+/// Most years of dynamic DST data read (the registry holds a few dozen at most).
+const MAX_ZONE_YEARS: u32 = 200;
+
+fn win_transition(t: &windows_sys::Win32::Foundation::SYSTEMTIME) -> WinTransition {
+    WinTransition {
+        year: t.wYear,
+        month: t.wMonth,
+        weekday: t.wDayOfWeek,
+        day: t.wDay,
+        hour: t.wHour,
+        minute: t.wMinute,
+        second: t.wSecond,
+        millis: t.wMilliseconds,
+    }
+}
+
+fn win_rule(
+    bias: i32,
+    standard_bias: i32,
+    daylight_bias: i32,
+    standard: &windows_sys::Win32::Foundation::SYSTEMTIME,
+    daylight: &windows_sys::Win32::Foundation::SYSTEMTIME,
+) -> WinZoneRule {
+    WinZoneRule {
+        bias,
+        standard_bias,
+        daylight_bias,
+        standard_date: win_transition(standard),
+        daylight_date: win_transition(daylight),
+    }
+}
+
+/// The current time zone of the machine: its key name, its rule, and the rule of each year
+/// the dynamic DST data covers (`GetTimeZoneInformationForYear`).
+pub(crate) fn local_time_zone() -> Option<WinZone> {
+    let mut dtzi = DYNAMIC_TIME_ZONE_INFORMATION::default();
+    // SAFETY: `dtzi` is a local `DYNAMIC_TIME_ZONE_INFORMATION` the call fills in.
+    if unsafe { GetDynamicTimeZoneInformation(&mut dtzi) } == TIME_ZONE_ID_INVALID {
+        return None;
+    }
+    let key = &dtzi.TimeZoneKeyName;
+    let len = key.iter().position(|&c| c == 0).unwrap_or(key.len());
+    let base = win_rule(
+        dtzi.Bias,
+        dtzi.StandardBias,
+        dtzi.DaylightBias,
+        &dtzi.StandardDate,
+        &dtzi.DaylightDate,
+    );
+    let mut years = Vec::new();
+    let (mut first, mut last) = (0u32, 0u32);
+    // SAFETY: `dtzi` is the initialized local filled in above and only read; the out-params
+    // are locals.
+    let found =
+        unsafe { GetDynamicTimeZoneInformationEffectiveYears(&dtzi, &mut first, &mut last) } == 0;
+    if found && first <= last && last <= u32::from(u16::MAX) {
+        let first = first.max(last.saturating_sub(MAX_ZONE_YEARS));
+        for year in first..=last {
+            let mut tzi = TIME_ZONE_INFORMATION::default();
+            // SAFETY: `dtzi` is initialized and only read; `tzi` is a local
+            // `TIME_ZONE_INFORMATION` the call fills in; `year` fits `u16` (checked above).
+            if unsafe { GetTimeZoneInformationForYear(year as u16, &dtzi, &mut tzi) } != 0 {
+                years.push((
+                    year as u16,
+                    win_rule(
+                        tzi.Bias,
+                        tzi.StandardBias,
+                        tzi.DaylightBias,
+                        &tzi.StandardDate,
+                        &tzi.DaylightDate,
+                    ),
+                ));
+            }
+        }
+    }
+    Some(WinZone {
+        key_name: String::from_utf16_lossy(&key[..len]),
+        dst_disabled: dtzi.DynamicDaylightTimeDisabled,
+        base,
+        years,
+    })
 }
 
 // --- Custom caption (crate::caption) -------------------------------------------------------

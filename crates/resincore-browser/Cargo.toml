@@ -19,6 +19,8 @@ resincore-platform.workspace = true
 resincore-paint.workspace = true
 resincore-gfx.workspace = true
 resincore-render.workspace = true
+# Platform fallback fonts answered for renderers (`SystemFont` requests).
+resincore-text.workspace = true
 # WP-MP: `ProcessRuntime` calls `prepare_spawn` before every child it starts.
 resincore-sandbox.workspace = true
 

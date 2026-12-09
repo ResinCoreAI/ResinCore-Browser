@@ -468,6 +468,11 @@ pub struct RendererHost {
     dom: dom_events::DomInput,
     /// Status and headers of fetches whose body has not arrived (`FetchHead`).
     fetch_heads: BTreeMap<ReqId, resincore_webapi::FetchResponse>,
+    /// The user's colour scheme (`ColorScheme` from the browser; applied to each page).
+    color_scheme: resincore_css::ColorScheme,
+    /// Committed pages match `prefers-reduced-motion: reduce` (the embedder's choice, as
+    /// `RESINCORE_REDUCED_MOTION=1` is).
+    reduced_motion: bool,
 }
 
 impl std::fmt::Debug for RendererHost {
@@ -511,7 +516,50 @@ impl RendererHost {
             title: String::new(),
             dom: dom_events::DomInput::default(),
             fetch_heads: BTreeMap::new(),
+            color_scheme: resincore_css::ColorScheme::Light,
+            reduced_motion: false,
         }
+    }
+
+    /// The colour scheme the browser last sent (`ToRenderer::ColorScheme`).
+    pub fn color_scheme(&self) -> resincore_css::ColorScheme {
+        self.color_scheme
+    }
+
+    /// Make this page and every page committed later match `prefers-reduced-motion:
+    /// reduce` (`resincore render --reduced-motion`).
+    pub fn set_reduced_motion(&mut self, reduce: bool) {
+        self.reduced_motion = reduce;
+        let (motion, scheme) = (self.reduces_motion(), self.color_scheme);
+        if let Some(s) = self.js.as_mut() {
+            s.js.set_media_prefs(motion, scheme);
+        }
+        if let Some(l) = self.loading.as_mut() {
+            l.js.js.set_media_prefs(motion, scheme);
+        }
+        if let Some(p) = self.page.as_mut() {
+            p.set_reduced_motion(reduce);
+            self.invalidate();
+        }
+    }
+
+    /// Whether pages match `prefers-reduced-motion: reduce`: the embedder's choice
+    /// ([`RendererHost::set_reduced_motion`]) or `RESINCORE_REDUCED_MOTION=1` (reading the
+    /// OS setting is follow-up work; css-animations design §7).
+    fn reduces_motion(&self) -> bool {
+        self.reduced_motion
+            || std::env::var_os("RESINCORE_REDUCED_MOTION").is_some_and(|v| v == "1")
+    }
+
+    /// The committed page, mutably (an embedder in this process that draws it itself, as
+    /// `resincore render --scripts` does). Only between messages: script never holds it then.
+    pub fn page_mut(&mut self) -> Option<&mut Page> {
+        self.page.as_mut()
+    }
+
+    /// Whether the committed page's `load` event has fired.
+    pub fn load_fired(&self) -> bool {
+        self.page.is_some() && self.js.as_ref().is_some_and(|s| s.loaded)
     }
 
     /// The committed page's event loop (it has a realm only if a script ran).
@@ -598,6 +646,8 @@ impl RendererHost {
                 let mut js = Scripting::new(nav, &meta);
                 js.js
                     .set_viewport(self.viewport.width, self.viewport.height);
+                js.js
+                    .set_media_prefs(self.reduces_motion(), self.color_scheme);
                 js.js.set_background(self.lifecycle != Lifecycle::Active);
                 self.loading = Some(Loading {
                     nav,
@@ -725,6 +775,29 @@ impl RendererHost {
             ToRenderer::ContentSecurityPolicy(text) => {
                 if let Some(js) = self.newest_loop() {
                     js.set_csp(PolicySet::parse([text.as_str()]));
+                }
+            }
+            ToRenderer::ColorScheme { dark } => {
+                let scheme = if dark {
+                    resincore_css::ColorScheme::Dark
+                } else {
+                    resincore_css::ColorScheme::Light
+                };
+                if scheme != self.color_scheme {
+                    self.color_scheme = scheme;
+                    let motion = self.reduces_motion();
+                    if let Some(s) = self.js.as_mut() {
+                        s.js.set_media_prefs(motion, scheme);
+                    }
+                    if let Some(l) = self.loading.as_mut() {
+                        l.js.js.set_media_prefs(motion, scheme);
+                    }
+                    // `@media (prefers-color-scheme)` rules are matched again; script sees
+                    // the change in `matchMedia` at the next rendering update.
+                    if let Some(p) = self.page.as_mut() {
+                        p.set_color_scheme(scheme);
+                        self.invalidate();
+                    }
                 }
             }
             ToRenderer::Resize { width, height, .. } => {
@@ -1736,13 +1809,16 @@ impl RendererHost {
         let opts = LoadOptions {
             loader: &Loaded(&l.sheets),
             base_url: Some(l.meta.url.as_str()),
+            color_scheme: self.color_scheme,
             ..LoadOptions::default()
         };
         let mut page = Page::from_document_with(doc, self.viewport, &opts);
         page.set_lifecycle(self.lifecycle);
+        // Characters no face maps are asked of the browser (platform fallback fonts).
+        page.set_system_fonts(true);
         // `RESINCORE_REDUCED_MOTION=1`: match `prefers-reduced-motion: reduce` (reading the
         // OS setting is follow-up work; css-animations design §7).
-        if std::env::var_os("RESINCORE_REDUCED_MOTION").is_some_and(|v| v == "1") {
+        if self.reduces_motion() {
             page.set_reduced_motion(true);
         }
         page.set_animations_enabled(true);

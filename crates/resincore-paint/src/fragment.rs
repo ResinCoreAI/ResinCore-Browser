@@ -237,6 +237,10 @@ pub struct BoxStyle {
     pub border_colors: [Rgba; 4],
     /// `border-*-style` is `solid` (true) or anything else (false: not drawn in phase 2).
     pub border_solid: [bool; 4],
+    /// Padding, 1/64 px: top, right, bottom, left (where the content box of
+    /// `background-origin` / `-clip: content-box` is). Percentages, which need the containing
+    /// block, count as 0.
+    pub padding: [i32; 4],
     /// `visibility: visible`. A hidden box paints no background or border; its children are
     /// still visited.
     pub visible: bool,

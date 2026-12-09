@@ -348,7 +348,7 @@ fn file_stamp(meta: &std::fs::Metadata) -> u64 {
 
 /// Font files under `dirs` (iterative walk, at most [`MAX_SCAN_DEPTH`] levels and
 /// [`MAX_SCAN_FILES`] files), sorted for a stable order.
-fn font_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
+pub(crate) fn font_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut stack: Vec<(PathBuf, usize)> = dirs.iter().map(|d| (d.clone(), 0)).collect();
     while let Some((dir, depth)) = stack.pop() {

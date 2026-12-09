@@ -264,6 +264,7 @@ fn scroll_containers_fixed_sticky_and_images() {
                 shift: px(scroll),
                 scroll_y: px(scroll),
                 viewport: Some((px(100), px(100))),
+                canvas: None,
             },
         )
     };
@@ -312,6 +313,7 @@ fn scroll_containers_fixed_sticky_and_images() {
             shift: px(500 - 40),
             scroll_y: px(500),
             viewport: Some((px(100), px(100))),
+            canvas: None,
         },
     );
     assert_eq!(fill_y(&l, 2), Some(px(40)));
@@ -423,6 +425,7 @@ fn hostile_paint_facts_stay_valid() {
             shift: i32::MIN,
             scroll_y: i32::MAX,
             viewport: Some((i32::MAX, -7)),
+            canvas: None,
         },
     ] {
         for max_items in [0, 3, 17, 100_000] {

@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>render --scripts fixture</title>
+<style>
+  body { margin: 0; background: #fff; font: 32px sans-serif; color: #000; }
+  .box { height: 100px; width: 600px; }
+  .on { background: rgb(0, 128, 0); }
+  #static { background: rgb(0, 0, 255); }
+</style>
+<div id="timer" class="box">waiting</div>
+<div id="fetched" class="box">waiting</div>
+<div id="static" class="box">static</div>
+<script>
+  console.log('fixture script ran');
+  setTimeout(function () {
+    var el = document.getElementById('timer');
+    el.textContent = 'set by a timer';
+    el.className = 'box on';
+  }, 200);
+  fetch('data.txt')
+    .then(function (r) { return r.text(); })
+    .then(function (text) {
+      var el = document.getElementById('fetched');
+      el.textContent = text.trim();
+      el.className = 'box on';
+    });
+</script>
+<script>
+  throw new Error('fixture error');
+</script>

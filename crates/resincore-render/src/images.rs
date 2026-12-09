@@ -5,7 +5,8 @@
 //! 1. The host sets the document URL ([`Page::set_image_base_url`]); `<base href>` is applied
 //!    on top of it. Without a URL only absolute `src` values are requested.
 //! 2. [`Page::pending_resources`] walks the document once (tree order, iteratively, at most
-//!    [`MAX_IMG_ELEMENTS`] `<img>` elements) and returns one `RequestResource` per distinct
+//!    [`MAX_IMG_ELEMENTS`] `<img>` elements), picks each `<img>`'s source from `srcset` /
+//!    `sizes` / `src` ([`select_source`]), and returns one `RequestResource` per distinct
 //!    URL (at most [`MAX_IMAGES`]); `<img>` elements with the same URL share one image.
 //! 3. [`Page::resource_arrived`] probes and decodes the bytes with the design §7 limits
 //!    (`resincore_image::decode`) and asks for a repaint. A failed or over-limit image keeps no
@@ -82,18 +83,25 @@ pub struct ImageState {
     entries: Vec<Entry>,
     by_url: HashMap<String, u32>,
     by_node: HashMap<NodeId, u32>,
+    /// Pixel density of the source an `<img>` chose from its `srcset` (HTML §4.8.4.3), when
+    /// not 1: its natural size is the image's size divided by it.
+    densities: HashMap<NodeId, f64>,
     /// `url()` background layers: (element, layer index) → image key.
     by_background: HashMap<(NodeId, usize), u32>,
     by_req: HashMap<ReqId, u32>,
     next_req: u32,
     decoded_bytes: usize,
+    /// Inline `<svg>` drawings (image keys from [`crate::inline_svg::KEY_BASE`]).
+    pub(crate) inline: crate::inline_svg::InlineSvgs,
 }
 
 impl ImageState {
     /// The image key (`Item::Image::image`) of `<img>` element `node`, if it has a bitmap to
     /// draw.
     pub fn image_key(&self, node: NodeId) -> Option<u32> {
-        let key = *self.by_node.get(&node)?;
+        let Some(&key) = self.by_node.get(&node) else {
+            return self.inline.image_key(node);
+        };
         match self.entries.get(key as usize)?.status {
             Status::Ready(_) => Some(key),
             _ => None,
@@ -117,6 +125,12 @@ impl ImageState {
         self.entries.get(key as usize)?.natural
     }
 
+    /// Pixel density of the source `<img>` element `node` uses (1 unless chosen from a
+    /// `srcset` with an `x` descriptor other than 1 or a `w` descriptor).
+    pub fn density(&self, node: NodeId) -> f64 {
+        self.densities.get(&node).copied().unwrap_or(1.0)
+    }
+
     /// Decoded pixel bytes held.
     pub fn decoded_bytes(&self) -> usize {
         self.decoded_bytes
@@ -131,7 +145,7 @@ impl ImageState {
                 e.status = Status::Pending;
             }
         }
-        std::mem::take(&mut self.decoded_bytes)
+        std::mem::take(&mut self.decoded_bytes) + self.inline.drop_decoded()
     }
 
     /// Requests not yet answered.
@@ -158,9 +172,10 @@ impl ImageState {
         }
     }
 
-    /// Walks `doc` for `<img src>` and `url()` backgrounds (in `styles`) and creates entries
-    /// for new URLs.
-    fn scan(&mut self, doc: &Document, styles: &Styles) {
+    /// Walks `doc` for `<img src>` / `srcset` (chosen for a `viewport` of CSS px at a device
+    /// pixel ratio of 1) and `url()` backgrounds (in `styles`) and creates entries for new
+    /// URLs.
+    fn scan(&mut self, doc: &Document, styles: &Styles, viewport: (f64, f64)) {
         if self.scanned {
             return;
         }
@@ -182,16 +197,21 @@ impl ImageState {
             if self.by_node.contains_key(&node.id()) {
                 continue;
             }
-            let Some(src) = node.attr(atoms::SRC).map(|s| s.trim_matches(is_html_space)) else {
+            let Some((src, density)) = select_source(
+                node.attr(atoms::SRC),
+                node.attr(atoms::SRCSET),
+                node.attr(atoms::SIZES),
+                viewport,
+            ) else {
                 continue;
             };
-            if src.is_empty() {
-                continue;
-            }
             let Some(key) = self.entry_for(base.as_ref(), src) else {
                 continue;
             };
             self.by_node.insert(node.id(), key);
+            if density != 1.0 {
+                self.densities.insert(node.id(), density);
+            }
         }
         // `url()` background layers of every element's computed style.
         let mut elements = 0usize;
@@ -401,6 +421,201 @@ fn decode_svg(bytes: &[u8]) -> (Option<(u32, u32)>, Option<Bitmap>) {
     (Some(natural), bitmap)
 }
 
+/// Most `srcset` candidates looked at.
+const MAX_SRCSET_CANDIDATES: usize = 64;
+
+/// The source an `<img>` shows and its pixel density (HTML §4.8.4.3 "select an image
+/// source", device pixel ratio 1): of the `srcset` candidates (plus `src` as `1x` when no
+/// candidate is `1x` and none has a `w` descriptor), the one with the smallest density of at
+/// least 1, else the densest. A `w` descriptor gives the density `w / sizes`, `sizes` being
+/// the first entry of the `sizes` attribute whose media condition matches `viewport` (CSS
+/// px), `100vw` without one. `None` when there is no usable source.
+pub(crate) fn select_source<'a>(
+    src: Option<&'a str>,
+    srcset: Option<&'a str>,
+    sizes: Option<&str>,
+    viewport: (f64, f64),
+) -> Option<(&'a str, f64)> {
+    let src = src
+        .map(|s| s.trim_matches(is_html_space))
+        .filter(|s| !s.is_empty());
+    let mut cands: Vec<(&str, f64)> = Vec::new();
+    let mut has_w = false;
+    if let Some(set) = srcset {
+        let mut size = None;
+        for (url, desc) in parse_srcset(set).into_iter().take(MAX_SRCSET_CANDIDATES) {
+            let density = match desc {
+                Descriptor::X(x) => x,
+                Descriptor::W(w) => {
+                    has_w = true;
+                    let s = *size.get_or_insert_with(|| source_size(sizes, viewport));
+                    if s <= 0.0 {
+                        continue;
+                    }
+                    w / s
+                }
+            };
+            if density.is_finite() && density > 0.0 {
+                cands.push((url, density));
+            }
+        }
+    }
+    if let Some(s) = src {
+        if !has_w && !cands.iter().any(|&(_, d)| d == 1.0) {
+            cands.push((s, 1.0));
+        }
+    }
+    let at_least_1 = cands
+        .iter()
+        .filter(|&&(_, d)| d >= 1.0)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .copied();
+    at_least_1
+        .or_else(|| cands.iter().max_by(|a, b| a.1.total_cmp(&b.1)).copied())
+        .or(src.map(|s| (s, 1.0)))
+}
+
+/// A `srcset` candidate's descriptor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Descriptor {
+    /// `<n>x` (also the default `1x`).
+    X(f64),
+    /// `<n>w`.
+    W(f64),
+}
+
+/// HTML "parse a srcset attribute" (§4.8.4.3.2), keeping the URL and its density or width
+/// descriptor; candidates with invalid or conflicting descriptors are dropped.
+fn parse_srcset(set: &str) -> Vec<(&str, Descriptor)> {
+    let b = set.as_bytes();
+    let is_space = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | 0x0c | b'\r');
+    let mut out = Vec::new();
+    let mut i = 0;
+    loop {
+        while i < b.len() && (is_space(b[i]) || b[i] == b',') {
+            i += 1;
+        }
+        if i >= b.len() || out.len() >= MAX_SRCSET_CANDIDATES {
+            return out;
+        }
+        let start = i;
+        while i < b.len() && !is_space(b[i]) {
+            i += 1;
+        }
+        let mut url = &set[start..i];
+        let mut descs: Vec<&str> = Vec::new();
+        if url.ends_with(',') {
+            url = url.trim_end_matches(',');
+        } else {
+            // Descriptors up to a comma outside parentheses.
+            let mut depth = 0u32;
+            let mut d0 = None;
+            while i < b.len() {
+                let c = b[i];
+                match c {
+                    b'(' => depth += 1,
+                    b')' => depth = depth.saturating_sub(1),
+                    b',' if depth == 0 => {
+                        i += 1;
+                        break;
+                    }
+                    _ => {}
+                }
+                if is_space(c) && depth == 0 {
+                    if let Some(s) = d0.take() {
+                        descs.push(&set[s..i]);
+                    }
+                } else if d0.is_none() {
+                    d0 = Some(i);
+                }
+                i += 1;
+            }
+            if let Some(s) = d0 {
+                let end = if i > 0 && b.get(i - 1) == Some(&b',') {
+                    i - 1
+                } else {
+                    i
+                };
+                if s < end {
+                    descs.push(&set[s..end]);
+                }
+            }
+        }
+        if url.is_empty() {
+            continue;
+        }
+        let mut desc = None;
+        let mut ok = true;
+        for d in descs {
+            let (num, unit) = d.split_at(d.len() - 1);
+            let v: Option<f64> = num.parse().ok().filter(|v: &f64| v.is_finite());
+            match (unit, v, desc) {
+                ("w", Some(v), None) if v > 0.0 && v.fract() == 0.0 && !num.contains('.') => {
+                    desc = Some(Descriptor::W(v))
+                }
+                ("x", Some(v), None) if v >= 0.0 => desc = Some(Descriptor::X(v)),
+                ("h", _, _) => {}
+                _ => ok = false,
+            }
+        }
+        if ok {
+            out.push((url, desc.unwrap_or(Descriptor::X(1.0))));
+        }
+    }
+}
+
+/// The source size of `sizes` in CSS px for a `viewport` (HTML "parse a sizes attribute"):
+/// the length of the first entry whose media condition matches, `100vw` otherwise.
+fn source_size(sizes: Option<&str>, viewport: (f64, f64)) -> f64 {
+    let (vw, vh) = viewport;
+    for entry in sizes.unwrap_or("").split(',').take(MAX_SRCSET_CANDIDATES) {
+        let entry = entry.trim_matches(is_html_space);
+        if entry.is_empty() {
+            continue;
+        }
+        // The length is the last component; what is before it is the media condition.
+        let (cond, len) = match entry.rfind(|c: char| is_html_space(c) || c == ')') {
+            Some(k) => {
+                let k = k + entry[k..].chars().next().map_or(1, char::len_utf8);
+                (entry[..k].trim_matches(is_html_space), &entry[k..])
+            }
+            None => ("", entry),
+        };
+        let Some(px) = size_length(len.trim_matches(is_html_space), vw, vh) else {
+            continue;
+        };
+        if cond.is_empty()
+            || resincore_css::media_matches(cond, vw, vh, resincore_css::MediaPrefs::default())
+        {
+            return px;
+        }
+    }
+    vw
+}
+
+/// A `sizes` length in CSS px: `px`, `vw`, `vh`, `vmin`, `vmax`, `em`/`rem` (16 px), or `0`.
+fn size_length(t: &str, vw: f64, vh: f64) -> Option<f64> {
+    if t == "0" {
+        return Some(0.0);
+    }
+    let split = t.find(|c: char| c.is_ascii_alphabetic())?;
+    let (num, unit) = t.split_at(split);
+    let v: f64 = num
+        .parse()
+        .ok()
+        .filter(|v: &f64| v.is_finite() && *v >= 0.0)?;
+    let k = match unit.to_ascii_lowercase().as_str() {
+        "px" => 1.0,
+        "vw" => vw / 100.0,
+        "vh" => vh / 100.0,
+        "vmin" => vw.min(vh) / 100.0,
+        "vmax" => vw.max(vh) / 100.0,
+        "em" | "rem" => 16.0,
+        _ => return None,
+    };
+    Some(v * k)
+}
+
 /// HTML's ASCII whitespace.
 fn is_html_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\u{c}' | '\r')
@@ -408,6 +623,14 @@ fn is_html_space(c: char) -> bool {
 
 impl resincore_gfx::ImageSource for ImageState {
     fn image(&self, image: u32) -> Option<resincore_gfx::ImagePixels<'_>> {
+        if image >= crate::inline_svg::KEY_BASE {
+            let b = self.inline.bitmap(image)?;
+            return Some(resincore_gfx::ImagePixels {
+                width: b.width,
+                height: b.height,
+                rgba: &b.rgba,
+            });
+        }
         match &self.entries.get(image as usize)?.status {
             Status::Ready(b) => Some(resincore_gfx::ImagePixels {
                 width: b.width,
@@ -422,9 +645,14 @@ impl resincore_gfx::ImageSource for ImageState {
 impl ReplacedSource for ImageState {
     /// Intrinsic size (1/64 px, one image pixel = one CSS px) and ratio of a decoded `<img>`;
     /// `None` while unknown, so layout uses the `width`/`height` attributes or the alt text.
+    /// A source chosen from `srcset` at density `d` is `1 / d` CSS px per image pixel.
     fn replaced(&self, node: NodeId) -> Option<ReplacedContent> {
         let (w, h) = self.intrinsic_size(node)?;
-        let px = |v: u32| i32::try_from(i64::from(v) * i64::from(PX)).unwrap_or(i32::MAX);
+        let d = self.density(node);
+        let px = |v: u32| {
+            let v = (f64::from(v) * f64::from(PX) / d).round();
+            v.clamp(0.0, f64::from(i32::MAX)) as i32
+        };
         Some(ReplacedContent {
             intrinsic: Some((px(w), px(h))),
             ratio: Some((w, h)),
@@ -458,9 +686,14 @@ impl Page {
     /// fonts, see [`crate::webfonts`]; style sheets move here when the shell's loader moves behind the browser). Each request is returned
     /// once.
     pub fn pending_resources(&mut self) -> Vec<PageOutput> {
-        self.images.scan(&self.doc, &self.styles);
+        let viewport = (
+            f64::from(self.viewport.width),
+            f64::from(self.viewport.height),
+        );
+        self.images.scan(&self.doc, &self.styles, viewport);
         let mut out = self.images.take_requests();
         out.extend(self.web_font_requests());
+        out.extend(self.system_font_requests());
         out
     }
 
@@ -473,6 +706,9 @@ impl Page {
         result: Result<&[u8], ResourceError>,
     ) -> Vec<PageOutput> {
         if let Some(out) = self.web_font_arrived(req, result) {
+            return out;
+        }
+        if let Some(out) = self.system_font_arrived(req, result) {
             return out;
         }
         if self.images.arrived(req, result) {

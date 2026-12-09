@@ -10,7 +10,9 @@ use resincore_layout::adapters::{CssStyles, ShapeCache, TextShaper};
 use resincore_layout::{
     FragmentKind, FragmentTree, LayoutInput, LayoutLimits, LayoutState, ListStyleType, PX, Shaper,
 };
-use resincore_paint::{LayoutTree, PaintLimits, PaintParams, build_display_list_params};
+use resincore_paint::{
+    CanvasBackground, LayoutTree, PaintLimits, PaintParams, build_display_list_params,
+};
 use resincore_text::{FontSet, Script};
 
 use crate::fonts::{FontGlyphs, embedded_fonts};
@@ -27,6 +29,10 @@ pub const DEFAULT_VIEWPORT: Viewport = Viewport {
 
 /// Background where no element paints (the canvas when the root and body are transparent).
 pub const CANVAS_BACKGROUND: Rgba = Rgba::WHITE;
+
+/// The canvas of a page drawn in the dark colour scheme (`color-scheme: dark` on the root
+/// with a dark preference; the `Canvas` system colour of Chromium's dark scheme).
+pub const DARK_CANVAS_BACKGROUND: Rgba = Rgba::new(0x12, 0x12, 0x12, 255);
 
 /// Size of the page viewport in CSS px (= device px in phase 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -124,6 +130,9 @@ pub struct LoadOptions<'a> {
     /// The document's URL: `url()` values in linked style sheets are resolved against the
     /// sheet's URL (its `href` against this) when it is given.
     pub base_url: Option<&'a str>,
+    /// The user's colour scheme (`prefers-color-scheme`; default light). Applied before the
+    /// first style pass ([`Page::set_color_scheme`] changes it later).
+    pub color_scheme: resincore_css::ColorScheme,
 }
 
 impl Default for LoadOptions<'_> {
@@ -133,6 +142,7 @@ impl Default for LoadOptions<'_> {
             fonts: embedded_fonts(),
             limits: LayoutLimits::default(),
             base_url: None,
+            color_scheme: resincore_css::ColorScheme::Light,
         }
     }
 }
@@ -160,6 +170,8 @@ pub struct Page {
     pub(crate) images: crate::images::ImageState,
     /// `@font-face` web fonts: requests and the page's font byte budget.
     pub(crate) webfonts: crate::webfonts::WebFontState,
+    /// Platform fallback fonts asked of the browser.
+    pub(crate) sysfonts: crate::sysfonts::SystemFontState,
     /// Root scroll offset and lifecycle, as the host sets them (WP-BR).
     pub(crate) host: crate::host::HostState,
     /// Shaping and line-break results kept across box-tree builds (WP-L4).
@@ -224,6 +236,7 @@ impl Page {
         let viewport = Viewport::new(viewport.width, viewport.height);
         let css_viewport = resincore_css::Viewport::from_px(viewport.width, viewport.height);
         let mut engine = StyleEngine::new(css_viewport);
+        engine.set_color_scheme(opts.color_scheme);
         // Presentational attributes and the form-control UA rules (phase-3 design §6.1).
         engine.set_options(resincore_css::StyleOptions {
             presentational_hints: true,
@@ -271,6 +284,7 @@ impl Page {
             interact: Default::default(),
             images: Default::default(),
             webfonts,
+            sysfonts: Default::default(),
             host: Default::default(),
             shapes,
             reuse: true,
@@ -478,15 +492,40 @@ impl Page {
         self.stats
     }
 
-    /// Height of the whole document in px (rounded up; at least the viewport height).
+    /// Height of the whole document in px (at least the viewport height), rounded to the
+    /// nearest pixel like Chrome's snapped `scrollHeight`: a page 8881.27 px tall scrolls and
+    /// captures 8881 px, not 8882.
     pub fn content_height(&self) -> u32 {
         let h = i64::from(self.tree.tree().content_height.max(0));
-        u32::try_from((h + i64::from(PX) - 1) / i64::from(PX)).unwrap_or(u32::MAX)
+        u32::try_from((h + i64::from(PX) / 2) / i64::from(PX)).unwrap_or(u32::MAX)
+    }
+
+    /// The colour scheme the page is drawn in: the root element's `color-scheme` resolved
+    /// against the user's preference ([`Page::set_color_scheme`]).
+    pub fn used_color_scheme(&self) -> resincore_css::ColorScheme {
+        let pref = self.engine.color_scheme();
+        self.doc
+            .get(self.doc.root())
+            .and_then(|d| d.children().find(|n| n.is_element()))
+            .and_then(|root| self.styles.get(root.id()))
+            .map_or(resincore_css::ColorScheme::Light, |s| {
+                s.color_scheme.used(pref)
+            })
+    }
+
+    /// The canvas colour where nothing paints: [`CANVAS_BACKGROUND`], or
+    /// [`DARK_CANVAS_BACKGROUND`] when the page is drawn dark.
+    fn default_canvas(&self) -> Rgba {
+        match self.used_color_scheme() {
+            resincore_css::ColorScheme::Dark => DARK_CANVAS_BACKGROUND,
+            resincore_css::ColorScheme::Light => CANVAS_BACKGROUND,
+        }
     }
 
     /// The colour of the canvas: the background of the root element, else of `<body>`, else
-    /// [`CANVAS_BACKGROUND`] (CSS 2.1 §14.2).
+    /// the default canvas colour (CSS 2.1 §14.2; dark for a page drawn in the dark scheme).
     pub fn canvas_background(&self) -> Rgba {
+        let canvas = self.default_canvas();
         let t = self.tree.tree();
         let bg = |i: u32| -> Option<Rgba> {
             match &t.fragments.get(i as usize)?.kind {
@@ -497,23 +536,73 @@ impl Page {
                 _ => None,
             }
         };
-        let Some(root) = t.fragments.get(t.root as usize) else {
-            return CANVAS_BACKGROUND;
+        let Some((html, body)) = self.root_and_body() else {
+            return canvas;
         };
-        let html = root.children.start;
-        if root.children.is_empty() {
-            return CANVAS_BACKGROUND;
-        }
         if let Some(c) = bg(html) {
-            return over_white(c);
+            return over(c, canvas);
         }
+        body.and_then(bg).map_or(canvas, |c| over(c, canvas))
+    }
+
+    /// The fragments of the root element and of `<body>` (the root's first box child).
+    fn root_and_body(&self) -> Option<(u32, Option<u32>)> {
+        let t = self.tree.tree();
+        let root = t.fragments.get(t.root as usize)?;
+        if root.children.is_empty() {
+            return None;
+        }
+        let html = root.children.start;
         let body = t
             .fragments
             .get(html as usize)
             .map(|h| h.children.clone())
             .unwrap_or(0..0)
-            .find(|&i| matches!(t.fragments[i as usize].kind, FragmentKind::Box { .. }));
-        body.and_then(bg).map_or(CANVAS_BACKGROUND, over_white)
+            .find(|&i| {
+                t.fragments
+                    .get(i as usize)
+                    .is_some_and(|f| matches!(f.kind, FragmentKind::Box { .. }))
+            });
+        Some((html, body))
+    }
+
+    /// The background that propagates to the canvas (CSS Backgrounds 3 §2.11.2): the root
+    /// element's when it has one, else `<body>`'s. Its layers cover the whole canvas: the
+    /// viewport and the document, whichever is larger.
+    fn canvas_layers(&self) -> Option<CanvasBackground> {
+        let t = self.tree.tree();
+        let (html, body) = self.root_and_body()?;
+        let has_background = |i: u32| -> bool {
+            let Some(FragmentKind::Box { style, .. }) =
+                t.fragments.get(i as usize).map(|f| &f.kind)
+            else {
+                return false;
+            };
+            let color = t.style(*style).is_some_and(|s| s.background_color.a > 0);
+            let images = t
+                .decor(*style)
+                .is_some_and(|d| d.images.iter().any(Option::is_some));
+            color || images
+        };
+        let from = if has_background(html) {
+            html
+        } else {
+            body.filter(|&b| has_background(b))?
+        };
+        let right = match t.fragments.get(html as usize).map(|f| &f.kind) {
+            Some(FragmentKind::Box { border_box, .. }) => {
+                border_box.x.saturating_add(border_box.width)
+            }
+            _ => 0,
+        };
+        let px = |v: u32| i32::try_from(i64::from(v) * i64::from(PX)).unwrap_or(i32::MAX);
+        let width = px(self.viewport.width).max(right);
+        let height = px(self.viewport.height).max(t.content_height);
+        Some(CanvasBackground {
+            root: html,
+            from,
+            area: resincore_paint::Rect::new(0, 0, width.max(0), height.max(0)),
+        })
     }
 
     /// The display list of the page scrolled to `scroll_y` px, with document row `scroll_y`
@@ -526,6 +615,7 @@ impl Page {
             shift,
             scroll_y: scroll_y.clamp(0, i32::MAX / PX) * PX,
             viewport: Some((px(self.viewport.width), px(self.viewport.height))),
+            canvas: self.canvas_layers(),
         };
         // Paint order, scroll containers, fixed / sticky boxes and images (WP-L1).
         let images = crate::replaced::FragmentImages {
@@ -557,6 +647,7 @@ impl Page {
     pub fn paint_strip(&mut self, scroll_y: i32, top: i32, canvas: &mut Canvas) {
         let area = PxRect::new(0, 0, canvas.width, canvas.height);
         self.sync_replaced();
+        self.sync_inline_svgs();
         self.prepare_interaction();
         canvas.fill_rect_px(
             0,
@@ -590,6 +681,7 @@ impl Page {
         }
         // An image that arrived may resize its box (WP-L1).
         self.sync_replaced();
+        self.sync_inline_svgs();
         self.prepare_interaction();
         canvas.fill_rect_px(
             area.x,
@@ -662,13 +754,14 @@ impl Page {
     }
 }
 
-fn over_white(c: Rgba) -> Rgba {
+/// `c` composited over the opaque colour `under`.
+fn over(c: Rgba, under: Rgba) -> Rgba {
     if c.a == 255 {
         return c;
     }
     let a = u32::from(c.a);
-    let mix = |v: u8| ((u32::from(v) * a + 255 * (255 - a) + 127) / 255) as u8;
-    Rgba::new(mix(c.r), mix(c.g), mix(c.b), 255)
+    let mix = |v: u8, u: u8| ((u32::from(v) * a + u32::from(u) * (255 - a) + 127) / 255) as u8;
+    Rgba::new(mix(c.r, under.r), mix(c.g, under.g), mix(c.b, under.b), 255)
 }
 
 fn intersect(a: PxRect, b: PxRect) -> PxRect {
@@ -709,9 +802,15 @@ pub(crate) fn build_layout(
     // Over the box limit: lay out an empty document instead (a few boxes; with the default
     // limits it cannot fail, and if it ever did the page is a blank tree).
     let empty;
-    // Form controls get their natural size (WP-IX); images join at paint (WP-L1).
-    let controls = crate::interact::ControlSource::new(doc, styles);
-    let state = match LayoutState::new_with_replaced(&input, &controls, limits) {
+    // Form controls get their natural size (WP-IX) and inline `<svg>` elements theirs;
+    // images join at paint (WP-L1).
+    let no_images = crate::images::ImageState::default();
+    let replaced = crate::replaced::PageReplaced {
+        doc,
+        images: &no_images,
+        controls: crate::interact::ControlSource::new(doc, styles),
+    };
+    let state = match LayoutState::new_with_replaced(&input, &replaced, limits) {
         Ok(s) => Some(s),
         Err(_) => {
             empty = resincore_html::parse_str("", &ParseOptions::default()).document;

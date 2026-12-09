@@ -31,6 +31,7 @@ mod runtime;
 mod value;
 
 pub use builtins::date::{DateHost, SystemDateHost};
+pub use builtins::tz::{TimeZone, set_local_time_zone, with_local_time_zone};
 pub use host::{
     ATTR_CONFIGURABLE, ATTR_ENUMERABLE, ATTR_WRITABLE, Exception, HostCall, HostFn, HostGroup,
     HostId, HostState, RootId,

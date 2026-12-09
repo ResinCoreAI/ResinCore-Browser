@@ -3,12 +3,14 @@
 //!
 //! ```text
 //! resincore render <url|path> --png <file> [--width <n>] [--height <n> | --full]
-//!                  [--animation-time <ms>] [--reduced-motion]
+//!                  [--animation-time <ms>] [--reduced-motion] [--color-scheme light|dark]
+//!                  [--scripts [--wait <ms>] [--console]]
 //! ```
 //!
 //! Pages go through `resincore-render`, the same pipeline as the window, the reftests and the
 //! benchmarks. This module never touches `winit` (design §3 rule 2): `render` runs where
-//! there is no display.
+//! there is no display. With `--scripts` the page is loaded as a tab of the window loads it,
+//! scripts and all ([`crate::scripted`]).
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -31,11 +33,17 @@ const MAX_SHEET_BYTES: u64 = 4 << 20;
 
 const USAGE: &str = "\
   resincore render <url|path> --png <file> [--width <n>] [--height <n> | --full]
-                   [--animation-time <ms>] [--reduced-motion]
+                   [--animation-time <ms>] [--reduced-motion] [--color-scheme light|dark]
       draw the page offscreen into a PNG (default 1280x800; --full: the whole page,
       at most 16384 pixels high); --animation-time: run CSS animations and draw them
       <ms> milliseconds after they started (default: animations off);
-      --reduced-motion: match prefers-reduced-motion: reduce
+      --reduced-motion: match prefers-reduced-motion: reduce;
+      --color-scheme: the prefers-color-scheme to draw with (default light, whatever
+      the system's setting, so output is reproducible)
+      --scripts: load the page as a tab does (in this process): run its scripts, timers
+      and fetches, wait for load, then until the network and timers are idle or --wait
+      <ms> after the page committed (default 3000); page errors go to stderr with a
+      count, --console prints every console message
 ";
 
 /// A loaded page: where it came from and the laid-out page.
@@ -164,14 +172,17 @@ fn percent_decode(s: &str) -> Option<String> {
 /// Largest image file `render` loads.
 const MAX_IMAGE_BYTES: u64 = resincore_render::images::MAX_ENCODED_BYTES as u64;
 
-/// Most subresource requests `render` answers for one page (images and web fonts, with the
-/// fallback sources of `@font-face`).
+/// Most subresource requests `render` answers for one page (images, web fonts with the
+/// fallback sources of `@font-face`, and platform fallback fonts).
 const MAX_SUBRESOURCES: usize = 4096;
 
-/// Load the page's images (`<img>`) and `@font-face` web fonts: a URL page fetches them over
-/// HTTP(S), a local page reads them from its folder with the rules of [`read_local`]. Failed
-/// images keep their alt text; failed fonts keep the fallback font.
+/// Load the page's images (`<img>`), `@font-face` web fonts and platform fallback fonts: a
+/// URL page fetches the first two over HTTP(S), a local page reads them from its folder with
+/// the rules of [`read_local`]; fallback fonts for characters no face maps come from the OS
+/// font directories, as the browser serves them to renderers. Failed images keep their alt
+/// text; failed fonts keep the fallback font.
 fn load_images(doc: &mut Document, target: &str, page_url: Option<&resincore_url::Url>) {
+    doc.page.set_system_fonts(true);
     let dir = match page_url {
         Some(u) => {
             doc.page.set_image_base_url(u.as_str());
@@ -206,6 +217,7 @@ fn load_images(doc: &mut Document, target: &str, page_url: Option<&resincore_url
                 return;
             }
             let bytes = match &dir {
+                _ if kind == resincore_ipc::types::ResourceKind::SystemFont => system_font(&url),
                 Some(dir) => url
                     .strip_prefix("file:///page/")
                     .and_then(|rel| read_local(dir, rel, MAX_IMAGE_BYTES)),
@@ -217,6 +229,13 @@ fn load_images(doc: &mut Document, target: &str, page_url: Option<&resincore_url
             queue.extend(doc.page.resource_arrived(req, result));
         }
     }
+}
+
+/// A platform fallback font for a `SystemFont` request (what the browser answers).
+fn system_font(url: &str) -> Option<Vec<u8>> {
+    use resincore_text::font::fallback;
+    let (class, chars) = fallback::parse_request(url)?;
+    fallback::load_fallback(class, &chars)
 }
 
 /// Fetch an image or a web font of a URL page. Web fonts are CORS requests without cookies
@@ -332,7 +351,20 @@ struct Args {
     animation_ms: Option<u64>,
     /// `--reduced-motion`.
     reduced_motion: bool,
+    /// `--color-scheme` (default light).
+    color_scheme: resincore_render::ColorScheme,
+    /// `--scripts`: run the page's scripts as a tab does.
+    scripts: bool,
+    /// `--wait`: settle budget of `--scripts` (ms).
+    wait_ms: u64,
+    /// `--console`: print the page's console messages.
+    console: bool,
 }
+
+/// Default settle budget of `--scripts` (ms).
+const DEFAULT_WAIT_MS: u64 = 3000;
+/// Largest `--wait` (ms): ten minutes.
+const MAX_WAIT_MS: u64 = 600_000;
 
 fn parse_args(args: &[String]) -> Result<Args, Failure> {
     let usage = |m: String| Failure::new(EXIT_USAGE, format!("{m}\n\nusage:\n{USAGE}"));
@@ -350,6 +382,10 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
     let mut full = false;
     let mut animation_ms = None;
     let mut reduced_motion = false;
+    let mut color_scheme = resincore_render::ColorScheme::Light;
+    let mut scripts = false;
+    let mut wait_ms = None;
+    let mut console = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -372,6 +408,31 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
                 )?);
             }
             "--reduced-motion" => reduced_motion = true,
+            "--color-scheme" => {
+                let v = it
+                    .next()
+                    .ok_or_else(|| usage("--color-scheme needs light or dark".into()))?;
+                color_scheme = resincore_render::ColorScheme::parse(v).ok_or_else(|| {
+                    usage(format!("--color-scheme needs light or dark, not '{v}'"))
+                })?;
+            }
+            "--scripts" => scripts = true,
+            "--console" => console = true,
+            "--wait" => {
+                let v = it
+                    .next()
+                    .ok_or_else(|| usage("--wait needs a value".into()))?;
+                wait_ms = Some(
+                    v.parse::<u64>()
+                        .ok()
+                        .filter(|n| *n <= MAX_WAIT_MS)
+                        .ok_or_else(|| {
+                            usage(format!(
+                                "--wait needs milliseconds 0-{MAX_WAIT_MS}, not '{v}'"
+                            ))
+                        })?,
+                );
+            }
             flag if flag.starts_with('-') => return Err(usage(format!("unknown option '{flag}'"))),
             positional => {
                 if target.is_some() {
@@ -384,6 +445,15 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
     if full && height.is_some() {
         return Err(usage("--height and --full cannot be used together".into()));
     }
+    if !scripts && (wait_ms.is_some() || console) {
+        return Err(usage("--wait and --console need --scripts".into()));
+    }
+    if scripts && animation_ms.is_some() {
+        // Scripted pages animate on the real clock, as in the window.
+        return Err(usage(
+            "--animation-time cannot be used with --scripts".into(),
+        ));
+    }
     Ok(Args {
         target: target.ok_or_else(|| usage("render needs a URL or a path".into()))?,
         png: png.ok_or_else(|| usage("render needs --png <file>".into()))?,
@@ -395,6 +465,10 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
         },
         animation_ms,
         reduced_motion,
+        color_scheme,
+        scripts,
+        wait_ms: wait_ms.unwrap_or(DEFAULT_WAIT_MS),
+        console,
     })
 }
 
@@ -402,7 +476,23 @@ fn parse_args(args: &[String]) -> Result<Args, Failure> {
 pub fn run(args: &[String]) -> Result<(), Failure> {
     let args = parse_args(args)?;
     let layout_height = args.height.unwrap_or(DEFAULT_HEIGHT);
+    if args.scripts {
+        let outcome = crate::scripted::render(&crate::scripted::Options {
+            target: &args.target,
+            width: args.width,
+            height: args.height,
+            layout_height,
+            wait_ms: args.wait_ms,
+            reduced_motion: args.reduced_motion,
+        })?;
+        crate::scripted::report(&outcome, args.console);
+        write_png(&outcome.canvas, &args.png)?;
+        dump::bench_report();
+        return Ok(());
+    }
     let mut doc = load_document_at(&args.target, Viewport::new(args.width, layout_height))?;
+    // Before the fonts arrive, so the restyle (dark only) is done once.
+    doc.page.set_color_scheme(args.color_scheme);
     let page_url = resincore_url::Url::parse(&doc.address)
         .ok()
         .filter(|u| matches!(u.scheme(), "http" | "https"));
@@ -420,14 +510,18 @@ pub fn run(args: &[String]) -> Result<(), Failure> {
         None => doc.page.render_full(),
         Some(h) => doc.page.render_viewport(0, args.width, h),
     };
-    let mut png = Vec::new();
-    resincore_gfx::encode_png(&canvas, &mut png);
-    std::fs::File::create(&args.png)
-        .and_then(|mut f| f.write_all(&png))
-        .map_err(|e| Failure::new(EXIT_GENERAL, format!("{}: {e}", args.png)))?;
+    write_png(&canvas, &args.png)?;
     // Peak memory for `cargo xtask bench` (mem.*), only when it asks.
     dump::bench_report();
     Ok(())
+}
+
+fn write_png(canvas: &resincore_gfx::Canvas, path: &str) -> Result<(), Failure> {
+    let mut png = Vec::new();
+    resincore_gfx::encode_png(canvas, &mut png);
+    std::fs::File::create(path)
+        .and_then(|mut f| f.write_all(&png))
+        .map_err(|e| Failure::new(EXIT_GENERAL, format!("{path}: {e}")))
 }
 
 #[cfg(test)]
@@ -450,8 +544,41 @@ mod tests {
                 height: Some(800),
                 animation_ms: None,
                 reduced_motion: false,
+                color_scheme: resincore_render::ColorScheme::Light,
+                scripts: false,
+                wait_ms: DEFAULT_WAIT_MS,
+                console: false,
             }
         );
+        let a = parse_args(&args(&[
+            "p.html",
+            "--png",
+            "o.png",
+            "--color-scheme",
+            "dark",
+        ]))
+        .expect("valid");
+        assert_eq!(a.color_scheme, resincore_render::ColorScheme::Dark);
+        let a = parse_args(&args(&[
+            "--color-scheme",
+            "LIGHT",
+            "p.html",
+            "--png",
+            "o.png",
+        ]))
+        .expect("valid");
+        assert_eq!(a.color_scheme, resincore_render::ColorScheme::Light);
+        let a = parse_args(&args(&[
+            "p.html",
+            "--png",
+            "o.png",
+            "--scripts",
+            "--wait",
+            "500",
+            "--console",
+        ]))
+        .expect("valid");
+        assert_eq!((a.scripts, a.wait_ms, a.console), (true, 500, true));
         let a = parse_args(&args(&[
             "p.html",
             "--png",
@@ -487,6 +614,21 @@ mod tests {
             &["p.html", "--png", "o.png", "--animation-time"][..],
             &["p.html", "--png", "o.png", "--animation-time", "-1"][..],
             &["p.html", "--png", "o.png", "--animation-time", "1s"][..],
+            &["p.html", "--png", "o.png", "--color-scheme"][..],
+            &["p.html", "--png", "o.png", "--color-scheme", "auto"][..],
+            &["p.html", "--png", "o.png", "--wait", "100"][..],
+            &["p.html", "--png", "o.png", "--console"][..],
+            &["p.html", "--png", "o.png", "--scripts", "--wait"][..],
+            &["p.html", "--png", "o.png", "--scripts", "--wait", "-5"][..],
+            &["p.html", "--png", "o.png", "--scripts", "--wait", "600001"][..],
+            &[
+                "p.html",
+                "--png",
+                "o.png",
+                "--scripts",
+                "--animation-time",
+                "5",
+            ][..],
         ] {
             let e = parse_args(&args(bad)).expect_err("must fail");
             assert_eq!(e.code, EXIT_USAGE, "{bad:?}");
