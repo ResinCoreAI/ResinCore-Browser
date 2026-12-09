@@ -1,6 +1,7 @@
 //! `Date` (ECMA-262 §21.4) and its Annex B methods. Time values are `f64` milliseconds
 //! since the epoch. The clock and the local time zone come from a [`DateHost`]; the default
-//! reads the system clock and uses UTC as local time.
+//! reads the system clock and uses the process's local time zone ([`super::tz`], UTC until
+//! the embedder sets one).
 
 use crate::vm::heap::{CONFIGURABLE, ObjClass, PropKey};
 use crate::vm::interp::{CallInfo, NativeFn};
@@ -24,7 +25,7 @@ pub trait DateHost {
     }
 }
 
-/// System clock, local time = UTC.
+/// System clock and the process's local time zone ([`super::tz::set_local_time_zone`]).
 pub struct SystemDateHost;
 
 impl DateHost for SystemDateHost {
@@ -33,6 +34,14 @@ impl DateHost for SystemDateHost {
             Ok(d) => d.as_millis() as f64,
             Err(e) => -(e.duration().as_millis() as f64),
         }
+    }
+
+    fn local_offset_ms(&self, t_ms: f64) -> f64 {
+        super::tz::with_local_time_zone(|tz| tz.offset_ms(t_ms))
+    }
+
+    fn time_zone_name(&self) -> String {
+        super::tz::with_local_time_zone(|tz| tz.name().to_owned())
     }
 }
 

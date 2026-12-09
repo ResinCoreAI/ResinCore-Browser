@@ -48,6 +48,7 @@ mod open;
 mod render;
 mod role;
 mod scripted;
+mod timezone;
 mod window;
 
 const USAGE: &str = "\
@@ -91,6 +92,13 @@ fn main() -> ExitCode {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Commands with their own exit codes (phase-1 design §9.4 and the phase-0 table).
+    // The local time zone of `Date`, for the commands that run scripts.
+    if matches!(
+        args.first().map(String::as_str),
+        Some("render" | "open" | "view")
+    ) {
+        timezone::init(false);
+    }
     let coded = match args.first().map(String::as_str) {
         Some("dump") => Some(dump::run(&args[1..])),
         Some("fetch") => Some(fetch(&args[1..])),

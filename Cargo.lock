@@ -1377,6 +1377,7 @@ dependencies = [
  "resincore-platform",
  "resincore-render",
  "resincore-sandbox",
+ "resincore-script",
  "resincore-store",
  "resincore-testutil",
  "resincore-text",

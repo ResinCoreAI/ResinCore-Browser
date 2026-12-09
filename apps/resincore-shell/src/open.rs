@@ -192,6 +192,9 @@ impl ProcessPlan {
         };
         let pools = TilePools::new();
         let mut runtime = ProcessRuntime::new(exe, pools.clone()).no_sandbox(self.no_sandbox);
+        if let Some(spec) = crate::timezone::spec() {
+            runtime = runtime.child_env(crate::timezone::TZ_ENV, spec);
+        }
         if let Some(dir) = &self.profile {
             runtime = runtime.profile_dir(network_dir(dir));
         }
