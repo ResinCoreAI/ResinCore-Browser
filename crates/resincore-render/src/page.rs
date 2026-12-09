@@ -492,10 +492,12 @@ impl Page {
         self.stats
     }
 
-    /// Height of the whole document in px (rounded up; at least the viewport height).
+    /// Height of the whole document in px (at least the viewport height), rounded to the
+    /// nearest pixel like Chrome's snapped `scrollHeight`: a page 8881.27 px tall scrolls and
+    /// captures 8881 px, not 8882.
     pub fn content_height(&self) -> u32 {
         let h = i64::from(self.tree.tree().content_height.max(0));
-        u32::try_from((h + i64::from(PX) - 1) / i64::from(PX)).unwrap_or(u32::MAX)
+        u32::try_from((h + i64::from(PX) / 2) / i64::from(PX)).unwrap_or(u32::MAX)
     }
 
     /// The colour scheme the page is drawn in: the root element's `color-scheme` resolved

@@ -23,7 +23,7 @@
 //!   `Block` (`flex`, `grid`, `table-*`) or `InlineBlock` (`inline-flex`, …).
 //! - Text nodes map to their parent element's style ([`Styles::get`] on a text node id).
 //! - Anonymous boxes: use [`ComputedStyle::anonymous_child`].
-//! - `line-height: <number>` is kept as a number ([`LineHeight::Number`], 1/1024 units) and
+//! - `line-height: <number>` is kept as a number ([`LineHeight::Number`], 1/65536 units) and
 //!   resolved per element with [`ComputedStyle::line_height_px`].
 //! - Phase 3 (WP-L0) only adds fields: [`ComputedStyle::display_inside`] carries what
 //!   `display` drops (`flex`, `table`, the internal table types, `flow-root`, `contents`),

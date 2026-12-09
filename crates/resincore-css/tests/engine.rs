@@ -272,7 +272,10 @@ fn shorthands_and_values() {
     assert_eq!(a.border_style.top, BorderStyle::Dashed);
     assert_eq!(a.border_color.top, Rgba::new(255, 0, 0, 255));
     assert_eq!(a.font_weight, 700);
-    assert_eq!(a.line_height, LineHeight::Number(1536));
+    assert_eq!(
+        a.line_height,
+        LineHeight::Number(3 * LineHeight::NUMBER_SCALE / 2)
+    );
     assert_eq!(
         &a.font_family[..],
         &[
@@ -317,6 +320,22 @@ fn lengths_are_fixed_point_and_relative_units_resolve() {
     assert_eq!(b.font_size, 10 * PX);
     assert_eq!(b.padding.left, Length::Px(10 * PX));
     assert_eq!(b.text_indent, Length::Px(16 * PX));
+}
+
+#[test]
+fn number_line_height_truncates_to_layout_units() {
+    // Used values truncated to 1/64 px like Chrome's: 16px * 1.62 = 25.92 px -> 1658/64,
+    // 15.2px (973/64) * 1.62 -> 1576/64, 20px * 1.2 = 24 px exactly, 27.2px * 1.1 -> 1915/64.
+    let html = r#"<!DOCTYPE html><body><p id=a>x</p><p id=b>x</p><p id=c>x</p><p id=d>x</p>"#;
+    let css = "#a { font-size: 16px; line-height: 1.62 }
+               #b { font-size: 15.2px; line-height: 1.62 }
+               #c { font-size: 20px; line-height: 1.2 }
+               #d { font-size: 27.2px; line-height: 1.1 }";
+    let (d, s) = style(html, css);
+    assert_eq!(get(&d, &s, "a").line_height_px(0), 1658);
+    assert_eq!(get(&d, &s, "b").line_height_px(0), 1576);
+    assert_eq!(get(&d, &s, "c").line_height_px(0), 24 * PX);
+    assert_eq!(get(&d, &s, "d").line_height_px(0), 1915);
 }
 
 #[test]

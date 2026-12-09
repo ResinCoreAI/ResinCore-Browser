@@ -173,8 +173,10 @@ pub enum LineHeight {
 }
 
 impl LineHeight {
-    /// Scale of [`LineHeight::Number`].
-    pub const NUMBER_SCALE: i32 = 1024;
+    /// Scale of [`LineHeight::Number`]: 1/65536, fine enough that the used line height of a
+    /// number like `1.62` truncates to the same 1/64 px as Chrome's (`16px * 1.62` is
+    /// 25.90625 px, not 25.921875 px as a 1/1024 number would give).
+    pub const NUMBER_SCALE: i32 = 65536;
 }
 
 /// `text-align` (`start`/`end` are left/right in phase 2, which is LTR only;
@@ -1177,7 +1179,12 @@ impl ComputedStyle {
             LineHeight::Normal => normal_px,
             LineHeight::Px(v) => v,
             LineHeight::Number(n) => {
-                let v = (self.font_size as i64 * n as i64) / LineHeight::NUMBER_SCALE as i64;
+                // Truncated to 1/64 px like Chrome's LayoutUnit. Half a step of the number is
+                // added first so that a number stored a hair below its decimal value (`1.2`)
+                // still gives a whole product (`20px * 1.2` = 24 px, not 24 px - 1/64).
+                let scale = i64::from(LineHeight::NUMBER_SCALE);
+                let fs = i64::from(self.font_size);
+                let v = (fs * (2 * i64::from(n) + 1)) / (2 * scale);
                 v.clamp(0, crate::values::MAX_LENGTH as i64) as i32
             }
         }

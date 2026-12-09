@@ -5,9 +5,11 @@
 //! `vertical-align` values only `top` and `bottom` of atomic inlines are applied (WP-L2b); the
 //! rest align on the baseline.
 //!
-//! Line height: every text piece contributes the metrics of the font that actually shaped it
-//! (a Thai fallback font included), with half-leading from its `line-height`; the strut and each
-//! inline box contribute their first available font. Nothing in a line box is clipped.
+//! Line height: with `line-height: normal` every text piece contributes the metrics of the font
+//! that actually shaped it (a Thai fallback font included); with any other `line-height` a text
+//! piece contributes its first available font only, so fallback glyphs do not grow the line.
+//! Half-leading comes from the `line-height`; the strut and each inline box contribute their
+//! first available font. Nothing in a line box is clipped.
 
 use crate::boxtree::{Ifc, Item, ItemKind, NONE, State};
 use crate::flow::{AbsEntry, Engine, IKind, relative_offset};
@@ -107,7 +109,10 @@ pub(crate) fn line_extent(s: &LayoutStyle, m: &FontMetrics) -> (i32, i32) {
         LineHeight::Number(n) => crate::geom::mul_div(s.font.size, n, 64),
         LineHeight::Px(v) => v,
     };
-    let half = sub(l, add(a, d)).div_euclid(2);
+    // Half the leading above (halved toward zero, then floored to a whole pixel so the
+    // baseline sits on the pixel grid when the ascent does), the rest below, as in Chrome's
+    // `FontHeight::AddLeading`.
+    let half = (sub(l, add(a, d)) / 2).div_euclid(crate::geom::PX) * crate::geom::PX;
     let top = add(a, half);
     (top, sub(l, top))
 }
@@ -995,15 +1000,27 @@ impl Engine<'_> {
                         } = it.kind
                         {
                             let s = st.style_at(style);
-                            for sp in ifc
-                                .spans
-                                .get(span_start as usize..span_end as usize)
-                                .unwrap_or(&[])
-                            {
-                                if sp.start < b && sp.end > a {
-                                    let (t, bb) = line_extent(s, &sp.metrics);
-                                    acc(t, bb, &mut top, &mut bot);
+                            if s.line_height == LineHeight::Normal {
+                                // `line-height: normal`: every font that shaped the text,
+                                // fallback fonts included, contributes its metrics.
+                                for sp in ifc
+                                    .spans
+                                    .get(span_start as usize..span_end as usize)
+                                    .unwrap_or(&[])
+                                {
+                                    if sp.start < b && sp.end > a {
+                                        let (t, bb) = line_extent(s, &sp.metrics);
+                                        acc(t, bb, &mut top, &mut bot);
+                                    }
                                 }
+                            } else {
+                                // Any other `line-height`: the inline box height comes from
+                                // the line height and the first available font only
+                                // (CSS 2.1 §10.8.1); glyphs of fallback fonts do not grow
+                                // the line box, as in Chrome and Firefox.
+                                let (_, m) = st.font_of(style);
+                                let (t, bb) = line_extent(s, &m);
+                                acc(t, bb, &mut top, &mut bot);
                             }
                         }
                     }

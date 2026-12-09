@@ -180,7 +180,7 @@ impl Page {
             "line-height",
             match s.line_height {
                 LineHeight::Normal => "normal".into(),
-                LineHeight::Number(n) => px((i64::from(n) * i64::from(s.font_size) / 1024) as i32),
+                LineHeight::Number(_) => px(s.line_height_px(0)),
                 LineHeight::Px(p) => px(p),
             },
         );

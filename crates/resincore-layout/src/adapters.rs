@@ -1005,10 +1005,14 @@ impl TextShaper<'_> {
         let size_px = size.clamp(0, MAX_COORD) as f32 / PX as f32;
         let px = |u: i32| m.to_px64(u, size_px);
         let thickness = px(m.underline_thickness).max(1);
+        // Ascent, descent and line gap are whole pixels, each rounded on its own, as in
+        // Chrome (`SkScalarRoundToScalar` in its `FontMetrics`): line boxes, half-leading and
+        // baselines then match Chrome's to the pixel.
+        let whole = |v: i32| v.saturating_add(PX / 2).div_euclid(PX).saturating_mul(PX);
         FontMetrics {
-            ascent: px(m.ascender),
-            descent: px(m.descender).saturating_neg(),
-            line_gap: px(m.line_gap).max(0),
+            ascent: whole(px(m.ascender)),
+            descent: whole(px(m.descender).saturating_neg()),
+            line_gap: whole(px(m.line_gap).max(0)),
             // `post.underlinePosition` is the top of the underline, y up.
             underline_offset: px(m.underline_position).saturating_neg(),
             underline_thickness: thickness,
