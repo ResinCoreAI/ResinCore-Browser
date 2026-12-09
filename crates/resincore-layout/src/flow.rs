@@ -1084,6 +1084,12 @@ impl Engine<'_> {
             content_h = crate::multicol::finish(self, fi, content_h);
         }
         let f = &self.frames[fi];
+        // The content height of a button's anonymous content box, floats included (it is
+        // an independent formatting context).
+        let button_content = b.button.then(|| {
+            let floats = self.bfcs.get(f.bfc as usize).map_or(0, |c| c.max_bottom);
+            content_h.max(floats).max(0)
+        });
         let pb_v = add(f.padding.vertical(), f.border.vertical());
         if let Some(h) = f.spec_h {
             // `min-height` / `max-height` given as an intrinsic size keyword: in the block
@@ -1118,6 +1124,20 @@ impl Engine<'_> {
         if b.kind == BoxKind::Viewport {
             content_h = self.vh;
         }
+        // HTML §15.5.3: the anonymous button content box is centred in the block direction
+        // when the button is taller than its content. Chrome centres with auto margins, so
+        // content taller than the button stays at the top (safe centring).
+        if let Some(natural) = button_content {
+            let dy = (content_h - natural) / 2;
+            if dy > 0 {
+                let frag = self.frames[fi].frag;
+                crate::table::shift_children(self, frag, dy);
+                let f = &mut self.frames[fi];
+                f.first_baseline = f.first_baseline.map(|v| add(v, dy));
+                f.last_baseline = f.last_baseline.map(|v| add(v, dy));
+            }
+        }
+        let f = &self.frames[fi];
         let frag = f.frag;
         let pb_h = add(f.padding.horizontal(), f.border.horizontal());
         let w = add(f.w, pb_h);

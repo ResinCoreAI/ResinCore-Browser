@@ -906,7 +906,7 @@ fn is_empty_cell(st: &State, bx: u32) -> bool {
 }
 
 /// Shift every child fragment of `frag` down by `dy`.
-fn shift_children(e: &mut Engine<'_>, frag: u32, dy: i32) {
+pub(crate) fn shift_children(e: &mut Engine<'_>, frag: u32, dy: i32) {
     if dy == 0 {
         return;
     }

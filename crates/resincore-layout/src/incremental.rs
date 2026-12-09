@@ -621,6 +621,7 @@ fn box_eq(old: &State, new: &State, src: &[u32], nb: u32, ob: u32) -> bool {
         || a.attr_size != b.attr_size
         || a.span != b.span
         || a.legacy_align != b.legacy_align
+        || a.button != b.button
         || new.replaced.get(&nb) != old.replaced.get(&ob)
         || new.propagated.contains(&nb) != old.propagated.contains(&ob)
     {

@@ -99,6 +99,12 @@ pub(crate) struct LBox {
     /// HTML legacy alignment of a `<table>` by its ancestors (WP-L3), as computed by
     /// [`crate::table::legacy_align`]; `0` for every other box.
     pub legacy_align: u8,
+    /// An HTML `<button>` laid out as a block container (HTML §15.5.3): its content sits in
+    /// an anonymous button content box, centred in the block direction when the button is
+    /// taller than its content (see `Engine::finish_size`). `false` for `display: flex` /
+    /// `grid` (and table) buttons, whose own alignment applies, and for replaced (empty)
+    /// buttons.
+    pub button: bool,
     /// Incremental-layout dirty bits (WP-L4, phase-3 design §6.2): [`DIRTY_STYLE`],
     /// [`DIRTY_LAYOUT`], [`DIRTY_CHILDREN`], [`DIRTY_DESCENDANT`]. A box whose bits are all
     /// clear may reuse the geometry of its previous layout when its inputs are unchanged.
@@ -410,6 +416,7 @@ impl Builder<'_> {
             attr_size: (None, None),
             span: (1, 1),
             legacy_align: 0,
+            button: false,
             dirty: 0,
         });
         Ok(id)
@@ -940,6 +947,14 @@ impl Builder<'_> {
         if !generated {
             self.st.boxes[bx as usize].span = crate::table::spans(node);
             self.st.boxes[bx as usize].legacy_align = crate::table::legacy_align(node);
+            if !replaced && node.is_html(atoms::BUTTON) {
+                // The anonymous button content box establishes an independent formatting
+                // context (HTML §15.5.3); a flex or grid button is that container itself.
+                let inside = self.st.style_at(style_idx).display_inside;
+                self.st.boxes[bx as usize].bfc_root = true;
+                self.st.boxes[bx as usize].button =
+                    matches!(inside, DisplayInside::Flow | DisplayInside::FlowRoot);
+            }
         }
         let list_next = if !generated && node.is_html(atoms::OL) {
             node.attr(atoms::START).and_then(parse_int).unwrap_or(1)

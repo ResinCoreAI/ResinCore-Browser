@@ -906,3 +906,39 @@ fn control_characters_in_typed_text_never_act_twice() {
     page.handle_input(&text("b"), 0);
     assert_eq!(page.control_value(t).as_deref(), Some("a\nb"));
 }
+
+/// Baseline (1/64 px) of the first glyph painted inside border box `r`.
+fn label_baseline(list: &resincore_paint::DisplayList, r: Rect) -> i32 {
+    list.glyphs
+        .iter()
+        .find(|g| g.x >= r.x && g.x < r.x + r.width && g.y > r.y && g.y <= r.y + r.height)
+        .map(|g| g.y)
+        .unwrap_or_else(|| panic!("no label glyph in {r:?}"))
+}
+
+#[test]
+fn button_labels_are_centred_in_tall_buttons() {
+    // HTML §15.5.3: the content of a button taller than it is centred in the block
+    // direction, for `<button>` and `<input type=submit>` alike; a flex button keeps its own
+    // alignment (content at the top).
+    let html = r#"<body style="margin:0">
+        <button id=b style="height:60px;width:100px">Go</button>
+        <input id=i type=submit value=Go style="height:60px;width:100px">
+        <button id=f style="display:inline-flex;height:60px;width:100px">Go</button></body>"#;
+    let mut page = load(html);
+    let _ = page.render_viewport(0, 800, 200);
+    let list = page.display_list(0, 0);
+    let rb = box_of(&page, by_id(&page, "b"));
+    let ri = box_of(&page, by_id(&page, "i"));
+    let rf = box_of(&page, by_id(&page, "f"));
+    assert_eq!(rb.height, 60 * PX);
+    assert_eq!(ri.height, 60 * PX);
+    let b = label_baseline(&list, rb) - rb.y;
+    let i = label_baseline(&list, ri) - ri.y;
+    let f = label_baseline(&list, rf) - rf.y;
+    // A 13.33 px label: its baseline sits near the middle, not near the top.
+    assert!(b > 30 * PX && b < 40 * PX, "button baseline {b}");
+    assert!(i > 30 * PX && i < 40 * PX, "submit baseline {i}");
+    assert!((b - i).abs() <= 2 * PX, "button {b} vs submit {i}");
+    assert!(f < 20 * PX, "flex button baseline {f}");
+}

@@ -517,10 +517,14 @@ fn apply_one(s: &mut LayoutStyle, parent: &LayoutStyle, n: &str, v: &str) {
             s.display = match v {
                 "none" => Display::None,
                 "inline" => Display::Inline,
-                "inline-block" => Display::InlineBlock,
+                "inline-block" | "inline-flex" => Display::InlineBlock,
                 "list-item" => Display::ListItem,
                 _ => Display::Block,
-            }
+            };
+            s.display_inside = match v {
+                "flex" | "inline-flex" => crate::style::DisplayInside::Flex,
+                _ => crate::style::DisplayInside::Flow,
+            };
         }
         "position" => {
             s.position = match v {
