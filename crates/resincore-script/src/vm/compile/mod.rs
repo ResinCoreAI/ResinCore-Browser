@@ -4,6 +4,7 @@
 //! member/call chains, comma lists, `else if`) are emitted iteratively too.
 
 mod expr;
+pub(crate) mod lazy;
 pub(crate) mod module;
 mod pattern;
 pub(crate) mod scope;
@@ -153,6 +154,10 @@ pub(crate) struct Unit<'a> {
     synth_init: bool,
     /// The module the code belongs to ([`NONE`] for scripts).
     module: u32,
+    /// Nested functions become lazy stubs ([`lazy`]).
+    lazy: bool,
+    /// The scope table stubs of this script share (made with the first stub).
+    script: Option<Rc<lazy::LazyScript>>,
 }
 
 /// Parse and compile `src`.
@@ -186,16 +191,16 @@ pub(crate) fn compile_with_privates(
         .iter()
         .map(|&n| ast.name(n).to_string())
         .collect();
-    compile_ast(rt, &ast, src, mode).map(|c| (c, privates))
+    compile_ast(rt, ast, src, mode).map(|c| (c, privates))
 }
 
 pub(crate) fn compile_ast(
     rt: &mut Runtime,
-    ast: &Ast,
+    ast: Ast,
     src: &str,
     mode: Mode,
 ) -> Result<CodeRef, SyntaxError> {
-    let an = scope::analyze(ast, mode);
+    let an = scope::analyze(&ast, mode);
     let strict = an.funcs.first().is_some_and(|f| f.strict);
     let kind = match mode {
         Mode::Script => CodeKind::Script,
@@ -208,9 +213,10 @@ pub(crate) fn compile_ast(
         .last()
         .and_then(|f| rt.heap.code(f.code))
         .map_or(NONE, |c| c.module);
+    let lazy = rt.lazy_compile;
     let mut u = Unit {
         rt,
-        ast,
+        ast: &ast,
         an,
         source: Rc::from(src),
         fs: Fs::new(0, kind, strict, 0),
@@ -220,6 +226,8 @@ pub(crate) fn compile_ast(
         body_hint: None,
         synth_init: false,
         module,
+        lazy,
+        script: None,
     };
     if let Mode::Eval { ctx, .. } = mode {
         u.fs.eval_ctx = ctx;
@@ -445,16 +453,15 @@ impl Unit<'_> {
             return i;
         }
         let mut slots = Vec::new();
-        let bindings: Vec<(BName, BKind, bool)> = self
+        let mut bindings: Vec<(BName, BKind, u16)> = self
             .scope(s)
             .bindings
             .iter()
-            .map(|b| (b.name, b.kind, b.captured))
+            .filter(|b| b.captured)
+            .map(|b| (b.name, b.kind, b.slot))
             .collect();
-        for (name, kind, captured) in bindings {
-            if !captured {
-                continue;
-            }
+        bindings.sort_by_key(|b| b.2);
+        for (name, kind, _) in bindings {
             let text = match name {
                 BName::Id(n) => self.ast.name(n).to_string(),
                 BName::This => "this".to_string(),
@@ -695,7 +702,11 @@ impl Unit<'_> {
             Res::Local(s, i) => self.read_binding(s, i, Some(node), dst),
             Res::Global => {
                 let n = self.name_const(name);
-                self.emit(Op::GetGlobal { dst, name: n });
+                self.emit(Op::GetGlobal {
+                    dst,
+                    name: n,
+                    ic: 0,
+                });
             }
             Res::Dynamic => {
                 let n = self.name_const(name);
@@ -715,6 +726,7 @@ impl Unit<'_> {
                     src,
                     name: n,
                     strict,
+                    ic: 0,
                 });
             }
             Res::Dynamic => {
@@ -742,6 +754,7 @@ impl Unit<'_> {
                         src,
                         name: n,
                         strict,
+                        ic: 0,
                     });
                 }
             }
@@ -807,7 +820,18 @@ impl Unit<'_> {
         };
         let length = param_length(self.ast, &f);
         let span = self.ast.node(node).span;
-        let Some(&fid) = self.an.func_of.get(&node) else {
+        // The function: in this analysis (eager), or in the script's scope table (lazy; a
+        // re-parsed function's nested functions are not in its analysis).
+        let target = if self.lazy {
+            let script = self.lazy_script();
+            script
+                .table
+                .func_at(span.start)
+                .map(|g| (NONE, Some((script, g))))
+        } else {
+            self.an.func_of.get(&node).map(|&fid| (fid, None))
+        };
+        let Some((fid, table)) = target else {
             let c = self.stub_code(CodeKind::Unsupported, name_v, length);
             self.set_source(c, span.start, span.end);
             return c;
@@ -815,8 +839,11 @@ impl Unit<'_> {
         if !self.descend() {
             return self.stub_code(CodeKind::Unsupported, name_v, length);
         }
-        let fi = &self.an.funcs[fid as usize];
-        let strict = fi.strict || matches!(kind_override, Some(k) if k.is_class());
+        let fi_strict = match &table {
+            Some((script, g)) => script.table.func_strict(*g),
+            None => self.an.funcs.get(fid as usize).is_some_and(|fi| fi.strict),
+        };
+        let strict = fi_strict || matches!(kind_override, Some(k) if k.is_class());
         let kind = kind_override.unwrap_or(if f.flags.contains(FnFlags::ARROW) {
             CodeKind::Arrow
         } else if f.flags.contains(FnFlags::METHOD) {
@@ -825,19 +852,14 @@ impl Unit<'_> {
             CodeKind::Normal
         });
         if kind == CodeKind::ClassDerived {
-            self.derived.insert(fid);
+            match &table {
+                Some((script, g)) => script.table.set_derived(*g),
+                None => {
+                    self.derived.insert(fid);
+                }
+            }
         }
-        let fscope = fi.scope;
-        let uses_args = fi.uses_args;
-        let tainted = fi.tainted;
-        let params = self.ast.list(f.params);
-        let nparams = params
-            .iter()
-            .filter(|&&p| !matches!(self.ast.node(p).kind, NodeKind::Rest { .. }))
-            .count();
-        let has_rest = params.len() != nparams;
-        let mut fs = Fs::new(fid, kind, strict, fscope);
-        fs.flavor = match (
+        let flavor = match (
             f.flags.contains(FnFlags::ASYNC),
             f.flags.contains(FnFlags::GENERATOR),
         ) {
@@ -846,7 +868,7 @@ impl Unit<'_> {
             (true, false) => Flavor::Async,
             (true, true) => Flavor::AsyncGenerator,
         };
-        fs.eval_ctx = match kind {
+        let mut eval_ctx = match kind {
             CodeKind::Arrow => self.fs.eval_ctx,
             CodeKind::Normal => scope::EVAL_NEW_TARGET,
             CodeKind::ClassDerived => {
@@ -855,48 +877,99 @@ impl Unit<'_> {
             _ => scope::EVAL_NEW_TARGET | scope::EVAL_SUPER_PROP,
         };
         if std::mem::take(&mut self.synth_init) {
-            fs.eval_ctx |= scope::EVAL_NO_ARGUMENTS;
+            eval_ctx |= scope::EVAL_NO_ARGUMENTS;
         }
-        fs.next_reg = nparams as u32;
-        fs.max_reg = nparams as u32;
-        let outer = std::mem::replace(&mut self.fs, fs);
-        // The function scope's parent chain starts where the closure is created.
-        self.function_body(node, &f, fscope, kind);
-        let keeps = uses_args || has_rest || tainted;
-        let code = self.finish_code(
-            name_v,
-            nparams as u16,
-            length,
-            keeps,
-            Some((span.start, span.end)),
-        );
-        self.fs = outer;
+        let source = Some((self.source.clone(), span.start, span.end));
+        let code = if let Some((script, func)) = table {
+            // A stub that compiles its body on first use (`lazy::ensure_compiled`).
+            let lazy = lazy::LazyFn {
+                start: span.start,
+                end: span.end,
+                syntax: lazy::syntax_of(self.ast, node, f.flags),
+                flags: f.flags.0,
+                scope: script.table.func_scope(func),
+                func,
+                depth: self.depth,
+                body_hint: self.body_hint.take().map(Vec::into_boxed_slice),
+                script,
+            };
+            {
+                let mut code = empty_code(kind, name_v, length, self.module);
+                code.flavor = flavor;
+                code.strict = strict;
+                code.eval_ctx = eval_ctx;
+                code.source = source;
+                code.lazy = Some(Box::new(lazy));
+                self.rt.heap.alloc_code(code)
+            }
+        } else {
+            let mut code = self.function_code(
+                node, &f, fid, kind, flavor, strict, eval_ctx, name_v, length,
+            );
+            code.source = source;
+            self.rt.heap.alloc_code(code)
+        };
         self.ascend();
         code
     }
 
-    fn stub_code(&mut self, kind: CodeKind, name: Value, length: u16) -> CodeRef {
-        let code = Code {
-            ops: Rc::from(Vec::<Op>::new()),
-            consts: Vec::new(),
-            children: Vec::new(),
-            handlers: Vec::new(),
-            scopes: Vec::new(),
-            templates: Vec::new(),
-            template_cache: Vec::new(),
-            nregs: 1,
-            nparams: 0,
-            length,
-            name,
-            kind,
-            flavor: Flavor::Normal,
-            strict: true,
-            keeps_args: false,
-            mapped_args: Box::new([]),
-            eval_ctx: 0,
-            source: None,
-            module: self.module,
+    /// The scope table of this script (built from the analysis on first use).
+    fn lazy_script(&mut self) -> Rc<lazy::LazyScript> {
+        if let Some(s) = &self.script {
+            return Rc::clone(s);
+        }
+        let s = Rc::new(lazy::LazyScript::new(
+            self.rt,
+            self.ast,
+            &self.an,
+            self.source.clone(),
+            self.module,
+        ));
+        self.script = Some(Rc::clone(&s));
+        s
+    }
+
+    /// Emit the body of function `node` (analysis function `fid`) into a new [`Code`]
+    /// (without source text; the caller sets it).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn function_code(
+        &mut self,
+        node: NodeId,
+        f: &Function,
+        fid: FuncId,
+        kind: CodeKind,
+        flavor: Flavor,
+        strict: bool,
+        eval_ctx: u8,
+        name_v: Value,
+        length: u16,
+    ) -> Code {
+        let (fscope, uses_args, tainted) = match self.an.funcs.get(fid as usize) {
+            Some(fi) => (fi.scope, fi.uses_args, fi.tainted),
+            None => (0, false, false),
         };
+        let params = self.ast.list(f.params);
+        let nparams = params
+            .iter()
+            .filter(|&&p| !matches!(self.ast.node(p).kind, NodeKind::Rest { .. }))
+            .count();
+        let has_rest = params.len() != nparams;
+        let mut fs = Fs::new(fid, kind, strict, fscope);
+        fs.flavor = flavor;
+        fs.eval_ctx = eval_ctx;
+        fs.next_reg = nparams as u32;
+        fs.max_reg = nparams as u32;
+        let outer = std::mem::replace(&mut self.fs, fs);
+        // The function scope's parent chain starts where the closure is created.
+        self.function_body(node, f, fscope, kind);
+        let keeps = uses_args || has_rest || tainted;
+        let code = self.build_code(name_v, nparams as u16, length, keeps, None);
+        self.fs = outer;
+        code
+    }
+
+    fn stub_code(&mut self, kind: CodeKind, name: Value, length: u16) -> CodeRef {
+        let code = empty_code(kind, name, length, self.module);
         self.rt.heap.alloc_code(code)
     }
 
@@ -916,11 +989,27 @@ impl Unit<'_> {
         keeps_args: bool,
         span: Option<(u32, u32)>,
     ) -> CodeRef {
+        let code = self.build_code(name, nparams, length, keeps_args, span);
+        self.rt.heap.alloc_code(code)
+    }
+
+    /// [`Self::finish_code`] without allocating.
+    fn build_code(
+        &mut self,
+        name: Value,
+        nparams: u16,
+        length: u16,
+        keeps_args: bool,
+        span: Option<(u32, u32)>,
+    ) -> Code {
         self.patch_all();
         let fs = &mut self.fs;
         let template_cache = vec![Value::UNDEFINED; fs.templates.len()];
-        let code = Code {
-            ops: Rc::from(std::mem::take(&mut fs.ops)),
+        let mut ops = std::mem::take(&mut fs.ops);
+        let nics = crate::vm::bytecode::assign_inline_caches(&mut ops);
+        Code {
+            ops: Rc::from(ops),
+            ics: vec![crate::vm::bytecode::Ic::Empty; nics],
             consts: std::mem::take(&mut fs.consts),
             children: std::mem::take(&mut fs.children),
             handlers: std::mem::take(&mut fs.handlers),
@@ -939,8 +1028,8 @@ impl Unit<'_> {
             eval_ctx: fs.eval_ctx,
             source: span.map(|(s, e)| (self.source.clone(), s, e)),
             module: self.module,
-        };
-        self.rt.heap.alloc_code(code)
+            lazy: None,
+        }
     }
 
     /// Prologue, parameters, hoisting and body of a function.
@@ -1018,10 +1107,29 @@ impl Unit<'_> {
         }
     }
 
+    /// Binding indices of scope `s` in emission order: slot bindings by slot, then
+    /// register bindings. (A lazily compiled function's analysis may hold its bindings in
+    /// another order than the whole-script one; this order is the same for both.)
+    fn binding_order(&self, s: ScopeId) -> Vec<usize> {
+        let b = &self.scope(s).bindings;
+        let mut slots: Vec<(u16, usize)> = b
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.captured)
+            .map(|(i, b)| (b.slot, i))
+            .collect();
+        slots.sort_unstable();
+        let regs = b
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| !b.captured)
+            .map(|(i, _)| i);
+        slots.into_iter().map(|(_, i)| i).chain(regs).collect()
+    }
+
     /// Initialise `this`, `new.target`, `arguments` and function-name pseudo-bindings.
     fn init_pseudo(&mut self, s: ScopeId, derived: bool) {
-        let n = self.scope(s).bindings.len();
-        for i in 0..n {
+        for i in self.binding_order(s) {
             let (kind, args_init) = {
                 let b = &self.scope(s).bindings[i];
                 (b.kind, b.args_init)
@@ -1064,10 +1172,9 @@ impl Unit<'_> {
 
     /// `var` bindings in environment slots start as `undefined` (slots start empty).
     fn init_vars(&mut self, s: ScopeId) {
-        let n = self.scope(s).bindings.len();
         let m = self.mark();
         let mut t = None;
-        for i in 0..n {
+        for i in self.binding_order(s) {
             let (kind, captured, args_init) = {
                 let b = &self.scope(s).bindings[i];
                 (b.kind, b.captured, b.args_init)
@@ -1269,6 +1376,33 @@ impl Unit<'_> {
             NodeKind::Function(func) => func.id.and_then(|id| self.ident_name(id)),
             _ => None,
         }
+    }
+}
+
+/// A code object without bytecode (an uncallable stub, or a lazy one before its first use).
+fn empty_code(kind: CodeKind, name: Value, length: u16, module: u32) -> Code {
+    Code {
+        ops: Rc::from(Vec::<Op>::new()),
+        consts: Vec::new(),
+        children: Vec::new(),
+        handlers: Vec::new(),
+        scopes: Vec::new(),
+        templates: Vec::new(),
+        template_cache: Vec::new(),
+        ics: Vec::new(),
+        nregs: 1,
+        nparams: 0,
+        length,
+        name,
+        kind,
+        flavor: Flavor::Normal,
+        strict: true,
+        keeps_args: false,
+        mapped_args: Box::new([]),
+        eval_ctx: 0,
+        source: None,
+        module,
+        lazy: None,
     }
 }
 

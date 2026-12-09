@@ -58,15 +58,14 @@ pub(crate) fn init(rt: &mut Runtime) {
     let g = rt.native_fn("get __proto__", 0, proto_get, false);
     let s = rt.native_fn("set __proto__", 1, proto_set, false);
     let pk = PropKey::Str(rt.names.proto);
-    if let Some(o) = rt.heap.obj_mut(op) {
-        o.props.set(
-            pk,
-            Prop {
-                slot: Slot::Accessor(Value::object(g), Value::object(s)),
-                flags: CONFIGURABLE,
-            },
-        );
-    }
+    rt.heap.prop_set(
+        op,
+        pk,
+        Prop {
+            slot: Slot::Accessor(Value::object(g), Value::object(s)),
+            flags: CONFIGURABLE,
+        },
+    );
 }
 
 fn object_ctor(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {

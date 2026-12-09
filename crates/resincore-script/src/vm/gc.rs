@@ -1,8 +1,9 @@
 //! Mark-sweep collector (phase-4 design §7): precise, stop-the-world, non-moving, iterative.
 
 use super::heap::{Env, Handler, ObjClass, PropKey, Reaction, SavedFrame, Slot};
+use super::jsstr::{STR_CELL_BYTES, StrData};
 use super::runtime::{Job, MIN_GC_THRESHOLD, Runtime};
-use super::value::{CodeRef, EnvRef, Kind, Value};
+use super::value::{CodeRef, EnvRef, Kind, StrRef, Value};
 
 #[derive(Clone, Copy)]
 enum Cell {
@@ -155,6 +156,7 @@ pub(crate) fn collect(rt: &mut Runtime) {
     }
     // Clear marks.
     let heap = &mut rt.heap;
+    heap.wide_cache = None;
     heap.objects.marks.iter_mut().for_each(|b| *b = false);
     heap.strings.marks.iter_mut().for_each(|b| *b = false);
     heap.symbols.marks.iter_mut().for_each(|b| *b = false);
@@ -173,8 +175,17 @@ pub(crate) fn collect(rt: &mut Runtime) {
                     }
                 }
                 Cell::Str(i) => {
-                    if let Some(b) = heap.strings.marks.get_mut(i as usize) {
-                        *b = true;
+                    let Some(b) = heap.strings.marks.get_mut(i as usize) else {
+                        continue;
+                    };
+                    if *b {
+                        continue;
+                    }
+                    *b = true;
+                    // A rope holds its children (pushed, not recursed into).
+                    if let Some(StrData::Rope(r)) = heap.strings.get(i).map(|s| &s.data) {
+                        m.work.push(Cell::Str(r.left.0));
+                        m.work.push(Cell::Str(r.right.0));
                     }
                 }
                 Cell::Sym(i) => {
@@ -263,7 +274,7 @@ pub(crate) fn collect(rt: &mut Runtime) {
                     if let Some(p) = o.proto {
                         m.work.push(Cell::Obj(p.0));
                     }
-                    for (k, p) in &o.props.entries {
+                    for (k, p) in o.props.entries() {
                         m.key(*k);
                         match p.slot {
                             Slot::Data(v) => m.value(v),
@@ -430,8 +441,7 @@ pub(crate) fn collect(rt: &mut Runtime) {
         let marked = heap.objects.marks.get(i).copied().unwrap_or(false);
         if marked {
             if let Some(o) = heap.objects.get(i as u32) {
-                bytes += super::heap::OBJECT_BYTES
-                    + o.props.entries.capacity() * super::heap::PROP_BYTES;
+                bytes += super::heap::OBJECT_BYTES + o.props.capacity() * super::heap::PROP_BYTES;
                 bytes += match &o.class {
                     ObjClass::Array { dense, .. } => dense.capacity() * 8,
                     ObjClass::Map(d) | ObjClass::Set(d) => d.approx_bytes(),
@@ -449,14 +459,14 @@ pub(crate) fn collect(rt: &mut Runtime) {
         let marked = heap.strings.marks.get(i).copied().unwrap_or(false);
         if marked {
             if let Some(s) = heap.strings.get(i as u32) {
-                bytes += 32 + s.units.len() * 2;
-                if s.interned {
-                    bytes += 48 + s.units.len() * 2;
-                }
+                bytes += STR_CELL_BYTES + s.data.unit_bytes();
             }
         } else if let Some(s) = heap.strings.release(i as u32) {
             if s.interned {
-                heap.interned.remove(&*s.units);
+                if let Some(v) = s.data.flat_view() {
+                    let h = heap.hash_view(&v);
+                    heap.remove_interned(h, StrRef(i as u32));
+                }
             }
         }
     }
@@ -478,10 +488,17 @@ pub(crate) fn collect(rt: &mut Runtime) {
             heap.envs.release(i as u32);
         }
     }
+    // Trees and analyses lazy stubs keep alive count once per script.
+    let mut lazy_scripts = std::collections::HashSet::new();
     for i in 0..heap.codes.slots.len() {
         if heap.codes.marks.get(i).copied().unwrap_or(false) {
             if let Some(c) = heap.codes.get(i as u32) {
                 bytes += c.approx_bytes();
+                if let Some(l) = &c.lazy {
+                    if lazy_scripts.insert(std::rc::Rc::as_ptr(&l.script)) {
+                        bytes += l.script.bytes;
+                    }
+                }
             }
         } else {
             heap.codes.release(i as u32);
@@ -496,7 +513,29 @@ pub(crate) fn collect(rt: &mut Runtime) {
             heap.big_interned.remove(&*b);
         }
     }
-    heap.bytes = bytes + heap.interned.capacity() * 16;
+    // Shapes: rebuild the transition tree from the live objects once it has grown well past
+    // what they use (dead objects' transitions, keys that died). Shape ids change, so every
+    // inline cache is cleared.
+    if heap.shapes.len() > heap.shapes.compact_at {
+        let mut fresh = super::heap::Shapes::default();
+        for o in heap.objects.slots.iter_mut().flatten() {
+            o.props.reshape(&mut fresh);
+        }
+        fresh.compact_at = super::heap::SHAPE_COMPACT_MIN.max(fresh.len().saturating_mul(2));
+        heap.shapes = fresh;
+        for c in heap.codes.slots.iter_mut().flatten() {
+            c.clear_inline_caches();
+        }
+    }
+    bytes += heap.shapes.approx_bytes();
+    heap.bytes = bytes
+        + heap.interned.capacity() * 16
+        + heap.interned_more.capacity() * 32
+        + heap
+            .interned_more
+            .values()
+            .map(|v| v.capacity() * 4)
+            .sum::<usize>();
     heap.since_gc = 0;
     rt.gc_threshold = MIN_GC_THRESHOLD.max(heap.bytes);
     rt.collections += 1;

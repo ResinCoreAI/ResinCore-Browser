@@ -37,7 +37,9 @@ impl Default for RuntimeLimits {
         RuntimeLimits {
             max_heap_bytes: 256 * 1024 * 1024,
             max_frames: 10_000,
-            max_native_depth: 64,
+            // About 15 KB of stack per level in a debug build: 48 fit a 1 MiB thread with a
+            // quarter to spare on every CI platform (64 overflowed on macOS arm64).
+            max_native_depth: 48,
             max_registers: 1 << 20,
             max_steps: None,
             gc_stress: false,
@@ -249,6 +251,9 @@ pub struct Runtime {
     pub(crate) symbol_registry: HashMap<StrRef, SymRef>,
     pub(crate) rng: u64,
     pub(crate) collections: u64,
+    /// Compile nested function bodies on first call (`compile::lazy`); tests turn it off
+    /// to compare with eager compilation.
+    pub(crate) lazy_compile: bool,
     /// An error from returning out of an entry frame (see `Runtime::run`).
     pub(crate) escaping: Option<Abrupt>,
     /// Output of the test host's `print`.
@@ -345,6 +350,7 @@ impl Runtime {
             symbol_registry: HashMap::new(),
             rng: seed,
             collections: 0,
+            lazy_compile: true,
             escaping: None,
             printed: Vec::new(),
             suspended: None,
@@ -382,6 +388,18 @@ impl Runtime {
     /// Number of collections so far.
     pub fn collections(&self) -> u64 {
         self.collections
+    }
+
+    /// Number of keyed own-property lookups (hash or linear search of an object's property
+    /// map) made on this thread so far. Inline-cache hits do not look up keys; tests use the
+    /// difference across a script to check that.
+    pub fn property_lookups(&self) -> u64 {
+        super::heap::property_lookups()
+    }
+
+    /// Number of shape nodes in the transition tree (tests, diagnostics).
+    pub fn shape_count(&self) -> usize {
+        self.heap.shapes.len()
     }
 
     /// Seed `Math.random` (tests).
@@ -471,6 +489,19 @@ impl Runtime {
             }
             _ => self.primitive_to_string(v),
         }
+    }
+
+    /// Compile nested function bodies lazily (the default) or eagerly (measurements).
+    #[doc(hidden)]
+    pub fn set_lazy_compilation(&mut self, on: bool) {
+        self.lazy_compile = on;
+    }
+
+    /// Compile every lazily compiled function body that has not run yet (measurements,
+    /// tests); returns how many were compiled.
+    #[doc(hidden)]
+    pub fn compile_pending_functions(&mut self) -> usize {
+        super::compile::lazy::compile_all(self)
     }
 
     /// Collect garbage now.
@@ -567,7 +598,37 @@ impl Runtime {
     }
 
     pub(crate) fn new_str(&mut self, s: &str) -> Value {
+        if s.is_ascii() {
+            return Value::string(self.new_ascii_string(s));
+        }
         Value::string(self.new_string_units(s.encode_utf16().collect()))
+    }
+
+    /// A new (rooted) string of ASCII text, stored as Latin-1 without a UTF-16 detour.
+    pub(crate) fn new_ascii_string(&mut self, s: &str) -> StrRef {
+        let data = if s.is_ascii() {
+            super::jsstr::StrData::Latin1(s.as_bytes().into())
+        } else {
+            super::jsstr::StrData::from_vec(s.encode_utf16().collect())
+        };
+        let r = self.heap.alloc_str_data(data);
+        self.scope_roots.push(Value::string(r));
+        r
+    }
+
+    /// Units `a..b` of `s` as a new string (clamped; Latin-1 stays Latin-1).
+    pub(crate) fn substring_of(&mut self, s: StrRef, a: usize, b: usize) -> StrRef {
+        self.heap.flatten(s);
+        if a == 0 && b >= self.heap.str_len(s) {
+            return s;
+        }
+        let data = {
+            let v = self.heap.view(s);
+            super::jsstr::StrData::from_view(v.slice(a, b))
+        };
+        let r = self.heap.alloc_str_data(data);
+        self.scope_roots.push(Value::string(r));
+        r
     }
 
     pub(crate) fn intern(&mut self, s: &str) -> StrRef {
@@ -587,7 +648,10 @@ impl Runtime {
     }
 
     pub(crate) fn rust_string(&self, s: StrRef) -> String {
-        String::from_utf16_lossy(self.heap.str_units(s))
+        match self.heap.view(s) {
+            super::jsstr::StrView::Latin1(b) => b.iter().map(|&x| char::from(x)).collect(),
+            super::jsstr::StrView::Utf16(u) => String::from_utf16_lossy(&u),
+        }
     }
 
     pub(crate) fn native_fn(&mut self, name: &str, length: u32, f: NativeFn, ctor: bool) -> ObjRef {
@@ -603,13 +667,13 @@ impl Runtime {
         let len_key = PropKey::Str(self.names.length);
         let name_key = PropKey::Str(self.names.name);
         let name_v = Value::string(self.intern(name));
-        if let Some(obj) = self.heap.obj_mut(o) {
-            obj.props.set(
-                len_key,
-                Prop::data(Value::number(length as f64), CONFIGURABLE),
-            );
-            obj.props.set(name_key, Prop::data(name_v, CONFIGURABLE));
-        }
+        self.heap.prop_set(
+            o,
+            len_key,
+            Prop::data(Value::number(length as f64), CONFIGURABLE),
+        );
+        self.heap
+            .prop_set(o, name_key, Prop::data(name_v, CONFIGURABLE));
         o
     }
 
@@ -635,22 +699,19 @@ impl Runtime {
 
     pub(crate) fn define_getter(&mut self, target: ObjRef, key: PropKey, name: &str, f: NativeFn) {
         let func = self.native_fn(&format!("get {name}"), 0, f, false);
-        if let Some(o) = self.heap.obj_mut(target) {
-            o.props.set(
-                key,
-                Prop {
-                    slot: super::heap::Slot::Accessor(Value::object(func), Value::UNDEFINED),
-                    flags: CONFIGURABLE,
-                },
-            );
-        }
+        self.heap.prop_set(
+            target,
+            key,
+            Prop {
+                slot: super::heap::Slot::Accessor(Value::object(func), Value::UNDEFINED),
+                flags: CONFIGURABLE,
+            },
+        );
     }
 
     /// Put an own property directly (realm setup; no checks).
     pub(crate) fn put(&mut self, target: ObjRef, key: PropKey, v: Value, flags: u8) {
-        if let Some(o) = self.heap.obj_mut(target) {
-            o.props.set(key, Prop::data(v, flags));
-        }
+        self.heap.prop_set(target, key, Prop::data(v, flags));
     }
 
     pub(crate) fn put_str(&mut self, target: ObjRef, name: &str, v: Value, flags: u8) {
@@ -874,14 +935,19 @@ impl Intrinsics {
 
 /// `CanonicalNumericIndexString` restricted to array indices: "0".."4294967294".
 pub(crate) fn array_index_of(units: &[u16]) -> Option<u32> {
+    array_index_of_view(&super::jsstr::StrView::from_units(units))
+}
+
+/// [`array_index_of`] of a view (any representation).
+pub(crate) fn array_index_of_view(units: &super::jsstr::StrView<'_>) -> Option<u32> {
     if units.is_empty() || units.len() > 10 {
         return None;
     }
-    if units.len() > 1 && units[0] == u16::from(b'0') {
+    if units.len() > 1 && units.unit_at(0) == Some(u16::from(b'0')) {
         return None;
     }
     let mut v: u64 = 0;
-    for &c in units {
+    for c in units.iter() {
         if !(0x30..=0x39).contains(&c) {
             return None;
         }

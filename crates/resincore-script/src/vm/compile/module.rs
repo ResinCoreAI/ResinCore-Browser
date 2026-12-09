@@ -60,6 +60,7 @@ pub(crate) fn compile_module(
     let ast = crate::parse_module(src, &limits)?;
     let an = scope::analyze(&ast, Mode::Module);
     let mut info = module_info(&ast, &an);
+    let lazy = rt.lazy_compile;
     let mut u = Unit {
         rt,
         ast: &ast,
@@ -72,6 +73,8 @@ pub(crate) fn compile_module(
         body_hint: None,
         synth_init: false,
         module,
+        lazy,
+        script: None,
     };
     info.desc = u.module_top_level();
     info.nslots = u.scope(0).nslots;

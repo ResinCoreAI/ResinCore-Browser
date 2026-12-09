@@ -148,6 +148,7 @@ impl Unit<'_> {
                             src: t,
                             name: c,
                             strict: false,
+                            ic: 0,
                         });
                     }
                     (Res::Dynamic, Some(name)) => {
@@ -272,6 +273,7 @@ impl Unit<'_> {
             dst: t,
             obj: res,
             name: done_k,
+            ic: 0,
         });
         let not_done = self.label();
         self.jmp_false(t, not_done);
@@ -280,6 +282,7 @@ impl Unit<'_> {
             dst: t,
             obj: res,
             name: value_k,
+            ic: 0,
         });
         self.int(cmp, crate::vm::bytecode::RESUME_RETURN);
         self.emit(Op::Bin {
@@ -300,6 +303,7 @@ impl Unit<'_> {
                 dst: t,
                 obj: res,
                 name: value_k,
+                ic: 0,
             });
             self.emit(Op::Yield {
                 dst: recv,
@@ -589,6 +593,7 @@ impl Unit<'_> {
                 dst: d,
                 obj: v,
                 name: done_k,
+                ic: 0,
             });
             self.jmp_true(d, brk);
             self.release(m);
@@ -597,6 +602,7 @@ impl Unit<'_> {
                 dst: v,
                 obj: v,
                 name: value_k,
+                ic: 0,
             });
         } else if of {
             self.emit_jump_op(

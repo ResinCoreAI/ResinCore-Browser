@@ -187,6 +187,9 @@ impl Runtime {
             match &obj.class {
                 ObjClass::Closure(c) => {
                     let (code_ref, env) = (c.code, c.env);
+                    if self.heap.code(code_ref).is_some_and(|c| c.lazy.is_some()) {
+                        self.compile_lazy(code_ref)?;
+                    }
                     let Some(code) = self.heap.code(code_ref) else {
                         return Err(self.type_error("invalid function"));
                     };
@@ -586,6 +589,81 @@ impl Runtime {
             .unwrap_or(Value::UNDEFINED)
     }
 
+    // The cached property and global accesses live out of line: in a debug build every local
+    // of the dispatch loop's arms is part of its frame, and that frame is paid once per native
+    // re-entry (`RuntimeLimits::max_native_depth` of them must fit a 1 MiB thread).
+
+    /// Compile a lazy function's body on its first call (out of line, like the ops below).
+    #[inline(never)]
+    fn compile_lazy(&mut self, code_ref: CodeRef) -> JsResult<()> {
+        super::compile::lazy::ensure_compiled(self, code_ref)
+            .map_err(|msg| self.throw(ErrorType::Syntax, &msg))
+    }
+
+    #[inline(never)]
+    fn op_get_global(&mut self, code: CodeRef, ic: u16, name: u32) -> JsResult<Value> {
+        if let Some(v) = self.ic_global_get(code, ic, name) {
+            return Ok(v);
+        }
+        let v = self.get_global(code, name, false)?;
+        self.ic_global_fill(code, ic, name, false);
+        Ok(v)
+    }
+
+    #[inline(never)]
+    fn op_set_global(
+        &mut self,
+        code: CodeRef,
+        ic: u16,
+        name: u32,
+        v: Value,
+        strict: bool,
+    ) -> JsResult<()> {
+        if !self.ic_global_set(code, ic, name, v) {
+            self.set_global(code, name, v, strict)?;
+            self.ic_global_fill(code, ic, name, true);
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn op_get_prop(&mut self, code: CodeRef, ic: u16, name: u32, o: Value) -> JsResult<Value> {
+        let recv = o.as_object();
+        if let Some(v) = recv.and_then(|r| self.ic_get(code, ic, r)) {
+            return Ok(v);
+        }
+        let key = self.const_key(code, name);
+        match recv.and_then(|r| self.ic_get_fill(code, ic, r, key)) {
+            Some(v) => Ok(v),
+            None => self.get_v(o, key),
+        }
+    }
+
+    #[inline(never)]
+    fn op_set_prop(
+        &mut self,
+        code: CodeRef,
+        ic: u16,
+        name: u32,
+        o: Value,
+        v: Value,
+        strict: bool,
+    ) -> JsResult<()> {
+        let recv = o.as_object();
+        if let Some(r) = recv {
+            if self.ic_set(code, ic, r, v) {
+                return Ok(());
+            }
+        }
+        let key = self.const_key(code, name);
+        let before = recv.and_then(|r| self.ic_set_before(ic, r));
+        self.put_v(o, key, v, strict)?;
+        if let (Some(r), Some(b)) = (recv, before) {
+            self.ic_set_fill(code, ic, r, key, b);
+        }
+        Ok(())
+    }
+
     fn const_key(&mut self, code: CodeRef, idx: u32) -> PropKey {
         let v = self.const_value(code, idx);
         match v.as_string() {
@@ -794,8 +872,8 @@ impl Runtime {
                     let n = self.name_string(code, name);
                     return Err(self.type_error(&format!("Assignment to constant variable '{n}'.")));
                 }
-                Op::GetGlobal { dst, name } => {
-                    let v = self.get_global(code, name, false)?;
+                Op::GetGlobal { dst, name, ic } => {
+                    let v = self.op_get_global(code, ic, name)?;
                     self.set_reg(base, dst, v);
                 }
                 Op::TypeofGlobal { dst, name } => {
@@ -803,9 +881,14 @@ impl Runtime {
                     let t = self.type_of(v);
                     self.set_reg(base, dst, Value::string(t));
                 }
-                Op::SetGlobal { src, name, strict } => {
+                Op::SetGlobal {
+                    src,
+                    name,
+                    strict,
+                    ic,
+                } => {
                     let v = self.reg(base, src);
-                    self.set_global(code, name, v, strict)?;
+                    self.op_set_global(code, ic, name, v, strict)?;
                 }
                 Op::DeclareGlobal { src, name, kind } => {
                     let v = self.reg(base, src);
@@ -844,10 +927,9 @@ impl Runtime {
                     let v = self.name_this(code, name)?;
                     self.set_reg(base, dst, v);
                 }
-                Op::GetProp { dst, obj, name } => {
+                Op::GetProp { dst, obj, name, ic } => {
                     let o = self.reg(base, obj);
-                    let key = self.const_key(code, name);
-                    let v = self.get_v(o, key)?;
+                    let v = self.op_get_prop(code, ic, name, o)?;
                     self.set_reg(base, dst, v);
                 }
                 Op::SetProp {
@@ -855,11 +937,11 @@ impl Runtime {
                     name,
                     src,
                     strict,
+                    ic,
                 } => {
                     let o = self.reg(base, obj);
                     let v = self.reg(base, src);
-                    let key = self.const_key(code, name);
-                    self.put_v(o, key, v, strict)?;
+                    self.op_set_prop(code, ic, name, o, v, strict)?;
                 }
                 Op::GetElem { dst, obj, key } => {
                     let o = self.reg(base, obj);
@@ -1805,7 +1887,7 @@ impl Runtime {
                 match d.and_then(Value::as_string) {
                     Some(d) => {
                         let mut u: Vec<u16> = vec![u16::from(b'[')];
-                        u.extend_from_slice(self.heap.str_units(d));
+                        self.heap.view(d).push_to(&mut u);
                         u.push(u16::from(b']'));
                         u
                     }
@@ -1821,9 +1903,8 @@ impl Runtime {
             name = u;
         }
         let s = self.new_string_units(name);
-        if let Some(o) = self.heap.obj_mut(fo) {
-            o.props.set(nk, Prop::data(Value::string(s), CONFIGURABLE));
-        }
+        self.heap
+            .prop_set(fo, nk, Prop::data(Value::string(s), CONFIGURABLE));
         Ok(())
     }
 
@@ -2106,15 +2187,14 @@ impl Runtime {
         let ck = PropKey::Str(self.names.callee);
         if strict {
             let t = Value::object(self.intr.throw_type_error);
-            if let Some(obj) = self.heap.obj_mut(o) {
-                obj.props.set(
-                    ck,
-                    Prop {
-                        slot: Slot::Accessor(t, t),
-                        flags: 0,
-                    },
-                );
-            }
+            self.heap.prop_set(
+                o,
+                ck,
+                Prop {
+                    slot: Slot::Accessor(t, t),
+                    flags: 0,
+                },
+            );
         } else {
             self.put(o, ck, callee, WC);
         }
@@ -2424,12 +2504,10 @@ impl Runtime {
         }
         let g = self.intr.global;
         let key = self.str_key(n);
-        if let Some(p) = self.heap.obj_mut(g).and_then(|o| o.props.get_mut(key)) {
-            if let Slot::Data(_) = p.slot {
-                if p.writable() {
-                    p.slot = Slot::Data(v);
-                    return Ok(());
-                }
+        if let Some((cell, flags)) = self.heap.obj_mut(g).and_then(|o| o.props.data_mut(key)) {
+            if flags & super::heap::WRITABLE != 0 {
+                *cell = v;
+                return Ok(());
             }
         }
         if strict && !self.has_property(g, key)? {

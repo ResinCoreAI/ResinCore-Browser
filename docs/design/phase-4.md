@@ -345,7 +345,7 @@ iframe ข้าม origin ไม่รัน script · `window.open` เปิ�
 |---|---|---|
 | `max_heap_bytes` | 256 MiB ต่อ runtime (ยังอยู่ใต้เพดาน renderer ของ phase-3 §16.5) | GC → ยังเกิน → **termination** (จับด้วย `catch` ไม่ได้) |
 | `max_frames` | 10,000 frame JS | `RangeError: Maximum call stack size exceeded` (จับได้) |
-| `max_native_depth` | 64 ชั้น native → JS ซ้อน (แต่ละชั้นใช้ stack ของ Rust) | `RangeError` เดียวกัน · 64 ชั้นผ่านบน stack 1 MiB ใน debug build (test) |
+| `max_native_depth` | 48 ชั้น native → JS ซ้อน (แต่ละชั้นใช้ stack ของ Rust ราว 15 KB ใน debug) | `RangeError` เดียวกัน · 48 ชั้นผ่านบน stack 1 MiB ใน debug build (test) โดยเหลือ ~25% · เดิม 64 แต่ล้นบน macOS arm64 หลัง WP-VM2 |
 | `max_registers` | 1 M `Value` (8 MiB) | `RangeError` |
 | ขนาด string | 2²⁹ − 1 code unit | `RangeError: Invalid string length` |
 | ความยาว array แบบ dense | 2²⁴ element ก่อนเปลี่ยนเป็น sparse | — |
@@ -668,3 +668,15 @@ Corpus เริ่มต้น: harness ของ test262 + ไฟล์ test �
 | ผล (main ก่อน VM2) | realm 239,492 B (ผ่าน) · parse+compile 1 MiB 130–135 ms (**ไม่ผ่าน** เป้า 60) · GC pause 9–12 ms บน 33 MB (ผ่าน) · jslight10 9.4 MB/แท็บ (ผ่าน, debug) · `js.interp_ratio` ยังไม่วัด (ไม่มี QuickJS) |
 | §21 ข้อ 8 | `opt-level = "s"` ช้ากว่า `3` ≈ 9% (geomean ของ `benches/js`), parse และ GC ไม่ต่าง · คงไว้ จนกว่า ratio ที่วัดได้จะเกิน 3.0 เพราะ opt-level (กติกาใน ADR 0035) |
 | ยังไม่ทำ | QuickJS ที่ pin ไว้, Octane, สำเนาเว็บของเจ้าของ, p99 ของ GC จากตัวอย่างมากกว่านี้, ตัวเลข release บน R1 |
+
+### WP-VM2 (branch `phase-4-vm2`, 2026-12-09)
+
+การตัดสินใจหลักอยู่ใน [ADR 0036](../decisions/0036-shapes-inline-caches-strings-lazy-compile.md)
+
+| เรื่อง | สถานะ |
+|---|---|
+| Shape + inline cache | `Heap::shapes` (transition tree, dictionary mode, GC สร้างใหม่) · `vm/ic.rs` (own / proto / add + global) · test `tests/vm_shapes.rs` (`Runtime::property_lookups`) |
+| String | `vm/jsstr.rs`: Latin-1 / UTF-16 / rope, `StrView` · test `tests/vm_strings.rs` |
+| Lazy compile | `compile/lazy.rs`: stub + scope table, parse ซ้ำเฉพาะช่วงของฟังก์ชันและข้ามฟังก์ชันซ้อน · test เทียบ bytecode eager/lazy · `tests/lazy_compile.rs` |
+| ผล | realm 248,622 B · parse+compile 1 MiB 130 → 74 ms (เป้า R1 60 ยังไม่ผ่าน) · heap ที่ค้าง 8.2 → 0.45 MB · `benches/js` geomean เร็วขึ้น ≈ 18% (regexp ช้าลง ≈ 20%) · test262 runtime 17,545 เท่าเดิม |
+| ยังไม่ทำ | realm แบบ lazy (ไม่จำเป็นต่อ gate), cache ของ getter/`typeof`/`prototype`, `String.prototype` ส่วนใหญ่บน `StrView`, RegExp บน Latin-1, pre-parse · `js.interp_ratio` ยังรอ QuickJS |

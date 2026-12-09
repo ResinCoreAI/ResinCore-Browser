@@ -100,14 +100,8 @@ impl Runtime {
                 if insert {
                     Some(Value::string(self.heap.intern_ref(s)))
                 } else {
-                    let js = self.heap.strings.get(s.0)?;
-                    if js.interned {
-                        return Some(v);
-                    }
-                    self.heap
-                        .interned
-                        .get(&*js.units)
-                        .map(|&r| Value::string(r))
+                    self.heap.flatten(s);
+                    self.heap.find_interned(s).map(Value::string)
                 }
             }
             _ => Some(v),
