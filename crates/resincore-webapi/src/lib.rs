@@ -25,14 +25,16 @@ mod hooks;
 mod impls;
 mod state;
 mod w3;
+mod w4;
 
 use resincore_dom::{Document, NodeId};
 use resincore_script::vm::{EvalError, Runtime, RuntimeLimits, Value};
 
 pub use generated::InterfaceId;
 pub use hooks::{
-    ConsoleLevel, FetchCredentials, FetchMode, FetchRequest, FetchResponse, HostHooks,
-    ModuleLoadError, ModuleRequest, NullHooks, StorageChange, TaskId, TaskSource, TimerId,
+    ConsoleLevel, CssRect, ElementGeometry, FetchCredentials, FetchMode, FetchRequest,
+    FetchResponse, HostHooks, ModuleLoadError, ModuleRequest, NullHooks, StorageChange, TaskId,
+    TaskSource, TimerId, ViewportInfo,
 };
 pub use state::{ControlState, DocumentInfo, NavigatorInfo, WebState};
 
@@ -192,6 +194,9 @@ impl WebRealm {
             s.set_protos(protos);
         }
         if let Err(e) = w3::install(&mut rt) {
+            return Err(rt.describe(e));
+        }
+        if let Err(e) = w4::install(&mut rt) {
             return Err(rt.describe(e));
         }
         rt.release_temporaries();
@@ -444,6 +449,24 @@ impl WebRealm {
         self.rt.eval_script(src)
     }
 
+    /// Run `src` as module `url` (`<script type=module>`; an inline one gets a key of its
+    /// own under the document's URL). Imports are resolved against `url` and loaded through
+    /// [`HostHooks::load_module`]; the module evaluates once its graph arrived, here or in a
+    /// later [`WebRealm::provide_module`]. Returns the first error of a graph that finished.
+    pub fn eval_module(&mut self, url: &str, src: &str) -> Result<(), EvalError> {
+        self.rt.eval_module(url, src)
+    }
+
+    /// Deliver the source of module `url` (or why it failed to load) that
+    /// [`HostHooks::load_module`] asked for.
+    pub fn provide_module(
+        &mut self,
+        url: &str,
+        source: Result<&str, &str>,
+    ) -> Result<(), EvalError> {
+        self.rt.provide_module(url, source)
+    }
+
     /// The wrapper of `node` (created if needed), e.g. for `event.target`.
     pub fn wrap_node(&mut self, node: NodeId) -> Result<Value, EvalError> {
         let r = binding::wrap_node(&mut self.rt, node);
@@ -504,6 +527,63 @@ impl WebRealm {
         }
         self.rt.release_temporaries();
         first.map_err(|e| self.rt.describe(e))
+    }
+
+    /// Run posted-message task `task` (`MessageChannel`, `postMessage`; queued through
+    /// [`HostHooks::queue_task`]). Does not perform the microtask checkpoint.
+    pub fn run_task(&mut self, task: TaskId) -> Result<(), EvalError> {
+        if let Some(s) = self.state_mut() {
+            w4::task_ran(s);
+        }
+        let r = w4::dispatch(
+            &mut self.rt,
+            &[Value::number(0.0), Value::number(task.0 as f64)],
+        );
+        self.finish(r)
+    }
+
+    /// The microtask checkpoint (HTML §8.1.7.3): run promise jobs, then deliver pending
+    /// `MutationObserver` records and run the jobs that queued, until nothing is left (at
+    /// most [`w4::MAX_DELIVERY_ROUNDS`] rounds). The first error is returned; a termination
+    /// stops at once.
+    pub fn checkpoint(&mut self) -> Result<(), EvalError> {
+        let mut first = self.rt.run_jobs();
+        if matches!(first, Err(EvalError::Terminated(_))) {
+            return first;
+        }
+        for _ in 0..w4::MAX_DELIVERY_ROUNDS {
+            if !self.state().is_some_and(w4::has_mutations) {
+                break;
+            }
+            let r = w4::dispatch(&mut self.rt, &[Value::number(1.0)]);
+            let r = self.finish(r);
+            let terminated = matches!(r, Err(EvalError::Terminated(_)));
+            if first.is_ok() {
+                first = r;
+            }
+            if terminated {
+                return first;
+            }
+            let r = self.rt.run_jobs();
+            let terminated = matches!(r, Err(EvalError::Terminated(_)));
+            if first.is_ok() {
+                first = r;
+            }
+            if terminated {
+                return first;
+            }
+        }
+        first
+    }
+
+    /// The rendering update's script steps (HTML §8.1.7.3 "update the rendering", after the
+    /// animation-frame callbacks): `resize` and `scroll` events, `MediaQueryList` changes,
+    /// `ResizeObserver` and `IntersectionObserver` callbacks. The host calls it after
+    /// script ran or the viewport changed, with its layout available to
+    /// [`HostHooks::element_geometry`]. Does not perform the microtask checkpoint.
+    pub fn update_rendering(&mut self) -> Result<(), EvalError> {
+        let r = w4::dispatch(&mut self.rt, &[Value::number(2.0)]);
+        self.finish(r)
     }
 
     fn finish<T>(&mut self, r: Result<T, resincore_script::vm::Exception>) -> Result<T, EvalError> {

@@ -26,15 +26,20 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use resincore_dom::{Document, NodeId};
 use resincore_script::vm::{DateHost, EvalError, RuntimeLimits};
 use resincore_webapi::{
-    ConsoleLevel, ControlState, DocumentInfo, EventTarget, FetchRequest, FetchResponse, HostHooks,
-    NavigatorInfo, ReadyState, StorageChange, TaskId, TaskSource, TimerId, UiEvent, WebRealm,
+    ConsoleLevel, ControlState, DocumentInfo, ElementGeometry, EventTarget, FetchRequest,
+    FetchResponse, HostHooks, ModuleLoadError, ModuleRequest, NavigatorInfo, ReadyState,
+    StorageChange, TaskId, TaskSource, TimerId, UiEvent, ViewportInfo, WebRealm,
 };
+
+use crate::Page;
 
 /// Most page requests (fetches, storage changes, …) waiting for the host at once; past it a
 /// fetch is refused and other requests are dropped.
 pub const MAX_PAGE_REQUESTS: usize = 4096;
 /// Most cookies the page's local view holds.
 const MAX_LOCAL_COOKIES: usize = 300;
+/// Most module loads that wait for the host to start them (WP-W4).
+const MAX_MODULE_REQUESTS: usize = 4096;
 
 /// What the page asked of the browser through its realm (WP-W3), for the host to send on.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -122,6 +127,20 @@ struct Shared {
     cookies: Vec<(String, String)>,
     /// Storage snapshots from the browser (local, session).
     storage: [Vec<(String, String)>; 2],
+    /// Posted-message tasks (`MessageChannel`, `postMessage`), oldest first (WP-W4).
+    posted: VecDeque<TaskId>,
+    /// Module URLs the realm asked to load, for the host to fetch (WP-W4).
+    modules: Vec<String>,
+    /// The committed page, lent while script runs on it so that geometry and computed style
+    /// can lay it out (WP-W4; [`EventLoop::lend_page`]). Its document is a placeholder: the
+    /// real one is in the realm.
+    page: Option<Page>,
+    /// The document version the lent page was last styled and laid out at.
+    fresh: Option<u64>,
+    /// Script scrolled the root (the host owes a frame).
+    scrolled: bool,
+    /// Viewport size (CSS px) when no page is lent.
+    viewport: (u32, u32),
 }
 
 impl Shared {
@@ -240,6 +259,30 @@ impl Shared {
     }
 }
 
+/// Run `f` on the lent page with `doc` swapped into it, styled and laid out for `doc` as it
+/// is now. `None` if no page is lent (the document is still loading).
+fn with_fresh_page<R>(
+    shared: &Mutex<Shared>,
+    doc: &mut Document,
+    f: impl FnOnce(&mut Page) -> R,
+) -> Option<R> {
+    let mut s = lock(shared);
+    let version = doc.version();
+    let stale = s.fresh != Some(version);
+    let page = s.page.as_mut()?;
+    std::mem::swap(&mut page.doc, doc);
+    if stale {
+        page.rescan_controls();
+        page.restyle();
+    }
+    let r = f(page);
+    std::mem::swap(&mut page.doc, doc);
+    if stale {
+        s.fresh = Some(version);
+    }
+    Some(r)
+}
+
 fn lock(s: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
     s.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -287,8 +330,56 @@ impl HostHooks for Hooks {
         lock(&self.0).frame_requested = true;
     }
 
-    fn queue_task(&mut self, _source: TaskSource, _task: TaskId) {
-        // No binding queues tasks yet.
+    fn queue_task(&mut self, _source: TaskSource, task: TaskId) {
+        // Only posted-message tasks are queued (the realm bounds how many wait).
+        lock(&self.0).posted.push_back(task);
+    }
+
+    fn load_module(&mut self, request: &ModuleRequest) -> Result<(), ModuleLoadError> {
+        let mut s = lock(&self.0);
+        // The host's script limit bounds the fetches; this bounds what waits for it.
+        if s.modules.len() >= MAX_MODULE_REQUESTS {
+            return Err(ModuleLoadError::Unsupported);
+        }
+        s.modules.push(request.specifier.clone());
+        Ok(())
+    }
+
+    fn viewport(&self) -> ViewportInfo {
+        let s = lock(&self.0);
+        let (width, height, scroll_y) = match &s.page {
+            Some(p) => (p.viewport().width, p.viewport().height, p.root_scroll()),
+            None => (s.viewport.0, s.viewport.1, 0),
+        };
+        ViewportInfo {
+            width: f64::from(width),
+            height: f64::from(height),
+            scroll_x: 0.0,
+            scroll_y: f64::from(scroll_y),
+            ..ViewportInfo::default()
+        }
+    }
+
+    fn element_geometry(&mut self, doc: &mut Document, node: NodeId) -> Option<ElementGeometry> {
+        with_fresh_page(&self.0, doc, |p| p.element_geometry(node)).flatten()
+    }
+
+    fn computed_style(&mut self, doc: &mut Document, node: NodeId) -> Vec<(String, String)> {
+        with_fresh_page(&self.0, doc, |p| p.computed_style_pairs(node)).unwrap_or_default()
+    }
+
+    fn scroll_to(&mut self, doc: &mut Document, node: Option<NodeId>, x: f64, y: f64) {
+        let px = |v: f64| v.clamp(0.0, f64::from(i32::MAX / 64)) as i32;
+        let moved = with_fresh_page(&self.0, doc, |p| match node {
+            Some(n) => {
+                p.set_element_scroll(n, px(x), px(y));
+                true
+            }
+            None => p.set_root_scroll(px(y)),
+        });
+        if moved == Some(true) {
+            lock(&self.0).scrolled = true;
+        }
     }
 
     fn fetch(&mut self, request: &FetchRequest) -> bool {
@@ -418,6 +509,12 @@ impl EventLoop {
                 requests: Vec::new(),
                 cookies: Vec::new(),
                 storage: [Vec::new(), Vec::new()],
+                posted: VecDeque::new(),
+                modules: Vec::new(),
+                page: None,
+                fresh: None,
+                scrolled: false,
+                viewport: (1280, 800),
             })),
             realm: None,
             broken: false,
@@ -426,6 +523,46 @@ impl EventLoop {
             stats: LoopStats::default(),
             started: Vec::new(),
             history_length: 1,
+        }
+    }
+
+    /// Lend the committed page while script runs on its document (which the caller has taken
+    /// out of it), so geometry and computed style can lay it out. `fresh`: the version the
+    /// page is styled at. Take it back with [`EventLoop::take_page`].
+    pub fn lend_page(&mut self, page: Page, fresh: u64) {
+        let mut s = lock(&self.shared);
+        s.page = Some(page);
+        s.fresh = Some(fresh);
+    }
+
+    /// The lent page, with the document version it was last styled at and whether script
+    /// scrolled it.
+    pub fn take_page(&mut self) -> Option<(Page, Option<u64>, bool)> {
+        let mut s = lock(&self.shared);
+        let scrolled = std::mem::take(&mut s.scrolled);
+        let fresh = s.fresh.take();
+        s.page.take().map(|p| (p, fresh, scrolled))
+    }
+
+    /// The viewport size (CSS px) script sees while no page is lent.
+    pub fn set_viewport(&mut self, width: u32, height: u32) {
+        lock(&self.shared).viewport = (width, height);
+    }
+
+    /// The rendering update's script steps (`resize`/`scroll` events, media query changes,
+    /// resize and intersection observers), then the microtask checkpoint. Nothing without a
+    /// realm.
+    pub fn update_rendering(&mut self, doc: &mut Document) {
+        if self.realm.is_none() {
+            return;
+        }
+        let r = self.with_document(doc, |realm| {
+            let step = realm.update_rendering();
+            let jobs = realm.checkpoint();
+            step.and(jobs)
+        });
+        if let Some(r) = r {
+            self.report(r);
         }
     }
 
@@ -459,7 +596,7 @@ impl EventLoop {
         }
         let r = self.with_document(doc, |realm| {
             let r = realm.deliver_fetch(id, response);
-            let jobs = realm.runtime().run_jobs();
+            let jobs = realm.checkpoint();
             r.and(jobs)
         });
         if let Some(r) = r {
@@ -474,7 +611,7 @@ impl EventLoop {
         }
         let r = self.with_document(doc, |realm| {
             let r = realm.fail_fetch(id);
-            let jobs = realm.runtime().run_jobs();
+            let jobs = realm.checkpoint();
             r.and(jobs)
         });
         if let Some(r) = r {
@@ -605,6 +742,38 @@ impl EventLoop {
         }
     }
 
+    /// Run `src` as module `url` (`<script type=module>`, then the microtask checkpoint).
+    /// Its imports are asked for through [`EventLoop::take_module_requests`].
+    pub fn run_module(&mut self, doc: &mut Document, url: &str, src: &str) {
+        self.stats.scripts += 1;
+        let r = self.with_document(doc, |realm| {
+            let r = realm.eval_module(url, src);
+            let jobs = realm.checkpoint();
+            r.and(jobs)
+        });
+        if let Some(r) = r {
+            self.report(r);
+        }
+    }
+
+    /// Deliver module `url` that [`EventLoop::take_module_requests`] asked for (`None`:
+    /// it failed to load); a graph it completes evaluates now.
+    pub fn provide_module(&mut self, doc: &mut Document, url: &str, src: Option<&str>) {
+        let r = self.with_document(doc, |realm| {
+            let r = realm.provide_module(url, src.ok_or("failed to load"));
+            let jobs = realm.checkpoint();
+            r.and(jobs)
+        });
+        if let Some(r) = r {
+            self.report(r);
+        }
+    }
+
+    /// Module URLs the realm asked to load since the last call.
+    pub fn take_module_requests(&mut self) -> Vec<String> {
+        std::mem::take(&mut lock(&self.shared).modules)
+    }
+
     /// Run the text of script element `node` (parser- or script-inserted) with
     /// `document.currentScript` set to it.
     pub fn run_script_element(&mut self, doc: &mut Document, src: &str, node: NodeId) {
@@ -649,9 +818,9 @@ impl EventLoop {
             return true;
         }
         let r = self.with_document(doc, |realm| {
-            let _ = realm.runtime().run_jobs();
+            let _ = realm.checkpoint();
             let r = realm.fire_ui_event(node, ev);
-            let jobs = realm.runtime().run_jobs();
+            let jobs = realm.checkpoint();
             (r, jobs)
         });
         match r {
@@ -705,7 +874,7 @@ impl EventLoop {
         }
         let r = self.with_document(doc, |realm| {
             let r = realm.set_focus(node);
-            let jobs = realm.runtime().run_jobs();
+            let jobs = realm.checkpoint();
             r.and(jobs)
         });
         if let Some(r) = r {
@@ -748,9 +917,9 @@ impl EventLoop {
         }
         let r = self.with_document(doc, |realm| {
             // `run_jobs` first also gives the task a fresh step budget.
-            let _ = realm.runtime().run_jobs();
+            let _ = realm.checkpoint();
             let r = realm.fire_event(target, type_, bubbles, cancelable);
-            let jobs = realm.runtime().run_jobs();
+            let jobs = realm.checkpoint();
             (r, jobs)
         });
         match r {
@@ -777,6 +946,23 @@ impl EventLoop {
             return 0;
         }
         let mut ran = 0;
+        // Posted-message tasks queued before this turn (those they post wait for the next).
+        let posted = lock(&self.shared).posted.len();
+        for _ in 0..posted.min(TIMERS_PER_TURN) {
+            let Some(task) = lock(&self.shared).posted.pop_front() else {
+                break;
+            };
+            ran += 1;
+            let r = self.with_document(doc, |realm| {
+                let _ = realm.checkpoint();
+                let done = realm.run_task(task);
+                let jobs = realm.checkpoint();
+                done.and(jobs)
+            });
+            if let Some(r) = r {
+                self.report(r);
+            }
+        }
         while ran < TIMERS_PER_TURN {
             let (id, timer) = {
                 let mut s = lock(&self.shared);
@@ -797,9 +983,9 @@ impl EventLoop {
             ran += 1;
             self.stats.timers += 1;
             let r = self.with_document(doc, |realm| {
-                let _ = realm.runtime().run_jobs();
+                let _ = realm.checkpoint();
                 let fired = realm.fire_timer(id);
-                let jobs = realm.runtime().run_jobs();
+                let jobs = realm.checkpoint();
                 fired.and(jobs)
             });
             if let Some(r) = r {
@@ -833,9 +1019,9 @@ impl EventLoop {
         };
         self.stats.frames += 1;
         let r = self.with_document(doc, |realm| {
-            let _ = realm.runtime().run_jobs();
+            let _ = realm.checkpoint();
             let frame = realm.run_animation_frame_callbacks(now);
-            let jobs = realm.runtime().run_jobs();
+            let jobs = realm.checkpoint();
             frame.and(jobs)
         });
         if let Some(r) = r {
@@ -846,6 +1032,9 @@ impl EventLoop {
     /// Milliseconds until the next timer is due (0 if one is due now); `None` without timers.
     pub fn next_wake_ms(&self) -> Option<u32> {
         let mut s = lock(&self.shared);
+        if !s.posted.is_empty() {
+            return Some(0);
+        }
         let now = s.now_us();
         let (due, _) = s.first()?;
         let wait = due.saturating_sub(now).div_ceil(1000);
@@ -855,7 +1044,12 @@ impl EventLoop {
     /// The due time of the next timer (µs on the loop's clock), to tell whether the wake the
     /// browser holds is still the right one.
     pub fn next_due_us(&self) -> Option<u64> {
-        lock(&self.shared).first().map(|(due, _)| due)
+        let mut s = lock(&self.shared);
+        if !s.posted.is_empty() {
+            // Due at once; a constant, so the wake the browser holds stays the right one.
+            return Some(0);
+        }
+        s.first().map(|(due, _)| due)
     }
 }
 

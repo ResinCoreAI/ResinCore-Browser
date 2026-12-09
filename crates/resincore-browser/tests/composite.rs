@@ -140,3 +140,33 @@ fn damage_limited_composite_equals_the_full_one() {
     browser.composite(&mut part, PxRect::new(0, 0, W, b.y as u32));
     assert!(part.pixels == full.pixels, "pieces differ from the whole");
 }
+
+/// Rows of column `x` in `c` that are exactly `color` (`0xAARRGGBB`).
+fn rows_of(c: &resincore_gfx::Canvas, x: u32, color: u32) -> Vec<u32> {
+    (0..c.height)
+        .filter(|&y| c.pixels[(y * c.width + x) as usize] == color)
+        .collect()
+}
+
+/// A fixed header is drawn once, at the top of the viewport, in whichever tile holds that
+/// row, before and after the page scrolls (tiles are 256 rows; the viewport spans several).
+#[test]
+fn fixed_box_is_drawn_once_across_tiles() {
+    let net = FakeNet::new();
+    net.add_html(
+        "https://fixed.test/",
+        "<body style='margin:0;background:#ffffff'>\
+         <div style='position:fixed;top:0;left:0;right:0;height:40px;background:#ff0000'></div>\
+         <div style='height:3000px'></div>",
+    );
+    let mut h = BrowserHarness::new(Size::new(W, 900), Box::new(net));
+    h.command(Command::Navigate("fixed.test".into()));
+    h.key(NamedKey::Escape, Modifiers::default().0);
+    let red = 0xFFFF_0000;
+    let before = rows_of(&h.frame(), W / 2, red);
+    assert_eq!(before.len(), 40, "one 40 px header: {before:?}");
+    h.wheel((W / 2) as i32, 600, 700);
+    h.tick(500);
+    let after = rows_of(&h.frame(), W / 2, red);
+    assert_eq!(after, before, "the header stays at the top after scrolling");
+}
