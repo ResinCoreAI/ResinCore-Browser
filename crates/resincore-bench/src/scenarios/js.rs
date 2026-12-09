@@ -19,7 +19,7 @@ use resincore_script::vm::{EvalError, Runtime, RuntimeLimits};
 use crate::harness::{Ctx, round};
 use crate::report::{Better, Kind, Metric};
 
-/// The benchmark files of `benches/js`, in report order.
+/// The benchmarks of `benches/js`, in report order.
 pub const BENCHES: &[&str] = &[
     "fib",
     "objects",
@@ -30,7 +30,24 @@ pub const BENCHES: &[&str] = &[
     "regexp",
     "json",
     "collections",
+    "octane-richards",
+    "octane-deltablue",
+    "octane-navier-stokes",
+    "octane-crypto",
 ];
+
+/// The files of benchmark `name` under `benches/js`, concatenated in this order before
+/// `driver.js`: `octane-<x>` is Octane's `base.js`, its `<x>.js` and our `adapter.js`.
+pub fn bench_files(name: &str) -> Vec<String> {
+    match name.strip_prefix("octane-") {
+        Some(x) => vec![
+            "octane/base.js".to_owned(),
+            format!("octane/{x}.js"),
+            "octane/adapter.js".to_owned(),
+        ],
+        None => vec![format!("{name}.js")],
+    }
+}
 
 /// Bytes of source for `js.parse_compile_1mb_ms`.
 const PARSE_BYTES: usize = 1 << 20;
@@ -142,9 +159,14 @@ pub fn run(ctx: &mut Ctx<'_>) -> Result<(), String> {
     let driver = ctx.data().read("benches/js/driver.js")?;
     let driver = String::from_utf8(driver).map_err(|_| "driver.js is not UTF-8")?;
     for name in BENCHES {
-        let file = ctx.data().read(&format!("benches/js/{name}.js"))?;
-        let file = String::from_utf8(file).map_err(|_| format!("{name}.js is not UTF-8"))?;
-        let src = format!("{file}\n{driver}");
+        let mut src = String::new();
+        for part in bench_files(name) {
+            let file = ctx.data().read(&format!("benches/js/{part}"))?;
+            let file = String::from_utf8(file).map_err(|_| format!("{part} is not UTF-8"))?;
+            src.push_str(&file);
+            src.push('\n');
+        }
+        src.push_str(&driver);
         let mut rt = Runtime::new(limits());
         let line = eval(&mut rt, &src).map_err(|e| format!("benches/js/{name}.js: {e}"))?;
         let ms: f64 = line

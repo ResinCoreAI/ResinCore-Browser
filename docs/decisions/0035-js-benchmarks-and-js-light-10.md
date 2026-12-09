@@ -51,3 +51,18 @@ M4.5 มี gate ด้านความเร็วและหน่วยค
 - สำเนา `resincore.ai` / `rscraft.resincore.tech` ใน js-light-10
 - p99 ของ GC ที่แท้จริง (ต้องใช้ตัวอย่าง ≥ 100 ครั้ง)
 - `mem.jslight10_tab_mean` บน R1 ด้วย release build (`cargo xtask bench`)
+
+## ภาคผนวก (2026-12-09): QuickJS, Octane และสำเนาเว็บ — เจ้าของโปรเจกต์อนุญาตแล้ว
+
+- **QuickJS ที่ pin ไว้:** `quickjs-win-x86_64-2025-04-26.zip` จาก bellard.org (zip sha256 `093e0ea8f38c38600dfe251dad82eb9097e3a67e7e56a23b5099ae3fb6a3bf06`, `qjs.exe` sha256 `110369a7a4746712a084ca3141fd08157330db4dfa84cce03cda1138b16c415a`) · ไม่อยู่ใน git · ใช้ผ่าน `cargo xtask bench-js --qjs <path>`
+- **Octane:** `base.js`, `richards.js`, `deltablue.js`, `navier-stokes.js`, `crypto.js` จาก chromium/octane commit `570ad1cc` (BSD-3-Clause, ไม่แก้ไข) ใน `benches/js/octane/` + `adapter.js` ที่เขียนเอง (รันแต่ละ benchmark จำนวนรอบคงที่, Octane ตรวจผลเอง) · ชื่อ `octane-<x>` ใน `BENCHES`
+- **สำเนา `rscraft.resincore.tech`:** `benches/data/sites/rscraft/` (ไม่แก้ไข, JavaScript ≈ 610 KB เกินเพดาน 300 KB ของ js-light-10 จึงไม่แทนหน้าใน js-light-10) · test `memory_of_site_snapshots` (`mem.rscraft_tab`, ข้อมูลเท่านั้น): 41.2 MB บน main, 33.7 MB หลัง VM2 (debug) · `resincore.ai` ยังตอบ 502
+- **`js.interp_ratio` (13 benchmark, Windows x64, release):**
+
+| build | ratio | Octane 4 ตัวอย่างเดียว |
+|---|---|---|
+| main, `opt-level = "s"` | 2.63 | ≈ 3.5 |
+| VM2, `opt-level = "s"` | **2.22** (ผ่าน ≤ 3.0) | ≈ 3.0 |
+| VM2, `opt-level = 3` | 2.06 | ≈ 2.8 |
+
+- ตามกติกาข้อ 6: ratio ของ build `"s"` ไม่เกิน 3.0 จึง**คง `opt-level = "s"`** (ราคา ≈ 7% ของ ratio) · ตัวที่ไกลเป้าที่สุดคืองานตัวเลขล้วน (`navier-stokes` 4.1, `crypto` 3.9, `closures` 3.3) — งานถัดไปของ interpreter ควรเริ่มที่ number ใน register และ array ของ double

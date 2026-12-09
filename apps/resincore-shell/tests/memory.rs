@@ -117,6 +117,12 @@ fn answer(mut s: TcpStream) {
             Ok(b) => ("200 OK", b),
             Err(_) => ("404 Not Found", Vec::new()),
         }
+    } else if let Some(file) = site_file(name) {
+        content_type = mime_of(&file);
+        match std::fs::read(&file) {
+            Ok(b) => ("200 OK", b),
+            Err(_) => ("404 Not Found", Vec::new()),
+        }
     } else {
         ("404 Not Found", Vec::new())
     };
@@ -159,6 +165,22 @@ fn js_light_file(rel: &str) -> Option<std::path::PathBuf> {
         return None;
     }
     Some(js_light_dir().join(rel))
+}
+
+/// The site snapshot `rscraft` (`benches/data/sites/rscraft`, recorded unmodified): its page
+/// is `/sites/rscraft/`, and its root-absolute references (`/_next/…`, `/assets/…`) are the
+/// snapshot's files when nothing else answers them.
+fn site_file(name: &str) -> Option<std::path::PathBuf> {
+    let rel = name.strip_prefix("sites/rscraft/").unwrap_or(name);
+    let rel = if rel.is_empty() { "index.html" } else { rel };
+    if rel
+        .split('/')
+        .any(|c| c == ".." || c.contains('\\') || c.contains(':'))
+    {
+        return None;
+    }
+    let file = common::root().join("benches/data/sites/rscraft").join(rel);
+    file.is_file().then_some(file)
 }
 
 fn mime_of(path: &std::path::Path) -> &'static str {
@@ -496,4 +518,32 @@ fn memory_of_js_light_10() {
         "mem.jslight10_tab_mean {}",
         mb(tab_mean)
     );
+}
+
+/// `mem.rscraft_tab`: the recorded `rscraft.resincore.tech` (a Next.js page, about 610 KB of
+/// JavaScript) in one tab after its scripts ran, over a blank tab (information; no budget).
+#[test]
+fn memory_of_site_snapshots() {
+    let _serial = serial();
+    let mut s = Session::new(|rt| rt);
+    let base = serve();
+    s.open(0, &format!("{base}blank"));
+    s.draw();
+    let spare = s.pump_until(WAIT, |_| {}, |s| s.rt.renderer_process_count() >= 2);
+    assert!(spare, "no spare renderer process");
+    s.settle(Duration::from_millis(300));
+    let blank = s.rt.sample_memory();
+    s.open(1, &format!("{base}sites/rscraft/"));
+    s.draw();
+    s.settle(Duration::from_millis(3000));
+    s.draw();
+    let one = s.rt.sample_memory();
+    let tab = renderer_side(&one).saturating_sub(renderer_side(&blank));
+    log(&format!("mem.rscraft_tab {} ({})", mb(tab), describe(&one)));
+    let broken = s
+        .tabs()
+        .iter()
+        .filter(|t| t.content != TabContent::Page)
+        .count();
+    assert_eq!(broken, 0, "{:?}", s.tabs());
 }

@@ -10,3 +10,10 @@
 
 ไฟล์ในโฟลเดอร์นี้เขียนขึ้นเองสำหรับโปรเจกต์ (license เดียวกับ repo) ครอบคลุม recursion,
 object/method, class, closure, array, string, RegExp, JSON และ Map/Set
+
+## Octane
+
+`octane/` คือ Octane 4 ตัว (richards, deltablue, navier-stokes, crypto) แบบไม่แก้ไข พร้อม `LICENSE`
+และ `SOURCE.md` · benchmark ชื่อ `octane-<x>` คือ `octane/base.js` + `octane/<x>.js` +
+`octane/adapter.js` ต่อด้วย `driver.js` · QuickJS ที่ใช้เทียบ: `quickjs-win-x86_64-2025-04-26`
+(ADR 0035)
