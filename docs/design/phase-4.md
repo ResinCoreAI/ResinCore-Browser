@@ -345,7 +345,7 @@ iframe ข้าม origin ไม่รัน script · `window.open` เปิ�
 |---|---|---|
 | `max_heap_bytes` | 256 MiB ต่อ runtime (ยังอยู่ใต้เพดาน renderer ของ phase-3 §16.5) | GC → ยังเกิน → **termination** (จับด้วย `catch` ไม่ได้) |
 | `max_frames` | 10,000 frame JS | `RangeError: Maximum call stack size exceeded` (จับได้) |
-| `max_native_depth` | 64 ชั้น native → JS ซ้อน (แต่ละชั้นใช้ stack ของ Rust) | `RangeError` เดียวกัน · 64 ชั้นผ่านบน stack 1 MiB ใน debug build (test) |
+| `max_native_depth` | 48 ชั้น native → JS ซ้อน (แต่ละชั้นใช้ stack ของ Rust ราว 15 KB ใน debug) | `RangeError` เดียวกัน · 48 ชั้นผ่านบน stack 1 MiB ใน debug build (test) โดยเหลือ ~25% · เดิม 64 แต่ล้นบน macOS arm64 หลัง WP-VM2 |
 | `max_registers` | 1 M `Value` (8 MiB) | `RangeError` |
 | ขนาด string | 2²⁹ − 1 code unit | `RangeError: Invalid string length` |
 | ความยาว array แบบ dense | 2²⁴ element ก่อนเปลี่ยนเป็น sparse | — |

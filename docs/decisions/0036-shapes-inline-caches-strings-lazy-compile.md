@@ -37,6 +37,7 @@ VM1 เก็บ property เป็น `Vec` + `HashMap` เมื่อเก�
 - regexp ช้าลง ≈ 20% เพราะ input แบบ Latin-1 ต้องขยายเป็น UTF-16 ก่อน match · ทางแก้คือ matcher ที่อ่าน `StrView` ตรง ๆ
 - `classes` ช้าลงเล็กน้อย (constructor อ่าน `prototype` ทุก `new`, ยังไม่ cache)
 - โค้ดที่อ่าน string ต้องใช้ `StrView`/`str_units` (คืน `Cow`) แทนการยืม `&[u16]` ตรง ๆ
+- `RuntimeLimits::max_native_depth` ลดจาก 64 เป็น 48: ใน debug build แต่ละชั้นของ builtin → JS ใช้ stack ราว 15 KB และ 64 ชั้นเหลือที่ว่างแค่ ~6% ของ 1 MiB (Windows) จนล้นบน macOS arm64 · release ใช้ stack น้อยกว่ามากและ renderer รันบน thread 8 MiB · ทาง cache และ lazy compile ถูกย้ายออกจาก frame ของ dispatch loop (`#[inline(never)]`) ด้วย
 - ฟังก์ชันที่ไม่เคยถูกเรียกไม่มี bytecode เลย: bundle ใหญ่ที่ใช้โค้ดส่วนน้อยกินแรมน้อยลงมาก
 
 ## ยังไม่ทำ

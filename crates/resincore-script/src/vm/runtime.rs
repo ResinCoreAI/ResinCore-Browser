@@ -37,7 +37,9 @@ impl Default for RuntimeLimits {
         RuntimeLimits {
             max_heap_bytes: 256 * 1024 * 1024,
             max_frames: 10_000,
-            max_native_depth: 64,
+            // About 15 KB of stack per level in a debug build: 48 fit a 1 MiB thread with a
+            // quarter to spare on every CI platform (64 overflowed on macOS arm64).
+            max_native_depth: 48,
             max_registers: 1 << 20,
             max_steps: None,
             gc_stress: false,
