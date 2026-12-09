@@ -5,7 +5,7 @@ use crate::vm::interp::{CallInfo, NativeFn};
 use crate::vm::numconv::{is_js_space, trim_js};
 use crate::vm::ops::MAX_STRING_LEN;
 use crate::vm::runtime::{JsResult, Runtime};
-use crate::vm::value::{Kind, Value};
+use crate::vm::value::{Kind, StrRef, Value};
 
 pub(crate) fn init(rt: &mut Runtime) {
     let sp = rt.intr.string_proto;
@@ -111,6 +111,28 @@ fn this_units(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Vec<u16>> {
     rt.to_units(ci.this)
 }
 
+/// `this` as a (rooted, flat) string (RequireObjectCoercible + ToString).
+fn this_str(rt: &mut Runtime, ci: &CallInfo) -> JsResult<StrRef> {
+    if ci.this.is_nullish() {
+        return Err(rt.type_error("String.prototype method called on null or undefined"));
+    }
+    let s = rt.to_string(ci.this)?;
+    rt.root(Value::string(s));
+    Ok(s)
+}
+
+/// Units `a..b` of `s` as a string value (one-unit strings are interned).
+fn sub_value(rt: &mut Runtime, s: StrRef, a: usize, b: usize) -> Value {
+    if b <= a {
+        return Value::string(rt.names.empty);
+    }
+    if b - a == 1 {
+        let u = rt.heap.unit_at(s, a).unwrap_or(0);
+        return Value::string(rt.heap.intern(&[u]));
+    }
+    Value::string(rt.substring_of(s, a, b))
+}
+
 fn units_value(rt: &mut Runtime, u: Vec<u16>) -> Value {
     if u.len() <= 1 {
         return Value::string(rt.heap.intern(&u));
@@ -179,34 +201,36 @@ fn raw(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
 }
 
 fn char_at(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
-    let s = this_units(rt, ci)?;
+    let s = this_str(rt, ci)?;
     let p = rt.arg_int(ci, 0, 0.0)?;
-    if p < 0.0 || p >= s.len() as f64 {
+    if p < 0.0 || p >= rt.heap.str_len(s) as f64 {
         return Ok(Value::string(rt.names.empty));
     }
-    let u = s.get(p as usize).copied().unwrap_or(0);
+    let u = rt.heap.unit_at(s, p as usize).unwrap_or(0);
     Ok(Value::string(rt.heap.intern(&[u])))
 }
 
 fn char_code_at(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
-    let s = this_units(rt, ci)?;
+    let s = this_str(rt, ci)?;
     let p = rt.arg_int(ci, 0, 0.0)?;
-    if p < 0.0 || p >= s.len() as f64 {
+    if p < 0.0 || p >= rt.heap.str_len(s) as f64 {
         return Ok(Value::number(f64::NAN));
     }
-    Ok(Value::number(s.get(p as usize).copied().unwrap_or(0) as f64))
+    Ok(Value::number(
+        rt.heap.unit_at(s, p as usize).unwrap_or(0) as f64
+    ))
 }
 
 fn code_point_at(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
-    let s = this_units(rt, ci)?;
+    let s = this_str(rt, ci)?;
     let p = rt.arg_int(ci, 0, 0.0)?;
-    if p < 0.0 || p >= s.len() as f64 {
+    if p < 0.0 || p >= rt.heap.str_len(s) as f64 {
         return Ok(Value::UNDEFINED);
     }
     let i = p as usize;
-    let a = s.get(i).copied().unwrap_or(0);
+    let a = rt.heap.unit_at(s, i).unwrap_or(0);
     if (0xD800..0xDC00).contains(&a) {
-        if let Some(&b) = s.get(i + 1) {
+        if let Some(b) = rt.heap.unit_at(s, i + 1) {
             if (0xDC00..0xE000).contains(&b) {
                 let cp = 0x10000 + (((a as u32) - 0xD800) << 10) + ((b as u32) - 0xDC00);
                 return Ok(Value::number(cp as f64));
@@ -217,16 +241,18 @@ fn code_point_at(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
 }
 
 fn concat(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
-    let mut s = this_units(rt, ci)?;
+    if ci.this.is_nullish() {
+        return Err(rt.type_error("String.prototype method called on null or undefined"));
+    }
+    let mut s = rt.to_string_lazy(ci.this)?;
+    rt.root(Value::string(s));
     for i in 0..ci.argc {
         let v = rt.arg(ci, i);
-        let u = rt.to_units(v)?;
-        s.extend_from_slice(&u);
-        if s.len() > MAX_STRING_LEN {
-            return Err(rt.range_error("Invalid string length"));
-        }
+        let u = rt.to_string_lazy(v)?;
+        rt.root(Value::string(u));
+        s = rt.concat(s, u)?;
     }
-    Ok(units_value(rt, s))
+    Ok(Value::string(s))
 }
 
 fn is_regexp(rt: &mut Runtime, v: Value) -> JsResult<bool> {
@@ -251,16 +277,6 @@ fn find(hay: &[u16], needle: &[u16], from: usize) -> Option<usize> {
     (from..=hay.len() - needle.len()).find(|&i| hay.get(i..i + needle.len()) == Some(needle))
 }
 
-fn rfind(hay: &[u16], needle: &[u16], from: usize) -> Option<usize> {
-    if needle.len() > hay.len() {
-        return None;
-    }
-    let start = from.min(hay.len() - needle.len());
-    (0..=start)
-        .rev()
-        .find(|&i| hay.get(i..i + needle.len()) == Some(needle))
-}
-
 fn ends_with(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let s = this_units(rt, ci)?;
     let n = search_arg(rt, ci)?;
@@ -281,39 +297,55 @@ fn starts_with(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
 }
 
 fn includes(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
-    let s = this_units(rt, ci)?;
-    let n = search_arg(rt, ci)?;
-    let len = s.len() as f64;
+    let s = this_str(rt, ci)?;
+    let v = rt.arg(ci, 0);
+    if is_regexp(rt, v)? {
+        return Err(rt.type_error("First argument must not be a regular expression"));
+    }
+    let n = rt.to_string(v)?;
+    rt.root(Value::string(n));
+    let len = rt.heap.str_len(s) as f64;
     let start = rt.arg_int(ci, 1, 0.0)?.clamp(0.0, len) as usize;
-    Ok(Value::bool(find(&s, &n, start).is_some()))
+    rt.heap.flatten(s);
+    rt.heap.flatten(n);
+    let found = rt.heap.view(s).find(&rt.heap.view(n), start).is_some();
+    Ok(Value::bool(found))
 }
 
 fn index_of(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
-    let s = this_units(rt, ci)?;
+    let s = this_str(rt, ci)?;
     let nv = rt.arg(ci, 0);
-    let n = rt.to_units(nv)?;
-    let len = s.len() as f64;
+    let n = rt.to_string(nv)?;
+    rt.root(Value::string(n));
+    let len = rt.heap.str_len(s) as f64;
     let start = rt.arg_int(ci, 1, 0.0)?.clamp(0.0, len) as usize;
-    Ok(Value::number(match find(&s, &n, start) {
+    rt.heap.flatten(s);
+    rt.heap.flatten(n);
+    let found = rt.heap.view(s).find(&rt.heap.view(n), start);
+    Ok(Value::number(match found {
         Some(i) => i as f64,
         None => -1.0,
     }))
 }
 
 fn last_index_of(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
-    let s = this_units(rt, ci)?;
+    let s = this_str(rt, ci)?;
     let nv = rt.arg(ci, 0);
-    let n = rt.to_units(nv)?;
+    let n = rt.to_string(nv)?;
+    rt.root(Value::string(n));
     let pv = rt.arg(ci, 1);
     let num = rt.to_number(pv)?;
-    let len = s.len() as f64;
+    let len = rt.heap.str_len(s) as f64;
     let pos = if num.is_nan() {
         f64::INFINITY
     } else {
         crate::vm::ops::integer_or_infinity(num)
     };
     let start = pos.clamp(0.0, len) as usize;
-    Ok(Value::number(match rfind(&s, &n, start) {
+    rt.heap.flatten(s);
+    rt.heap.flatten(n);
+    let found = rt.heap.view(s).rfind(&rt.heap.view(n), start);
+    Ok(Value::number(match found {
         Some(i) => i as f64,
         None => -1.0,
     }))
@@ -599,33 +631,27 @@ fn replace_all(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
 }
 
 fn slice(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
-    let s = this_units(rt, ci)?;
-    let len = s.len() as f64;
+    let s = this_str(rt, ci)?;
+    let len = rt.heap.str_len(s) as f64;
     let start = rt.arg_int(ci, 0, 0.0)?;
     let end = rt.arg_int(ci, 1, len)?;
     let from = Runtime::relative(start, len) as usize;
     let to = Runtime::relative(end, len) as usize;
-    let out = if from < to {
-        s.get(from..to).map(<[u16]>::to_vec).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    Ok(units_value(rt, out))
+    Ok(sub_value(rt, s, from, to))
 }
 
 fn substring(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
-    let s = this_units(rt, ci)?;
-    let len = s.len() as f64;
+    let s = this_str(rt, ci)?;
+    let len = rt.heap.str_len(s) as f64;
     let a = rt.arg_int(ci, 0, 0.0)?.clamp(0.0, len) as usize;
     let b = rt.arg_int(ci, 1, len)?.clamp(0.0, len) as usize;
     let (from, to) = (a.min(b), a.max(b));
-    let out = s.get(from..to).map(<[u16]>::to_vec).unwrap_or_default();
-    Ok(units_value(rt, out))
+    Ok(sub_value(rt, s, from, to))
 }
 
 fn substr(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
-    let s = this_units(rt, ci)?;
-    let len = s.len() as f64;
+    let s = this_str(rt, ci)?;
+    let len = rt.heap.str_len(s) as f64;
     let start = rt.arg_int(ci, 0, 0.0)?;
     let from = Runtime::relative(start, len);
     let l = rt.arg_int(ci, 1, f64::INFINITY)?;
@@ -634,11 +660,7 @@ fn substr(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
         return Ok(Value::string(rt.names.empty));
     }
     let f = from as usize;
-    let out = s
-        .get(f..f + count as usize)
-        .map(<[u16]>::to_vec)
-        .unwrap_or_default();
-    Ok(units_value(rt, out))
+    Ok(sub_value(rt, s, f, f + count as usize))
 }
 
 fn split(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
@@ -785,14 +807,14 @@ fn value_of(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
 }
 
 fn at(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
-    let s = this_units(rt, ci)?;
-    let len = s.len() as f64;
+    let s = this_str(rt, ci)?;
+    let len = rt.heap.str_len(s) as f64;
     let rel = rt.arg_int(ci, 0, 0.0)?;
     let k = if rel >= 0.0 { rel } else { len + rel };
     if k < 0.0 || k >= len {
         return Ok(Value::UNDEFINED);
     }
-    let u = s.get(k as usize).copied().unwrap_or(0);
+    let u = rt.heap.unit_at(s, k as usize).unwrap_or(0);
     Ok(Value::string(rt.heap.intern(&[u])))
 }
 

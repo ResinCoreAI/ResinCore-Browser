@@ -20,6 +20,7 @@ mod heap;
 mod host;
 mod ic;
 mod interp;
+mod jsstr;
 mod module;
 mod numconv;
 mod object;

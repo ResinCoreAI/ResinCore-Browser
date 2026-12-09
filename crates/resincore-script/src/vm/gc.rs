@@ -1,8 +1,9 @@
 //! Mark-sweep collector (phase-4 design §7): precise, stop-the-world, non-moving, iterative.
 
 use super::heap::{Env, Handler, ObjClass, PropKey, Reaction, SavedFrame, Slot};
+use super::jsstr::{STR_CELL_BYTES, StrData};
 use super::runtime::{Job, MIN_GC_THRESHOLD, Runtime};
-use super::value::{CodeRef, EnvRef, Kind, Value};
+use super::value::{CodeRef, EnvRef, Kind, StrRef, Value};
 
 #[derive(Clone, Copy)]
 enum Cell {
@@ -155,6 +156,7 @@ pub(crate) fn collect(rt: &mut Runtime) {
     }
     // Clear marks.
     let heap = &mut rt.heap;
+    heap.wide_cache = None;
     heap.objects.marks.iter_mut().for_each(|b| *b = false);
     heap.strings.marks.iter_mut().for_each(|b| *b = false);
     heap.symbols.marks.iter_mut().for_each(|b| *b = false);
@@ -173,8 +175,17 @@ pub(crate) fn collect(rt: &mut Runtime) {
                     }
                 }
                 Cell::Str(i) => {
-                    if let Some(b) = heap.strings.marks.get_mut(i as usize) {
-                        *b = true;
+                    let Some(b) = heap.strings.marks.get_mut(i as usize) else {
+                        continue;
+                    };
+                    if *b {
+                        continue;
+                    }
+                    *b = true;
+                    // A rope holds its children (pushed, not recursed into).
+                    if let Some(StrData::Rope(r)) = heap.strings.get(i).map(|s| &s.data) {
+                        m.work.push(Cell::Str(r.left.0));
+                        m.work.push(Cell::Str(r.right.0));
                     }
                 }
                 Cell::Sym(i) => {
@@ -448,14 +459,14 @@ pub(crate) fn collect(rt: &mut Runtime) {
         let marked = heap.strings.marks.get(i).copied().unwrap_or(false);
         if marked {
             if let Some(s) = heap.strings.get(i as u32) {
-                bytes += 32 + s.units.len() * 2;
-                if s.interned {
-                    bytes += 48 + s.units.len() * 2;
-                }
+                bytes += STR_CELL_BYTES + s.data.unit_bytes();
             }
         } else if let Some(s) = heap.strings.release(i as u32) {
             if s.interned {
-                heap.interned.remove(&*s.units);
+                if let Some(v) = s.data.flat_view() {
+                    let h = heap.hash_view(&v);
+                    heap.remove_interned(h, StrRef(i as u32));
+                }
             }
         }
     }
@@ -510,7 +521,14 @@ pub(crate) fn collect(rt: &mut Runtime) {
         }
     }
     bytes += heap.shapes.approx_bytes();
-    heap.bytes = bytes + heap.interned.capacity() * 16;
+    heap.bytes = bytes
+        + heap.interned.capacity() * 16
+        + heap.interned_more.capacity() * 32
+        + heap
+            .interned_more
+            .values()
+            .map(|v| v.capacity() * 4)
+            .sum::<usize>();
     heap.since_gc = 0;
     rt.gc_threshold = MIN_GC_THRESHOLD.max(heap.bytes);
     rt.collections += 1;
