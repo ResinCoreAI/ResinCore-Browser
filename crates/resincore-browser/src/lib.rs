@@ -4,7 +4,8 @@
 //!
 //! - [`Browser`]: [`ShellEvent`] in, [`ShellEffect`] out, [`Browser::composite`] draws the
 //!   window. Tabs (open, close, switch, move, pin), per-tab session history, the address bar
-//!   (no default search engine: text that is not a URL asks whether to open `https://<text>`),
+//!   (text that is not a URL goes to the search engine chosen on `resincore://settings`; with
+//!   none, the default, it asks whether to open `https://<text>`),
 //!   loading through the browser side of the renderer contract (`Navigate` / `BodyChunk` /
 //!   `BodyEnd` for documents, `ResourceData` for the renderer's `RequestResource`), tiles
 //!   granted, received, composited and released (design §4.4), and validation of everything
@@ -16,7 +17,7 @@
 //!   downloads (bottom bar, `resincore://downloads`), the session journal restored at start,
 //!   error pages (network, certificate, crash, HTTPS-first), the update bar (the check itself
 //!   is a [`SystemRequest`] for the embedder) and `resincore://history`, `resincore://bookmarks`,
-//!   `resincore://sandbox`.
+//!   `resincore://sandbox`, `resincore://settings` (the search engine, [`SearchChoice`]).
 //! - [`Profile`]: history, bookmarks, downloads, the session journal and settings, in
 //!   `resincore-store` tables of a directory ([`Profile::open`]) or in memory
 //!   ([`Profile::ephemeral`]); every table is bounded.
@@ -43,8 +44,9 @@ mod memory;
 mod net;
 mod profile;
 mod runtime;
+mod search;
 
-pub use address::{AddressBar, EditKey, MAX_ADDRESS_CHARS, Typed, classify};
+pub use address::{AddressBar, EditKey, MAX_ADDRESS_CHARS, Typed, classify, classify_with};
 pub use browser::{
     Browser, DownloadInfo, Environment, ErrorKind, FakeEnvironment, Focus, HANG_AFTER_MS,
     KILL_AFTER_STOP_MS, LAST_UPDATE_CHECK, MAX_ACTIVE_DOWNLOADS, MAX_PAGE_ITEMS,
@@ -79,3 +81,9 @@ pub use profile::{
     Profile, Visited,
 };
 pub use runtime::{ChildFailure, InProcessRuntime, ProcessRuntime, Runtime, SETUP_ATTEMPTS};
+pub use search::{
+    BUILT_IN_ENGINES, BuiltInEngine, CUSTOM_ID, CustomError, MAX_ENGINE_NAME_CHARS,
+    MAX_TEMPLATE_BYTES, NONE_ID, SEARCH_CUSTOM_NAME_SETTING, SEARCH_CUSTOM_TEMPLATE_SETTING,
+    SEARCH_ENGINE_SETTING, SearchChoice, SearchEngine, custom_engine, encode_query, expand,
+    parse_custom_entry,
+};

@@ -69,6 +69,7 @@ ResinCore Browser คือ web browser ที่เขียนใหม่ท�
 | [0022](decisions/0022-phase-3-test-data.md) | ข้อมูลทดสอบของเฟส 3 | Proposed |
 | [0027](decisions/0027-brotli-in-house.md) | brotli: เขียน decoder เอง สำหรับ WOFF2 และ `Content-Encoding: br` | Accepted |
 | [0031](decisions/0031-multicol-by-cutting.md) | Multi-column: วาง layout เป็นคอลัมน์เดียวแล้วตัด แทน fragmentation engine | Accepted |
+| [0037](decisions/0037-search-engine-choice.md) | Search engine ที่ผู้ใช้เลือกได้ (`resincore://settings`), ค่าเริ่มต้น "ไม่มี" | Accepted |
 
 ADR ที่เป็น **Proposed** รอการยืนยันจากเจ้าของโปรเจกต์ เพราะเปลี่ยนจากร่างแรกของแผนหรือเป็นการตีความ non-negotiable
 

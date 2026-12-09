@@ -1,5 +1,5 @@
 //! The browser's own UI (design §5): geometry, hit testing and drawing of the toolbar (back,
-//! forward, reload/stop, the address field with its bookmark star), the tab strip under it, the
+//! forward, reload/stop, the address field with its bookmark star, settings), the tab strip under it, the
 //! loading indicators, the open-as-https question, the address-bar suggestions, the bars at the
 //! bottom (downloads, update), and the pages the browser draws itself ([`PageView`]: new tab,
 //! error, crashed, `resincore://` pages).
@@ -333,6 +333,8 @@ pub enum Hit {
     Address,
     /// The bookmark star at the right end of the address field.
     Star,
+    /// The settings button at the right end of the toolbar (`resincore://settings`).
+    Settings,
     /// "Open" in the question.
     PromptOpen,
     /// "Cancel" in the question.
@@ -370,6 +372,8 @@ pub struct Layout {
     pub address: PxRect,
     /// Bookmark star (inside the right end of the address field).
     pub star: PxRect,
+    /// Settings button, right of the address field.
+    pub settings: PxRect,
     /// Who draws the window controls.
     pub caption: CaptionStyle,
     /// Minimise, maximise and close, at the right end of the toolbar (empty rectangles unless
@@ -422,9 +426,10 @@ impl Layout {
                 *b = PxRect::new(x, 0, WINDOW_BUTTON_W, TOOLBAR_H);
             }
         }
+        let settings = PxRect::new(right - MARGIN - sat(BUTTON), BUTTON_Y, BUTTON, BUTTON);
         // The pill is centred in the window when it fits, else it fills the room between the
-        // navigation buttons and the window buttons.
-        let (lo, hi) = (left + PILL_LEFT, right - MARGIN);
+        // navigation buttons and the settings button.
+        let (lo, hi) = (left + PILL_LEFT, settings.x - MARGIN);
         let pill_w = ((hi - lo).max(1) as u32).min(PILL_MAX_W);
         let centred = sat(width.saturating_sub(pill_w) / 2);
         let x = centred.min(hi - sat(pill_w)).max(lo);
@@ -444,6 +449,7 @@ impl Layout {
             reload,
             address,
             star,
+            settings,
             caption,
             window_buttons,
         }
@@ -461,7 +467,7 @@ impl Layout {
     }
 
     /// The parts of the chrome that take clicks, without the window buttons: tabs, the
-    /// new-tab button, navigation, the address field. The rest of the top [`CHROME_H`] rows
+    /// new-tab button, navigation, the address field, settings. The rest of the top [`CHROME_H`] rows
     /// moves the window.
     pub fn controls(&self) -> Vec<PxRect> {
         let mut v = self.tabs.clone();
@@ -471,6 +477,7 @@ impl Layout {
             self.forward,
             self.reload,
             self.address,
+            self.settings,
         ]);
         v
     }
@@ -547,6 +554,7 @@ impl Layout {
             (self.reload, Hit::Reload),
             (self.star, Hit::Star),
             (self.address, Hit::Address),
+            (self.settings, Hit::Settings),
         ];
         checks
             .iter()
@@ -1042,6 +1050,7 @@ pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts
     if let Some(on) = star {
         star_icon(canvas, layout.star, on, units, p);
     }
+    settings_icon(canvas, layout.settings, p.on_bar, units);
     let close = layout.window_buttons[2];
     if close.width > 0 {
         // White on the red of the close button under the pointer.
@@ -1057,6 +1066,21 @@ pub fn draw_chrome(canvas: &mut Canvas, view: &ChromeView<'_>, fonts: &mut Fonts
         draw_prompt(canvas, &layout, url, view.prompt_note, fonts, clip, p);
     } else if !view.suggestions.is_empty() && a.focused {
         draw_suggestions(canvas, &layout, view, fonts, clip);
+    }
+}
+
+/// The settings button: three sliders (a line with a knob each), 16 px wide.
+fn settings_icon(canvas: &mut Canvas, r: PxRect, color: Rgba, clip: resincore_gfx::Rect) {
+    let (cx, cy) = centre(r);
+    for (dy, knob) in [(-5, 4), (0, -3), (5, 1)] {
+        round_rect(
+            canvas,
+            PxRect::new(cx - 8, cy + dy - 1, 16, 2),
+            1,
+            color,
+            clip,
+        );
+        disc(canvas, cx + knob, cy + dy, 3 * 64, color, clip);
     }
 }
 
@@ -1315,6 +1339,10 @@ pub enum PageAction {
     Reload,
     /// Show the downloads folder (a system request).
     OpenDownloadsFolder,
+    /// Use the search engine with this id (`resincore://settings`).
+    SetSearchEngine(String),
+    /// Type a custom search engine in the address bar (`resincore://settings`).
+    EnterCustomSearch,
 }
 
 /// One line of a browser page.
@@ -1355,6 +1383,8 @@ pub struct PageView {
     pub white: bool,
     /// Lines from the top.
     pub lines: Vec<PageLine>,
+    /// The line with the keyboard focus ring (one with an action).
+    pub focused: Option<usize>,
 }
 
 /// Where each line of `page` goes in content area `area` (in order).
@@ -1399,6 +1429,15 @@ pub fn draw_page(
     fonts.small.raster(&list, canvas, clip);
     let rects = page_rects(fonts, area, page);
     let units = clip.to_units();
+    if let Some(r) = page.focused.and_then(|i| rects.get(i)) {
+        // The focus ring: 2 px of the focus colour around the line.
+        let ring = PxRect::new(r.x - 6, r.y - 4, r.width.saturating_add(12), r.height + 8);
+        if ring.y + sat(ring.height) <= area.y + sat(area.height) {
+            round_rect(canvas, ring, 8, p.focus, units);
+            let bg = if page.white { Rgba::WHITE } else { p.page };
+            round_rect(canvas, inset(ring, 2), 6, bg, units);
+        }
+    }
     for (l, r) in page.lines.iter().zip(&rects) {
         if l.style == LineStyle::Button && r.y + sat(r.height) <= area.y + sat(area.height) {
             round_rect(canvas, *r, 8, p.accent, units);

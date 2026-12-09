@@ -87,7 +87,7 @@ struct Memory {
     next_bookmark: u64,
     downloads: Vec<DownloadRecord>,
     next_download: u64,
-    settings: BTreeMap<String, i64>,
+    settings: BTreeMap<String, SettingValue>,
 }
 
 /// The user profile (see the module docs).
@@ -605,20 +605,41 @@ impl Profile {
 
     /// An integer setting.
     pub fn setting_int(&self, name: &str) -> Option<i64> {
+        match self.setting(name)? {
+            SettingValue::Int(v) => Some(*v),
+            _ => None,
+        }
+    }
+
+    /// A text setting.
+    pub fn setting_str(&self, name: &str) -> Option<&str> {
+        match self.setting(name)? {
+            SettingValue::Str(v) => Some(v.as_str()),
+            _ => None,
+        }
+    }
+
+    fn setting(&self, name: &str) -> Option<&SettingValue> {
         match self.disk.as_ref() {
-            Some(d) => match d.settings.as_ref()?.get(name)? {
-                SettingValue::Int(v) => Some(*v),
-                _ => None,
-            },
-            None => self.mem.settings.get(name).copied(),
+            Some(d) => d.settings.as_ref()?.get(name),
+            None => self.mem.settings.get(name),
         }
     }
 
     /// Set an integer setting.
     pub(crate) fn set_setting_int(&mut self, name: &str, value: i64) {
+        self.set_setting(name, SettingValue::Int(value));
+    }
+
+    /// Set a text setting.
+    pub(crate) fn set_setting_str(&mut self, name: &str, value: &str) {
+        self.set_setting(name, SettingValue::Str(value.to_owned()));
+    }
+
+    fn set_setting(&mut self, name: &str, value: SettingValue) {
         if let Some(disk) = self.disk.as_mut() {
             let r = match disk.settings.as_mut() {
-                Some(s) => s.set(name, SettingValue::Int(value)),
+                Some(s) => s.set(name, value),
                 None => return,
             };
             self.note(r);
@@ -669,5 +690,9 @@ mod tests {
         assert!(!p.is_bookmarked("https://b.test/"));
         p.set_setting_int("x", 5);
         assert_eq!(p.setting_int("x"), Some(5));
+        p.set_setting_str("s", "text");
+        assert_eq!(p.setting_str("s"), Some("text"));
+        assert_eq!(p.setting_int("s"), None);
+        assert_eq!(p.setting_str("x"), None);
     }
 }

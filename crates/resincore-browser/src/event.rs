@@ -61,6 +61,8 @@ pub struct TabId(pub u32);
 pub enum Command {
     /// Open a new tab with the new-tab page and focus the address bar.
     NewTab,
+    /// Show `resincore://settings` (the toolbar's settings button, Ctrl+,).
+    OpenSettings,
     /// Open `url` (address-bar text) in a new active tab.
     OpenInNewTab(String),
     /// Close a tab.

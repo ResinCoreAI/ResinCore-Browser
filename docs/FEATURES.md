@@ -19,7 +19,7 @@
 | UI ภาษาไทย/อังกฤษ, ฟอนต์ UI ฝังใน binary | 2 | P0 | หน้าตาเหมือนกันทุกเครื่อง |
 | Tab strip: เปิด/ปิด/ย้าย/pin/เปิดแท็บที่ปิดคืน | 3 | P0 | |
 | Address bar: เติม URL จาก history/bookmark (ในเครื่องเท่านั้น) | 3 | P0 | ค้นหาคำไทยด้วย segmenter |
-| Search engine ที่เลือกได้ (ไม่มี suggestion จาก server เป็นค่าเริ่มต้น) | 3 | P0 | |
+| Search engine ที่เลือกได้ (ไม่มี suggestion จาก server เป็นค่าเริ่มต้น) | 3 | P0 | `resincore://settings`: 6 engine ในตัว + ของผู้ใช้เอง, ค่าเริ่มต้น "ไม่มี" ([ADR 0037](decisions/0037-search-engine-choice.md)) |
 | History, bookmark, download manager | 3 | P0 | |
 | Session restore หลัง crash/ปิดเครื่อง | 3 | P0 | session journal |
 | Find-in-page (รองรับไทย: ไม่สนวรรณยุกต์เป็นตัวเลือก) | 3 | P0 | |

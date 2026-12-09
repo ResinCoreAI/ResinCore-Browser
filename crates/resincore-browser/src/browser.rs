@@ -24,7 +24,7 @@ use resincore_store::session::{MAX_ENTRIES_PER_TAB, SessionEntry, SessionStub, T
 use resincore_url::Url;
 use resincore_url::csp::{Directive, PolicySet};
 
-use crate::address::{AddressBar, EditKey, Typed, classify};
+use crate::address::{AddressBar, EditKey, Typed, classify_with};
 use crate::chrome::{
     self, BAR_H, BarAction, BarItem, BarView, CHROME_H, CaptionRegions, CaptionStyle, ChromeView,
     Fonts, Hit, Layout, LineStyle, PageAction, PageLine, PageView, TabView, WindowButton,
@@ -38,6 +38,7 @@ use crate::lifecycle::{FREEZE_AFTER_MS, MAX_COOKIE_SITES, MemoryPolicy, MemoryRe
 use crate::memory::{SharedMemory, TilePools};
 pub(crate) use crate::profile::Profile;
 use crate::profile::Visited;
+use crate::search::{self, SearchChoice};
 
 mod sandbox;
 mod script;
@@ -79,8 +80,9 @@ pub const MAX_ACTIVE_DOWNLOADS: usize = 64;
 const MAX_SESSION_DOWNLOADS: usize = 200;
 /// Most renderer sandbox reports kept.
 const MAX_SANDBOX_REPORTS: usize = 256;
-/// The note under the open-as-https question.
-const PROMPT_NOT_URL: &str = "This is not a web address and no search engine is set.";
+/// The note under the open-as-https question (no search engine is chosen).
+const PROMPT_NOT_URL: &str =
+    "This is not a web address and no search engine is set (Settings: Ctrl+,).";
 /// The note under the open-as-http question of an HTTPS-first failure.
 const PROMPT_NO_HTTPS: &str = "This site has no secure connection. Open it without one?";
 
@@ -151,6 +153,8 @@ pub enum ShellPage {
     Downloads,
     /// `resincore://sandbox`: the sandbox level of each process.
     Sandbox,
+    /// `resincore://settings`: the search engine.
+    Settings,
 }
 
 impl ShellPage {
@@ -166,6 +170,7 @@ impl ShellPage {
             "bookmarks" => Some(ShellPage::Bookmarks),
             "downloads" => Some(ShellPage::Downloads),
             "sandbox" => Some(ShellPage::Sandbox),
+            "settings" => Some(ShellPage::Settings),
             _ => None,
         }
     }
@@ -177,6 +182,7 @@ impl ShellPage {
             ShellPage::Bookmarks => "resincore://bookmarks",
             ShellPage::Downloads => "resincore://downloads",
             ShellPage::Sandbox => "resincore://sandbox",
+            ShellPage::Settings => "resincore://settings",
         }
     }
 
@@ -187,6 +193,7 @@ impl ShellPage {
             ShellPage::Bookmarks => "Bookmarks",
             ShellPage::Downloads => "Downloads",
             ShellPage::Sandbox => "Sandbox",
+            ShellPage::Settings => "Settings",
         }
     }
 }
@@ -499,6 +506,13 @@ pub struct Browser {
     suggestion: Option<usize>,
     suggest_text: String,
     prompt_note: &'static str,
+    /// The search engine for address-bar text that is not a web address.
+    search: SearchChoice,
+    /// The address bar takes a custom search engine (from `resincore://settings`), not an
+    /// address.
+    custom_entry: bool,
+    /// Why the last custom search engine typed was refused.
+    custom_error: Option<&'static str>,
     /// Sandbox level each renderer site reported.
     sandbox: BTreeMap<String, SandboxReport>,
     /// Sandbox level the network process reported (`None` until it does, and again after it
@@ -720,6 +734,7 @@ impl Browser {
     /// one new tab.
     pub fn new(profile: Profile, env: &dyn Environment) -> Browser {
         let last_update_check = profile.setting_int(LAST_UPDATE_CHECK);
+        let search = SearchChoice::load(&profile);
         let mut b = Browser {
             build: env.build_id(),
             profile,
@@ -765,6 +780,9 @@ impl Browser {
             suggestion: None,
             suggest_text: String::new(),
             prompt_note: PROMPT_NOT_URL,
+            search,
+            custom_entry: false,
+            custom_error: None,
             sandbox: BTreeMap::new(),
             net_sandbox: None,
             page: None,
@@ -966,6 +984,19 @@ impl Browser {
     /// The profile, mutably (to read its stores; changes go through events).
     pub fn profile_mut(&mut self) -> &mut Profile {
         &mut self.profile
+    }
+
+    /// The search engine chosen for address-bar text that is not a web address.
+    pub fn search_choice(&self) -> &SearchChoice {
+        &self.search
+    }
+
+    /// Choose the search engine (kept in the profile).
+    pub fn set_search_choice(&mut self, choice: SearchChoice) {
+        choice.save(&mut self.profile);
+        self.search = choice;
+        self.page_dirty = true;
+        self.refresh_page();
     }
 
     /// The browser page in the content area (`None` while the renderer's page shows).
@@ -3024,7 +3055,8 @@ impl Browser {
 
     /// The address bar's text was submitted.
     fn submit(&mut self, text: &str) {
-        match classify(text) {
+        let engine = self.search.engine();
+        match classify_with(text, engine.as_ref()) {
             Typed::Nothing => {}
             Typed::Open(url) => {
                 let ti = self.active;
@@ -3038,6 +3070,10 @@ impl Browser {
                 if guessed && let Some(p) = self.tabs.get_mut(ti).and_then(|t| t.loading.as_mut()) {
                     p.https_first = true;
                 }
+            }
+            Typed::Search(url) => {
+                let ti = self.active;
+                self.navigate(ti, url, NavKind::New, NetMethod::Get, None);
             }
             Typed::Ask(url) => {
                 self.prompt = Some(url);
@@ -3551,6 +3587,7 @@ impl Browser {
                         }
                     }
                     Hit::Star => self.command(Command::ToggleBookmark),
+                    Hit::Settings => self.command(Command::OpenSettings),
                     Hit::PromptOpen => self.command(Command::AcceptPrompt),
                     Hit::PromptCancel => self.command(Command::DismissPrompt),
                     Hit::Minimize if button == MouseButton::Primary => {
@@ -3685,6 +3722,7 @@ impl Browser {
                     "x" if ctrl => Some(Command::Cut),
                     "v" if ctrl => Some(Command::Paste),
                     "a" if ctrl => Some(Command::SelectAll),
+                    "," if ctrl => Some(Command::OpenSettings),
                     d if ctrl && d.len() == 1 && ("1"..="9").contains(&d) => {
                         let n = d.as_bytes().first().map_or(1, |b| usize::from(b - b'0'));
                         let i = if n == 9 {
@@ -3731,6 +3769,10 @@ impl Browser {
                     if self.prompt.is_some() {
                         return self.command(Command::AcceptPrompt);
                     }
+                    if self.custom_entry_active() {
+                        let text = self.address.text.clone();
+                        return self.submit_custom_engine(&text);
+                    }
                     if let Some(i) = self.suggestion.filter(|_| self.suggestions_shown()) {
                         return self.open_suggestion(i);
                     }
@@ -3753,6 +3795,11 @@ impl Browser {
                     if self.prompt.is_some() {
                         return self.command(Command::DismissPrompt);
                     }
+                    if self.custom_entry {
+                        self.custom_entry = false;
+                        self.custom_error = None;
+                        self.page_dirty = true;
+                    }
                     let url = self.address_url();
                     self.address.set(&url);
                     self.focus = Focus::Content;
@@ -3770,6 +3817,9 @@ impl Browser {
             };
             self.address.key(edit);
             self.redraw_chrome();
+            return;
+        }
+        if self.page_key(&key, mods) {
             return;
         }
         if key == Key::Named(NamedKey::Escape)
@@ -3813,6 +3863,7 @@ impl Browser {
             Command::NewTab => {
                 self.open_tab(None, true);
             }
+            Command::OpenSettings => self.open_settings(),
             Command::OpenInNewTab(text) => {
                 if let Some(ti) = self.open_tab(None, true) {
                     self.active = ti;
@@ -4018,16 +4069,157 @@ impl Browser {
             .zip(&rects)
             .find(|(l, r)| l.action.is_some() && r.contains(x, y))
             .and_then(|(l, _)| l.action.clone());
+        match action {
+            Some(a) => {
+                self.run_page_action(a);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn run_page_action(&mut self, action: PageAction) {
         let ti = self.active;
         match action {
-            Some(PageAction::Open(url)) => {
+            PageAction::Open(url) => {
                 self.navigate(ti, url, NavKind::New, NetMethod::Get, None);
             }
-            Some(PageAction::Reload) => self.reload(ti),
-            Some(PageAction::OpenDownloadsFolder) => self.open_downloads_folder(),
-            None => return false,
+            PageAction::Reload => self.reload(ti),
+            PageAction::OpenDownloadsFolder => self.open_downloads_folder(),
+            PageAction::SetSearchEngine(id) => {
+                let choice = if id == search::CUSTOM_ID {
+                    search::stored_custom(&self.profile).map(SearchChoice::Custom)
+                } else {
+                    SearchChoice::by_id(&id)
+                };
+                if let Some(c) = choice {
+                    self.custom_entry = false;
+                    self.custom_error = None;
+                    self.set_search_choice(c);
+                }
+            }
+            PageAction::EnterCustomSearch => {
+                let text = search::stored_custom(&self.profile)
+                    .map(|e| format!("{} {}", e.name, e.template))
+                    .unwrap_or_default();
+                self.custom_entry = true;
+                self.custom_error = None;
+                self.page_dirty = true;
+                self.set_focus(Focus::Address);
+                self.address.set(&text);
+                self.address.focus_all();
+                self.redraw_chrome();
+                self.refresh_page();
+            }
         }
-        true
+    }
+
+    /// A key on a browser page (focus in the content area, no renderer page): Tab and
+    /// Shift+Tab move the focus ring between the page's actions, Enter and Space run the
+    /// focused one. `true` if the key was used.
+    fn page_key(&mut self, key: &Key, mods: Modifiers) -> bool {
+        if self.focus != Focus::Content || mods.has(Modifiers::CTRL) || mods.has(Modifiers::ALT) {
+            return false;
+        }
+        let Some(page) = self.page.as_ref() else {
+            return false;
+        };
+        let actions: Vec<usize> = page
+            .lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.action.is_some())
+            .map(|(i, _)| i)
+            .collect();
+        if actions.is_empty() {
+            return false;
+        }
+        match key {
+            Key::Named(NamedKey::Tab) => {
+                let back = mods.has(Modifiers::SHIFT);
+                let at = page
+                    .focused
+                    .and_then(|f| actions.iter().position(|i| *i == f));
+                let n = actions.len();
+                let next = match at {
+                    None if back => n - 1,
+                    None => 0,
+                    Some(i) if back => (i + n - 1) % n,
+                    Some(i) => (i + 1) % n,
+                };
+                if let Some(p) = self.page.as_mut() {
+                    p.focused = actions.get(next).copied();
+                }
+                let r = self.content_rect();
+                self.out.push(ShellEffect::Redraw(r));
+                true
+            }
+            Key::Named(NamedKey::Enter | NamedKey::Space) => {
+                let Some(action) = page
+                    .focused
+                    .and_then(|f| page.lines.get(f))
+                    .and_then(|l| l.action.clone())
+                else {
+                    return false;
+                };
+                self.run_page_action(action);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The address bar takes a custom search engine: the settings page is shown.
+    fn custom_entry_active(&self) -> bool {
+        self.custom_entry
+            && matches!(
+                self.tabs.get(self.active).map(|t| &t.content),
+                Some(TabContent::Shell(ShellPage::Settings))
+            )
+    }
+
+    /// The custom search engine typed in the address bar: keep it and use it, or say why not.
+    fn submit_custom_engine(&mut self, text: &str) {
+        match search::parse_custom_entry(text) {
+            Ok(e) => {
+                self.custom_entry = false;
+                self.custom_error = None;
+                let url = self.address_url();
+                self.address.set(&url);
+                self.set_focus(Focus::Content);
+                self.redraw_chrome();
+                self.set_search_choice(SearchChoice::Custom(e));
+            }
+            Err(e) => {
+                self.custom_error = Some(e.message());
+                self.page_dirty = true;
+                self.refresh_page();
+            }
+        }
+    }
+
+    /// Show `resincore://settings`: its tab if one is open, else a new tab.
+    fn open_settings(&mut self) {
+        let open = self
+            .tabs
+            .iter()
+            .position(|t| t.content == TabContent::Shell(ShellPage::Settings));
+        match open {
+            Some(i) => {
+                if i != self.active {
+                    self.activate(i);
+                }
+            }
+            None => {
+                if let Some(ti) = self.open_tab(None, true) {
+                    self.active = ti;
+                    let url = ShellPage::Settings.url().to_owned();
+                    self.navigate(ti, url, NavKind::New, NetMethod::Get, None);
+                }
+            }
+        }
+        self.set_focus(Focus::Content);
+        self.redraw_chrome();
     }
 
     /// Ask the embedder to show the folder of the newest finished download (else the
@@ -4080,6 +4272,13 @@ impl Browser {
             self.page_for = shown;
             self.page_dirty = true;
         }
+        // Typing a custom search engine ends when the address bar or the settings page loses
+        // the focus.
+        if self.custom_entry && (self.focus != Focus::Address || !self.custom_entry_active()) {
+            self.custom_entry = false;
+            self.custom_error = None;
+            self.page_dirty = true;
+        }
         self.refresh_page();
         self.refresh_bars();
     }
@@ -4106,7 +4305,8 @@ impl Browser {
         let editing = self.focus == Focus::Address
             && self.address.focused
             && !self.address.all_selected
-            && self.prompt.is_none();
+            && self.prompt.is_none()
+            && !self.custom_entry;
         let text = if editing {
             self.address.text.trim().to_owned()
         } else {
@@ -4255,7 +4455,12 @@ impl Browser {
             return;
         }
         self.page_dirty = false;
-        let page = self.build_page();
+        let mut page = self.build_page();
+        if let (Some(new), Some(old)) = (page.as_mut(), self.page.as_ref()) {
+            new.focused = old
+                .focused
+                .filter(|f| new.lines.get(*f).is_some_and(|l| l.action.is_some()));
+        }
         if page != self.page {
             self.page = page;
             let r = self.content_rect();
@@ -4272,11 +4477,19 @@ impl Browser {
                 return Some(PageView {
                     white: true,
                     lines: Vec::new(),
+                    focused: None,
                 });
             }
             TabContent::NewTab => vec![
                 line(LineStyle::Heading, "New tab"),
-                line(LineStyle::Dim, "Type a web address in the bar above."),
+                line(
+                    LineStyle::Dim,
+                    if self.search.engine().is_some() {
+                        "Type a web address or search words in the bar above."
+                    } else {
+                        "Type a web address in the bar above."
+                    },
+                ),
             ],
             TabContent::Error { url, reason, kind } => match kind {
                 ErrorKind::Address => vec![
@@ -4320,7 +4533,71 @@ impl Browser {
         Some(PageView {
             white: false,
             lines,
+            focused: None,
         })
+    }
+
+    /// `resincore://settings`: one line per search engine; the one in use is plain text, the
+    /// others are links that choose them.
+    fn settings_lines(&self, lines: &mut Vec<PageLine>) {
+        lines.push(PageLine::new(LineStyle::Text, "Search engine"));
+        lines.push(PageLine::new(
+            LineStyle::Dim,
+            "Text typed in the address bar that is not a web address is searched with it.",
+        ));
+        let current = self.search.id();
+        let choice = |lines: &mut Vec<PageLine>, id: &str, text: String| {
+            if id == current {
+                lines.push(PageLine::new(LineStyle::Text, &format!("In use: {text}")));
+            } else {
+                lines.push(PageLine::action(
+                    LineStyle::Link,
+                    &text,
+                    PageAction::SetSearchEngine(id.to_owned()),
+                ));
+            }
+        };
+        choice(
+            lines,
+            search::NONE_ID,
+            "No search engine (ask whether to open the text as an address)".into(),
+        );
+        for e in search::BUILT_IN_ENGINES {
+            choice(lines, e.id, format!("{}  -  {}", e.name, e.template));
+        }
+        let custom = match &self.search {
+            SearchChoice::Custom(e) => Some(e.clone()),
+            _ => search::stored_custom(&self.profile),
+        };
+        if let Some(e) = custom {
+            choice(
+                lines,
+                search::CUSTOM_ID,
+                format!("{} (your own)  -  {}", e.name, e.template),
+            );
+        }
+        lines.push(PageLine::action(
+            LineStyle::Button,
+            "Set your own search engine",
+            PageAction::EnterCustomSearch,
+        ));
+        if self.custom_entry {
+            lines.push(PageLine::new(
+                LineStyle::Dim,
+                "In the address bar, type a name, a space and an https address with %s for the                  search words, then press Enter. Esc cancels.",
+            ));
+            lines.push(PageLine::new(
+                LineStyle::Dim,
+                "Example: My search https://search.example/?q=%s",
+            ));
+        }
+        if let Some(e) = self.custom_error {
+            lines.push(PageLine::new(LineStyle::Text, e));
+        }
+        lines.push(PageLine::new(
+            LineStyle::Dim,
+            "Tab moves between choices, Enter picks one. Ctrl+, opens this page.",
+        ));
     }
 
     fn shell_page(&mut self, page: ShellPage) -> Vec<PageLine> {
@@ -4412,6 +4689,7 @@ impl Browser {
                     lines.push(PageLine::new(LineStyle::Dim, "No downloads."));
                 }
             }
+            ShellPage::Settings => self.settings_lines(&mut lines),
             ShellPage::Sandbox => {
                 let in_process = self.pools.is_none();
                 lines.push(PageLine::new(
