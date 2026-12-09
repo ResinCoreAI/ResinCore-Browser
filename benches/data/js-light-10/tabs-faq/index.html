@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Help centre</title>
+<style>body{font:16px/1.5 sans-serif;max-width:760px;margin:2em auto}[role=tablist]{display:flex;gap:4px;border-bottom:2px solid #333}[role=tab]{padding:.5em 1em;border:0;background:#eee}[role=tab][aria-selected=true]{background:#333;color:#fff}.q{font-weight:bold;cursor:pointer;margin-top:1em}.a{display:none;margin:.25em 0 .75em 1em}.open + .a{display:block}</style>
+</head><body>
+<h1>Help centre</h1>
+<div role="tablist" id="tabs"></div>
+<div id="panels"></div>
+<script>
+var sections = {
+  Account: ['How do I change my password?', 'Can I have two accounts?', 'How do I delete my account?', 'Why was I signed out?'],
+  Billing: ['When am I charged?', 'Which cards do you accept?', 'How do refunds work?', 'Where is my invoice?'],
+  Shipping: ['How long does delivery take?', 'Do you ship abroad?', 'Can I change the address?', 'My parcel is late'],
+  Privacy: ['What data do you keep?', 'How do I export my data?', 'Do you sell data?', 'Cookie settings']
+};
+var tabs = document.getElementById('tabs'), panels = document.getElementById('panels');
+Object.keys(sections).forEach(function (name, i) {
+  var b = document.createElement('button');
+  b.setAttribute('role', 'tab'); b.textContent = name; b.id = 'tab-' + i;
+  b.setAttribute('aria-selected', i === 0 ? 'true' : 'false');
+  tabs.appendChild(b);
+  var p = document.createElement('section');
+  p.setAttribute('role', 'tabpanel'); p.hidden = i !== 0;
+  sections[name].forEach(function (q, j) {
+    var d = document.createElement('div'); d.className = 'q'; d.textContent = q;
+    var a = document.createElement('div'); a.className = 'a';
+    a.textContent = 'Answer ' + (j + 1) + ' for ' + name.toLowerCase() + ': ' + 'lorem ipsum dolor sit amet, consectetur adipiscing elit. '.repeat(3);
+    d.addEventListener('click', function () { d.classList.toggle('open'); });
+    p.append(d, a);
+  });
+  panels.appendChild(p);
+  b.addEventListener('click', function () {
+    Array.prototype.forEach.call(tabs.children, function (t, k) {
+      t.setAttribute('aria-selected', t === b ? 'true' : 'false');
+      panels.children[k].hidden = t !== b;
+    });
+  });
+});
+document.querySelector('.q').classList.add('open');
+</script>
+</body></html>

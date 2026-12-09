@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Rail timetable</title>
+<style>body{font:14px sans-serif;margin:1em}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:3px 6px}th{cursor:pointer;background:#f3f3f3}tr:nth-child(even) td{background:#fafafa}</style>
+</head><body>
+<h1>Rail timetable</h1>
+<p><input id="filter" placeholder="Filter stations"> <span id="shown"></span></p>
+<table><thead><tr><th data-k="no">Train</th><th data-k="from">From</th><th data-k="to">To</th><th data-k="dep">Departs</th><th data-k="arr">Arrives</th><th data-k="mins">Minutes</th></tr></thead><tbody id="body"></tbody></table>
+<script>
+var stations = ['Bangkok', 'Ayutthaya', 'Lopburi', 'Nakhon Sawan', 'Phitsanulok', 'Lampang', 'Chiang Mai', 'Khon Kaen', 'Udon Thani', 'Nong Khai', 'Hua Hin', 'Surat Thani', 'Hat Yai'];
+function pad(n) { return (n < 10 ? '0' : '') + n; }
+var rows = [];
+for (var i = 0; i < 400; i++) {
+  var dep = (i * 37) % 1440, mins = 40 + (i * 53) % 600;
+  rows.push({ no: 100 + i, from: stations[i % 13], to: stations[(i * 5 + 3) % 13], dep: dep, arr: (dep + mins) % 1440, mins: mins });
+}
+var key = 'no', dir = 1, body = document.getElementById('body');
+function time(m) { return pad(Math.floor(m / 60)) + ':' + pad(m % 60); }
+function render() {
+  var f = document.getElementById('filter').value.toLowerCase();
+  var list = rows.filter(function (r) { return !f || r.from.toLowerCase().indexOf(f) >= 0 || r.to.toLowerCase().indexOf(f) >= 0; });
+  list.sort(function (a, b) { return (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0) * dir; });
+  var html = '';
+  for (var i = 0; i < list.length; i++) {
+    var r = list[i];
+    html += '<tr><td>' + r.no + '</td><td>' + r.from + '</td><td>' + r.to + '</td><td>' + time(r.dep) + '</td><td>' + time(r.arr) + '</td><td>' + r.mins + '</td></tr>';
+  }
+  body.innerHTML = html;
+  document.getElementById('shown').textContent = list.length + ' of ' + rows.length + ' trains';
+}
+document.querySelector('thead').addEventListener('click', function (e) {
+  var k = e.target.getAttribute('data-k'); if (!k) return;
+  dir = k === key ? -dir : 1; key = k; render();
+});
+document.getElementById('filter').addEventListener('input', render);
+render();
+</script>
+</body></html>

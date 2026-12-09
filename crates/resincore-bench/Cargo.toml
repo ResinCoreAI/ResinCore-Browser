@@ -27,6 +27,7 @@ resincore-ipc.workspace = true
 resincore-platform.workspace = true
 resincore-image.workspace = true
 resincore-store.workspace = true
+resincore-script.workspace = true
 
 [lints]
 workspace = true

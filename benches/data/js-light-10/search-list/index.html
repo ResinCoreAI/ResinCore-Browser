@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Product search</title>
+<style>body{font:15px sans-serif;max-width:720px;margin:2em auto}input{width:100%;padding:.5em;font-size:16px}li{padding:.3em 0;border-bottom:1px solid #eee;display:flex}li b{flex:1}mark{background:#ffe58a}.out{color:#b00}</style>
+</head><body>
+<h1>Product search</h1>
+<input id="q" placeholder="Search 1,500 products" autofocus>
+<p id="info">Loading…</p>
+<ul id="results"></ul>
+<script>
+var all = [], box = document.getElementById('results'), info = document.getElementById('info');
+function esc(s) { return s.replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+function show() {
+  var q = document.getElementById('q').value.trim().toLowerCase();
+  var hits = q ? all.filter(function (it) { return it.name.toLowerCase().indexOf(q) >= 0; }) : all;
+  var html = '';
+  hits.slice(0, 100).forEach(function (it) {
+    var name = esc(it.name);
+    if (q) { var i = it.name.toLowerCase().indexOf(q); name = esc(it.name.slice(0, i)) + '<mark>' + esc(it.name.slice(i, i + q.length)) + '</mark>' + esc(it.name.slice(i + q.length)); }
+    html += '<li><b>' + name + '</b><span' + (it.stock ? '' : ' class="out"') + '>' + (it.stock ? it.price.toFixed(2) + ' THB' : 'out of stock') + '</span></li>';
+  });
+  box.innerHTML = html;
+  info.textContent = hits.length + ' results' + (hits.length > 100 ? ' (first 100 shown)' : '');
+}
+var t = 0;
+document.getElementById('q').addEventListener('input', function () { clearTimeout(t); t = setTimeout(show, 120); });
+fetch('items.json').then(function (r) { return r.json(); }).then(function (data) { all = data; show(); })
+  .catch(function (e) { info.textContent = 'Could not load products: ' + e.message; });
+</script>
+</body></html>

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><title>รายการที่ต้องทำ</title>
+<style>body{font:16px sans-serif;max-width:640px;margin:2em auto}li.done span{text-decoration:line-through;color:#888}li{display:flex;gap:.5em;padding:.25em 0;border-bottom:1px solid #eee}button{margin-left:auto}</style>
+</head><body>
+<h1>รายการที่ต้องทำ</h1>
+<form id="add"><input id="text" placeholder="เพิ่มงานใหม่" required> <button>เพิ่ม</button></form>
+<p id="count"></p>
+<ul id="list"></ul>
+<p><button id="clear">ลบงานที่เสร็จแล้ว</button></p>
+<script>
+(function () {
+  var KEY = 'todo-items';
+  var items = [];
+  try { items = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { items = []; }
+  if (!items.length) {
+    var seed = ['ซื้อของเข้าบ้าน', 'ตอบอีเมลลูกค้า', 'จองตั๋วรถไฟ', 'อ่านบทที่ 4', 'ซ่อมจักรยาน', 'โทรหาคุณแม่', 'จ่ายค่าไฟ', 'เตรียมสไลด์ประชุม'];
+    for (var i = 0; i < 40; i++) items.push({ id: i + 1, text: seed[i % seed.length] + ' #' + (i + 1), done: i % 3 === 0 });
+  }
+  var list = document.getElementById('list');
+  function save() { localStorage.setItem(KEY, JSON.stringify(items)); }
+  function render() {
+    list.textContent = '';
+    items.forEach(function (it) {
+      var li = document.createElement('li');
+      if (it.done) li.className = 'done';
+      var cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.checked = it.done;
+      cb.addEventListener('change', function () { it.done = cb.checked; save(); render(); });
+      var span = document.createElement('span'); span.textContent = it.text;
+      var del = document.createElement('button'); del.textContent = 'ลบ';
+      del.addEventListener('click', function () { items = items.filter(function (x) { return x !== it; }); save(); render(); });
+      li.append(cb, span, del);
+      list.appendChild(li);
+    });
+    var left = items.filter(function (x) { return !x.done; }).length;
+    document.getElementById('count').textContent = 'เหลือ ' + left + ' จาก ' + items.length + ' งาน';
+  }
+  document.getElementById('add').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var t = document.getElementById('text');
+    items.push({ id: Date.now(), text: t.value, done: false });
+    t.value = ''; save(); render();
+  });
+  document.getElementById('clear').addEventListener('click', function () {
+    items = items.filter(function (x) { return !x.done; }); save(); render();
+  });
+  render();
+})();
+</script>
+</body></html>

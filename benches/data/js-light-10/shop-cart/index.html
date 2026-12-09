@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><title>ร้านหนังสือ — ตะกร้า</title>
+<style>body{font:15px sans-serif;margin:0;display:grid;grid-template-columns:1fr 280px;gap:1em;padding:1em}.book{display:flex;gap:.75em;border-bottom:1px solid #eee;padding:.5em 0}.cover{width:48px;height:64px}.book div{flex:1}aside{position:sticky;top:1em;align-self:start;border:1px solid #ddd;padding:1em}#banner{grid-column:1/3;background:#fff7d6;padding:.5em 1em;display:none}</style>
+</head><body>
+<div id="banner">เว็บไซต์นี้ใช้คุกกี้ <button id="ok">ตกลง</button></div>
+<main id="books"></main>
+<aside><h2>ตะกร้า</h2><ul id="cart"></ul><p id="total"></p><button id="checkout">สั่งซื้อ</button></aside>
+<script>
+(function () {
+  var titles = ['ข้างหลังภาพ', 'สี่แผ่นดิน', 'คู่กรรม', 'ปีศาจ', 'ความสุขของกะทิ', 'เจ้าชายน้อย', 'ลูกอีสาน', 'แผ่นดินอื่น', 'บ้านทรายทอง', 'เพชรพระอุมา'];
+  var books = titles.concat(titles.map(function (t) { return t + ' (ฉบับพิมพ์ใหม่)'; })).map(function (t, i) { return { id: i, title: t, price: 150 + (i * 37) % 300, hue: (i * 47) % 360 }; });
+  var cart = {};
+  try { cart = JSON.parse(sessionStorage.getItem('cart') || '{}'); } catch (e) {}
+  var main = document.getElementById('books');
+  books.forEach(function (b) {
+    var row = document.createElement('div'); row.className = 'book';
+    row.innerHTML = '<span class="cover"></span><div><b></b><br><small></small></div><button>ใส่ตะกร้า</button>';
+    row.firstChild.style.background = 'hsl(' + b.hue + ',60%,55%)';
+    row.querySelector('b').textContent = b.title;
+    row.querySelector('small').textContent = b.price + ' บาท';
+    row.querySelector('button').addEventListener('click', function () { cart[b.id] = (cart[b.id] || 0) + 1; update(); });
+    main.appendChild(row);
+  });
+  function update() {
+    sessionStorage.setItem('cart', JSON.stringify(cart));
+    var ul = document.getElementById('cart'); ul.textContent = '';
+    var total = 0;
+    Object.keys(cart).forEach(function (id) {
+      var b = books[id], n = cart[id]; total += b.price * n;
+      var li = document.createElement('li'); li.textContent = b.title + ' × ' + n; ul.appendChild(li);
+    });
+    document.getElementById('total').textContent = 'รวม ' + total.toLocaleString() + ' บาท';
+  }
+  if (!/consent=1/.test(document.cookie)) document.getElementById('banner').style.display = 'block';
+  document.getElementById('ok').addEventListener('click', function () { document.cookie = 'consent=1; path=/; max-age=31536000'; document.getElementById('banner').style.display = 'none'; });
+  document.getElementById('checkout').addEventListener('click', function () {
+    fetch('order', { method: 'POST', body: JSON.stringify(cart) }).then(function (r) { document.getElementById('total').textContent += r.ok ? ' — ส่งแล้ว' : ' — ส่งไม่ได้ (' + r.status + ')'; });
+  });
+  update();
+})();
+</script>
+</body></html>

@@ -483,6 +483,7 @@ Corpus เริ่มต้น: harness ของ test262 + ไฟล์ test �
 8. **ขนาด binary:** engine + builtin ประมาณ +1.5–2.5 MB (ประมาณการ) — headroom ของ Linux ต่อเป้า 12 MB ยังพอ แต่ควรยืนยันว่าไม่ย้าย gate
    - **ตัดสินแล้ว (เจ้าของโปรเจกต์, 2026-12-08, ตอน WP-W1):** headroom ไม่พอ — W1 link engine เข้า shell ครั้งแรก, binary Linux จาก 11,278,200 เป็น 12,844,840 byte (+1.57 MB ตามประมาณการ แต่ main โตไปก่อนแล้ว) เกิน 12 MiB · เจ้าของเลือกทั้งสองทาง: (1) ย้าย gate `binary.size` เป็น **14 MiB (14,680,064 B)** สำหรับเฟส 4 (`ci.yml`, `xtask` `MAX_BINARY_BYTES`, `benches/budgets.toml`) และ (2) build `resincore-script` (และ `resincore-webapi`) ด้วย `opt-level = "s"` ใน `[profile.release.package.*]`
    - ต้นทุนความเร็วของ (2) วัดบนเครื่องนักพัฒนา (Windows x64, release + fat LTO, ชุดงานผสม 8 กรณีที่เขียนเอง: recursion, object/method, closure, array sort/map/filter, string, RegExp, JSON, Map/Set; best-of-7, median ของ 3 รอบ): **ช้าลง ≈ 12%** (1.77 s → 1.99 s) · object/method call และ closure ช้าลง ~19–20%, string/RegExp/JSON ไม่เปลี่ยน · `js.interp_ratio` (เทียบ QuickJS) ยังวัดไม่ได้ เพราะยังไม่มีชุด `benches/js` (BN4) และ QuickJS ที่ pin ไว้ — ผลกระทบต่อเป้า M4.5 (≤ 3.0) คือคูณ ratio ราว 1.12 · ถ้า BN4 วัดแล้วเกินเป้า ให้กลับมาทบทวนข้อนี้ (เช่น `opt-level = 3` เฉพาะ interpreter loop หรือย่อตาราง Unicode แทน)
+   - **วัดแล้ว (WP-BN4, 2026-12-09):** บนชุด `benches/js` ราคาจริงคือช้าลง ≈ 9% (geomean), parse และ GC ไม่ต่าง · `js.interp_ratio` ยังรอ QuickJS · คงไว้ตามกติกาใน [ADR 0035](../decisions/0035-js-benchmarks-and-js-light-10.md)
 9. **ข้อมูลทดสอบ:** subset ของ test262 `built-ins/` ที่ vendor เพิ่ม (ADR 0023) ทำให้ repo โตขึ้นราว 2–4 MiB ต่อ WP builtin
 
 ## 22. สถานะ implementation จริง
@@ -654,3 +655,16 @@ Corpus เริ่มต้น: harness ของ test262 + ไฟล์ test �
 | มีอยู่แล้ว | ORB ของ script และ `SameSite` ใน `resincore-net` |
 | ยังไม่ทำ | `'strict-dynamic'`, `'unsafe-hashes'`, sha384/512, report, `frame-ancestors`, CSP จาก `<meta>`, `style-src` กับ style inline, ตรวจหลัง redirect, inline event handler · gate "ปุ่มหยุดทำงานภายใน 1 s" วัดด้วย test ของ renderer (flag → หยุดที่ safepoint ถัดไป) ยังไม่ได้วัดในหน้าต่างจริง |
 | Test | `resincore-browser/tests/sec.rs` (CSP ทั้งสองฝั่ง, ไม่มี policy ไม่เปลี่ยน, แถบ → หยุด → จบ renderer, renderer ที่กลับมาได้หน้าเดิม), `host::tests::stop_script_ends_an_endless_loop_and_turns_script_off`, `host::tests::module_scripts_load_their_imports`, `event_loop::tests::script_clock_is_coarse`, `csp::tests`, `watch::tests` |
+
+### WP-BN4 (branch `phase-4-bn4`, 2026-12-09)
+
+การตัดสินใจหลักอยู่ใน [ADR 0035](../decisions/0035-js-benchmarks-and-js-light-10.md)
+
+| เรื่อง | สถานะ |
+|---|---|
+| ตัววัด | scenario `js` ของ `resincore-bench`: `js.realm_bytes`, `js.parse_compile_1mb_ms`, `js.gc_pause_ms_p99`, `js.bench.*` · budget ใน `benches/budgets.toml` · `cargo xtask bench-js [--qjs <path>] [--opt3]` รายงาน `js.interp_ratio` |
+| ชุด benchmark | `benches/js/` 9 ไฟล์ที่เขียนเอง + `driver.js` (แทน Octane จนกว่าจะได้รับอนุญาตให้นำเข้า) |
+| js-light-10 | `benches/data/js-light-10/` (Vite + React ของ repo + 9 หน้าที่เขียนเอง) · test `memory_of_js_light_10` · `xtask bench` อ่าน `mem.jslight10_tab_mean` |
+| ผล (main ก่อน VM2) | realm 239,492 B (ผ่าน) · parse+compile 1 MiB 130–135 ms (**ไม่ผ่าน** เป้า 60) · GC pause 9–12 ms บน 33 MB (ผ่าน) · jslight10 9.4 MB/แท็บ (ผ่าน, debug) · `js.interp_ratio` ยังไม่วัด (ไม่มี QuickJS) |
+| §21 ข้อ 8 | `opt-level = "s"` ช้ากว่า `3` ≈ 9% (geomean ของ `benches/js`), parse และ GC ไม่ต่าง · คงไว้ จนกว่า ratio ที่วัดได้จะเกิน 3.0 เพราะ opt-level (กติกาใน ADR 0035) |
+| ยังไม่ทำ | QuickJS ที่ pin ไว้, Octane, สำเนาเว็บของเจ้าของ, p99 ของ GC จากตัวอย่างมากกว่านี้, ตัวเลข release บน R1 |
