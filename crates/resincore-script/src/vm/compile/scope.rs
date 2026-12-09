@@ -165,6 +165,40 @@ pub(crate) struct Analysis {
     pub(crate) arguments_name: Option<Name>,
 }
 
+impl Analysis {
+    /// Give back spare capacity (the analysis is kept for lazy compilation).
+    pub(crate) fn shrink_to_fit(&mut self) {
+        self.scopes.shrink_to_fit();
+        self.funcs.shrink_to_fit();
+        self.scope_of.shrink_to_fit();
+        self.func_of.shrink_to_fit();
+        self.res.shrink_to_fit();
+        self.meta.shrink_to_fit();
+        self.annexb.shrink_to_fit();
+    }
+
+    /// Estimated bytes held (hash map entries count key, value and control overhead).
+    pub(crate) fn approx_bytes(&self) -> usize {
+        let scopes: usize = self
+            .scopes
+            .iter()
+            .map(|s| {
+                std::mem::size_of::<Scope>()
+                    + s.bindings.capacity() * std::mem::size_of::<Binding>()
+            })
+            .sum();
+        let entry = |k: usize, v: usize| k + v + 8;
+        scopes
+            + self.funcs.capacity() * std::mem::size_of::<FuncInfo>()
+            + self.scope_of.capacity() * entry(4, 4)
+            + self.func_of.capacity() * entry(4, 4)
+            + self.res.capacity() * entry(4, std::mem::size_of::<Res>())
+            + self.meta.capacity() * entry(4, std::mem::size_of::<MetaRes>())
+            + self.annexb.capacity() * entry(4, std::mem::size_of::<Res>())
+            + (self.top.vars.capacity() + self.top.funcs.capacity() + self.top.lex.capacity()) * 8
+    }
+}
+
 struct Ref {
     node: NodeId,
     scope: ScopeId,

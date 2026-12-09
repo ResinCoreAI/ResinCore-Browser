@@ -827,6 +827,11 @@ impl Interner {
     pub(crate) fn get(&self, n: Name) -> &str {
         self.list.get(n.0 as usize).map(|s| &**s).unwrap_or("")
     }
+
+    /// Estimated bytes held (each name is stored twice: map key and list entry).
+    pub(crate) fn approx_bytes(&self) -> usize {
+        self.list.iter().map(|s| 2 * (s.len() + 24)).sum::<usize>() + self.list.len() * 8
+    }
 }
 
 /// UTF-16 string literal values.
@@ -842,6 +847,16 @@ impl StrPool {
         self.data.extend_from_slice(units);
         self.ranges.push((start, units.len() as u32));
         StrId(self.ranges.len() as u32 - 1)
+    }
+
+    pub(crate) fn shrink_to_fit(&mut self) {
+        self.data.shrink_to_fit();
+        self.ranges.shrink_to_fit();
+    }
+
+    /// Estimated bytes held.
+    pub(crate) fn approx_bytes(&self) -> usize {
+        self.data.capacity() * 2 + self.ranges.capacity() * 8
     }
 
     pub(crate) fn get(&self, s: StrId) -> &[u16] {
@@ -871,6 +886,22 @@ pub struct Ast {
 }
 
 impl Ast {
+    /// Give back spare capacity of the node and list arrays and the string pool.
+    pub(crate) fn shrink_to_fit(&mut self) {
+        self.nodes.shrink_to_fit();
+        self.lists.shrink_to_fit();
+        self.strings.shrink_to_fit();
+    }
+
+    /// Estimated bytes held by the tree, its lists, names and string literals.
+    pub(crate) fn approx_bytes(&self) -> usize {
+        std::mem::size_of::<Ast>()
+            + self.nodes.capacity() * std::mem::size_of::<Node>()
+            + self.lists.capacity() * std::mem::size_of::<NodeId>()
+            + self.names.approx_bytes()
+            + self.strings.approx_bytes()
+    }
+
     pub(crate) fn new(module: bool) -> Ast {
         Ast {
             nodes: Vec::new(),

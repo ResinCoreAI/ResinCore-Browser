@@ -716,6 +716,9 @@ pub(crate) struct Code {
     pub(crate) source: Option<(Rc<str>, u32, u32)>,
     /// The module this code belongs to (an index into the module map), or [`NONE`].
     pub(crate) module: u32,
+    /// A lazy stub: the body is compiled on first use (`compile::lazy::ensure_compiled`);
+    /// until then `ops` is empty.
+    pub(crate) lazy: Option<Box<super::compile::lazy::LazyFn>>,
 }
 
 impl Code {
@@ -726,6 +729,10 @@ impl Code {
             + self.children.len() * 4
             + self.handlers.len() * std::mem::size_of::<Handler>()
             + self.ics.len() * std::mem::size_of::<Ic>()
+            + self
+                .lazy
+                .as_ref()
+                .map_or(0, |l| std::mem::size_of_val(&**l))
     }
 
     /// Forget every inline cache (the shape tree was rebuilt).

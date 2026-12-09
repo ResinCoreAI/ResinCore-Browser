@@ -1184,6 +1184,7 @@ impl Unit<'_> {
                 },
             source: None,
             module: self.module,
+            lazy: None,
         };
         self.rt.heap.alloc_code(code)
     }
