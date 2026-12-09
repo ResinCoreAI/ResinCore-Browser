@@ -26,6 +26,10 @@ use resincore_platform::ChildProcess;
 
 const WAIT: Duration = Duration::from_secs(30);
 const MB: u64 = 1_000_000;
+/// Samples behind each figure ([`Session::steady_sample`]).
+const STEADY_SAMPLES: u32 = 5;
+/// Time between those samples.
+const STEADY_GAP: Duration = Duration::from_millis(400);
 
 /// The ten static-10 pages.
 const PAGES: [&str; 10] = [
@@ -276,6 +280,26 @@ impl Session {
         self.pump_until(d, |_| {}, |_| false);
     }
 
+    /// The memory of the processes once they are at rest: [`STEADY_SAMPLES`] samples
+    /// [`STEADY_GAP`] apart (events pumped in between), the one with the smallest total.
+    ///
+    /// A single sample can catch a process mid-startup: on GitHub's Ubuntu runners the blank
+    /// figure's two renderer processes read 97-213 MB right after the spare one started and
+    /// about 43 MB a few seconds later with ten more tabs (resident minus shared pages of
+    /// `/proc/<pid>/statm` before the startup work is freed). Every figure of these tests is
+    /// taken the same way, so baselines and the figures subtracted from them stay comparable.
+    fn steady_sample(&mut self) -> MemoryReport {
+        let mut best = self.rt.sample_memory();
+        for _ in 1..STEADY_SAMPLES {
+            self.settle(STEADY_GAP);
+            let next = self.rt.sample_memory();
+            if next.total() < best.total() {
+                best = next;
+            }
+        }
+        best
+    }
+
     fn tabs(&self) -> Vec<TabInfo> {
         self.browser.tabs()
     }
@@ -338,7 +362,7 @@ fn memory_of_blank_static10_and_twenty_tabs() {
     let spare = s.pump_until(WAIT, |_| {}, |s| s.rt.renderer_process_count() >= 2);
     assert!(spare, "no spare renderer process");
     s.settle(Duration::from_millis(300));
-    let blank = s.rt.sample_memory();
+    let blank = s.steady_sample();
     log(&format!(
         "mem.blank_total {} ({})",
         mb(blank.total()),
@@ -352,7 +376,7 @@ fn memory_of_blank_static10_and_twenty_tabs() {
         s.draw();
     }
     s.settle(Duration::from_millis(300));
-    let ten = s.rt.sample_memory();
+    let ten = s.steady_sample();
     let tab_mean = renderer_side(&ten).saturating_sub(renderer_side(&blank)) / 10;
     log(&format!(
         "mem.static10_tab_mean {} ({})",
@@ -380,7 +404,7 @@ fn memory_of_blank_static10_and_twenty_tabs() {
         .count();
     assert!(frozen >= 19, "{frozen} tabs frozen");
     s.settle(Duration::from_millis(500));
-    let twenty = s.rt.sample_memory();
+    let twenty = s.steady_sample();
     log(&format!(
         "mem.tabs20_total {} after freeze, {} before ({})",
         mb(twenty.total()),
@@ -486,7 +510,7 @@ fn memory_of_js_light_10() {
     let spare = s.pump_until(WAIT, |_| {}, |s| s.rt.renderer_process_count() >= 2);
     assert!(spare, "no spare renderer process");
     s.settle(Duration::from_millis(300));
-    let blank = s.rt.sample_memory();
+    let blank = s.steady_sample();
     for (i, page) in pages.iter().enumerate() {
         let url = format!("{base}js-light-10/{page}");
         s.open(i + 1, &url);
@@ -496,7 +520,7 @@ fn memory_of_js_light_10() {
         s.draw();
     }
     s.settle(Duration::from_millis(500));
-    let ten = s.rt.sample_memory();
+    let ten = s.steady_sample();
     let tab_mean = renderer_side(&ten).saturating_sub(renderer_side(&blank)) / 10;
     log(&format!(
         "mem.jslight10_tab_mean {} ({})",
@@ -532,12 +556,12 @@ fn memory_of_site_snapshots() {
     let spare = s.pump_until(WAIT, |_| {}, |s| s.rt.renderer_process_count() >= 2);
     assert!(spare, "no spare renderer process");
     s.settle(Duration::from_millis(300));
-    let blank = s.rt.sample_memory();
+    let blank = s.steady_sample();
     s.open(1, &format!("{base}sites/rscraft/"));
     s.draw();
     s.settle(Duration::from_millis(3000));
     s.draw();
-    let one = s.rt.sample_memory();
+    let one = s.steady_sample();
     let tab = renderer_side(&one).saturating_sub(renderer_side(&blank));
     log(&format!("mem.rscraft_tab {} ({})", mb(tab), describe(&one)));
     let broken = s
