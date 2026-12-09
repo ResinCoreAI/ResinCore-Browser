@@ -386,6 +386,11 @@ pub(crate) fn collect(rt: &mut Runtime) {
                         ObjClass::Host(h) => h.slots.iter().for_each(|&v| m.value(v)),
                         ObjClass::TypedArray(t) => m.work.push(Cell::Obj(t.buffer.0)),
                         ObjClass::DataView(d) => m.work.push(Cell::Obj(d.buffer.0)),
+                        ObjClass::Intl(i) => {
+                            if let Some(b) = i.bound {
+                                m.work.push(Cell::Obj(b.0));
+                            }
+                        }
                         ObjClass::Ordinary
                         | ObjClass::WeakSet(_)
                         | ObjClass::ArrayBuffer(_)

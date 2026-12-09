@@ -11,6 +11,7 @@ pub(crate) mod date;
 pub(crate) mod error;
 pub(crate) mod function;
 pub(crate) mod global;
+pub(crate) mod intl;
 pub(crate) mod iterator;
 pub(crate) mod json;
 pub(crate) mod math;
