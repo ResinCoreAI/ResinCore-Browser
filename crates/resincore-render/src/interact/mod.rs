@@ -94,6 +94,9 @@ pub struct InteractState {
     pub(crate) scroll_y: i32,
     /// Bumped by every restyle; part of the layout key.
     pub(crate) epoch: u64,
+    /// The user's form submissions go out as [`crate::output::PageOutput::Submit`] (the page
+    /// has script).
+    pub(crate) scripted_submit: bool,
 }
 
 /// Elements whose subtree is never rendered as text.

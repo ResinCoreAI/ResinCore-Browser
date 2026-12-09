@@ -66,6 +66,84 @@ pub enum ModuleLoadError {
     BadSpecifier,
 }
 
+/// `fetch()`/`XMLHttpRequest` mode (Fetch §2.2.5).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FetchMode {
+    /// `cors` (the default for `fetch`).
+    Cors,
+    /// `no-cors`: an opaque response for cross-origin URLs.
+    NoCors,
+    /// `same-origin`: a cross-origin URL fails.
+    SameOrigin,
+}
+
+/// `fetch()` credentials mode (Fetch §2.2.5).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FetchCredentials {
+    /// `omit`.
+    Omit,
+    /// `same-origin` (the default).
+    SameOrigin,
+    /// `include`.
+    Include,
+}
+
+/// A request from `fetch()` or `XMLHttpRequest` for the host to perform.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct FetchRequest {
+    /// Identifies the request when the host answers ([`crate::WebRealm::deliver_fetch`]).
+    pub id: u32,
+    /// Method, upper case for the standard ones.
+    pub method: String,
+    /// Absolute URL (resolved against the document's).
+    pub url: String,
+    /// Headers in order (names lower case).
+    pub headers: Vec<(String, String)>,
+    /// Body bytes.
+    pub body: Option<Vec<u8>>,
+    /// Request mode.
+    pub mode: FetchMode,
+    /// Credentials mode.
+    pub credentials: FetchCredentials,
+    /// `redirect: "follow"` (otherwise `error`/`manual`: a redirect fails the request).
+    pub follow_redirects: bool,
+}
+
+/// The answer to a [`FetchRequest`].
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct FetchResponse {
+    /// HTTP status (0 for an opaque response).
+    pub status: u16,
+    /// Reason phrase.
+    pub status_text: String,
+    /// Final URL after redirects.
+    pub url: String,
+    /// Response headers the page may see (names lower case).
+    pub headers: Vec<(String, String)>,
+    /// The body.
+    pub body: Vec<u8>,
+    /// A redirect was followed.
+    pub redirected: bool,
+    /// `opaque` (no-cors, cross-origin): status, headers and body are hidden.
+    pub opaque: bool,
+}
+
+/// A change to `localStorage` or `sessionStorage` ([`HostHooks::storage_changed`]).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum StorageChange {
+    /// `setItem`.
+    Set {
+        /// Key.
+        key: String,
+        /// New value.
+        value: String,
+    },
+    /// `removeItem`.
+    Remove(String),
+    /// `clear()`.
+    Clear,
+}
+
 /// What a realm needs from its embedder.
 ///
 /// Every method is called from inside script execution, so implementations must not call
@@ -103,6 +181,58 @@ pub trait HostHooks: Send {
     fn load_module(&mut self, request: &ModuleRequest) -> Result<(), ModuleLoadError> {
         let _ = request;
         Err(ModuleLoadError::Unsupported)
+    }
+
+    /// Start `request`; answer later with `WebRealm::deliver_fetch` or
+    /// `WebRealm::fail_fetch`. `false` refuses it (the default: no network), and the
+    /// promise rejects with a network error.
+    fn fetch(&mut self, request: &FetchRequest) -> bool {
+        let _ = request;
+        false
+    }
+
+    /// Request `id` was aborted: its answer is no longer wanted.
+    fn abort_fetch(&mut self, id: u32) {
+        let _ = id;
+    }
+
+    /// `document.cookie`: the document's cookies script may see (`name=value; …`).
+    fn cookie(&mut self) -> String {
+        String::new()
+    }
+
+    /// `document.cookie = value`: one `Set-Cookie`-style string for the host to store.
+    fn set_cookie(&mut self, value: &str) {
+        let _ = value;
+    }
+
+    /// The items of the origin's `localStorage` (`session`: `sessionStorage`) when script
+    /// first touches it.
+    fn storage(&mut self, session: bool) -> Vec<(String, String)> {
+        let _ = session;
+        Vec::new()
+    }
+
+    /// Script changed `localStorage` (`session`: `sessionStorage`): persist it.
+    fn storage_changed(&mut self, session: bool, change: &StorageChange) {
+        let _ = (session, change);
+    }
+
+    /// Navigate the document's browsing context to `url` (`location.assign`, `href =`;
+    /// `replace`: `location.replace`).
+    fn navigate(&mut self, url: &str, replace: bool) {
+        let _ = (url, replace);
+    }
+
+    /// `history.pushState`/`replaceState` changed the document's URL to `url` without a
+    /// load (`replace`: the current history entry is changed, not a new one added).
+    fn url_changed(&mut self, url: &str, replace: bool) {
+        let _ = (url, replace);
+    }
+
+    /// `history.go(delta)` (`back()` is -1, `forward()` 1).
+    fn history_go(&mut self, delta: i32) {
+        let _ = delta;
     }
 }
 

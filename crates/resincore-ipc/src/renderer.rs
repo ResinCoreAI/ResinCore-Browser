@@ -22,6 +22,16 @@ pub const MAX_SELECTION: usize = 4 << 20;
 /// Largest form-state snapshot for the session journal (bytes).
 pub const MAX_FORM_STATE: usize = 256 * 1024;
 
+/// Longest `document.cookie` snapshot (bytes).
+pub const MAX_COOKIE_STRING: usize = 64 * 1024;
+/// Longest cookie a script sets in one assignment (bytes).
+pub const MAX_SET_COOKIE: usize = 8 * 1024;
+/// Longest storage key or value sent as one change (bytes); larger values stay in the
+/// renderer for the page's life and are not persisted.
+pub const MAX_STORAGE_VALUE: usize = 256 * 1024;
+/// Largest storage snapshot (bytes, [`encode_storage`] form).
+pub const MAX_STORAGE_SNAPSHOT: usize = 16 << 20;
+
 /// A URL as it crosses the boundary. The receiver parses and checks it; this type only bounds
 /// its length.
 pub type IpcUrl = BoundedString<MAX_URL>;
@@ -173,6 +183,93 @@ pub enum ToRenderer {
     /// The delay the renderer asked for with [`FromRenderer::WakeAfter`] has passed: run the
     /// timers that are due (ADR 0028). Sent to background tabs too, never to frozen ones.
     Wake,
+    /// Status and headers of a script fetch (`FromRenderer::Fetch`); its body follows as
+    /// `ResourceData` (or the request fails with `ResourceFailed`).
+    FetchHead {
+        /// The fetch.
+        req: ReqId,
+        /// HTTP status (0 for an opaque response).
+        status: u16,
+        /// Reason phrase.
+        status_text: BoundedString<256>,
+        /// Headers the page may see (CORS-filtered; never `Set-Cookie`).
+        headers: BoundedVec<crate::net::Header, { crate::net::MAX_HEADERS }>,
+        /// A redirect was followed.
+        redirected: bool,
+        /// An opaque (`no-cors`, cross-origin) response.
+        opaque: bool,
+    },
+    /// The document's cookies script may read (`document.cookie`), after the commit and
+    /// whenever they may have changed.
+    Cookies(BoundedString<MAX_COOKIE_STRING>),
+    /// The origin's `localStorage` (`session`: `sessionStorage`) items, [`encode_storage`]
+    /// form, sent before the commit's first script.
+    Storage {
+        /// `sessionStorage`.
+        session: bool,
+        /// Items.
+        items: Bytes,
+    },
+    /// `history.length` of the tab when the document commits.
+    HistoryLength(u32),
+}
+
+/// `fetch()` request mode.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum FetchMode {
+    /// `cors`.
+    Cors,
+    /// `no-cors`.
+    NoCors,
+    /// `same-origin`.
+    SameOrigin,
+}
+
+/// A change to the origin's storage.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum StorageEdit {
+    /// `setItem`.
+    Set {
+        /// Key.
+        key: BoundedString<MAX_STORAGE_VALUE>,
+        /// Value.
+        value: BoundedString<MAX_STORAGE_VALUE>,
+    },
+    /// `removeItem`.
+    Remove(BoundedString<MAX_STORAGE_VALUE>),
+    /// `clear()`.
+    Clear,
+}
+
+/// Storage items as bytes: for each item, key length (u32 LE), key, value length, value.
+pub fn encode_storage(items: &[(String, String)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (k, v) in items {
+        for s in [k, v] {
+            out.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            out.extend_from_slice(s.as_bytes());
+        }
+    }
+    out
+}
+
+/// The items of [`encode_storage`] bytes; `None` if they are malformed (or not UTF-8).
+pub fn decode_storage(mut b: &[u8]) -> Option<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    let take = |b: &mut &[u8]| -> Option<String> {
+        let (len, rest) = b.split_first_chunk::<4>()?;
+        let len = usize::try_from(u32::from_le_bytes(*len)).ok()?;
+        let s = rest.get(..len)?;
+        let s = std::str::from_utf8(s).ok()?.to_owned();
+        *b = rest.get(len..)?;
+        Some(s)
+    };
+    while !b.is_empty() {
+        let k = take(&mut b)?;
+        let v = take(&mut b)?;
+        out.push((k, v));
+    }
+    Some(out)
 }
 
 /// One updated tile in a frame.
@@ -262,6 +359,45 @@ pub enum FromRenderer {
     /// Send [`ToRenderer::Wake`] after this many milliseconds (the next script timer is due
     /// then; ADR 0028), replacing an earlier request; `None` cancels it.
     WakeAfter(Option<u32>),
+    /// `fetch()`/`XMLHttpRequest` (phase-4 WP-W3). Answered with [`ToRenderer::FetchHead`]
+    /// then `ResourceData`, or `ResourceFailed`.
+    Fetch {
+        /// Request id (unique on this channel, shared with `RequestResource`).
+        req: ReqId,
+        /// URL.
+        url: IpcUrl,
+        /// Method.
+        method: crate::net::NetMethod,
+        /// Headers (the browser drops forbidden ones).
+        headers: BoundedVec<crate::net::Header, { crate::net::MAX_HEADERS }>,
+        /// Body.
+        body: Option<BoundedVec<u8, MAX_FORM_BODY>>,
+        /// Mode.
+        mode: FetchMode,
+        /// Credentials.
+        credentials: crate::net::Credentials,
+    },
+    /// The page no longer wants the answer to fetch `req` (`AbortController`).
+    AbortFetch(ReqId),
+    /// `document.cookie = value`.
+    SetCookie(BoundedString<MAX_SET_COOKIE>),
+    /// The page changed its origin's storage.
+    StorageChanged {
+        /// `sessionStorage`.
+        session: bool,
+        /// What changed.
+        edit: StorageEdit,
+    },
+    /// `history.pushState`/`replaceState` or a fragment change: the document's URL is now
+    /// `url` (same origin as the document), without a load.
+    UrlChanged {
+        /// New URL.
+        url: IpcUrl,
+        /// The current history entry changed instead of a new one being added.
+        replace: bool,
+    },
+    /// `history.go(delta)`.
+    HistoryGo(i32),
 }
 
 /// Longest text naming what a reduced sandbox lacks (bytes).
@@ -342,6 +478,22 @@ wire_enum!(ToRenderer: u16 {
     17 => Shutdown,
     18 => BeginFrame { time_ms },
     19 => Wake,
+    20 => FetchHead { req, status, status_text, headers, redirected, opaque },
+    21 => Cookies(cookies),
+    22 => Storage { session, items },
+    23 => HistoryLength(n),
+});
+
+wire_enum!(FetchMode: u8 {
+    0 => Cors,
+    1 => NoCors,
+    2 => SameOrigin,
+});
+
+wire_enum!(StorageEdit: u8 {
+    0 => Set { key, value },
+    1 => Remove(key),
+    2 => Clear,
 });
 
 wire_enum!(FromRenderer: u16 {
@@ -359,6 +511,12 @@ wire_enum!(FromRenderer: u16 {
     12 => SandboxStatus(level),
     13 => Animating(on),
     14 => WakeAfter(ms),
+    15 => Fetch { req, url, method, headers, body, mode, credentials },
+    16 => AbortFetch(req),
+    17 => SetCookie(value),
+    18 => StorageChanged { session, edit },
+    19 => UrlChanged { url, replace },
+    20 => HistoryGo(delta),
 });
 
 wire_enum!(SandboxReport: u8 {
@@ -369,12 +527,12 @@ wire_enum!(SandboxReport: u8 {
 
 impl ToRenderer {
     /// Highest message id; ids run from 1 to this.
-    pub const MAX_ID: u16 = 19;
+    pub const MAX_ID: u16 = 23;
 }
 
 impl FromRenderer {
     /// Highest message id; ids run from 1 to this.
-    pub const MAX_ID: u16 = 14;
+    pub const MAX_ID: u16 = 20;
 }
 
 crate::transport::impl_message!(ToRenderer, crate::transport::Interface::Renderer);

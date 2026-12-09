@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use resincore_ipc::codec::{BoundedString, BoundedVec};
-use resincore_ipc::net::{Destination, FromNet, NetError, ToNet};
+use resincore_ipc::net::{Destination, FromNet, NetError, NetMethod, ToNet};
 use resincore_ipc::renderer::Bytes;
 use resincore_ipc::types::{BodyId, ReqId};
 
@@ -74,6 +74,9 @@ impl FakeResponse {
     }
 }
 
+/// A request [`FakeNet`] received: method, URL, headers.
+pub type SentRequest = (NetMethod, String, Vec<(String, String)>);
+
 #[derive(Debug, Default)]
 struct FakeState {
     pages: BTreeMap<String, FakeResponse>,
@@ -88,6 +91,12 @@ struct FakeState {
     chunk: usize,
     fetched: Vec<String>,
     cancelled: Vec<ReqId>,
+    /// Requests as sent (method, URL, headers), in order.
+    requests: Vec<SentRequest>,
+    /// `document.cookie` strings reported before the response of a document, by URL.
+    document_cookies: BTreeMap<String, String>,
+    /// `SetDocumentCookie` values received (document URL, value).
+    set_cookies: Vec<(String, String)>,
 }
 
 /// In-memory network: answers `Fetch` from a table of URLs (fragment removed), splitting
@@ -149,6 +158,25 @@ impl FakeNet {
             .insert(url.to_owned(), has_cookies);
     }
 
+    /// Report `FromNet::DocumentCookies` with `cookies` before the response of a document at
+    /// `url`.
+    pub fn set_document_cookies(&self, url: &str, cookies: &str) {
+        self.0
+            .borrow_mut()
+            .document_cookies
+            .insert(url.to_owned(), cookies.to_owned());
+    }
+
+    /// `ToNet::SetDocumentCookie` messages received (document URL, value), in order.
+    pub fn cookies_set(&self) -> Vec<(String, String)> {
+        self.0.borrow().set_cookies.clone()
+    }
+
+    /// Requests sent so far (method, URL, headers), in order.
+    pub fn requests(&self) -> Vec<SentRequest> {
+        self.0.borrow().requests.clone()
+    }
+
     /// URLs fetched so far, in order.
     pub fn fetched(&self) -> Vec<String> {
         self.0.borrow().fetched.clone()
@@ -188,6 +216,14 @@ impl FakeNet {
         {
             s.queue.push_back(FromNet::SiteCookies { req, has_cookies });
         }
+        if destination == Destination::Document
+            && let Some(c) = s.document_cookies.get(key).cloned()
+        {
+            s.queue.push_back(FromNet::DocumentCookies {
+                req,
+                cookies: BoundedString::truncated(&c),
+            });
+        }
         s.queue.push_back(FromNet::Response {
             req,
             url: BoundedString::truncated(key),
@@ -222,11 +258,19 @@ impl NetLink for FakeNet {
                 req,
                 url,
                 destination,
+                method,
+                headers,
                 ..
             } => {
                 let paused = {
                     let mut s = self.0.borrow_mut();
                     s.fetched.push(url.as_str().to_owned());
+                    let headers = headers
+                        .as_slice()
+                        .iter()
+                        .map(|(k, v)| (k.as_str().to_owned(), v.as_str().to_owned()))
+                        .collect();
+                    s.requests.push((method, url.as_str().to_owned(), headers));
                     s.paused
                 };
                 if paused {
@@ -256,11 +300,17 @@ impl NetLink for FakeNet {
                     }
                     FromNet::Failed { req: r, .. }
                     | FromNet::DownloadProgress { req: r, .. }
-                    | FromNet::SiteCookies { req: r, .. } => *r != req,
+                    | FromNet::SiteCookies { req: r, .. }
+                    | FromNet::DocumentCookies { req: r, .. } => *r != req,
                     _ => true,
                 });
             }
             ToNet::ClearData { .. } => {}
+            ToNet::SetDocumentCookie { url, value } => self
+                .0
+                .borrow_mut()
+                .set_cookies
+                .push((url.into_string(), value.into_string())),
         }
     }
 
@@ -306,6 +356,7 @@ mod tests {
                 FromNet::DownloadProgress { .. } => "progress".into(),
                 FromNet::SandboxStatus(_) => "sandbox".into(),
                 FromNet::SiteCookies { .. } => "cookies".into(),
+                FromNet::DocumentCookies { .. } => "document cookies".into(),
             });
         }
         assert_eq!(

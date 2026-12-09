@@ -330,7 +330,7 @@ impl FetchRequest {
                 return Err(NetRefused::ForbiddenHeader);
             }
         }
-        if self.body.is_some() && self.method != NetMethod::Post {
+        if self.body.is_some() && matches!(self.method, NetMethod::Get | NetMethod::Head) {
             return Err(NetRefused::BadBody);
         }
         Ok(())
@@ -339,7 +339,7 @@ impl FetchRequest {
     fn priority(&self) -> u8 {
         match self.destination {
             Destination::Document => 0,
-            Destination::Stylesheet | Destination::Script => 1,
+            Destination::Stylesheet | Destination::Script | Destination::Fetch => 1,
             Destination::Font => 2,
             Destination::Image => 3,
             Destination::Download => 4,
@@ -502,6 +502,21 @@ impl NetService {
             }
             ToNet::ClearData { kind, since } => {
                 self.clear_data(kind, since);
+                Ok(())
+            }
+            ToNet::SetDocumentCookie { url, value } => {
+                let url = Url::parse(url.as_str()).map_err(|_| NetRefused::BadUrl)?;
+                if !matches!(url.scheme(), "http" | "https") {
+                    return Err(NetRefused::BadUrl);
+                }
+                let changes = {
+                    let mut jar = lock(&self.shared.jar);
+                    let _ = jar.set_from_script(&url, value.as_str(), now_secs());
+                    jar.take_changes()
+                };
+                if !changes.is_empty() {
+                    lock(&self.shared.store).save_cookie_changes(&changes);
+                }
                 Ok(())
             }
             fetch @ ToNet::Fetch { .. } => {
@@ -740,6 +755,10 @@ fn method_of(m: NetMethod) -> Method {
         NetMethod::Get => Method::Get,
         NetMethod::Head => Method::Head,
         NetMethod::Post => Method::Post,
+        NetMethod::Put => Method::Put,
+        NetMethod::Delete => Method::Delete,
+        NetMethod::Patch => Method::Patch,
+        NetMethod::Options => Method::Options,
     }
 }
 
@@ -890,7 +909,10 @@ fn fetch(
                 }));
             }
         }
-        if method == NetMethod::Post {
+        if !matches!(
+            method,
+            NetMethod::Get | NetMethod::Head | NetMethod::Options
+        ) {
             lock(&shared.cache).remove(&key); // RFC 9111 §4.4
         }
         if cacheable {
@@ -1097,6 +1119,11 @@ fn response_events(shared: &Shared, req: &FetchRequest, f: Final) -> Vec<FromNet
         events.push(FromNet::SiteCookies {
             req: id,
             has_cookies,
+        });
+        let script = lock(&shared.jar).script_cookies(&f.url, now_secs());
+        events.push(FromNet::DocumentCookies {
+            req: id,
+            cookies: BoundedString::truncated(&script),
         });
     }
     events.push(FromNet::Response {

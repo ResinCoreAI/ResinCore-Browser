@@ -80,6 +80,14 @@ pub enum Method {
     Head,
     /// `POST` (phase 3: form submission). The body is set with [`Request::body`].
     Post,
+    /// `PUT` (`fetch`, phase 4).
+    Put,
+    /// `DELETE` (`fetch`).
+    Delete,
+    /// `PATCH` (`fetch`).
+    Patch,
+    /// `OPTIONS` (`fetch`).
+    Options,
 }
 
 impl Method {
@@ -89,6 +97,10 @@ impl Method {
             Method::Get => "GET",
             Method::Head => "HEAD",
             Method::Post => "POST",
+            Method::Put => "PUT",
+            Method::Delete => "DELETE",
+            Method::Patch => "PATCH",
+            Method::Options => "OPTIONS",
         }
     }
 
@@ -96,8 +108,8 @@ impl Method {
     /// that failed before any response arrived may be sent again.
     pub fn is_idempotent(self) -> bool {
         match self {
-            Method::Get | Method::Head => true,
-            Method::Post => false,
+            Method::Get | Method::Head | Method::Put | Method::Delete | Method::Options => true,
+            Method::Post | Method::Patch => false,
         }
     }
 }

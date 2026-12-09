@@ -26,9 +26,44 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use resincore_dom::{Document, NodeId};
 use resincore_script::vm::{DateHost, EvalError, RuntimeLimits};
 use resincore_webapi::{
-    ConsoleLevel, ControlState, DocumentInfo, EventTarget, HostHooks, NavigatorInfo, ReadyState,
-    TaskId, TaskSource, TimerId, UiEvent, WebRealm,
+    ConsoleLevel, ControlState, DocumentInfo, EventTarget, FetchRequest, FetchResponse, HostHooks,
+    NavigatorInfo, ReadyState, StorageChange, TaskId, TaskSource, TimerId, UiEvent, WebRealm,
 };
+
+/// Most page requests (fetches, storage changes, …) waiting for the host at once; past it a
+/// fetch is refused and other requests are dropped.
+pub const MAX_PAGE_REQUESTS: usize = 4096;
+/// Most cookies the page's local view holds.
+const MAX_LOCAL_COOKIES: usize = 300;
+
+/// What the page asked of the browser through its realm (WP-W3), for the host to send on.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum PageRequest {
+    /// `fetch()`/`XMLHttpRequest`.
+    Fetch(FetchRequest),
+    /// The answer to fetch `id` is no longer wanted.
+    Abort(u32),
+    /// `document.cookie = value`.
+    SetCookie(String),
+    /// A storage change (`true`: `sessionStorage`).
+    Storage(bool, StorageChange),
+    /// `location.assign`/`replace`/`href =`.
+    Navigate {
+        /// Absolute URL.
+        url: String,
+        /// `location.replace`.
+        replace: bool,
+    },
+    /// `history.pushState`/`replaceState`, fragment change.
+    UrlChanged {
+        /// The document's new URL.
+        url: String,
+        /// No new history entry.
+        replace: bool,
+    },
+    /// `history.go(delta)`.
+    Go(i32),
+}
 
 /// Console messages kept in memory.
 pub const MAX_CONSOLE_LINES: usize = 1000;
@@ -80,6 +115,85 @@ struct Shared {
     frame_requested: bool,
     console: VecDeque<(ConsoleLevel, String)>,
     echo: bool,
+    /// What the page asked of the browser, oldest first.
+    requests: Vec<PageRequest>,
+    /// `document.cookie` as the page sees it: the browser's snapshot, with what script set
+    /// since.
+    cookies: Vec<(String, String)>,
+    /// Storage snapshots from the browser (local, session).
+    storage: [Vec<(String, String)>; 2],
+}
+
+impl Shared {
+    fn request(&mut self, r: PageRequest) -> bool {
+        if self.requests.len() >= MAX_PAGE_REQUESTS {
+            return false;
+        }
+        self.requests.push(r);
+        true
+    }
+}
+
+/// `name=value; …` pairs of a cookie string.
+fn parse_cookie_string(s: &str) -> Vec<(String, String)> {
+    s.split(';')
+        .filter_map(|p| {
+            let p = p.trim();
+            if p.is_empty() {
+                return None;
+            }
+            Some(match p.split_once('=') {
+                Some((n, v)) => (n.trim().to_owned(), v.trim().to_owned()),
+                None => (String::new(), p.to_owned()),
+            })
+        })
+        .collect()
+}
+
+/// Apply `document.cookie = value` to the page's local view (the browser's cookie jar is
+/// the authority and sends a fresh snapshot): a cookie with an expiry in the past or
+/// `Max-Age` ≤ 0 is removed, `HttpOnly` ones are refused.
+fn apply_set_cookie(jar: &mut Vec<(String, String)>, value: &str) {
+    let mut parts = value.split(';');
+    let Some(first) = parts.next() else {
+        return;
+    };
+    let (name, val) = match first.split_once('=') {
+        Some((n, v)) => (n.trim().to_owned(), v.trim().to_owned()),
+        None => (String::new(), first.trim().to_owned()),
+    };
+    if name.is_empty() && val.is_empty() {
+        return;
+    }
+    let mut remove = false;
+    for attr in parts {
+        let (k, v) = attr.split_once('=').unwrap_or((attr, ""));
+        let k = k.trim().to_ascii_lowercase();
+        let v = v.trim();
+        match k.as_str() {
+            "httponly" => return,
+            "max-age" => remove |= v.parse::<i64>().is_ok_and(|n| n <= 0),
+            "expires" => remove |= expires_in_past(v),
+            _ => {}
+        }
+    }
+    jar.retain(|(n, _)| *n != name);
+    if !remove && jar.len() < MAX_LOCAL_COOKIES {
+        jar.push((name, val));
+    }
+}
+
+/// Whether an `Expires` date names a year before this one (enough for the common
+/// `Thu, 01 Jan 1970 00:00:00 GMT` deletion idiom; the browser's jar decides exactly).
+fn expires_in_past(v: &str) -> bool {
+    let year = v
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|t| t.len() == 4)
+        .find_map(|t| t.parse::<u64>().ok());
+    let now_year = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(1970, |d| 1970 + d.as_secs() / 31_556_952);
+    year.is_some_and(|y| y < now_year)
 }
 
 impl Shared {
@@ -174,7 +288,64 @@ impl HostHooks for Hooks {
     }
 
     fn queue_task(&mut self, _source: TaskSource, _task: TaskId) {
-        // No binding queues tasks yet (W2 adds the ones that do).
+        // No binding queues tasks yet.
+    }
+
+    fn fetch(&mut self, request: &FetchRequest) -> bool {
+        lock(&self.0).request(PageRequest::Fetch(request.clone()))
+    }
+
+    fn abort_fetch(&mut self, id: u32) {
+        lock(&self.0).request(PageRequest::Abort(id));
+    }
+
+    fn cookie(&mut self) -> String {
+        let s = lock(&self.0);
+        let parts: Vec<String> = s
+            .cookies
+            .iter()
+            .map(|(n, v)| {
+                if n.is_empty() {
+                    v.clone()
+                } else {
+                    format!("{n}={v}")
+                }
+            })
+            .collect();
+        parts.join("; ")
+    }
+
+    fn set_cookie(&mut self, value: &str) {
+        let mut s = lock(&self.0);
+        apply_set_cookie(&mut s.cookies, value);
+        s.request(PageRequest::SetCookie(value.to_owned()));
+    }
+
+    fn storage(&mut self, session: bool) -> Vec<(String, String)> {
+        let mut s = lock(&self.0);
+        std::mem::take(&mut s.storage[usize::from(session)])
+    }
+
+    fn storage_changed(&mut self, session: bool, change: &StorageChange) {
+        lock(&self.0).request(PageRequest::Storage(session, change.clone()));
+    }
+
+    fn navigate(&mut self, url: &str, replace: bool) {
+        lock(&self.0).request(PageRequest::Navigate {
+            url: url.to_owned(),
+            replace,
+        });
+    }
+
+    fn url_changed(&mut self, url: &str, replace: bool) {
+        lock(&self.0).request(PageRequest::UrlChanged {
+            url: url.to_owned(),
+            replace,
+        });
+    }
+
+    fn history_go(&mut self, delta: i32) {
+        lock(&self.0).request(PageRequest::Go(delta));
     }
 }
 
@@ -213,6 +384,8 @@ pub struct EventLoop {
     stats: LoopStats,
     /// Parser-inserted scripts marked "already started" before the realm existed.
     started: Vec<NodeId>,
+    /// `history.length` when the document committed.
+    history_length: u32,
 }
 
 impl std::fmt::Debug for EventLoop {
@@ -242,6 +415,9 @@ impl EventLoop {
                 frame_requested: false,
                 console: VecDeque::new(),
                 echo: std::env::var_os("RESINCORE_JS_CONSOLE").is_some_and(|v| v == "1"),
+                requests: Vec::new(),
+                cookies: Vec::new(),
+                storage: [Vec::new(), Vec::new()],
             })),
             realm: None,
             broken: false,
@@ -249,6 +425,60 @@ impl EventLoop {
             navigator: NavigatorInfo::default(),
             stats: LoopStats::default(),
             started: Vec::new(),
+            history_length: 1,
+        }
+    }
+
+    /// What the page asked of the browser since the last call.
+    pub fn take_page_requests(&mut self) -> Vec<PageRequest> {
+        std::mem::take(&mut lock(&self.shared).requests)
+    }
+
+    /// The browser's `document.cookie` snapshot.
+    pub fn set_cookies(&mut self, cookies: &str) {
+        lock(&self.shared).cookies = parse_cookie_string(cookies);
+    }
+
+    /// The browser's storage items (`session`: `sessionStorage`), before script reads them.
+    pub fn set_storage(&mut self, session: bool, items: Vec<(String, String)>) {
+        lock(&self.shared).storage[usize::from(session)] = items;
+    }
+
+    /// `history.length` of the tab.
+    pub fn set_history_length(&mut self, n: u32) {
+        self.history_length = n.max(1);
+        if let Some(r) = self.realm.as_mut() {
+            r.set_history_length(self.history_length);
+        }
+    }
+
+    /// The answer to fetch `id` (then the microtask checkpoint).
+    pub fn deliver_fetch(&mut self, doc: &mut Document, id: u32, response: FetchResponse) {
+        if self.realm.is_none() {
+            return;
+        }
+        let r = self.with_document(doc, |realm| {
+            let r = realm.deliver_fetch(id, response);
+            let jobs = realm.runtime().run_jobs();
+            r.and(jobs)
+        });
+        if let Some(r) = r {
+            self.report(r);
+        }
+    }
+
+    /// Fetch `id` failed (then the microtask checkpoint).
+    pub fn fail_fetch(&mut self, doc: &mut Document, id: u32) {
+        if self.realm.is_none() {
+            return;
+        }
+        let r = self.with_document(doc, |realm| {
+            let r = realm.fail_fetch(id);
+            let jobs = realm.runtime().run_jobs();
+            r.and(jobs)
+        });
+        if let Some(r) = r {
+            self.report(r);
         }
     }
 
@@ -336,6 +566,7 @@ impl EventLoop {
                     r.set_document_info(self.info.clone());
                     r.set_navigator(self.navigator.clone());
                     r.set_visible(!lock(&self.shared).background);
+                    r.set_history_length(self.history_length);
                     self.realm = Some(r);
                 }
                 Err(e) => {

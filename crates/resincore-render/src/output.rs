@@ -11,6 +11,15 @@ use crate::page::PxRect;
 pub enum PageOutput {
     /// Repaint this part of the viewport.
     Redraw(PxRect),
+    /// The user submitted form `form` (with `submitter`) on a page with script: the host fires
+    /// a cancelable `submit` event first, then calls [`crate::Page::submit_form`] unless it was
+    /// cancelled (phase-4 WP-W3).
+    Submit {
+        /// The form.
+        form: resincore_dom::NodeId,
+        /// The submit button, if any.
+        submitter: Option<resincore_dom::NodeId>,
+    },
     /// Navigate (link click, form submission). `url` is absolute and unvalidated.
     Navigate {
         /// Target URL.

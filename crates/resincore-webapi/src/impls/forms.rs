@@ -461,6 +461,16 @@ pub(crate) mod form {
         })
     }
 
+    /// `requestSubmit()`: a cancelable `submit` event, then (unless cancelled) the host
+    /// submits the form. The `submitter` argument is not read yet.
+    pub(crate) fn request_submit(rt: &mut Runtime, this: NodeId) -> Result<(), Exception> {
+        let ev = crate::UiEvent::Plain { type_: "submit" };
+        if crate::impls::html_element::fire(rt, this, &ev)? {
+            submit(rt, this)?;
+        }
+        Ok(())
+    }
+
     /// `reset()`: every control of the form goes back to its default.
     pub(crate) fn reset(rt: &mut Runtime, this: NodeId) -> Result<(), Exception> {
         let controls = with_node(rt, this, |n| {

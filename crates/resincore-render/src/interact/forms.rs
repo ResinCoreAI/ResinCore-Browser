@@ -654,7 +654,7 @@ impl Page {
             };
         }
         if n.is_html(atoms::FORM) {
-            return self.submit(node, None);
+            return self.submit_form(node, None);
         }
         self.activate(node)
     }
@@ -846,8 +846,22 @@ impl Page {
         }
     }
 
-    /// Submit `form` (with `submitter`) and return the navigation, if any.
+    /// The user submits `form` (with `submitter`): the navigation, or on a page with script a
+    /// [`PageOutput::Submit`] for the host to fire `submit` first.
     pub(crate) fn submit(&mut self, form: NodeId, submitter: Option<NodeId>) -> Vec<PageOutput> {
+        if self.interact.scripted_submit {
+            return vec![PageOutput::Submit { form, submitter }];
+        }
+        self.submit_form(form, submitter)
+    }
+
+    /// Hand user submissions to the host as [`PageOutput::Submit`] (it fires `submit`).
+    pub fn set_scripted_submit(&mut self, on: bool) {
+        self.interact.scripted_submit = on;
+    }
+
+    /// Submit `form` (with `submitter`) and return the navigation, if any; no event fires.
+    pub fn submit_form(&mut self, form: NodeId, submitter: Option<NodeId>) -> Vec<PageOutput> {
         self.ensure_controls();
         match self.build_submission(form, submitter) {
             Some(s) => vec![PageOutput::Navigate {

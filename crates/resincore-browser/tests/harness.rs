@@ -833,3 +833,84 @@ fn external_scripts_load_through_the_network() {
     h.pump();
     assert!(h.title().starts_with("ran"), "{}", h.title());
 }
+
+#[test]
+fn script_fetch_cookies_storage_and_history_go_through_the_browser() {
+    let (mut h, n) = harness();
+    n.add_html(
+        "https://app.test/",
+        "<title id=t>static</title><script>\
+         var log = [document.cookie, localStorage.getItem('n')];\
+         localStorage.setItem('n', String(Number(localStorage.getItem('n') || 0) + 1));\
+         document.cookie = 'seen=1';\
+         function done() { if (log.length === 6) document.title = log.join('|'); }\
+         function go(url, init) {\
+           return fetch(url, init).then(function (r) { return r.text().then(function (t) {\
+             log.push(r.status + ':' + t + ':' + (r.headers.get('x-secret') || '-')); done(); }); },\
+             function (e) { log.push(e.name); done(); });\
+         }\
+         go('/api');\
+         go('https://api.test/open', { credentials: 'omit' });\
+         go('https://api.test/json', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } });\
+         go('https://api.test/closed');\
+         history.pushState(null, '', '/moved');\
+         </script>",
+    );
+    n.add(
+        "https://app.test/api",
+        FakeResponse {
+            headers: vec![("x-secret".into(), "same".into())],
+            ..FakeResponse::file("text/plain", b"own", None)
+        },
+    );
+    n.add(
+        "https://api.test/open",
+        FakeResponse {
+            headers: vec![
+                ("access-control-allow-origin".into(), "*".into()),
+                ("x-secret".into(), "hidden".into()),
+            ],
+            ..FakeResponse::file("text/plain", b"open", None)
+        },
+    );
+    n.add(
+        "https://api.test/closed",
+        FakeResponse::file("text/plain", b"closed", None),
+    );
+    n.set_document_cookies("https://app.test/", "sid=abc");
+    go(&mut h, "https://app.test/");
+    h.pump();
+    // Same origin sees every header; a cross-origin response allowed with `*` hides the ones
+    // it did not expose; a JSON POST needs a preflight (refused); no `Allow-Origin` blocks.
+    // The refused POST fails at once, before the others answer.
+    assert!(
+        h.title()
+            .starts_with("sid=abc||TypeError|200:own:same|200:open:-|TypeError"),
+        "{} {:?}",
+        h.title(),
+        n.requests()
+    );
+    let reqs = n.requests();
+    assert!(!reqs.iter().any(|(_, u, _)| u == "https://api.test/json"));
+    let open = reqs.iter().find(|(_, u, _)| u == "https://api.test/open");
+    assert!(
+        open.is_some_and(|(_, _, hs)| hs
+            .iter()
+            .any(|(k, v)| k == "origin" && v == "https://app.test")),
+        "{reqs:?}"
+    );
+    assert_eq!(
+        n.cookies_set(),
+        [("https://app.test/".to_owned(), "seen=1".to_owned())]
+    );
+    // `pushState` moved the tab without a load.
+    assert_eq!(active(&h).url, "https://app.test/moved");
+    // localStorage outlives the document: a reload sees the count.
+    n.add_html(
+        "https://app.test/moved",
+        "<script>document.title = 'n=' + localStorage.getItem('n') + ' len=' + history.length;</script>",
+    );
+    h.command(Command::Reload);
+    h.pump();
+    assert!(h.title().starts_with("n=1 len=2"), "{}", h.title());
+}

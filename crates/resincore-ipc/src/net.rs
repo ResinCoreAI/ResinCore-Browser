@@ -25,6 +25,8 @@ pub enum Destination {
     Download,
     /// A script (`<script src>`).
     Script,
+    /// `fetch()` or `XMLHttpRequest` from a page (Fetch "empty" destination, phase 4 WP-W3).
+    Fetch,
 }
 
 /// Whether cookies are sent and stored.
@@ -47,6 +49,14 @@ pub enum NetMethod {
     Head,
     /// POST.
     Post,
+    /// PUT.
+    Put,
+    /// DELETE.
+    Delete,
+    /// PATCH.
+    Patch,
+    /// OPTIONS.
+    Options,
 }
 
 /// Why a request failed.
@@ -116,6 +126,14 @@ pub enum ToNet {
         /// Start of the range.
         since: u64,
     },
+    /// `document.cookie = value` of the top-level document at `url` (phase-4 WP-W3): stored
+    /// as from a non-HTTP API (never `HttpOnly`, never replacing an `HttpOnly` cookie).
+    SetDocumentCookie {
+        /// The document's URL.
+        url: IpcUrl,
+        /// The `Set-Cookie`-form string.
+        value: BoundedString<{ crate::renderer::MAX_SET_COOKIE }>,
+    },
 }
 
 /// Network → browser.
@@ -179,6 +197,15 @@ pub enum FromNet {
         /// The jar has a cookie for it.
         has_cookies: bool,
     },
+    /// The cookies script of the final URL of a `Document` request may read
+    /// (`document.cookie`: no `HttpOnly`), after the response's own `Set-Cookie`, sent right
+    /// before its `Response` (phase-4 WP-W3).
+    DocumentCookies {
+        /// Request (a `Document` fetch without a response yet).
+        req: ReqId,
+        /// `name=value; name2=value2`.
+        cookies: BoundedString<{ crate::renderer::MAX_COOKIE_STRING }>,
+    },
 }
 
 /// Largest shared-memory body chunk the browser accepts from the network process (bytes).
@@ -193,6 +220,7 @@ wire_enum!(Destination: u8 {
     3 => Font,
     4 => Download,
     5 => Script,
+    6 => Fetch,
 });
 
 wire_enum!(Credentials: u8 {
@@ -205,6 +233,10 @@ wire_enum!(NetMethod: u8 {
     0 => Get,
     1 => Head,
     2 => Post,
+    3 => Put,
+    4 => Delete,
+    5 => Patch,
+    6 => Options,
 });
 
 wire_enum!(NetError: u8 {
@@ -239,6 +271,7 @@ wire_enum!(ToNet: u16 {
     },
     2 => Cancel(req),
     3 => ClearData { kind, since },
+    4 => SetDocumentCookie { url, value },
 });
 
 wire_enum!(FromNet: u16 {
@@ -249,16 +282,17 @@ wire_enum!(FromNet: u16 {
     5 => DownloadProgress { req, received, total },
     6 => SandboxStatus(level),
     7 => SiteCookies { req, has_cookies },
+    8 => DocumentCookies { req, cookies },
 });
 
 impl ToNet {
     /// Highest message id; ids run from 1 to this.
-    pub const MAX_ID: u16 = 3;
+    pub const MAX_ID: u16 = 4;
 }
 
 impl FromNet {
     /// Highest message id; ids run from 1 to this.
-    pub const MAX_ID: u16 = 7;
+    pub const MAX_ID: u16 = 8;
 }
 
 crate::transport::impl_message!(ToNet, crate::transport::Interface::Net);
