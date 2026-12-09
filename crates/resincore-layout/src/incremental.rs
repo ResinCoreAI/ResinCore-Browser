@@ -614,6 +614,7 @@ fn box_eq(old: &State, new: &State, src: &[u32], nb: u32, ob: u32) -> bool {
         || rel(a.first_child, nb) != rel(b.first_child, ob)
         || rel(a.last_child, nb) != rel(b.last_child, ob)
         || !mapped(a.cb, b.cb)
+        || !mapped(a.cb_inline, b.cb_inline)
         || a.list_value != b.list_value
         || a.bfc_root != b.bfc_root
         || a.collapse_through != b.collapse_through

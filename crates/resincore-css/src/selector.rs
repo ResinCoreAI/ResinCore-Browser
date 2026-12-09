@@ -14,7 +14,8 @@ use resincore_common::{Atom, atoms};
 use resincore_dom::{Document, Namespace, NodeId, NodeKind, NodeRef};
 
 use crate::sheet::{
-    AttrOp, Combinator, Compound, PseudoClass, R32, Selector, SheetData, SheetView, Simple,
+    AttrOp, Combinator, Compound, PSEUDO_AFTER, PSEUDO_BEFORE, PseudoClass, R32, Selector,
+    SheetData, SheetView, Simple,
 };
 use crate::syntax::{self, BlockKind, Item, Token};
 use crate::values::lower_into;
@@ -288,17 +289,20 @@ impl SelectorParser<'_> {
                 }
                 Item::Token(Token::Colon) => {
                     if let Some(Item::Token(Token::Colon)) = at(pos + 1) {
-                        // Pseudo-element: valid, never matches an element.
-                        match at(pos + 2) {
-                            Some(Item::Token(Token::Ident(n))) if pseudo_element_ok(n) => {}
+                        // Pseudo-element: valid; only `::before` and `::after` generate boxes,
+                        // the others never match.
+                        let simple = match at(pos + 2) {
+                            Some(Item::Token(Token::Ident(n))) if pseudo_element_ok(n) => {
+                                generated_pseudo(n)
+                            }
                             Some(Item::Block {
                                 kind: BlockKind::Function(n),
                                 ..
-                            }) if functional_pseudo_element_ok(n) => {}
+                            }) if functional_pseudo_element_ok(n) => Simple::Never,
                             _ => return None,
-                        }
+                        };
                         spec.c = spec.c.saturating_add(1);
-                        simples.push(Simple::Never);
+                        simples.push(simple);
                         pos += 3;
                         // A pseudo-element ends the selector (no user-action pseudo-classes
                         // after it are needed: the selector never matches an element anyway).
@@ -384,7 +388,7 @@ impl SelectorParser<'_> {
                 let lower = lower_into(n, &mut buf)?;
                 if matches!(lower, "before" | "after" | "first-line" | "first-letter") {
                     spec.c = spec.c.saturating_add(1);
-                    return Some(Simple::Never);
+                    return Some(generated_pseudo(lower));
                 }
                 spec.b = spec.b.saturating_add(1);
                 Some(match lower {
@@ -478,6 +482,18 @@ impl SelectorParser<'_> {
             }
             _ => None,
         }
+    }
+}
+
+/// The simple selector of pseudo-element `n`: [`Simple::PseudoElement`] for `before` and
+/// `after` (the pseudo-elements that generate boxes), [`Simple::Never`] for the others.
+fn generated_pseudo(n: &str) -> Simple {
+    if n.eq_ignore_ascii_case("before") {
+        Simple::PseudoElement(PSEUDO_BEFORE)
+    } else if n.eq_ignore_ascii_case("after") {
+        Simple::PseudoElement(PSEUDO_AFTER)
+    } else {
+        Simple::Never
     }
 }
 
@@ -625,6 +641,18 @@ impl ElementState {
     }
 }
 
+/// The pseudo-element a selector targets: [`PSEUDO_BEFORE`], [`PSEUDO_AFTER`], or 0 for an
+/// element (the pseudo-element ends the subject compound, the first one stored).
+pub(crate) fn selector_pseudo(view: &SheetView<'_>, sel: &Selector) -> u8 {
+    let Some(subject) = view.compounds(sel.compounds).first() else {
+        return 0;
+    };
+    match view.simples(subject.simples).last() {
+        Some(Simple::PseudoElement(p)) => *p,
+        _ => 0,
+    }
+}
+
 /// Which dynamic pseudo-classes (bits of [`dynamic`]) the selectors of `view` use.
 pub(crate) fn dynamic_mask(view: &SheetView<'_>) -> u8 {
     let mut mask = 0;
@@ -645,6 +673,8 @@ pub(crate) fn dynamic_mask(view: &SheetView<'_>) -> u8 {
 pub(crate) struct Matcher<'d> {
     _doc: &'d Document,
     state: Option<&'d ElementState>,
+    /// The pseudo-element being matched ([`PSEUDO_BEFORE`], [`PSEUDO_AFTER`]), or 0.
+    pseudo_element: u8,
     pub quirks: bool,
     nth: HashMap<u32, NthInfo>,
     /// Results of `:is()`/`:not()` argument lists per element: (sheet selector table
@@ -706,6 +736,7 @@ impl<'d> Matcher<'d> {
         Self {
             _doc: doc,
             state,
+            pseudo_element: 0,
             quirks: doc.quirks_mode() == resincore_dom::QuirksMode::Quirks,
             nth: HashMap::new(),
             memo: HashMap::new(),
@@ -715,6 +746,21 @@ impl<'d> Matcher<'d> {
     /// Does `sel` match `el`?
     pub fn matches(&mut self, view: &SheetView<'_>, sel: &Selector, el: NodeRef<'d>) -> bool {
         self.matches_depth(view, sel, el, 0)
+    }
+
+    /// Does `sel`, whose pseudo-element is `pseudo` ([`selector_pseudo`]), match pseudo-element
+    /// `pseudo` of `el`?
+    pub fn matches_pseudo(
+        &mut self,
+        view: &SheetView<'_>,
+        sel: &Selector,
+        el: NodeRef<'d>,
+        pseudo: u8,
+    ) -> bool {
+        self.pseudo_element = pseudo;
+        let r = self.matches_depth(view, sel, el, 0);
+        self.pseudo_element = 0;
+        r
     }
 
     fn matches_depth(
@@ -896,6 +942,7 @@ impl<'d> Matcher<'d> {
             Simple::Not(list) => !self.any_of(view, list, el, depth),
             Simple::Is(list) => self.any_of(view, list, el, depth),
             Simple::Never => false,
+            Simple::PseudoElement(p) => self.pseudo_element == p,
         }
     }
 

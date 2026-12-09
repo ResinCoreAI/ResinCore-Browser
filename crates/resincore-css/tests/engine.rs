@@ -781,3 +781,69 @@ fn random_input_smoke() {
         }
     }
 }
+
+// ----- generated content (::before / ::after) and counters -----
+
+/// The text of the `::before` (`after == false`) or `::after` of `#id`, when it has a box.
+fn pseudo_text(d: &Document, s: &Styles, id: &str, after: bool) -> Option<String> {
+    s.pseudo(by_id(d, id), after).map(|(_, t)| t.to_string())
+}
+
+#[test]
+fn pseudo_elements_generate_boxes_with_content() {
+    let (d, s) = style(
+        r#"<div id=a class=k></div><div id=b></div><div id=c class=k title="tt"></div>"#,
+        r#".k::before { content: ""; width: 7px; height: 7px; background: #f00 }
+           .k:after { content: "[" attr(title) "]" }
+           #b::before { width: 7px }
+           #c::before { display: none }"#,
+    );
+    // Empty content generates a box; no `content` (normal) does not.
+    assert_eq!(pseudo_text(&d, &s, "a", false).as_deref(), Some(""));
+    assert_eq!(pseudo_text(&d, &s, "a", true).as_deref(), Some("[]"));
+    assert_eq!(pseudo_text(&d, &s, "b", false), None);
+    assert_eq!(pseudo_text(&d, &s, "c", false), None);
+    assert_eq!(pseudo_text(&d, &s, "c", true).as_deref(), Some("[tt]"));
+    let (sid, _) = s.pseudo(by_id(&d, "a"), false).unwrap();
+    let ps = s.style(sid).unwrap();
+    assert_eq!(ps.width, Length::Px(7 * PX));
+    assert_eq!(ps.background_color, Rgba::new(255, 0, 0, 255));
+    // The element itself is not styled by the pseudo-element rules.
+    assert_eq!(get(&d, &s, "a").width, Length::Auto);
+}
+
+#[test]
+fn pseudo_elements_are_blockified_in_flex_and_grid() {
+    let (d, s) = style(
+        r#"<span id=f style="display:inline-flex"></span><div id=g style="display:grid"></div><span id=i></span>"#,
+        r#"span::before, div::before { content: "" }"#,
+    );
+    let disp = |id: &str| {
+        let (sid, _) = s.pseudo(by_id(&d, id), false).unwrap();
+        s.style(sid).unwrap().display
+    };
+    assert_eq!(disp("f"), Display::Block);
+    assert_eq!(disp("g"), Display::Block);
+    assert_eq!(disp("i"), Display::Inline);
+}
+
+#[test]
+fn counters_in_generated_content() {
+    let (d, s) = style(
+        r#"<div><ol id=o><li id=l1>a</li><li id=l2>b</li><li id=h style="display:none">x</li><li id=l3>c<ol><li id=n1>d</li></ol></li></ol><p id=q></p></div><p id=p></p>"#,
+        r#"ol { counter-reset: route }
+           li { counter-increment: route }
+           li::before { content: counter(route, decimal-leading-zero) ". " }
+           #n1::after { content: counters(route, ".") " " counter(route, upper-roman) }
+           p::before { content: counter(route) }"#,
+    );
+    assert_eq!(pseudo_text(&d, &s, "l1", false).as_deref(), Some("01. "));
+    assert_eq!(pseudo_text(&d, &s, "l2", false).as_deref(), Some("02. "));
+    // A `display: none` element changes no counter.
+    assert_eq!(pseudo_text(&d, &s, "l3", false).as_deref(), Some("03. "));
+    assert_eq!(pseudo_text(&d, &s, "n1", true).as_deref(), Some("3.1 I"));
+    // A following sibling of the list is in the scope of its counter; the sibling of its
+    // parent is not (a new counter at 0).
+    assert_eq!(pseudo_text(&d, &s, "q", false).as_deref(), Some("3"));
+    assert_eq!(pseudo_text(&d, &s, "p", false).as_deref(), Some("0"));
+}

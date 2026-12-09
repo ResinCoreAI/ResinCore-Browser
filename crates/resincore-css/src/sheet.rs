@@ -120,9 +120,17 @@ pub(crate) enum Simple {
     /// `:is(list)` / `:where(list)`: range of selectors.
     Is(R32),
     /// Never matches an element: dynamic pseudo-classes (`:hover`, `:visited`, …) and
-    /// pseudo-elements.
+    /// pseudo-elements other than `::before` and `::after`.
     Never,
+    /// `::before` ([`PSEUDO_BEFORE`]) or `::after` ([`PSEUDO_AFTER`]), last in the subject
+    /// compound: matches only when the style engine styles that pseudo-element.
+    PseudoElement(u8),
 }
+
+/// [`Simple::PseudoElement`] of `::before`.
+pub(crate) const PSEUDO_BEFORE: u8 = 1;
+/// [`Simple::PseudoElement`] of `::after`.
+pub(crate) const PSEUDO_AFTER: u8 = 2;
 
 /// One compound selector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

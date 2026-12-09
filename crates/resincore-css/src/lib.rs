@@ -48,6 +48,7 @@ mod calc;
 mod cascade;
 pub mod color;
 mod computed;
+pub mod content;
 pub mod decor;
 pub mod fontface;
 pub mod grid;

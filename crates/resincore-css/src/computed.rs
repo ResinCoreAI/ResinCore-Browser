@@ -1005,6 +1005,14 @@ pub struct ComputedStyle {
     /// `fill`, `stroke` and the other SVG paint properties (inherited; read only by the
     /// inline SVG renderer).
     pub svg: crate::svgpaint::SvgStyle,
+
+    // ---------------------------------------------------------------- generated content
+    /// `content`: `None` for `normal` and `none` (a `::before`/`::after` with it generates no
+    /// box), otherwise the content list. Not inherited.
+    pub content: Option<Arc<[crate::content::ContentItem]>>,
+    /// `counter-reset`, `counter-set` and `counter-increment`; `None` when all are `none`.
+    /// Not inherited.
+    pub counters: Option<Arc<crate::content::CounterOps>>,
 }
 
 /// Initial `font-size` (`medium`) in 1/64 px.
@@ -1119,6 +1127,8 @@ impl ComputedStyle {
             perspective: None,
             perspective_origin: crate::transform::Origin::CENTER,
             backface_hidden: false,
+            content: None,
+            counters: None,
         }
     }
 

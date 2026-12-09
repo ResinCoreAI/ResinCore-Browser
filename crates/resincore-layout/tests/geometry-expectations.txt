@@ -1,4 +1,3 @@
 # Known geometry failures: <case-id><TAB><reason>.
 # A listed case that starts passing fails the run (remove the entry).
 il-pre-tab-stop	preserved tabs are a fixed 8-space advance; tab stops measured from the line start are not implemented in phase 2
-pos-abs-cb-relative-inline	a positioned inline ancestor is approximated by the nearest block container (CSS 2.1 10.1 item 4 wants the inline's padding box)
