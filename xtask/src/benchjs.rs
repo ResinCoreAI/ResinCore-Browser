@@ -39,7 +39,23 @@ const BENCHES: &[&str] = &[
     "regexp",
     "json",
     "collections",
+    "octane-richards",
+    "octane-deltablue",
+    "octane-navier-stokes",
+    "octane-crypto",
 ];
+
+/// The files of benchmark `name` (the bench crate's `js::bench_files`).
+fn bench_files(name: &str) -> Vec<String> {
+    match name.strip_prefix("octane-") {
+        Some(x) => vec![
+            "octane/base.js".to_owned(),
+            format!("octane/{x}.js"),
+            "octane/adapter.js".to_owned(),
+        ],
+        None => vec![format!("{name}.js")],
+    }
+}
 
 /// QuickJS times below this are clamped (a ratio over ~0 ms means nothing).
 const MIN_QJS_MS: f64 = 1.0;
@@ -133,7 +149,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     }
     println!();
     println!(
-        "{:<14} {:>10} {:>10} {:>8}",
+        "{:<22} {:>10} {:>10} {:>8}",
         "benchmark", "ours ms", "qjs ms", "ratio"
     );
     let mut log_sum = 0.0;
@@ -150,9 +166,9 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
                 let ratio = ours / t.max(MIN_QJS_MS);
                 log_sum += ratio.ln();
                 n += 1;
-                println!("{name:<14} {ours:>10.1} {t:>10.1} {ratio:>8.2}");
+                println!("{name:<22} {ours:>10.1} {t:>10.1} {ratio:>8.2}");
             }
-            None => println!("{name:<14} {ours:>10.1} {:>10} {:>8}", "-", "-"),
+            None => println!("{name:<22} {ours:>10.1} {:>10} {:>8}", "-", "-"),
         }
     }
     println!();
@@ -172,10 +188,16 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
 
 /// QuickJS's best time for `benches/js/<name>.js` in milliseconds.
 fn run_qjs(qjs: &Path, root: &Path, scratch: &Path, name: &str, driver: &str) -> Result<f64> {
-    let src = fs::read_to_string(root.join(format!("benches/js/{name}.js")))
-        .map_err(|e| format!("benches/js/{name}.js: {e}"))?;
+    let mut src = String::new();
+    for part in bench_files(name) {
+        let text = fs::read_to_string(root.join("benches/js").join(&part))
+            .map_err(|e| format!("benches/js/{part}: {e}"))?;
+        src.push_str(&text);
+        src.push('\n');
+    }
+    src.push_str(driver);
     let file = scratch.join(format!("{name}.js"));
-    fs::write(&file, format!("{src}\n{driver}")).map_err(|e| format!("{}: {e}", file.display()))?;
+    fs::write(&file, src).map_err(|e| format!("{}: {e}", file.display()))?;
     let out = Command::new(qjs)
         .arg(&file)
         .output()
