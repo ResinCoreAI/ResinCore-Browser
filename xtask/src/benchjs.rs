@@ -71,7 +71,12 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         .current_dir(root)
         .env("CARGO_TARGET_DIR", &target);
     if opt3 {
-        build.env("CARGO_PROFILE_RELEASE_PACKAGE_RESINCORE_SCRIPT_OPT_LEVEL", "3");
+        build.args([
+            "--config",
+            "profile.release.package.resincore-script.opt-level=3",
+            "--config",
+            "profile.release.package.resincore-webapi.opt-level=3",
+        ]);
     }
     eprintln!(
         "bench-js: cargo build --release -p resincore-bench{}",
