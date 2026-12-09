@@ -557,6 +557,7 @@ impl Page {
     pub fn paint_strip(&mut self, scroll_y: i32, top: i32, canvas: &mut Canvas) {
         let area = PxRect::new(0, 0, canvas.width, canvas.height);
         self.sync_replaced();
+        self.sync_inline_svgs();
         self.prepare_interaction();
         canvas.fill_rect_px(
             0,
@@ -590,6 +591,7 @@ impl Page {
         }
         // An image that arrived may resize its box (WP-L1).
         self.sync_replaced();
+        self.sync_inline_svgs();
         self.prepare_interaction();
         canvas.fill_rect_px(
             area.x,
@@ -709,9 +711,15 @@ pub(crate) fn build_layout(
     // Over the box limit: lay out an empty document instead (a few boxes; with the default
     // limits it cannot fail, and if it ever did the page is a blank tree).
     let empty;
-    // Form controls get their natural size (WP-IX); images join at paint (WP-L1).
-    let controls = crate::interact::ControlSource::new(doc, styles);
-    let state = match LayoutState::new_with_replaced(&input, &controls, limits) {
+    // Form controls get their natural size (WP-IX) and inline `<svg>` elements theirs;
+    // images join at paint (WP-L1).
+    let no_images = crate::images::ImageState::default();
+    let replaced = crate::replaced::PageReplaced {
+        doc,
+        images: &no_images,
+        controls: crate::interact::ControlSource::new(doc, styles),
+    };
+    let state = match LayoutState::new_with_replaced(&input, &replaced, limits) {
         Ok(s) => Some(s),
         Err(_) => {
             empty = resincore_html::parse_str("", &ParseOptions::default()).document;

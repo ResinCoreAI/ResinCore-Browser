@@ -148,6 +148,17 @@ longhand transition-delay           no  tokens
 longhand column-count          no  int
 longhand column-width          no  len
 longhand column-fill           no  kw
+# SVG paint of inline `<svg>` content (computed values are read by the page's inline SVG
+# renderer; HTML boxes ignore them)
+longhand fill                  yes tokens
+longhand fill-opacity          yes tokens
+longhand fill-rule             yes tokens
+longhand stroke                yes tokens
+longhand stroke-width          yes tokens
+longhand stroke-opacity        yes tokens
+longhand stroke-linecap        yes tokens
+longhand stroke-linejoin       yes tokens
+longhand stroke-miterlimit     yes tokens
 
 shorthand margin        margin-top margin-right margin-bottom margin-left
 shorthand padding       padding-top padding-right padding-bottom padding-left

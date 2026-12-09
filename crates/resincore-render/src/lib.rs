@@ -31,6 +31,7 @@ mod fonts;
 mod geometry;
 pub mod host;
 pub mod images;
+mod inline_svg;
 pub mod interact;
 pub mod media;
 mod output;

@@ -37,6 +37,9 @@ const MAX_PX: f64 = (1u32 << 24) as f64;
 /// elements outside the HTML namespace and elements without hints).
 pub(crate) fn collect(el: NodeRef<'_>, out: &mut SheetData) -> R32 {
     let start = out.decls.len() as u32;
+    if el.namespace() == Namespace::Svg {
+        return svg_presentation(el, out);
+    }
     if el.namespace() != Namespace::Html {
         return R32::EMPTY;
     }
@@ -53,6 +56,52 @@ pub(crate) fn collect(el: NodeRef<'_>, out: &mut SheetData) -> R32 {
         }
     }
     R32::new(start, h.out.decls.len() as u32)
+}
+
+/// SVG presentation attributes mapped to CSS (SVG 2 §6.6) for elements in the SVG namespace:
+/// the paint properties and `color`.
+const SVG_PRESENTATION: &[&str] = &[
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "stroke",
+    "stroke-width",
+    "stroke-opacity",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "color",
+];
+
+/// Longest presentation attribute value parsed (bytes).
+const MAX_SVG_ATTR: usize = 4096;
+
+/// The presentation attributes of SVG element `el`, parsed as declarations of their property
+/// (an invalid value is ignored, like an invalid declaration).
+pub(crate) fn svg_presentation(el: NodeRef<'_>, out: &mut SheetData) -> R32 {
+    let start = out.decls.len() as u32;
+    for a in el.attrs() {
+        if a.ns != Namespace::None
+            || a.value.len() > MAX_SVG_ATTR
+            || !SVG_PRESENTATION.contains(&a.name_str)
+        {
+            continue;
+        }
+        let (items, _) = crate::syntax::tokenize_items(a.value, 4096, 0);
+        // A value is one declaration value only: `;` or `!` would end it or mark it.
+        let stray = items.iter().any(|i| {
+            matches!(
+                i,
+                crate::syntax::Item::Token(
+                    crate::syntax::Token::Semicolon | crate::syntax::Token::Delim('!')
+                )
+            )
+        });
+        if !stray {
+            crate::props::parse_declaration(out, a.name_str, &items, 0, items.len(), false);
+        }
+    }
+    R32::new(start, out.decls.len() as u32)
 }
 
 /// The `table` a `td`/`th` belongs to: `table > tr > td` or `table > (thead|tbody|tfoot) >
