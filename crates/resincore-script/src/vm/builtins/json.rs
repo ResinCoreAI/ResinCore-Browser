@@ -5,6 +5,7 @@
 
 use crate::vm::heap::{CONFIGURABLE, ObjClass, PropKey};
 use crate::vm::interp::CallInfo;
+use crate::vm::jsstr::StrView;
 use crate::vm::numconv::number_to_string;
 use crate::vm::ops::MAX_STRING_LEN;
 use crate::vm::runtime::{JsResult, Runtime};
@@ -468,8 +469,8 @@ fn serialize_property(
         Kind::Bool(true) => push_str(&mut ser.out, "true"),
         Kind::Bool(false) => push_str(&mut ser.out, "false"),
         Kind::String(s) => {
-            let u = rt.heap.str_units(s).to_vec();
-            quote(&mut ser.out, &u);
+            rt.heap.flatten(s);
+            quote(&mut ser.out, &rt.heap.view(s));
         }
         Kind::Number(n) => {
             if n.is_finite() {
@@ -535,8 +536,8 @@ fn serialize_object(rt: &mut Runtime, ser: &mut Ser, o: ObjRef) -> JsResult<()> 
             newline_indent(ser);
         }
         let kv = rt.key_to_value(k);
-        let ku = rt.to_units(kv)?;
-        quote(&mut ser.out, &ku);
+        let ks = rt.to_string(kv)?;
+        quote(&mut ser.out, &rt.heap.view(ks));
         ser.out.push(u16::from(b':'));
         if !ser.gap.is_empty() {
             ser.out.push(0x20);
@@ -589,11 +590,10 @@ fn push_str(out: &mut Vec<u16>, s: &str) {
 }
 
 /// `QuoteJSONString` (well-formed: lone surrogates are escaped).
-fn quote(out: &mut Vec<u16>, s: &[u16]) {
+fn quote(out: &mut Vec<u16>, s: &StrView<'_>) {
     out.push(0x22);
     let mut i = 0;
-    while i < s.len() {
-        let c = s[i];
+    while let Some(c) = s.unit_at(i) {
         match c {
             0x08 => push_str(out, "\\b"),
             0x09 => push_str(out, "\\t"),
@@ -604,7 +604,7 @@ fn quote(out: &mut Vec<u16>, s: &[u16]) {
             0x5C => push_str(out, "\\\\"),
             c if c < 0x20 => push_str(out, &format!("\\u{c:04x}")),
             0xD800..=0xDBFF => {
-                if let Some(&d) = s.get(i + 1) {
+                if let Some(d) = s.unit_at(i + 1) {
                     if (0xDC00..=0xDFFF).contains(&d) {
                         out.push(c);
                         out.push(d);

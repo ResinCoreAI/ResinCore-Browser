@@ -108,26 +108,23 @@ fn string_iter_next(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
         Some(ObjClass::StringIter { s, pos, done }) => (*s, *pos, *done),
         _ => return Err(rt.type_error("next called on incompatible receiver")),
     };
-    let units = rt.heap.str_units(s);
-    if done || pos as usize >= units.len() {
+    rt.heap.flatten(s);
+    if done || pos as usize >= rt.heap.str_len(s) {
         if let Some(ObjClass::StringIter { done, .. }) = rt.heap.obj_mut(o).map(|x| &mut x.class) {
             *done = true;
         }
         return Ok(rt.iter_result(Value::UNDEFINED, true));
     }
-    let a = units.get(pos as usize).copied().unwrap_or(0);
-    let mut n = 1;
+    let a = rt.heap.unit_at(s, pos as usize).unwrap_or(0);
+    let mut piece = vec![a];
     if (0xD800..0xDC00).contains(&a) {
-        if let Some(&b) = units.get(pos as usize + 1) {
+        if let Some(b) = rt.heap.unit_at(s, pos as usize + 1) {
             if (0xDC00..0xE000).contains(&b) {
-                n = 2;
+                piece.push(b);
             }
         }
     }
-    let piece: Vec<u16> = units
-        .get(pos as usize..pos as usize + n)
-        .map(<[u16]>::to_vec)
-        .unwrap_or_default();
+    let n = piece.len();
     if let Some(ObjClass::StringIter { pos: p, .. }) = rt.heap.obj_mut(o).map(|x| &mut x.class) {
         *p = pos + n as u32;
     }

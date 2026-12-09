@@ -19,6 +19,7 @@ mod generator;
 mod heap;
 mod host;
 mod interp;
+mod jsstr;
 mod module;
 mod numconv;
 mod object;

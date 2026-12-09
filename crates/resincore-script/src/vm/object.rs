@@ -217,10 +217,10 @@ impl Runtime {
             }
             ObjClass::String(s) => {
                 let s = *s;
-                let len = self.heap.str_units(s).len();
+                let len = self.heap.str_len(s);
                 if let PropKey::Index(i) = key {
                     if (i as usize) < len {
-                        let unit = self.heap.str_units(s).get(i as usize).copied().unwrap_or(0);
+                        let unit = self.heap.unit_at(s, i as usize).unwrap_or(0);
                         let r = self.single_unit_string(unit);
                         return Some(Prop::data(Value::string(r), ENUMERABLE));
                     }
@@ -323,7 +323,7 @@ impl Runtime {
             }
         }
         if let Some(ObjClass::String(s)) = self.heap.obj(o).map(|x| &x.class) {
-            let len = self.heap.str_units(*s).len();
+            let len = self.heap.str_len(*s);
             let virtual_prop = match key {
                 PropKey::Index(i) => (i as usize) < len,
                 k => k == len_key,
@@ -731,13 +731,14 @@ impl Runtime {
             Kind::Object(o) => self.get_with(o, key, v),
             Kind::String(s) => {
                 let len_key = self.len_key();
-                let len = self.heap.str_units(s).len();
+                let len = self.heap.str_len(s);
                 if key == len_key {
                     return Ok(Value::number(len as f64));
                 }
                 if let PropKey::Index(i) = key {
                     if (i as usize) < len {
-                        let u = self.heap.str_units(s)[i as usize];
+                        self.heap.flatten(s);
+                        let u = self.heap.unit_at(s, i as usize).unwrap_or(0);
                         return Ok(Value::string(self.single_unit_string(u)));
                     }
                 }
@@ -926,10 +927,7 @@ impl Runtime {
                 if base.as_string().is_some() {
                     // String indices and length are read-only own properties.
                     let len_key = self.len_key();
-                    let len = base
-                        .as_string()
-                        .map(|s| self.heap.str_units(s).len())
-                        .unwrap_or(0);
+                    let len = base.as_string().map(|s| self.heap.str_len(s)).unwrap_or(0);
                     let own =
                         key == len_key || matches!(key, PropKey::Index(i) if (i as usize) < len);
                     if own {
@@ -983,7 +981,7 @@ impl Runtime {
             }
             ObjClass::String(s) => {
                 let s = *s;
-                let len = self.heap.str_units(s).len();
+                let len = self.heap.str_len(s);
                 if key == len_key || matches!(key, PropKey::Index(i) if (i as usize) < len) {
                     return Ok(false);
                 }
@@ -1032,7 +1030,7 @@ impl Runtime {
                 strs.push(len_key);
             }
             ObjClass::String(s) => {
-                let len = self.heap.str_units(*s).len() as u32;
+                let len = self.heap.str_len(*s) as u32;
                 idx.extend(0..len);
                 strs.push(len_key);
             }

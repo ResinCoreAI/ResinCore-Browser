@@ -48,7 +48,7 @@ impl Runtime {
         let d = self.heap.symbol_description(s);
         let name = d
             .as_string()
-            .map(|r| String::from_utf16_lossy(self.heap.str_units(r)))
+            .map(|r| self.rust_string(r))
             .unwrap_or_default();
         self.type_error(&format!(
             "Cannot access private member {name} from an object whose class did not declare it"

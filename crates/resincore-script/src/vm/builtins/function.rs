@@ -152,7 +152,7 @@ fn bind(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
     let n = rt.get(target, nk)?;
     let mut units: Vec<u16> = "bound ".encode_utf16().collect();
     if let Some(s) = n.as_string() {
-        units.extend_from_slice(rt.heap.str_units(s));
+        rt.heap.view(s).push_to(&mut units);
     }
     let s = rt.new_string_units(units);
     rt.put(b, nk, Value::string(s), CONFIGURABLE);

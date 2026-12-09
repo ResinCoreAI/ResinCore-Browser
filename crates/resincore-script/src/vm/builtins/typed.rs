@@ -400,7 +400,7 @@ impl Runtime {
                 TaKey::Invalid
             }),
             PropKey::Str(s) => {
-                let n = canonical_numeric(self.heap.str_units(s))?;
+                let n = canonical_numeric(&self.heap.str_units(s))?;
                 // Array indices arrive as `PropKey::Index`; any other numeric string is
                 // either fractional, negative, -0, too large or not finite.
                 if n.fract() == 0.0

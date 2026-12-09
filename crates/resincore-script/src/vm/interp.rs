@@ -1805,7 +1805,7 @@ impl Runtime {
                 match d.and_then(Value::as_string) {
                     Some(d) => {
                         let mut u: Vec<u16> = vec![u16::from(b'[')];
-                        u.extend_from_slice(self.heap.str_units(d));
+                        self.heap.view(d).push_to(&mut u);
                         u.push(u16::from(b']'));
                         u
                     }
