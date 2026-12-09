@@ -231,7 +231,7 @@ impl Runtime {
         if !ok {
             return Err(self.throw(ErrorType::Syntax, "Invalid function source"));
         }
-        let code = match compile::compile_ast(self, &ast, &src, Mode::Script) {
+        let code = match compile::compile_ast(self, ast, &src, Mode::Script) {
             Ok(c) => c,
             Err(e) => return Err(self.throw(ErrorType::Syntax, &e.message)),
         };

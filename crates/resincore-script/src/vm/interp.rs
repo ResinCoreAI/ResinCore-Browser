@@ -187,6 +187,11 @@ impl Runtime {
             match &obj.class {
                 ObjClass::Closure(c) => {
                     let (code_ref, env) = (c.code, c.env);
+                    if self.heap.code(code_ref).is_some_and(|c| c.lazy.is_some()) {
+                        if let Err(msg) = super::compile::lazy::ensure_compiled(self, code_ref) {
+                            return Err(self.throw(ErrorType::Syntax, &msg));
+                        }
+                    }
                     let Some(code) = self.heap.code(code_ref) else {
                         return Err(self.type_error("invalid function"));
                     };

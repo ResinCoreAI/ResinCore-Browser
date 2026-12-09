@@ -488,10 +488,17 @@ pub(crate) fn collect(rt: &mut Runtime) {
             heap.envs.release(i as u32);
         }
     }
+    // Trees and analyses lazy stubs keep alive count once per script.
+    let mut lazy_scripts = std::collections::HashSet::new();
     for i in 0..heap.codes.slots.len() {
         if heap.codes.marks.get(i).copied().unwrap_or(false) {
             if let Some(c) = heap.codes.get(i as u32) {
                 bytes += c.approx_bytes();
+                if let Some(l) = &c.lazy {
+                    if lazy_scripts.insert(std::rc::Rc::as_ptr(&l.script)) {
+                        bytes += l.script.bytes;
+                    }
+                }
             }
         } else {
             heap.codes.release(i as u32);

@@ -249,6 +249,9 @@ pub struct Runtime {
     pub(crate) symbol_registry: HashMap<StrRef, SymRef>,
     pub(crate) rng: u64,
     pub(crate) collections: u64,
+    /// Compile nested function bodies on first call (`compile::lazy`); tests turn it off
+    /// to compare with eager compilation.
+    pub(crate) lazy_compile: bool,
     /// An error from returning out of an entry frame (see `Runtime::run`).
     pub(crate) escaping: Option<Abrupt>,
     /// Output of the test host's `print`.
@@ -345,6 +348,7 @@ impl Runtime {
             symbol_registry: HashMap::new(),
             rng: seed,
             collections: 0,
+            lazy_compile: true,
             escaping: None,
             printed: Vec::new(),
             suspended: None,
@@ -483,6 +487,19 @@ impl Runtime {
             }
             _ => self.primitive_to_string(v),
         }
+    }
+
+    /// Compile nested function bodies lazily (the default) or eagerly (measurements).
+    #[doc(hidden)]
+    pub fn set_lazy_compilation(&mut self, on: bool) {
+        self.lazy_compile = on;
+    }
+
+    /// Compile every lazily compiled function body that has not run yet (measurements,
+    /// tests); returns how many were compiled.
+    #[doc(hidden)]
+    pub fn compile_pending_functions(&mut self) -> usize {
+        super::compile::lazy::compile_all(self)
     }
 
     /// Collect garbage now.
