@@ -13,7 +13,8 @@ fn run(src: &str, gc_stress: bool) -> String {
         ..RuntimeLimits::default()
     });
     let prelude = "var out; var d = new Date(Date.UTC(2026, 11, 3, 13, 5, 9, 45)); \
-                   var am = new Date(Date.UTC(2026, 10, 29, 0, 7, 0));";
+                   var am = new Date(Date.UTC(2026, 10, 29, 0, 7, 0)); \
+                   var t = new Date(Date.UTC(2026, 11, 3, 15, 4, 5));";
     let r = rt.eval_script(&format!("{prelude} {src}"));
     let completion = match r {
         Ok(v) => rt.display(v),
@@ -98,6 +99,28 @@ const EN_GB: &[(&str, &str)] = &[
     (
         "out = d.toLocaleString('en-GB', {dateStyle: 'medium', timeStyle: 'medium'})",
         "3 Dec 2026, 13:05:09",
+    ),
+    (
+        "out = t.toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long', \
+         year: 'numeric'})",
+        "Thursday, 3 December 2026",
+    ),
+    (
+        "out = t.toLocaleDateString('en-GB', {dateStyle: 'full'})",
+        "Thursday, 3 December 2026",
+    ),
+    (
+        "out = t.toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short'})",
+        "Thu, 3 Dec",
+    ),
+    (
+        "out = t.toLocaleTimeString('en-GB', {hour12: true})",
+        "3:04:05\u{202f}pm",
+    ),
+    ("out = t.toLocaleString('en-GB')", "03/12/2026, 15:04:05"),
+    (
+        "out = t.toLocaleString('en-US')",
+        "12/3/2026, 3:04:05\u{202f}PM",
     ),
     ("out = d.toLocaleDateString('en-gb')", "03/12/2026"),
     ("out = d.toLocaleDateString(['xx', 'en-GB'])", "03/12/2026"),

@@ -3,7 +3,7 @@
 //! and `Number.prototype.toLocaleString` built on them.
 //!
 //! Only English data is built in: `en-US`, `en-GB` (also used for `en-AU`, `en-NZ` and
-//! `en-IE`) and generic `en`, with the patterns Chrome (ICU, CLDR 42+) produces for them.
+//! `en-IE`) and generic `en`, with the patterns Chrome (ICU) produces for them.
 //! Any other locale resolves to the default locale, `en-US`. Time zones: the local zone
 //! (the [`DateHost`](super::date::DateHost)), UTC and fixed offsets; another IANA name is
 //! accepted and kept for `resolvedOptions`, but formats in the local zone.
@@ -746,8 +746,12 @@ fn date_parts(loc: Loc, f: &Fields, c: &Comp, out: &mut Parts) {
                     }
                 }
                 Loc::Gb => {
-                    // [weekday ][day ]month[ year]
-                    let items: Vec<_> = [wd, d, Some(m), yr].into_iter().flatten().collect();
+                    // [weekday, ][day ]month[ year]
+                    if let Some(w) = wd {
+                        out.push(w);
+                        out.push(("literal", ", ".into()));
+                    }
+                    let items: Vec<_> = [d, Some(m), yr].into_iter().flatten().collect();
                     join(out, items, " ");
                 }
             }
