@@ -8,6 +8,8 @@
 //! realm (`WebRealm::fire_timer`, `WebRealm::run_animation_frame_callbacks`) from its event
 //! loop.
 
+use resincore_dom::{Document, NodeId};
+
 /// Severity of a console message.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ConsoleLevel {
@@ -51,9 +53,10 @@ pub enum TaskSource {
 pub struct ModuleRequest {
     /// Identifies the request when the host delivers the source.
     pub id: u64,
-    /// The specifier as written in the source.
+    /// The module's URL (its specifier resolved against the importer); deliver the source
+    /// with `WebRealm::provide_module` under this key.
     pub specifier: String,
-    /// The URL of the importing script or document.
+    /// The URL of the document.
     pub referrer: String,
 }
 
@@ -142,6 +145,68 @@ pub enum StorageChange {
     Remove(String),
     /// `clear()`.
     Clear,
+}
+
+/// The viewport as script sees it (`innerWidth`, `scrollY`, `matchMedia`, WP-W4).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct ViewportInfo {
+    /// Width in CSS px.
+    pub width: f64,
+    /// Height in CSS px.
+    pub height: f64,
+    /// Horizontal scroll offset of the document.
+    pub scroll_x: f64,
+    /// Vertical scroll offset of the document.
+    pub scroll_y: f64,
+    /// Device pixels per CSS px.
+    pub device_pixel_ratio: f64,
+    /// The user prefers reduced motion.
+    pub reduced_motion: bool,
+}
+
+impl Default for ViewportInfo {
+    fn default() -> Self {
+        ViewportInfo {
+            width: 1280.0,
+            height: 800.0,
+            scroll_x: 0.0,
+            scroll_y: 0.0,
+            device_pixel_ratio: 1.0,
+            reduced_motion: false,
+        }
+    }
+}
+
+/// A rectangle in CSS px.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct CssRect {
+    /// Left.
+    pub x: f64,
+    /// Top.
+    pub y: f64,
+    /// Width.
+    pub width: f64,
+    /// Height.
+    pub height: f64,
+}
+
+/// An element's geometry from an up-to-date layout ([`HostHooks::element_geometry`]).
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct ElementGeometry {
+    /// Border boxes of the element's boxes (one per line piece of an inline), viewport
+    /// coordinates. Empty when the element generates no box.
+    pub rects: Vec<CssRect>,
+    /// Used border widths: top, right, bottom, left.
+    pub border: [f64; 4],
+    /// Scroll offset (x, y) when the element is a scroll container.
+    pub scroll: (f64, f64),
+    /// Scroll size (`scrollWidth`, `scrollHeight`).
+    pub scroll_size: (f64, f64),
+    /// `offsetParent`.
+    pub offset_parent: Option<NodeId>,
+    /// Border-box origin relative to the padding edge of `offset_parent` (`offsetLeft`,
+    /// `offsetTop`).
+    pub offset: (f64, f64),
 }
 
 /// What a realm needs from its embedder.
@@ -233,6 +298,32 @@ pub trait HostHooks: Send {
     /// `history.go(delta)` (`back()` is -1, `forward()` 1).
     fn history_go(&mut self, delta: i32) {
         let _ = delta;
+    }
+
+    /// The viewport (WP-W4). The default is a 1280 × 800 window that never scrolls.
+    fn viewport(&self) -> ViewportInfo {
+        ViewportInfo::default()
+    }
+
+    /// The geometry of `node` from a layout of `doc` as it is now (the host lays the document
+    /// out again first if it changed). `None` if the host has no layout (nothing renders, or
+    /// the document is still loading).
+    fn element_geometry(&mut self, doc: &mut Document, node: NodeId) -> Option<ElementGeometry> {
+        let _ = (doc, node);
+        None
+    }
+
+    /// Computed values of `node` (`getComputedStyle`) as `(property, value)` pairs, from an
+    /// up-to-date style of `doc`. Empty if the host has no styles.
+    fn computed_style(&mut self, doc: &mut Document, node: NodeId) -> Vec<(String, String)> {
+        let _ = (doc, node);
+        Vec::new()
+    }
+
+    /// Scroll the document to (`x`, `y`) CSS px (`window.scrollTo`), or the scroll container
+    /// `node` when given (`element.scrollTop = …`).
+    fn scroll_to(&mut self, doc: &mut Document, node: Option<NodeId>, x: f64, y: f64) {
+        let _ = (doc, node, x, y);
     }
 }
 

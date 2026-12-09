@@ -52,6 +52,7 @@ pub mod decor;
 pub mod fontface;
 pub mod grid;
 mod media;
+pub use media::media_matches;
 mod presentational;
 mod props;
 mod query;

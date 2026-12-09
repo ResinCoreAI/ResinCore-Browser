@@ -47,7 +47,7 @@ use resincore_webapi::{
 use crate::event_loop::{EventLoop, PageRequest};
 use crate::media;
 use crate::output::PageOutput;
-use crate::page::{Page, PxRect, Viewport};
+use crate::page::{Page, Viewport};
 use crate::sheets::{self, ResourceLoader};
 use crate::{LoadOptions, MAX_SIDE};
 
@@ -181,10 +181,22 @@ enum Pending {
     Fetch { nav: NavId, id: u32 },
 }
 
-/// An external script being fetched.
+/// How a fetched script runs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FetchKind {
+    /// A classic script.
+    Classic,
+    /// A `<script type=module>` (WP-W4): evaluated as the root of a module graph.
+    Module,
+    /// A module another module imports: delivered to the realm's module map.
+    Import,
+}
+
+/// An external script being fetched (or an inline module waiting for its turn).
 #[derive(Debug)]
 struct ScriptFetch {
     url: String,
+    kind: FetchKind,
     /// The source once it arrived (taken when it runs).
     text: Option<String>,
     done: bool,
@@ -250,10 +262,19 @@ impl Scripting {
         let text = f.text.take();
         let element = f.element;
         let ok = text.is_some();
-        match (text, element) {
-            (Some(t), Some(e)) => self.js.run_script_element(doc, &t, e),
-            (Some(t), None) => self.js.run_script(doc, &t),
-            (None, _) => {}
+        match (f.kind, text, element) {
+            (FetchKind::Import, t, _) => {
+                let url = f.url.clone();
+                self.js.provide_module(doc, &url, t.as_deref());
+                return;
+            }
+            (FetchKind::Module, Some(t), _) => {
+                let url = f.url.clone();
+                self.js.run_module(doc, &url, &t);
+            }
+            (FetchKind::Classic, Some(t), Some(e)) => self.js.run_script_element(doc, &t, e),
+            (FetchKind::Classic, Some(t), None) => self.js.run_script(doc, &t),
+            (_, None, _) => {}
         }
         if let Some(e) = element {
             let ty = if ok { "load" } else { "error" };
@@ -390,10 +411,14 @@ pub struct RendererHost {
     epoch: u64,
     /// The next frame's damage is the whole viewport.
     full_damage: bool,
+    /// Root scroll offset of the last frame drawn (fixed and sticky boxes depend on it).
+    painted_scroll: i32,
     /// Lifecycle state the browser set (applied to each committed page).
     lifecycle: Lifecycle,
     /// A frame is owed (scroll moved, tiles missing for lack of free buffers).
     frame_owed: bool,
+    /// A placeholder document for the page while script holds its document (WP-W4).
+    spare_doc: Option<Document>,
     /// The last `Animating` value sent (css-animations design §4; ADR 0027).
     animating: bool,
     next_req: u32,
@@ -439,8 +464,10 @@ impl RendererHost {
             shown: BTreeMap::new(),
             epoch: 0,
             full_damage: true,
+            painted_scroll: 0,
             lifecycle: Lifecycle::Active,
             frame_owed: false,
+            spare_doc: None,
             animating: false,
             next_req: 1,
             requests: BTreeMap::new(),
@@ -508,6 +535,8 @@ impl RendererHost {
             }
             ToRenderer::Navigate { nav, meta, body } => {
                 let mut js = Scripting::new(nav, &meta);
+                js.js
+                    .set_viewport(self.viewport.width, self.viewport.height);
                 js.js.set_background(self.lifecycle != Lifecycle::Active);
                 self.loading = Some(Loading {
                     nav,
@@ -631,6 +660,12 @@ impl RendererHost {
                 let vp = Viewport::new(width, height);
                 if vp != self.viewport {
                     self.viewport = vp;
+                    if let Some(s) = self.js.as_mut() {
+                        s.js.set_viewport(vp.width, vp.height);
+                    }
+                    if let Some(l) = self.loading.as_mut() {
+                        l.js.js.set_viewport(vp.width, vp.height);
+                    }
                     if let Some(p) = self.page.as_mut() {
                         p.resize(vp);
                         p.set_root_scroll(p.root_scroll());
@@ -737,6 +772,11 @@ impl RendererHost {
         mem: &dyn HostMemory,
         mut out: Vec<FromRenderer>,
     ) -> Vec<FromRenderer> {
+        // The rendering update's script steps (resize/scroll events, media queries,
+        // observers, WP-W4) run with the layout script just changed.
+        if self.lifecycle != Lifecycle::Frozen {
+            self.on_page(&mut out, |s, d| s.js.update_rendering(d));
+        }
         // Scripts that script inserted, and what script asked of the page, settle before the
         // frame (bounded: each round may insert more).
         for _ in 0..MAX_SCRIPT_ROUNDS {
@@ -798,12 +838,11 @@ impl RendererHost {
         l.parser = Some(parser);
         for p in preloads {
             match p {
-                Preload::Script { src, module: false } => {
+                Preload::Script { src, .. } => {
                     if let Some(u) = resolve(url.as_ref(), &src) {
                         self.fetch_script(true, u, false, None, out);
                     }
                 }
-                Preload::Script { module: true, .. } => {}
                 Preload::Stylesheet { href } => self.request_sheet(href, out),
             }
         }
@@ -891,6 +930,7 @@ impl RendererHost {
         }
         s.fetches.push(ScriptFetch {
             url: url.as_str().to_owned(),
+            kind: FetchKind::Classic,
             text: None,
             done: false,
             claimed: claim,
@@ -918,11 +958,58 @@ impl RendererHost {
         Some(index)
     }
 
+    /// Fetch the modules the realms asked for (WP-W4); each is delivered to its realm as it
+    /// arrives ([`Scripting::run_dynamic`]), a refused one at once as a failure.
+    fn start_module_imports(&mut self, out: &mut Vec<FromRenderer>) -> bool {
+        let mut any = false;
+        for loading in [true, false] {
+            let urls = if loading {
+                self.loading
+                    .as_mut()
+                    .map(|l| l.js.js.take_module_requests())
+            } else {
+                self.js.as_mut().map(|s| s.js.take_module_requests())
+            }
+            .unwrap_or_default();
+            any |= !urls.is_empty();
+            for key in urls {
+                let index = Url::parse(&key)
+                    .ok()
+                    .and_then(|u| self.fetch_script(loading, u, false, None, out));
+                let s = if loading {
+                    self.loading.as_mut().map(|l| &mut l.js)
+                } else {
+                    self.js.as_mut()
+                };
+                let Some(s) = s else {
+                    break;
+                };
+                match index.and_then(|i| s.fetches.get_mut(i).map(|f| (i, f))) {
+                    Some((i, f)) => {
+                        f.kind = FetchKind::Import;
+                        // The realm knows the module by the URL it asked for.
+                        f.url = key;
+                        s.dynamic.push(i);
+                    }
+                    None if loading => {
+                        if let Some((s, d)) = self.loading.as_mut().and_then(loading_parts) {
+                            s.js.provide_module(d, &key, None);
+                        }
+                    }
+                    None => {
+                        self.on_page(out, |s, d| s.js.provide_module(d, &key, None));
+                    }
+                }
+            }
+        }
+        any
+    }
+
     /// Start the external scripts that script inserted (HTML "prepare the script element"
     /// for non-parser-inserted scripts): fetch each, or fire `error` at one without a usable
     /// `src`. They run as they arrive ([`Scripting::run_dynamic`]).
     fn start_inserted_scripts(&mut self, out: &mut Vec<FromRenderer>) -> bool {
-        let mut any = false;
+        let mut any = self.start_module_imports(out);
         for loading in [true, false] {
             let nodes = if loading {
                 self.loading
@@ -1071,17 +1158,36 @@ impl RendererHost {
                 }
             }
         }
-        match kind {
+        let module = match kind {
             // A data block.
             None => return,
-            Some(ScriptKind::Module) => {
-                l.js.js.log(
-                    ConsoleLevel::Warn,
-                    "module scripts are not supported yet; one was skipped",
-                );
+            Some(ScriptKind::Module) => true,
+            Some(ScriptKind::Classic) => false,
+        };
+        // A module script is deferred unless `async` (HTML §4.12.1.1); an inline one waits
+        // for its turn like an external one that already arrived.
+        if module && src.is_none() {
+            if l.js.fetches.len() >= MAX_SCRIPTS {
+                l.js.js
+                    .log(ConsoleLevel::Warn, "too many scripts: some were not loaded");
                 return;
             }
-            Some(ScriptKind::Classic) => {}
+            let n = l.js.fetches.len();
+            let doc_url = l.meta.url.as_str();
+            l.js.fetches.push(ScriptFetch {
+                url: format!("{doc_url}#module-{n}"),
+                kind: FetchKind::Module,
+                text: Some(inline),
+                done: true,
+                claimed: true,
+                element: Some(node),
+            });
+            if is_async {
+                l.js.asyncs.push(n);
+            } else {
+                l.js.deferred.push_back(n);
+            }
+            return;
         }
         let Some(src) = src else {
             if let Some((s, d)) = loading_parts(l) {
@@ -1102,9 +1208,16 @@ impl RendererHost {
         let Some(l) = self.loading.as_mut() else {
             return;
         };
+        if let Some(f) = l.js.fetches.get_mut(index) {
+            f.kind = if module {
+                FetchKind::Module
+            } else {
+                FetchKind::Classic
+            };
+        }
         if is_async {
             l.js.asyncs.push(index);
-        } else if defer {
+        } else if defer || module {
             l.js.deferred.push_back(index);
         } else {
             l.js.blocking = Some(index);
@@ -1161,24 +1274,45 @@ impl RendererHost {
     }
 
     /// Run `f` with the committed page's scripts and document; if the document changed,
-    /// restyle and lay it out again (and pick up new images and a new title).
+    /// restyle and lay it out again (and pick up new images and a new title). The page is
+    /// lent to the event loop meanwhile, so geometry and computed style can lay it out
+    /// (WP-W4).
     fn on_page(
         &mut self,
         out: &mut Vec<FromRenderer>,
         f: impl FnOnce(&mut Scripting, &mut Document),
     ) {
-        let (Some(s), Some(p)) = (self.js.as_mut(), self.page.as_mut()) else {
+        let (Some(s), Some(mut page)) = (self.js.as_mut(), self.page.take()) else {
             return;
         };
-        let version = p.doc.version();
-        f(s, &mut p.doc);
-        if p.doc.version() == version {
+        let placeholder = self.spare_doc.take().unwrap_or_default();
+        let mut doc = std::mem::replace(&mut page.doc, placeholder);
+        let version = doc.version();
+        s.js.lend_page(page, version);
+        f(s, &mut doc);
+        // The event loop never drops the page it holds.
+        let Some((mut page, fresh, scrolled)) = s.js.take_page() else {
             return;
+        };
+        self.spare_doc = Some(std::mem::replace(&mut page.doc, doc));
+        let changed = page.doc.version() != version;
+        if changed && fresh != Some(page.doc.version()) {
+            page.rescan_controls();
+            page.restyle();
         }
-        p.rescan_controls();
-        p.restyle();
-        let title = document_title(&p.doc);
-        let outputs = p.pending_resources();
+        let title = changed.then(|| document_title(&page.doc));
+        let outputs = if changed {
+            page.pending_resources()
+        } else {
+            Vec::new()
+        };
+        self.page = Some(page);
+        if scrolled {
+            self.frame_owed = true;
+        }
+        let Some(title) = title else {
+            return;
+        };
         if title != self.title {
             out.push(FromRenderer::TitleChanged(BoundedString::truncated(&title)));
             self.title = title;
@@ -1742,6 +1876,15 @@ impl RendererHost {
         }
         self.frame_owed = false;
         let scroll = page.root_scroll();
+        if scroll != self.painted_scroll {
+            self.painted_scroll = scroll;
+            // Tiles hold document rows; fixed and sticky boxes sit at rows that depend on
+            // the scroll offset, so every tile drawn at another offset is stale.
+            if page.has_viewport_anchored() {
+                self.epoch = self.epoch.wrapping_add(1);
+                self.full_damage = true;
+            }
+        }
         let (vw, vh) = (self.viewport.width, self.viewport.height);
         let side = TILE_SIDE as i32;
         let cols = vw.div_ceil(TILE_SIDE).clamp(1, MAX_SIDE / TILE_SIDE) as i32;
@@ -1771,7 +1914,12 @@ impl RendererHost {
                     let s = strip.get_or_insert_with(|| {
                         Canvas::new(cols as u32 * TILE_SIDE, TILE_SIDE).unwrap_or_default()
                     });
-                    page.paint(y, PxRect::new(0, 0, s.width, TILE_SIDE), s);
+                    // Document row `y` at strip row 0, with the real scroll offset so
+                    // fixed and sticky boxes land where the viewport shows them.
+                    let top = (i64::from(scroll) - i64::from(y))
+                        .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                        as i32;
+                    page.paint_strip(scroll, top, s);
                     strip_y = Some(y);
                 }
                 let Some(s) = strip.as_ref() else {
@@ -2020,6 +2168,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::page::PxRect;
 
     /// Tile regions `0..n` and one-shot byte regions from `1000`.
     #[derive(Default)]
@@ -2782,18 +2931,51 @@ mod tests {
         // `load` waits for the async script.
         assert_eq!(
             page_eval(&mut host, "log.join()"),
-            "inline1:loading,blocking,inline2:number,defer:true,dcl"
+            "inline1:loading,blocking,inline2:number,defer:true,module,dcl"
         );
         host.handle(script_data(reqs[1].0, "log.push('async')"), &mem);
         assert_eq!(
             page_eval(&mut host, "log.join()"),
-            "inline1:loading,blocking,inline2:number,defer:true,dcl,async,load:complete"
+            "inline1:loading,blocking,inline2:number,defer:true,module,dcl,async,load:complete"
         );
-        let console = host.event_loop().map(|l| l.console()).unwrap_or_default();
-        assert!(
-            console
-                .iter()
-                .any(|(l, m)| *l == ConsoleLevel::Warn && m.contains("module"))
+    }
+
+    #[test]
+    fn module_scripts_load_their_imports() {
+        let mem = Mem::default();
+        let mut host = RendererHost::new(BuildId::default());
+        start(&mut host, &mem, 16);
+        let html = "<!doctype html><title>t</title><div id=root></div>            <script type=module src=/assets/index.js></script>            <script type=module>import { n } from './assets/dep.js'; window.inline = n;</script>";
+        let out = navigate(&mut host, &mem, "https://a.test/app/", html);
+        let reqs = script_requests(&out);
+        assert_eq!(reqs.len(), 1, "{reqs:?}");
+        assert_eq!(reqs[0].1, "https://a.test/assets/index.js");
+        let out = host.handle(
+            script_data(
+                reqs[0].0,
+                "import { n } from './dep.js';                  document.getElementById('root').textContent = 'n=' + n + ' ' + import.meta.url;",
+            ),
+            &mem,
+        );
+        // Each module resolves `dep.js` against its own URL: `/assets/dep.js` for the external
+        // one, `/app/assets/dep.js` for the inline one (under the document `/app/`).
+        let reqs = script_requests(&out);
+        let urls: Vec<&str> = reqs.iter().map(|(_, u)| u.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://a.test/assets/dep.js",
+                "https://a.test/app/assets/dep.js"
+            ]
+        );
+        host.handle(script_data(reqs[0].0, "export const n = 7;"), &mem);
+        host.handle(script_data(reqs[1].0, "export const n = 8;"), &mem);
+        assert_eq!(
+            page_eval(
+                &mut host,
+                "document.getElementById('root').textContent + ',' + inline"
+            ),
+            "n=7 https://a.test/assets/index.js,8"
         );
     }
 

@@ -34,6 +34,9 @@ enum Feature {
     Portrait(bool),
     /// `prefers-reduced-motion: reduce` (`true`, also the boolean form) or `no-preference`.
     ReducedMotion(bool),
+    /// A feature whose value is fixed for this browser (`prefers-color-scheme`, `hover`,
+    /// `pointer`, …).
+    Const(bool),
     /// Always false (unknown feature or value).
     False,
 }
@@ -98,6 +101,7 @@ impl MediaQuery {
             }
             Feature::Portrait(p) => (height >= width) == p,
             Feature::ReducedMotion(r) => r == reduced_motion,
+            Feature::Const(b) => b,
             Feature::False => false,
         });
         (type_ok && feats) != self.negated
@@ -196,6 +200,9 @@ fn feature(items: &[Item], s: usize, e: usize) -> Feature {
                 _ => Feature::False,
             };
         }
+        if let Some(f) = ident(toks[2]).and_then(|v| fixed_feature(name, Some(v))) {
+            return f;
+        }
         let (Some((d, c)), Some(v)) = (dim_of(name), length_px(&items[toks[2]])) else {
             return Feature::False;
         };
@@ -206,6 +213,11 @@ fn feature(items: &[Item], s: usize, e: usize) -> Feature {
         && ident(first).is_some_and(|n| n.eq_ignore_ascii_case("prefers-reduced-motion"))
     {
         return Feature::ReducedMotion(true);
+    }
+    if toks.len() == 1
+        && let Some(f) = ident(first).and_then(|n| fixed_feature(n, None))
+    {
+        return f;
     }
     // Range syntax: `width >= 600px` or `600px < width`.
     if let Some(name) = ident(first) {
@@ -227,6 +239,58 @@ fn feature(items: &[Item], s: usize, e: usize) -> Feature {
         }
     }
     Feature::False
+}
+
+/// Features whose value is fixed for a desktop browser with a mouse and a light theme:
+/// `prefers-color-scheme: light`, `hover: hover`, `pointer: fine`, `any-*`, `color`,
+/// `scripting: enabled`, `display-mode: browser`, and the "no preference" values of the
+/// other user preferences. `value` is `None` in the boolean form `(feature)`.
+fn fixed_feature(name: &str, value: Option<&str>) -> Option<Feature> {
+    let mut nb = [0u8; 32];
+    let mut vb = [0u8; 32];
+    let name = lower_into(name, &mut nb)?;
+    let value = match value {
+        Some(v) => Some(lower_into(v, &mut vb)?),
+        None => None,
+    };
+    let yes: &[&str] = match name {
+        "prefers-color-scheme" => &["light"],
+        "hover" | "any-hover" => &["hover"],
+        "pointer" | "any-pointer" => &["fine"],
+        "scripting" => &["enabled"],
+        "display-mode" => &["browser"],
+        "prefers-contrast" | "prefers-reduced-transparency" | "prefers-reduced-data" => {
+            &["no-preference"]
+        }
+        "forced-colors" | "inverted-colors" => &["none"],
+        "update" => &["fast"],
+        "color" | "color-index" | "monochrome" | "grid" => {
+            // `(color)` is true; `(monochrome)` and `(grid)` are false.
+            return match value {
+                None => Some(Feature::Const(matches!(name, "color"))),
+                Some(_) => Some(Feature::False),
+            };
+        }
+        _ => return None,
+    };
+    Some(Feature::Const(match value {
+        // Boolean context: true unless the feature's value is its "none" value.
+        None => {
+            !matches!(name, "prefers-contrast" | "prefers-reduced-transparency")
+                && !matches!(
+                    name,
+                    "prefers-reduced-data" | "forced-colors" | "inverted-colors"
+                )
+        }
+        Some(v) => yes.contains(&v),
+    }))
+}
+
+/// Whether the media query list `text` (as given to `window.matchMedia`) matches a viewport
+/// of `width` × `height` CSS px; `reduced_motion` is the user's `prefers-reduced-motion`.
+pub fn media_matches(text: &str, width: f64, height: f64, reduced_motion: bool) -> bool {
+    let (items, _) = syntax::tokenize_items(text, 10_000, 100);
+    parse_media_list(&items, 0, items.len()).matches_with(width, height, reduced_motion)
 }
 
 /// `true` if the item is a whitespace-free `and` ident.
@@ -356,6 +420,13 @@ mod tests {
         assert!(eval("(width >= 600px)", 600.0));
         assert!(eval("(400px < width)", 600.0));
         assert!(!eval("(color-gamut: p3)", 600.0));
+        assert!(eval("(prefers-color-scheme: light)", 600.0));
+        assert!(!eval("(prefers-color-scheme: dark)", 600.0));
+        assert!(eval("(hover: hover) and (pointer: fine)", 600.0));
+        assert!(!eval("(hover: none)", 600.0));
+        assert!(eval("(hover)", 600.0));
+        assert!(!eval("(forced-colors)", 600.0));
+        assert!(media_matches("(min-width: 500px)", 600.0, 400.0, false));
         assert!(!eval("screen and", 600.0));
         assert!(eval("only screen and (orientation: landscape)", 1200.0));
     }

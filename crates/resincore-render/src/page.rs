@@ -550,6 +550,31 @@ impl Page {
         self.paint_region(scroll_y, viewport, viewport, canvas);
     }
 
+    /// Paint a whole strip `canvas` of the page scrolled to `scroll_y` px, with document row
+    /// `scroll_y` at canvas row `top` (negative or past the strip when the viewport starts
+    /// elsewhere): fixed boxes land where the viewport shows them, whichever rows the strip
+    /// holds.
+    pub fn paint_strip(&mut self, scroll_y: i32, top: i32, canvas: &mut Canvas) {
+        let area = PxRect::new(0, 0, canvas.width, canvas.height);
+        self.sync_replaced();
+        self.prepare_interaction();
+        canvas.fill_rect_px(
+            0,
+            0,
+            area.width.min(i32::MAX as u32) as i32,
+            area.height.min(i32::MAX as u32) as i32,
+            self.canvas_background(),
+        );
+        let list = self.display_list(scroll_y, top);
+        self.raster.raster_with_images(
+            &list,
+            &FontGlyphs(&self.fonts),
+            &self.images,
+            canvas,
+            area.to_units(),
+        );
+    }
+
     /// Like [`Page::paint`], but only repaint `dirty` (canvas pixels) inside `viewport`
     /// (used after `Canvas::scroll_rows` to fill the rows that scrolled in).
     pub fn paint_region(

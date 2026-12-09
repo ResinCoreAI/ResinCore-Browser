@@ -28,6 +28,7 @@
 mod anim;
 pub mod event_loop;
 mod fonts;
+mod geometry;
 pub mod host;
 pub mod images;
 pub mod interact;

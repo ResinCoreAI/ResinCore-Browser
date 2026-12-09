@@ -12,11 +12,11 @@ use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
 
 use resincore_dom::{Document, NodeId};
-use resincore_script::vm::{HostGroup, HostId, HostState, ObjRef, RootId};
+use resincore_script::vm::{HostGroup, HostId, HostState, ModuleSource, ObjRef, RootId};
 
 use crate::ReadyState;
 use crate::generated::InterfaceId;
-use crate::hooks::HostHooks;
+use crate::hooks::{HostHooks, ModuleLoadError, ModuleRequest};
 
 /// The [`HostId`] of a node: generation in the high half, index in the low half (never 0,
 /// since generations start at 1).
@@ -139,6 +139,10 @@ pub struct WebState {
     pub(crate) visible: bool,
     /// The WP-W3 library's state (bodies, storage, random generator).
     pub(crate) w3: crate::w3::W3State,
+    /// The WP-W4 library's state (posted tasks, mutation journal).
+    pub(crate) w4: crate::w4::W4State,
+    /// Id of the last module load the hooks were asked for.
+    pub(crate) next_module: u64,
 }
 
 /// Index into [`WebState::singletons`].
@@ -165,6 +169,7 @@ impl WebState {
             window_listeners: None,
             started_scripts: HashSet::new(),
             inserted_scripts: Vec::new(),
+            next_module: 0,
             current_script: None,
             focus: None,
             focus_request: None,
@@ -173,6 +178,7 @@ impl WebState {
             activations: Vec::new(),
             visible: true,
             w3: crate::w3::W3State::default(),
+            w4: crate::w4::W4State::default(),
         }
     }
 
@@ -215,6 +221,54 @@ impl HostState for WebState {
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+
+    /// HTML "resolve a module specifier" without import maps: a URL, or a path (`/`, `./`,
+    /// `../`) against the importing module (or the document for a classic script).
+    fn resolve_module(
+        &mut self,
+        specifier: &str,
+        referrer: Option<&str>,
+    ) -> Result<String, String> {
+        let base = referrer.unwrap_or(&self.info.url);
+        let relative = specifier.starts_with('/')
+            || specifier.starts_with("./")
+            || specifier.starts_with("../");
+        let url = if relative {
+            resincore_url::Url::parse(base)
+                .ok()
+                .and_then(|b| b.join(specifier).ok())
+        } else {
+            resincore_url::Url::parse(specifier).ok()
+        };
+        match url {
+            Some(u) => Ok(u.as_str().to_owned()),
+            None => Err(format!(
+                "Failed to resolve module specifier \"{specifier}\". Relative references must                  start with either \"/\", \"./\", or \"../\"."
+            )),
+        }
+    }
+
+    fn load_module(&mut self, key: &str) -> ModuleSource {
+        self.next_module = self.next_module.wrapping_add(1);
+        let request = ModuleRequest {
+            id: self.next_module,
+            specifier: key.to_owned(),
+            referrer: self.info.url.clone(),
+        };
+        match self.hooks.load_module(&request) {
+            Ok(()) => ModuleSource::Pending,
+            Err(ModuleLoadError::Unsupported) => {
+                ModuleSource::Failed(format!("module {key} cannot be loaded here"))
+            }
+            Err(ModuleLoadError::BadSpecifier) => {
+                ModuleSource::Failed(format!("module {key} has no usable URL"))
+            }
+        }
+    }
+
+    fn import_meta(&mut self, key: &str) -> Vec<(String, String)> {
+        vec![("url".to_owned(), key.to_owned())]
     }
 }
 
