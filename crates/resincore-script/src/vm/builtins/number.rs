@@ -33,7 +33,7 @@ pub(crate) fn init(rt: &mut Runtime) {
     rt.define_method(c, "parseInt", 2, global_parse_int);
     rt.define_method(np, "toExponential", 1, to_exponential_m);
     rt.define_method(np, "toFixed", 1, to_fixed_m);
-    rt.define_method(np, "toLocaleString", 0, to_string_m);
+    rt.define_method(np, "toLocaleString", 0, to_locale_string_m);
     rt.define_method(np, "toPrecision", 1, to_precision_m);
     rt.define_method(np, "toString", 1, to_string_m);
     rt.define_method(np, "valueOf", 0, value_of);
@@ -184,6 +184,11 @@ fn to_string_m(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
         number_to_radix_string(x, radix as u32)
     };
     Ok(rt.new_str(&s))
+}
+
+fn to_locale_string_m(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    let x = this_number(rt, ci.this)?;
+    super::intl::number_to_locale_string(rt, ci, x)
 }
 
 fn to_fixed_m(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {

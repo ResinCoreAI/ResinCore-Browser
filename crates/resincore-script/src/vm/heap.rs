@@ -724,6 +724,8 @@ pub(crate) enum ObjClass {
     },
     /// A module namespace exotic object.
     ModuleNamespace(u32),
+    /// An `Intl.DateTimeFormat` or `Intl.NumberFormat`.
+    Intl(Box<super::builtins::intl::IntlObj>),
 }
 
 /// An object.

@@ -8,6 +8,8 @@ use crate::vm::ops::Hint;
 use crate::vm::runtime::{JsResult, Runtime};
 use crate::vm::value::Value;
 
+use super::intl;
+
 /// The clock and time zone `Date` uses.
 pub trait DateHost {
     /// Milliseconds since the epoch (the embedder may coarsen it).
@@ -15,6 +17,10 @@ pub trait DateHost {
     /// Offset of local time from UTC at UTC time `t_ms`, in milliseconds (`LocalTZA`).
     fn local_offset_ms(&self, _t_ms: f64) -> f64 {
         0.0
+    }
+    /// The IANA name of the local time zone (`Intl.DateTimeFormat` `timeZone`).
+    fn time_zone_name(&self) -> String {
+        "UTC".into()
     }
 }
 
@@ -136,7 +142,7 @@ fn make_date(day: f64, time: f64) -> f64 {
     if tv.is_finite() { tv } else { f64::NAN }
 }
 
-fn time_clip(t: f64) -> f64 {
+pub(crate) fn time_clip(t: f64) -> f64 {
     if !t.is_finite() || t.abs() > 8.64e15 {
         return f64::NAN;
     }
@@ -156,8 +162,37 @@ fn make_full_year(y: f64) -> f64 {
     }
 }
 
+/// The calendar fields of a (local or UTC) time value.
+pub(crate) struct Comp {
+    pub(crate) year: i64,
+    /// 0-11.
+    pub(crate) month: i64,
+    pub(crate) day: i64,
+    /// 0 = Sunday.
+    pub(crate) weekday: i64,
+    pub(crate) hour: i64,
+    pub(crate) minute: i64,
+    pub(crate) second: i64,
+    pub(crate) ms: i64,
+}
+
+/// The fields of finite time value `t`.
+pub(crate) fn calendar_fields(t: f64) -> Comp {
+    let (m, d) = month_and_date(t);
+    Comp {
+        year: year_from_time(t) as i64,
+        month: m as i64,
+        day: d as i64,
+        weekday: week_day(t) as i64,
+        hour: hour(t) as i64,
+        minute: minute(t) as i64,
+        second: second(t) as i64,
+        ms: ms(t) as i64,
+    }
+}
+
 impl Runtime {
-    fn local_offset(&self, t: f64) -> f64 {
+    pub(crate) fn local_offset(&self, t: f64) -> f64 {
         if t.is_finite() {
             self.date_host.local_offset_ms(t)
         } else {
@@ -227,9 +262,9 @@ pub(crate) fn init(rt: &mut Runtime) {
         ("toDateString", 0, to_date_string),
         ("toISOString", 0, to_iso_string),
         ("toJSON", 1, to_json),
-        ("toLocaleDateString", 0, to_date_string),
-        ("toLocaleString", 0, to_string),
-        ("toLocaleTimeString", 0, to_time_string),
+        ("toLocaleDateString", 0, to_locale_date_string),
+        ("toLocaleString", 0, to_locale_string),
+        ("toLocaleTimeString", 0, to_locale_time_string),
         ("toString", 0, to_string),
         ("toTimeString", 0, to_time_string),
         ("toUTCString", 0, to_utc_string),
@@ -632,6 +667,21 @@ fn to_time_string(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
             tz_part(rt.local_offset(tv))
         )
     })
+}
+
+fn to_locale_string(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    let tv = this_tv(rt, ci)?;
+    intl::date_to_locale_string(rt, ci, tv, intl::Required::Any, intl::Defaults::All)
+}
+
+fn to_locale_date_string(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    let tv = this_tv(rt, ci)?;
+    intl::date_to_locale_string(rt, ci, tv, intl::Required::Date, intl::Defaults::Date)
+}
+
+fn to_locale_time_string(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
+    let tv = this_tv(rt, ci)?;
+    intl::date_to_locale_string(rt, ci, tv, intl::Required::Time, intl::Defaults::Time)
 }
 
 fn to_utc_string(rt: &mut Runtime, ci: &CallInfo) -> JsResult<Value> {
