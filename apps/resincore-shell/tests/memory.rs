@@ -491,5 +491,9 @@ fn memory_of_js_light_10() {
         log("mem.jslight10 target not asserted on macOS (debug phys_footprint; see design §24 LC)");
         return;
     }
-    assert!(tab_mean < 60 * MB, "mem.jslight10_tab_mean {}", mb(tab_mean));
+    assert!(
+        tab_mean < 60 * MB,
+        "mem.jslight10_tab_mean {}",
+        mb(tab_mean)
+    );
 }

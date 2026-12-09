@@ -2,8 +2,8 @@
 //!
 //! - `js.realm_bytes` (det): heap bytes of a runtime with an empty realm (gate ≤ 1.5 MiB from
 //!   WP-VM2).
-//! - `js.parse_compile_1mb_ms` (wall): parse and compile about 1 MiB of a real bundle (the Vite
-//!   + React 19 build of `resincore-browser/tests/data/vite-react`, copies wrapped in functions
+//! - `js.parse_compile_1mb_ms` (wall): parse and compile about 1 MiB of a real bundle (the
+//!   Vite and React 19 build of `resincore-browser/tests/data/vite-react`, copies wrapped in functions
 //!   that never run), in a fresh runtime per run.
 //! - `js.gc_pause_ms_p99` (wall): the longest of [`GC_SAMPLES`] full collections of a heap of
 //!   about 32 MiB (the longest of 20 is at least the 95th percentile; reported as the p99
@@ -96,6 +96,21 @@ pub fn run(ctx: &mut Ctx<'_>) -> Result<(), String> {
         src.len() as f64,
         true,
     );
+
+    if cfg!(debug_assertions) {
+        // Minutes in a debug build, and its figures say nothing about R1.
+        for key in ["js.gc_pause_ms_p99", "js.gc_heap_bytes"]
+            .into_iter()
+            .map(str::to_owned)
+            .chain(BENCHES.iter().map(|n| format!("js.bench.{n}_ms")))
+        {
+            ctx.unavailable(
+                &key,
+                "debug build: measured by the release `resincore-bench js`",
+            );
+        }
+        return Ok(());
+    }
 
     // Full collections of a heap of about 32 MiB of live objects, strings and arrays.
     let mut rt = Runtime::new(limits());

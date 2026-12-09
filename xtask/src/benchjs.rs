@@ -157,9 +157,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     }
     println!();
     if n == 0 {
-        println!(
-            "js.interp_ratio               not measured (give --qjs <path> or RESINCORE_QJS)"
-        );
+        println!("js.interp_ratio               not measured (give --qjs <path> or RESINCORE_QJS)");
         return Ok(());
     }
     let ratio = (log_sum / f64::from(n)).exp();
