@@ -403,6 +403,47 @@ fn var_inside_shorthand_reparses_after_substitution() {
     assert_eq!(&a.font_family[..], &[FontFamily::Serif]);
 }
 
+/// Within one block, a later longhand overrides the matching part of an earlier shorthand
+/// that holds `var()` (a pending-substitution value), and the other way round
+/// (css-variables-1 §3.1; css-cascade-4 §6.4).
+#[test]
+fn var_shorthand_and_longhand_order() {
+    let html = r#"<!DOCTYPE html><p id=a>x</p><p id=b>x</p><p id=c>x</p><p id=d>x</p>
+        <p id=e class=e>x</p><p id=f class=f>x</p><p id=g>x</p>"#;
+    let css = ":root { --line: rgb(9,9,9); --copper: rgb(1,2,3); --radius: 4px; --m: 2px;
+                       --bg: rgb(5,5,5) }
+        #a { border: 1px solid var(--line); border-left: 3px solid var(--copper);
+             border-radius: var(--radius) }
+        #b { margin: var(--m); margin-left: 4px }
+        #c { background: var(--bg); background-color: rgb(1,2,3) }
+        #d { margin-left: var(--m); margin: 6px }
+        .e { border-left: 3px solid var(--copper) }
+        #e { border: 1px solid var(--line) }
+        #f { border-left: 3px solid var(--copper) }
+        .f { border: 1px solid var(--line) }
+        #g { border: 1px solid rgb(9,9,9); border-left: 3px solid var(--copper) }";
+    let (d, s) = style(html, css);
+    let line = Rgba::new(9, 9, 9, 255);
+    for id in ["a", "f", "g"] {
+        let x = get(&d, &s, id);
+        assert_eq!(x.border_width.left, 3 * PX, "#{id}");
+        assert_eq!(x.border_color.left, MARK, "#{id}");
+        assert_eq!(x.border_width.top, PX, "#{id}");
+        assert_eq!(x.border_color.top, line, "#{id}");
+    }
+    assert_eq!(get(&d, &s, "a").border_radius[0][0], Length::Px(4 * PX));
+    let b = get(&d, &s, "b");
+    assert_eq!(b.margin.left, Length::Px(4 * PX));
+    assert_eq!(b.margin.top, Length::Px(2 * PX));
+    assert_eq!(get(&d, &s, "c").background_color, MARK);
+    let dd = get(&d, &s, "d");
+    assert_eq!(dd.margin.left, Length::Px(6 * PX));
+    // Higher specificity wins whatever the order.
+    let e = get(&d, &s, "e");
+    assert_eq!(e.border_width.left, PX);
+    assert_eq!(e.border_color.left, line);
+}
+
 #[test]
 fn var_limits() {
     // Exponential expansion is capped by max_var_result_bytes; never hangs or panics.

@@ -134,7 +134,7 @@ pub enum Item {
         /// The gradient, its geometry relative to `rect`'s origin.
         gradient: Box<GradientPaint>,
     },
-    /// A solid border with rounded corners, in one colour (the first visible side's).
+    /// A solid border with rounded corners, each side in its own colour.
     RoundedBorder {
         /// Border box.
         rect: Rect,

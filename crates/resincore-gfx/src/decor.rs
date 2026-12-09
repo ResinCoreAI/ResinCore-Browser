@@ -50,14 +50,23 @@ pub(crate) fn fit_radii(rect: &Rect, radii: &[i32; 8]) -> [i64; 8] {
 /// Appends the outline of `rect` with corner radii `r` (from [`fit_radii`]) to `out` as one
 /// closed contour, clockwise on screen, or counterclockwise with `reverse`.
 pub(crate) fn rounded_contour(rect: &Rect, r: &[i64; 8], reverse: bool, out: &mut Lines) {
-    // 1/64 px to the coverage unit (1/256 px).
-    let s = |v: i64| v * 4;
+    let corners = corner_points(rect, r);
+    let mut pts: Vec<(i64, i64)> = corners.into_iter().flatten().collect();
+    if reverse {
+        pts.reverse();
+    }
+    polygon(pts, out);
+}
+
+/// The corners of `rect` with radii `r` (from [`fit_radii`]), clockwise on screen from the
+/// top right: each one point (a square corner) or `ARC_STEPS + 1` points along its arc, from
+/// the side before it to the side after it (top right: from the top side to the right one).
+fn corner_points(rect: &Rect, r: &[i64; 8]) -> [Vec<(i64, i64)>; 4] {
     let (x0, y0) = (i64::from(rect.x), i64::from(rect.y));
     let (x1, y1) = (
         x0 + i64::from(rect.width.max(0)),
         y0 + i64::from(rect.height.max(0)),
     );
-    let mut pts: Vec<(i64, i64)> = Vec::with_capacity(4 * (ARC_STEPS + 1));
     // Corners: (center, radii, start quadrant); angles grow clockwise on screen (y down).
     let corners = [
         (x1 - r[2], y0 + r[3], r[2], r[3], 3usize),
@@ -65,26 +74,30 @@ pub(crate) fn rounded_contour(rect: &Rect, r: &[i64; 8], reverse: bool, out: &mu
         (x0 + r[6], y1 - r[7], r[6], r[7], 1),
         (x0 + r[0], y0 + r[1], r[0], r[1], 2),
     ];
-    for (cx, cy, rx, ry, q) in corners {
+    corners.map(|(cx, cy, rx, ry, q)| {
         if rx == 0 || ry == 0 {
-            pts.push((cx, cy));
-            continue;
+            return vec![(cx, cy)];
         }
-        for k in 0..=ARC_STEPS {
-            // Angle q * 90° + k * 90° / 16: (cos, sin) from the table.
-            let (c, sn) = (COS[k], COS[ARC_STEPS - k]);
-            let (c, sn) = match q {
-                0 => (c, sn),
-                1 => (-sn, c),
-                2 => (-c, -sn),
-                _ => (sn, -c),
-            };
-            pts.push((cx + rx * c / 65536, cy + ry * sn / 65536));
-        }
-    }
-    if reverse {
-        pts.reverse();
-    }
+        (0..=ARC_STEPS)
+            .map(|k| {
+                // Angle q * 90° + k * 90° / 16: (cos, sin) from the table.
+                let (c, sn) = (COS[k], COS[ARC_STEPS - k]);
+                let (c, sn) = match q {
+                    0 => (c, sn),
+                    1 => (-sn, c),
+                    2 => (-c, -sn),
+                    _ => (sn, -c),
+                };
+                (cx + rx * c / 65536, cy + ry * sn / 65536)
+            })
+            .collect()
+    })
+}
+
+/// Appends the closed polygon `pts` (1/64 px) to `out`.
+fn polygon(pts: impl IntoIterator<Item = (i64, i64)>, out: &mut Lines) {
+    // 1/64 px to the coverage unit (1/256 px).
+    let s = |v: i64| v * 4;
     let mut first = true;
     for (x, y) in pts {
         if first {
@@ -94,7 +107,9 @@ pub(crate) fn rounded_contour(rect: &Rect, r: &[i64; 8], reverse: bool, out: &mu
             out.line_to(s(x), s(y));
         }
     }
-    out.close();
+    if !first {
+        out.close();
+    }
 }
 
 /// Fills `rect` rounded by `radii` with `color`.
@@ -116,7 +131,9 @@ pub(crate) fn fill_rounded(
 }
 
 /// A ring: `rect` rounded by `radii` minus its inside shrunk by `widths` (top, right, bottom,
-/// left), in one color (the first side with a visible color).
+/// left), each side in its own color. Sides meet along the line from the outer corner to the
+/// inner one (CSS Backgrounds 3 §4.4): on a rounded corner, at the arc angle whose tangent is
+/// the ratio of the two widths.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn rounded_border(
     target: &mut Canvas,
@@ -128,12 +145,8 @@ pub(crate) fn rounded_border(
     lines: &mut Lines,
     scratch: &mut Scratch,
 ) {
-    let Some(color) = colors
-        .iter()
-        .zip(widths)
-        .find(|(c, w)| c.a != 0 && **w > 0)
-        .map(|(c, _)| *c)
-    else {
+    let visible = |i: usize| colors[i].a != 0 && widths[i] > 0;
+    let Some(first) = (0..4).find(|&i| visible(i)) else {
         return;
     };
     if rect.is_empty() {
@@ -141,11 +154,12 @@ pub(crate) fn rounded_border(
     }
     let outer = fit_radii(rect, radii);
     let w: [i64; 4] = widths.map(|v| i64::from(v.max(0)));
+    let (rw, rh) = (i64::from(rect.width), i64::from(rect.height));
     let inner = Rect {
-        x: rect.x.saturating_add(w[3] as i32),
-        y: rect.y.saturating_add(w[0] as i32),
-        width: (i64::from(rect.width) - w[1] - w[3]).max(0) as i32,
-        height: (i64::from(rect.height) - w[0] - w[2]).max(0) as i32,
+        x: rect.x.saturating_add(w[3].min(rw) as i32),
+        y: rect.y.saturating_add(w[0].min(rh) as i32),
+        width: (rw - w[1] - w[3]).max(0) as i32,
+        height: (rh - w[0] - w[2]).max(0) as i32,
     };
     let ir = [
         (outer[0] - w[3]).max(0),
@@ -157,12 +171,50 @@ pub(crate) fn rounded_border(
         (outer[6] - w[3]).max(0),
         (outer[7] - w[2]).max(0),
     ];
-    lines.clear();
-    rounded_contour(rect, &outer, false, lines);
-    if !inner.is_empty() {
-        rounded_contour(&inner, &ir, true, lines);
+    if (0..4).all(|i| !visible(i) || colors[i] == colors[first]) {
+        // One color: the whole ring at once.
+        lines.clear();
+        rounded_contour(rect, &outer, false, lines);
+        if !inner.is_empty() {
+            rounded_contour(&inner, &ir, true, lines);
+        }
+        let color = premultiply(colors[first]);
+        crate::raster::fill_lines(target, &lines.lines, color, clip, scratch);
+        return;
     }
-    crate::raster::fill_lines(target, &lines.lines, premultiply(color), clip, scratch);
+    let ir = if inner.is_empty() { [0; 8] } else { ir };
+    let oc = corner_points(rect, &outer);
+    let ic = corner_points(&inner, &ir);
+    // Corner `i` lies between side `i` (before it, clockwise) and side `i + 1` (after it).
+    // Its split is the first arc step `k` (angle φ = k · 90° / 16 from the side before) where
+    // w_after · sin φ ≥ w_before · cos φ.
+    let split: [usize; 4] = std::array::from_fn(|i| {
+        let (before, after) = (w[i], w[(i + 1) % 4]);
+        (0..=ARC_STEPS)
+            .find(|&k| after * COS[ARC_STEPS - k] >= before * COS[k])
+            .unwrap_or(ARC_STEPS)
+    });
+    let at = |pts: &Vec<(i64, i64)>, k: usize| k.min(pts.len() - 1);
+    for a in 0..4 {
+        let b = (a + 1) % 4;
+        // The side between corners `a` and `b`.
+        let side = b;
+        if !visible(side) {
+            continue;
+        }
+        let (ka_o, kb_o) = (at(&oc[a], split[a]), at(&oc[b], split[b]));
+        let (ka_i, kb_i) = (at(&ic[a], split[a]), at(&ic[b], split[b]));
+        let pts = oc[a][ka_o..]
+            .iter()
+            .chain(&oc[b][..=kb_o])
+            .chain(ic[b][..=kb_i].iter().rev())
+            .chain(ic[a][ka_i..].iter().rev())
+            .copied();
+        lines.clear();
+        polygon(pts, lines);
+        let color = premultiply(colors[side]);
+        crate::raster::fill_lines(target, &lines.lines, color, clip, scratch);
+    }
 }
 
 /// Premultiplied color table of a gradient over `[first, last]` stop positions.
@@ -564,6 +616,78 @@ mod tests {
         let (_, r9, _, b9) = crate::canvas::unpack(c.pixel(9, 0).unwrap());
         assert!(r0 > 230 && b0 < 25, "{r0} {b0}");
         assert!(b9 > 230 && r9 < 25, "{r9} {b9}");
+    }
+
+    /// Each side of a rounded border keeps its own color and width (`border: 1px solid gray;
+    /// border-left: 3px solid red; border-radius: 6px`).
+    #[test]
+    fn rounded_border_colors_each_side() {
+        let mut c = Canvas::new(40, 30).unwrap();
+        let clip = IRect {
+            x0: 0,
+            y0: 0,
+            x1: 40,
+            y1: 30,
+        };
+        let gray = Rgba::new(128, 128, 128, 255);
+        let red = Rgba::new(255, 0, 0, 255);
+        let blue = Rgba::new(0, 0, 255, 255);
+        rounded_border(
+            &mut c,
+            &Rect::new(0, 0, 40 * 64, 30 * 64),
+            &[6 * 64; 8],
+            &[64, 64, 2 * 64, 3 * 64],
+            &[gray, gray, blue, red],
+            clip,
+            &mut Lines::default(),
+            &mut Scratch::default(),
+        );
+        let px = |x, y| crate::canvas::unpack(c.pixel(x, y).unwrap());
+        // The left side: 3 px of red, then the inside.
+        for x in 0..3 {
+            assert_eq!(px(x, 15), (255, 255, 0, 0), "left x={x}");
+        }
+        assert_eq!(px(3, 15).0, 0, "inside");
+        // Top and right: 1 px of gray.
+        assert_eq!(px(20, 0), (255, 128, 128, 128));
+        assert_eq!(px(20, 1).0, 0);
+        assert_eq!(px(39, 15), (255, 128, 128, 128));
+        assert_eq!(px(38, 15).0, 0);
+        // Bottom: 2 px of blue.
+        assert_eq!(px(20, 29), (255, 0, 0, 255));
+        assert_eq!(px(20, 28), (255, 0, 0, 255));
+        assert_eq!(px(20, 27).0, 0);
+        // The rounded corners stay clear outside the curve.
+        assert_eq!(px(0, 0).0, 0);
+        assert_eq!(px(39, 29).0, 0);
+    }
+
+    /// A single-color rounded border still fills as one ring.
+    #[test]
+    fn rounded_border_one_color() {
+        let mut c = Canvas::new(20, 20).unwrap();
+        let clip = IRect {
+            x0: 0,
+            y0: 0,
+            x1: 20,
+            y1: 20,
+        };
+        let red = Rgba::new(255, 0, 0, 255);
+        rounded_border(
+            &mut c,
+            &Rect::new(0, 0, 20 * 64, 20 * 64),
+            &[4 * 64; 8],
+            &[2 * 64; 4],
+            &[red; 4],
+            clip,
+            &mut Lines::default(),
+            &mut Scratch::default(),
+        );
+        for (x, y) in [(10, 0), (19, 10), (10, 19), (0, 10), (1, 10)] {
+            let (a, r, ..) = crate::canvas::unpack(c.pixel(x, y).unwrap());
+            assert_eq!((a, r), (255, 255), "({x}, {y})");
+        }
+        assert_eq!(c.pixel(10, 10), Some(0));
     }
 
     #[test]
