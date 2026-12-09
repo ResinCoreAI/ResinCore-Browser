@@ -523,6 +523,22 @@ pub(crate) fn parse_longhand(
             return crate::svgpaint::apply(&mut probe, p, items, s, e, &grid_len_check)
                 .then(|| Value::Tokens(data.push_items(items, s, e)));
         }
+        P::Content => {
+            return crate::content::parse_content(items, s, e)
+                .is_some()
+                .then(|| Value::Tokens(data.push_items(items, s, e)));
+        }
+        P::CounterReset | P::CounterSet | P::CounterIncrement => {
+            use crate::content::CounterProp;
+            let prop = match p {
+                P::CounterReset => CounterProp::Reset,
+                P::CounterSet => CounterProp::Set,
+                _ => CounterProp::Increment,
+            };
+            return crate::content::parse_counter_list(items, s, e, prop)
+                .is_some()
+                .then(|| Value::Tokens(data.push_items(items, s, e)));
+        }
         p if crate::anim::is_motion_prop(p) => {
             return crate::anim::valid_longhand(p, items, s, e)
                 .then(|| Value::Tokens(data.push_items(items, s, e)));
@@ -775,7 +791,11 @@ fn longhand_component(
         | P::StrokeOpacity
         | P::StrokeLinecap
         | P::StrokeLinejoin
-        | P::StrokeMiterlimit => None,
+        | P::StrokeMiterlimit
+        | P::Content
+        | P::CounterReset
+        | P::CounterSet
+        | P::CounterIncrement => None,
     }
 }
 

@@ -79,6 +79,10 @@ pub(crate) struct LBox {
     pub placement: Placement,
     /// Containing block box for an absolutely positioned box.
     pub cb: u32,
+    /// For an absolutely positioned box whose containing block is a positioned inline box
+    /// (CSS 2.1 §10.1 item 4): that inline box, laid out inside block [`LBox::cb`];
+    /// [`NONE`] otherwise.
+    pub cb_inline: u32,
     /// List item ordinal, when this box is a list item with a marker.
     pub list_value: Option<i32>,
     /// Marker index into [`State::markers`], or [`NONE`].
@@ -293,10 +297,15 @@ struct Entry {
     deco: TextDeco,
     /// Containing block for absolutely positioned descendants.
     cb: u32,
+    /// The positioned inline box that is the containing block (inside block `cb`), or
+    /// [`NONE`].
+    cb_inline: u32,
     /// Index of the nearest container entry (itself for a container).
     container: usize,
     /// Number of boxes from the viewport to this entry.
     depth: u32,
+    /// The element's `::after` box is generated when the entry closes.
+    pseudo: bool,
 }
 
 struct Builder<'a> {
@@ -357,8 +366,10 @@ pub(crate) fn build(
         },
         deco: TextDeco::default(),
         cb: 0,
+        cb_inline: NONE,
         container: 0,
         depth: 0,
+        pseudo: false,
     });
     if let Some(root) = doc.document_element() {
         b.walk(root)?;
@@ -391,6 +402,7 @@ impl Builder<'_> {
             ifc: NONE,
             placement,
             cb: 0,
+            cb_inline: NONE,
             list_value: None,
             marker: NONE,
             bfc_root: false,
@@ -415,6 +427,10 @@ impl Builder<'_> {
 
     fn intern_style(&mut self, node: NodeId) -> Option<u32> {
         let id = self.src.style_id(node)?;
+        self.intern_style_id(id)
+    }
+
+    fn intern_style_id(&mut self, id: StyleId) -> Option<u32> {
         if let Some(&s) = self.style_map.get(&id) {
             return Some(s);
         }
@@ -480,8 +496,10 @@ impl Builder<'_> {
             kind: EntryKind::Leaf,
             deco: TextDeco::default(),
             cb: 0,
+            cb_inline: NONE,
             container: 0,
             depth: 0,
+            pseudo: false,
         })
     }
 
@@ -492,12 +510,16 @@ impl Builder<'_> {
         } else {
             top.container
         };
+        // A new containing block (a positioned block) replaces an inline one.
+        let cb_inline = if cb == top.cb { top.cb_inline } else { NONE };
         self.stack.push(Entry {
             kind,
             deco,
             cb,
+            cb_inline,
             container,
             depth: top.depth + depth_inc,
+            pseudo: false,
         });
     }
 
@@ -528,9 +550,47 @@ impl Builder<'_> {
                 self.add_text(text, style, Some(node.id()))?;
                 Ok(false)
             }
-            NodeKind::Element => self.enter_element(node),
+            NodeKind::Element => {
+                let descend = self.enter_element(node, None)?;
+                let opened = self.stack.last().is_some_and(|e| {
+                    matches!(
+                        e.kind,
+                        EntryKind::Container { .. } | EntryKind::Inline { .. }
+                    )
+                });
+                if descend && opened {
+                    if let Some(e) = self.stack.last_mut() {
+                        e.pseudo = true;
+                    }
+                    self.generated(node, false)?;
+                }
+                Ok(descend)
+            }
             _ => Ok(false),
         }
+    }
+
+    /// Generate the `::before` (`after == false`) or `::after` box of element `node`, whose
+    /// entry is open (CSS Generated Content 3 §2): a child box of the element, first or last,
+    /// with its `content` text.
+    fn generated(&mut self, node: NodeRef<'_>, after: bool) -> Result<(), LayoutError> {
+        let Some((id, text)) = self.src.pseudo(node.id(), after) else {
+            return Ok(());
+        };
+        let Some(style_idx) = self.intern_style_id(id) else {
+            return Ok(());
+        };
+        let entered = self.enter_element(node, Some(style_idx))?;
+        // Not entered: past the depth limit the content is laid out flat, as an element's.
+        let flat = self
+            .stack
+            .last()
+            .is_some_and(|e| matches!(e.kind, EntryKind::Flat));
+        if (entered || flat) && !text.is_empty() {
+            self.add_text(&text, style_idx, None)?;
+        }
+        self.pop_entry();
+        Ok(())
     }
 
     fn container_style(&self) -> u32 {
@@ -543,6 +603,15 @@ impl Builder<'_> {
         if node.kind() != NodeKind::Element {
             return;
         }
+        if self.stack.last().is_some_and(|e| e.pseudo) && self.generated(node, true).is_err() {
+            // A box-tree limit was reached: the box is left out.
+            self.st.truncated = true;
+        }
+        self.pop_entry();
+    }
+
+    /// Close the innermost entry (an element's or a generated box's).
+    fn pop_entry(&mut self) {
         let Some(e) = self.stack.pop() else { return };
         if let EntryKind::Inline { bx } = e.kind {
             let ci = e.container;
@@ -555,18 +624,26 @@ impl Builder<'_> {
         }
     }
 
-    fn enter_element(&mut self, node: NodeRef<'_>) -> Result<bool, LayoutError> {
+    /// Enter element `node`, or with `generated = Some(style)` its `::before`/`::after` box of
+    /// that style (no DOM node: never replaced, no attributes read). Pushes one entry.
+    fn enter_element(
+        &mut self,
+        node: NodeRef<'_>,
+        generated: Option<u32>,
+    ) -> Result<bool, LayoutError> {
         let top = self.top();
-        let Some(style_idx) = self.intern_style(node.id()) else {
+        let is_gen = generated.is_some();
+        let Some(style_idx) = generated.or_else(|| self.intern_style(node.id())) else {
             self.push(EntryKind::Leaf, top.deco, top.cb, 0);
             return Ok(false);
         };
+        let box_node = if is_gen { None } else { Some(node.id()) };
         let style = *self.st.style_at(style_idx);
         if style.display == Display::None {
             self.push(EntryKind::Leaf, top.deco, top.cb, 0);
             return Ok(false);
         }
-        let is_html = node.namespace() == resincore_dom::Namespace::Html;
+        let is_html = !is_gen && node.namespace() == resincore_dom::Namespace::Html;
         let name = node.name();
         if is_html && name == atoms::BR {
             let target = self.ensure_target(top.container)?;
@@ -587,8 +664,12 @@ impl Builder<'_> {
         // `<img>`, elements without children that the replaced source knows (form controls,
         // WP-IX) and `<svg>` elements the source draws (inline SVG) are replaced boxes
         // (WP-L1). The children of an inline `<svg>` are its drawing, not boxes.
-        let content = self.replaced.replaced(node.id());
-        let svg_root = is_svg_root(node) && content.is_some();
+        let content = if is_gen {
+            None
+        } else {
+            self.replaced.replaced(node.id())
+        };
+        let svg_root = !is_gen && is_svg_root(node) && content.is_some();
         let replaced = svg_root
             || (is_html
                 && (name == atoms::IMG || (content.is_some() && node.first_child().is_none())));
@@ -630,12 +711,17 @@ impl Builder<'_> {
             } else {
                 BoxKind::Block
             };
-            let bx = self.new_box(kind, style_idx, Some(node.id()), placement)?;
+            let bx = self.new_box(kind, style_idx, box_node, placement)?;
             self.st.boxes[bx as usize].bfc_root = true;
             self.st.boxes[bx as usize].cb = if placement == Placement::Fixed {
                 0
             } else {
                 top.cb
+            };
+            self.st.boxes[bx as usize].cb_inline = if placement == Placement::Fixed {
+                NONE
+            } else {
+                top.cb_inline
             };
             if flex_item {
                 // An absolutely positioned child of a flex container is not a flex item: it
@@ -646,6 +732,7 @@ impl Builder<'_> {
                 self.append_child(parent, bx);
                 return self.open_container(
                     node,
+                    is_gen,
                     bx,
                     style_idx,
                     replaced,
@@ -662,6 +749,7 @@ impl Builder<'_> {
             self.push_item(target, item, style.white_space);
             return self.open_container(
                 node,
+                is_gen,
                 bx,
                 style_idx,
                 replaced,
@@ -674,7 +762,7 @@ impl Builder<'_> {
             Display::Block | Display::ListItem if !replaced => {
                 self.split_for_block(ci)?;
                 let parent = self.container_box(ci);
-                let bx = self.new_box(BoxKind::Block, style_idx, Some(node.id()), placement)?;
+                let bx = self.new_box(BoxKind::Block, style_idx, box_node, placement)?;
                 self.append_child(parent, bx);
                 let propagated =
                     crate::overflow::propagates(&self.st, parent, is_html && name == atoms::BODY);
@@ -694,23 +782,39 @@ impl Builder<'_> {
                     self.st.boxes[bx as usize].bfc_root = true;
                 }
                 if style.display == Display::ListItem {
-                    let value = self.next_list_value(ci, node);
+                    let value = self.next_list_value(ci, (!is_gen).then_some(node));
                     self.st.boxes[bx as usize].list_value = Some(value);
                 }
                 let inlines = self.inline_boxes(ci);
                 crate::positioned::note_inline_rel(&mut self.st, &inlines, bx);
                 self.set_has_block_children(ci);
-                self.open_container(node, bx, style_idx, false, own_deco(top.deco), cb_here(bx))
+                self.open_container(
+                    node,
+                    is_gen,
+                    bx,
+                    style_idx,
+                    false,
+                    own_deco(top.deco),
+                    cb_here(bx),
+                )
             }
             Display::Block | Display::ListItem => {
                 // A block-level image.
                 self.split_for_block(ci)?;
                 let parent = self.container_box(ci);
-                let bx = self.new_box(BoxKind::Replaced, style_idx, Some(node.id()), placement)?;
+                let bx = self.new_box(BoxKind::Replaced, style_idx, box_node, placement)?;
                 self.st.boxes[bx as usize].bfc_root = true;
                 self.append_child(parent, bx);
                 self.set_has_block_children(ci);
-                self.open_container(node, bx, style_idx, true, own_deco(fresh), cb_here(bx))
+                self.open_container(
+                    node,
+                    is_gen,
+                    bx,
+                    style_idx,
+                    true,
+                    own_deco(fresh),
+                    cb_here(bx),
+                )
             }
             Display::InlineBlock | Display::Inline
                 if replaced || style.display == Display::InlineBlock =>
@@ -720,17 +824,25 @@ impl Builder<'_> {
                 } else {
                     BoxKind::Atomic
                 };
-                let bx = self.new_box(kind, style_idx, Some(node.id()), placement)?;
+                let bx = self.new_box(kind, style_idx, box_node, placement)?;
                 self.st.boxes[bx as usize].bfc_root = true;
                 let target = self.ensure_target(ci)?;
                 let ws = self.st.style_at(self.container_style_for(ci)).white_space;
                 let parent_ws = self.inline_parent_ws(ws);
                 self.push_atomic(target, bx, parent_ws)?;
-                self.open_container(node, bx, style_idx, replaced, own_deco(fresh), cb_here(bx))
+                self.open_container(
+                    node,
+                    is_gen,
+                    bx,
+                    style_idx,
+                    replaced,
+                    own_deco(fresh),
+                    cb_here(bx),
+                )
             }
             _ => {
                 // An inline box.
-                let bx = self.new_box(BoxKind::Inline, style_idx, Some(node.id()), placement)?;
+                let bx = self.new_box(BoxKind::Inline, style_idx, box_node, placement)?;
                 let target = self.ensure_target(ci)?;
                 self.push_item(
                     target,
@@ -743,6 +855,13 @@ impl Builder<'_> {
                     top.cb
                 };
                 self.push(EntryKind::Inline { bx }, own_deco(top.deco), cb, 1);
+                if style.is_positioned() {
+                    // Absolutely positioned descendants are placed against this inline box's
+                    // fragments (CSS 2.1 §10.1 item 4), inside the block container `cb`.
+                    if let Some(e) = self.stack.last_mut() {
+                        e.cb_inline = bx;
+                    }
+                }
                 Ok(true)
             }
         }
@@ -791,8 +910,8 @@ impl Builder<'_> {
         }
     }
 
-    fn next_list_value(&mut self, ci: usize, node: NodeRef<'_>) -> i32 {
-        let explicit = node.attr(atoms::VALUE).and_then(parse_int);
+    fn next_list_value(&mut self, ci: usize, node: Option<NodeRef<'_>>) -> i32 {
+        let explicit = node.and_then(|n| n.attr(atoms::VALUE)).and_then(parse_int);
         if let Some(Entry {
             kind: EntryKind::Container { list_next, .. },
             ..
@@ -807,18 +926,22 @@ impl Builder<'_> {
     }
 
     /// Push a container entry for block container `bx` and, for images, its alt text.
+    #[allow(clippy::too_many_arguments)]
     fn open_container(
         &mut self,
         node: NodeRef<'_>,
+        generated: bool,
         bx: u32,
         style_idx: u32,
         replaced: bool,
         deco: TextDeco,
         cb: u32,
     ) -> Result<bool, LayoutError> {
-        self.st.boxes[bx as usize].span = crate::table::spans(node);
-        self.st.boxes[bx as usize].legacy_align = crate::table::legacy_align(node);
-        let list_next = if node.is_html(atoms::OL) {
+        if !generated {
+            self.st.boxes[bx as usize].span = crate::table::spans(node);
+            self.st.boxes[bx as usize].legacy_align = crate::table::legacy_align(node);
+        }
+        let list_next = if !generated && node.is_html(atoms::OL) {
             node.attr(atoms::START).and_then(parse_int).unwrap_or(1)
         } else {
             1

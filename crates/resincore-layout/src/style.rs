@@ -1061,6 +1061,12 @@ pub trait StyleSource {
     fn maps_size_attributes(&self) -> bool {
         false
     }
+    /// The `::before` (`after == false`) or `::after` box of element `node`: its style group
+    /// and its `content` text. `None` when it generates no box.
+    fn pseudo(&self, node: NodeId, after: bool) -> Option<(StyleId, std::sync::Arc<str>)> {
+        let _ = (node, after);
+        None
+    }
 }
 
 #[cfg(test)]

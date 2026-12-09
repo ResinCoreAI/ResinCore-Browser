@@ -55,6 +55,13 @@ impl StyleId {
     }
 }
 
+/// A generated `::before`/`::after` box: its style and its resolved `content` text.
+type PseudoBox = (StyleId, Arc<str>);
+
+/// Key of the pseudo-element style-sharing cache: (element style, address of its custom
+/// properties, matched rules as (sheet, rule)).
+type PseudoShareKey = (u32, usize, Box<[(u16, u32)]>);
+
 /// Computed styles of a document: node → [`StyleId`] → interned [`ComputedStyle`].
 #[derive(Clone, Debug, Default)]
 pub struct Styles {
@@ -67,6 +74,9 @@ pub struct Styles {
     motion: Vec<(NodeId, Option<crate::anim::ElementKeyframes>)>,
     /// Computed with [`StyleOptions::presentational_hints`] on.
     hints: bool,
+    /// Generated `::before` (`[0]`) and `::after` (`[1]`) boxes per element: style and
+    /// resolved `content` text.
+    pseudo: HashMap<NodeId, [Option<PseudoBox>; 2]>,
 }
 
 impl Styles {
@@ -129,6 +139,20 @@ impl Styles {
     /// document order, with the computed keyframes of each `animation-name` entry.
     pub fn motion_nodes(&self) -> &[(NodeId, Option<crate::anim::ElementKeyframes>)] {
         &self.motion
+    }
+
+    /// The `::before` (`after == false`) or `::after` pseudo-element of element `node`, when
+    /// it generates a box (its `content` is not `normal`/`none` and its `display` is not
+    /// `none`): its style and its `content` resolved to text (counters, `attr()` and quotes
+    /// substituted).
+    pub fn pseudo(&self, node: NodeId, after: bool) -> Option<(StyleId, &str)> {
+        let p = self.pseudo.get(&node)?[after as usize].as_ref()?;
+        Some((p.0, &*p.1))
+    }
+
+    /// Number of elements with a generated `::before` or `::after` box.
+    pub fn pseudo_count(&self) -> usize {
+        self.pseudo.len()
     }
 
     /// Add a style group (animated styles; not interned).
@@ -324,14 +348,32 @@ impl StyleEngine {
             hints,
             ..Styles::default()
         };
-        // Stack of (node, parent style, parent custom properties).
+        // Stack of walk items (node, parent style, parent custom properties, depth, ...).
         let initial = Arc::new(ComputedStyle::initial());
         let empty_env = Arc::new(CustomEnv::default());
-        let mut stack: Vec<(NodeRef<'_>, Option<u32>, Arc<CustomEnv>)> = Vec::new();
+        let mut stack: Vec<WalkItem<'_>> = Vec::new();
         if let Some(root) = doc.get(doc.root()) {
-            push_children(&mut stack, root, None, &empty_env);
+            push_children(&mut stack, root, None, &empty_env, 0, false);
         }
-        while let Some((node, parent, env)) = stack.pop() {
+        let mut counters = crate::content::Counters::default();
+        while let Some(item) = stack.pop() {
+            let WalkItem {
+                node,
+                parent,
+                env,
+                depth,
+                hidden,
+                after,
+            } = item;
+            if let Some(after_id) = after {
+                // The `::after` of `node` (its last child): every descendant is styled.
+                counters.enter(depth);
+                if let Some(text) = pass.pseudo_text(&mut counters, node, after_id, depth) {
+                    styles.pseudo.entry(node.id()).or_default()[1] =
+                        Some((StyleId(after_id), text));
+                }
+                continue;
+            }
             match node.kind() {
                 NodeKind::Element => {
                     let parent_style = match parent {
@@ -348,6 +390,39 @@ impl StyleEngine {
                     let (id, child_env, keyframes) =
                         pass.style_element(node, parent, &parent_style, &env, is_root);
                     styles.set(node.id(), StyleId(id));
+                    // Counters and generated content (CSS Lists 3 §4, CSS Generated Content 3
+                    // §2): an element that is not rendered changes no counter.
+                    let style = pass.groups.get(id as usize).cloned();
+                    let hidden =
+                        hidden || style.as_ref().is_none_or(|g| g.display == Display::None);
+                    counters.enter(depth);
+                    if !hidden {
+                        if let Some(ops) = style.as_ref().and_then(|g| g.counters.clone()) {
+                            counters.apply(&ops, depth);
+                        }
+                    }
+                    let (before, after_style) = if hidden {
+                        (None, None)
+                    } else {
+                        pass.style_pseudos(id, &child_env)
+                    };
+                    if let Some(b) = before {
+                        counters.enter(depth + 1);
+                        if let Some(text) = pass.pseudo_text(&mut counters, node, b, depth + 1) {
+                            styles.pseudo.entry(node.id()).or_default()[0] =
+                                Some((StyleId(b), text));
+                        }
+                    }
+                    if let Some(a) = after_style {
+                        stack.push(WalkItem {
+                            node,
+                            parent: Some(id),
+                            env: child_env.clone(),
+                            depth: depth + 1,
+                            hidden,
+                            after: Some(a),
+                        });
+                    }
                     styles.elements += 1;
                     if pass
                         .groups
@@ -356,7 +431,7 @@ impl StyleEngine {
                     {
                         styles.motion.push((node.id(), keyframes));
                     }
-                    push_children(&mut stack, node, Some(id), &child_env);
+                    push_children(&mut stack, node, Some(id), &child_env, depth + 1, hidden);
                 }
                 NodeKind::Text => {
                     if let Some(p) = parent {
@@ -364,7 +439,7 @@ impl StyleEngine {
                     }
                 }
                 NodeKind::DocumentFragment | NodeKind::Document => {
-                    push_children(&mut stack, node, parent, &env);
+                    push_children(&mut stack, node, parent, &env, depth, hidden);
                 }
                 NodeKind::Comment | NodeKind::DocumentType => {}
             }
@@ -374,16 +449,40 @@ impl StyleEngine {
     }
 }
 
+/// One item of the style engine's document walk.
+struct WalkItem<'d> {
+    node: NodeRef<'d>,
+    /// Style group of the parent element.
+    parent: Option<u32>,
+    /// Custom properties of the parent element.
+    env: Arc<CustomEnv>,
+    /// Number of element ancestors (counter scopes).
+    depth: u32,
+    /// Inside an element with `display: none` (changes no counter, generates nothing).
+    hidden: bool,
+    /// `Some(style)`: the `::after` of `node` with that style, after its descendants.
+    after: Option<u32>,
+}
+
 fn push_children<'d>(
-    stack: &mut Vec<(NodeRef<'d>, Option<u32>, Arc<CustomEnv>)>,
+    stack: &mut Vec<WalkItem<'d>>,
     node: NodeRef<'d>,
     parent: Option<u32>,
     env: &Arc<CustomEnv>,
+    depth: u32,
+    hidden: bool,
 ) {
     // Reverse order so that children are styled in document order.
     let mut c = node.last_child();
     while let Some(n) = c {
-        stack.push((n, parent, env.clone()));
+        stack.push(WalkItem {
+            node: n,
+            parent,
+            env: env.clone(),
+            depth,
+            hidden,
+            after: None,
+        });
         c = n.prev_sibling();
     }
 }
@@ -416,6 +515,13 @@ struct Pass<'e, 'd> {
     scratch: SheetData,
     root_font: i32,
     matched: Vec<Matched>,
+    /// Rules matched by the `::before` (`[0]`) and `::after` (`[1]`) of the element styled
+    /// last.
+    matched_pseudo: [Vec<Matched>; 2],
+    /// Style-sharing cache of pseudo-elements: (element style, its custom properties,
+    /// matched rules) → style. The value keeps the custom properties alive (their address
+    /// is part of the key).
+    pseudo_share: HashMap<PseudoShareKey, (u32, Arc<CustomEnv>)>,
 }
 
 impl<'e, 'd> Pass<'e, 'd> {
@@ -445,6 +551,8 @@ impl<'e, 'd> Pass<'e, 'd> {
             scratch: SheetData::default(),
             root_font: MEDIUM_FONT_SIZE,
             matched: Vec::new(),
+            matched_pseudo: [Vec::new(), Vec::new()],
+            pseudo_share: HashMap::new(),
         }
     }
 
@@ -504,13 +612,25 @@ impl<'e, 'd> Pass<'e, 'd> {
                 if !rule.media.range().is_empty() && !self.rule_media_ok(sheet, &view, rule.media) {
                     continue;
                 }
-                if self.matcher.matches(&view, sel, el) {
-                    self.matched.push(Matched {
-                        origin,
-                        specificity: sel.specificity,
-                        sheet,
-                        rule: e.rule,
-                    });
+                let m = Matched {
+                    origin,
+                    specificity: sel.specificity,
+                    sheet,
+                    rule: e.rule,
+                };
+                match crate::selector::selector_pseudo(&view, sel) {
+                    0 => {
+                        if self.matcher.matches(&view, sel, el) {
+                            self.matched.push(m);
+                        }
+                    }
+                    p => {
+                        if self.matcher.matches_pseudo(&view, sel, el, p) {
+                            if let Some(list) = self.matched_pseudo.get_mut(p as usize - 1) {
+                                list.push(m);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -525,6 +645,8 @@ impl<'e, 'd> Pass<'e, 'd> {
         is_root: bool,
     ) -> (u32, Arc<CustomEnv>, Keyframes) {
         self.matched.clear();
+        self.matched_pseudo[0].clear();
+        self.matched_pseudo[1].clear();
         self.collect(0, 0, el);
         if self.engine.options.form_controls {
             self.collect(CONTROLS, 0, el);
@@ -756,6 +878,160 @@ impl<'e, 'd> Pass<'e, 'd> {
                 .insert(k, (id, env.clone(), parent_env.clone(), keyframes.clone()));
         }
         (id, env, keyframes)
+    }
+
+    /// The styles of the `::before` and `::after` of the element styled last (style group
+    /// `el_id`, custom properties `env`), when rules for them matched and they generate a box
+    /// (`content` other than `normal`/`none`, `display` other than `none`).
+    fn style_pseudos(&mut self, el_id: u32, env: &Arc<CustomEnv>) -> (Option<u32>, Option<u32>) {
+        let before = self.style_pseudo(0, el_id, env);
+        let after = self.style_pseudo(1, el_id, env);
+        (before, after)
+    }
+
+    fn style_pseudo(
+        &mut self,
+        which: usize,
+        el_id: u32,
+        parent_env: &Arc<CustomEnv>,
+    ) -> Option<u32> {
+        let mut matched = std::mem::take(&mut self.matched_pseudo[which]);
+        if matched.is_empty() {
+            return None;
+        }
+        // Cascade order: origin, specificity, sheet, rule; a rule counts once.
+        matched.sort();
+        matched.dedup_by(|a, b| a.sheet == b.sheet && a.rule == b.rule);
+        let key = (
+            el_id,
+            Arc::as_ptr(parent_env) as usize,
+            matched
+                .iter()
+                .map(|m| (m.sheet, m.rule))
+                .collect::<Box<[(u16, u32)]>>(),
+        );
+        let id = match self.pseudo_share.get(&key) {
+            Some((id, _)) => *id,
+            None => {
+                let parent = self.groups.get(el_id as usize)?.clone();
+                let s = self.cascade_pseudo(&matched, &parent, parent_env);
+                let id = match self.intern.get(&s) {
+                    Some(&id) => id,
+                    None => {
+                        let id = self.groups.len() as u32;
+                        let a = Arc::new(s);
+                        self.groups.push(a.clone());
+                        self.intern.insert(a, id);
+                        id
+                    }
+                };
+                self.pseudo_share.insert(key, (id, parent_env.clone()));
+                id
+            }
+        };
+        self.matched_pseudo[which] = matched;
+        let g = self.groups.get(id as usize)?;
+        (g.content.is_some() && g.display != Display::None).then_some(id)
+    }
+
+    /// The cascade and computed values of a pseudo-element whose rules are `matched` (in
+    /// cascade order) and whose originating element has style `parent`.
+    fn cascade_pseudo(
+        &mut self,
+        matched: &[Matched],
+        parent: &Arc<ComputedStyle>,
+        parent_env: &Arc<CustomEnv>,
+    ) -> ComputedStyle {
+        let engine = self.engine;
+        let mut cascaded: [Option<(Value, u16)>; PROP_COUNT] = [None; PROP_COUNT];
+        let mut custom: Vec<(R32, u16, Value)> = Vec::new();
+        let mut apply = |d: &Decl, src: u16| match d.target {
+            Target::Prop(p) => cascaded[p as usize] = Some((d.value, src)),
+            Target::Custom(name) => custom.push((name, src, d.value)),
+        };
+        let decls_of = |m: &Matched| -> &[Decl] {
+            let v = engine.view(m.sheet);
+            match v.rules.get(m.rule as usize) {
+                Some(r) => v.decls(r.decls),
+                None => &[],
+            }
+        };
+        for m in matched {
+            for d in decls_of(m).iter().filter(|d| !d.important) {
+                apply(d, m.sheet);
+            }
+        }
+        for m in matched.iter().filter(|m| m.origin == 1) {
+            for d in decls_of(m).iter().filter(|d| d.important) {
+                apply(d, m.sheet);
+            }
+        }
+        for m in matched.iter().filter(|m| m.origin == 0) {
+            for d in decls_of(m).iter().filter(|d| d.important) {
+                apply(d, m.sheet);
+            }
+        }
+        let env = if custom.is_empty() {
+            parent_env.clone()
+        } else {
+            let mut last: HashMap<&str, usize> = HashMap::new();
+            let mut declared: Vec<(&str, CustomDecl<'_>)> = Vec::new();
+            for (name, src, v) in &custom {
+                let view = engine.view(*src);
+                let n = view.str(*name);
+                let d = match v {
+                    Value::Tokens(r) => CustomDecl::Tokens(view.tokens(*r)),
+                    Value::Wide(Wide::Initial) => CustomDecl::Initial,
+                    _ => CustomDecl::Inherit,
+                };
+                match last.get(n) {
+                    Some(&i) => declared[i] = (n, d),
+                    None => {
+                        last.insert(n, declared.len());
+                        declared.push((n, d));
+                    }
+                }
+            }
+            compute_env(parent_env, &declared, &engine.limits)
+        };
+        let ctx = Ctx {
+            parent,
+            root_font: self.root_font,
+            viewport: engine.viewport,
+            scheme: engine.prefs.color_scheme,
+        };
+        let view_of = |s: u16| -> SheetView<'_> { engine.view(s) };
+        compute_values(
+            &cascaded,
+            &view_of,
+            &mut self.scratch,
+            &env,
+            &engine.limits,
+            &ctx,
+            false,
+        )
+    }
+
+    /// Apply the counter properties of pseudo-element style `id` (at `depth`) and resolve its
+    /// `content` for originating element `el`.
+    fn pseudo_text(
+        &self,
+        counters: &mut crate::content::Counters,
+        el: NodeRef<'d>,
+        id: u32,
+        depth: u32,
+    ) -> Option<Arc<str>> {
+        let g = self.groups.get(id as usize)?;
+        let list = g.content.as_deref()?;
+        if let Some(ops) = g.counters.as_deref() {
+            counters.apply(ops, depth);
+        }
+        let attr = |name: &str| -> Option<String> {
+            el.attrs()
+                .find(|a| a.ns == Namespace::None && a.name_str.eq_ignore_ascii_case(name))
+                .map(|a| a.value.to_string())
+        };
+        Some(Arc::from(counters.resolve(list, &attr)))
     }
 
     /// The `@keyframes` rule named `name` that applies: the last one in the last sheet whose
@@ -1277,6 +1553,19 @@ pub(crate) fn copy_prop(dst: &mut ComputedStyle, src: &ComputedStyle, p: PropId)
         | P::StrokeLinecap
         | P::StrokeLinejoin
         | P::StrokeMiterlimit => crate::svgpaint::copy(&mut dst.svg, &src.svg, p),
+        P::Content => dst.content = src.content.clone(),
+        P::CounterReset | P::CounterSet | P::CounterIncrement => {
+            use crate::content::CounterOps;
+            let take = |o: &Option<Arc<CounterOps>>| o.as_deref().cloned().unwrap_or_default();
+            let mut ops = take(&dst.counters);
+            let from = take(&src.counters);
+            match p {
+                P::CounterReset => ops.reset = from.reset,
+                P::CounterSet => ops.set = from.set,
+                _ => ops.increment = from.increment,
+            }
+            dst.counters = (!ops.is_empty()).then(|| Arc::new(ops));
+        }
     }
 }
 
@@ -2218,6 +2507,33 @@ fn apply_value(s: &mut ComputedStyle, p: PropId, v: Value, view: &SheetView<'_>,
                 s.motion = (m != crate::anim::Motion::default()).then(|| Arc::new(m));
             }
         }
+        P::Content => {
+            let Value::Tokens(r) = v else { return };
+            let items = view.tokens(r);
+            if let Some(c) = crate::content::parse_content(items, 0, items.len()) {
+                s.content = c;
+            }
+        }
+        P::CounterReset | P::CounterSet | P::CounterIncrement => {
+            use crate::content::CounterProp;
+            let Value::Tokens(r) = v else { return };
+            let items = view.tokens(r);
+            let prop = match p {
+                P::CounterReset => CounterProp::Reset,
+                P::CounterSet => CounterProp::Set,
+                _ => CounterProp::Increment,
+            };
+            let Some(list) = crate::content::parse_counter_list(items, 0, items.len(), prop) else {
+                return;
+            };
+            let mut ops = s.counters.as_deref().cloned().unwrap_or_default();
+            match prop {
+                CounterProp::Reset => ops.reset = list,
+                CounterProp::Set => ops.set = list,
+                CounterProp::Increment => ops.increment = list,
+            }
+            s.counters = (!ops.is_empty()).then(|| Arc::new(ops));
+        }
     }
 }
 
@@ -2565,6 +2881,16 @@ mod tests {
                 transition_duration: Box::new([1]),
                 transition_timing_function: Box::new([Easing::Linear]),
                 transition_delay: Box::new([1]),
+            }));
+        }
+        {
+            use crate::content::*;
+            parent.content = Some(Arc::from(vec![ContentItem::Text("x".into())]));
+            let one = vec![(Arc::<str>::from("n"), 1)];
+            parent.counters = Some(Arc::new(CounterOps {
+                reset: one.clone(),
+                set: one.clone(),
+                increment: one,
             }));
         }
         let mut child = ComputedStyle::initial();

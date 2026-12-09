@@ -150,6 +150,14 @@ impl StyleSource for CssStyles<'_> {
     fn maps_size_attributes(&self) -> bool {
         self.styles.presentational_hints()
     }
+
+    fn pseudo(&self, node: NodeId, after: bool) -> Option<(StyleId, Arc<str>)> {
+        let (id, text) = self.styles.pseudo(node, after)?;
+        let id = u32::try_from(id.index())
+            .ok()
+            .filter(|&i| i != StyleId::ANONYMOUS.0)?;
+        Some((StyleId(id), Arc::from(text)))
+    }
 }
 
 /// The grid properties of one computed style as layout's [`crate::GridSpec`].

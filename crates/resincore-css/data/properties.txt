@@ -165,6 +165,12 @@ longhand stroke-linejoin       yes tokens
 longhand stroke-miterlimit     yes tokens
 # Colour scheme of the element (css-color-adjust-1): the root's sets the canvas and default text colours
 longhand color-scheme          yes kw
+# Generated content of `::before` / `::after` and CSS counters (css-content-3, css-lists-3);
+# kept as component values and resolved when the pseudo-element's box is generated
+longhand content               no  tokens
+longhand counter-reset         no  tokens
+longhand counter-increment     no  tokens
+longhand counter-set           no  tokens
 
 shorthand margin        margin-top margin-right margin-bottom margin-left
 shorthand padding       padding-top padding-right padding-bottom padding-left
