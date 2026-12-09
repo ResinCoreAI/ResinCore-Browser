@@ -640,3 +640,17 @@ Corpus เริ่มต้น: harness ของ test262 + ไฟล์ test �
 | เว็บจริง | rscraft.resincore.tech: hydrate ไม่มี error ของหน้า (เหลือแค่ feature probe ของ core-js ที่ถูก catch) และปุ่มสลับธีมทำงาน · resincore.ai ตอบ HTTP 502 จาก server เองตลอดช่วงทดสอบ จึงยังยืนยันไม่ได้ · `resincore-browser/tests/realsites.rs` (`#[ignore]`, ต้องใช้เครือข่าย) รันทั้งเบราว์เซอร์กับ network จริงและบันทึกภาพหน้าจอได้ |
 | ยังไม่ทำ | record ของ MutationObserver ถูกกรองกับต้นไม้ตอนส่ง (node ที่ถูกถอดออกก่อนส่งไม่มี record, ไม่มี transient observer) และ `oldValue` ของ `characterData` เป็น `null` · shadow root ไม่ถูกวาด ไม่มี slot และไม่ retarget event · ไม่มี import map, `modulepreload`, top-level await และการตรวจ MIME/CORS ของ module (SEC) · `DOMContentLoaded` ไม่รอ module graph ที่ยัง import ไม่ครบ · `getComputedStyle` ไม่ live และไม่ครบทุก property · IntersectionObserver ไม่คิด clip ของ scroll container ระหว่างทาง · `Error.stack` ไม่มีตำแหน่ง · animation จริงของ `Element.animate` · ไอคอน SVG inline บางตัวบน rscraft ยังไม่ถูกวาด (งาน render) · gate WPT html/syntax ≥ 80% ของ §19 ยังไม่ได้วัด |
 | Test | `resincore-webapi/tests/w4.rs` (10 test: attributes/classList/dataset, matchMedia + resize, ลำดับ posted message, MutationObserver, geometry/computed style, RO/IO, DOMParser/shadow, module), `host::tests::module_scripts_load_their_imports`, `resincore-browser/tests/vite_react.rs` (แอป Vite + React 19 ที่ build จริงใน `tests/data/vite-react` render แล้วนับการคลิก), `composite::fixed_box_is_drawn_once_across_tiles`, `media::tests` |
+
+### WP-SEC (branch `phase-4-sec`, 2026-12-09)
+
+การตัดสินใจหลักอยู่ใน [ADR 0034](../decisions/0034-csp-and-script-watchdog.md)
+
+| เรื่อง | สถานะ |
+|---|---|
+| Module script | `ResourceKind::ModuleScript` (CORS แบบ font) · renderer ไม่รัน module ที่ MIME ไม่ใช่ JavaScript |
+| นาฬิกา | `performance.now()`/`Date.now()` ปัดเป็น 100 µs และไม่ย้อนหลัง (`event_loop::coarse_ms`) |
+| CSP | `resincore_url::csp` (CSP2, ทุก policy ต้องผ่าน) · browser ตรวจ subresource ตาม kind และ `fetch()` ด้วย `connect-src` · renderer ตรวจ inline script (nonce, sha256, `'unsafe-inline'`) ทั้งจาก parser และที่ script สร้าง · `eval`/`Function` → `EvalError` เมื่อไม่มี `'unsafe-eval'` (`HostState::can_compile_strings`) · `ToRenderer::ContentSecurityPolicy` ใหม่ |
+| Script ค้าง | `ScriptWatch` (busy count + stop flag) · แถบ "This page is not responding" + "Stop script" หลัง 5 s · flag ถึง realm ด้วย `Runtime::set_kill_switch` · ยังค้าง 2 s หลังกด → จบ renderer · renderer process: control word หลัง tile ใน section (`SECTION_BYTES`) + thread `script-watch` · `Command::StopScript` |
+| มีอยู่แล้ว | ORB ของ script และ `SameSite` ใน `resincore-net` |
+| ยังไม่ทำ | `'strict-dynamic'`, `'unsafe-hashes'`, sha384/512, report, `frame-ancestors`, CSP จาก `<meta>`, `style-src` กับ style inline, ตรวจหลัง redirect, inline event handler · gate "ปุ่มหยุดทำงานภายใน 1 s" วัดด้วย test ของ renderer (flag → หยุดที่ safepoint ถัดไป) ยังไม่ได้วัดในหน้าต่างจริง |
+| Test | `resincore-browser/tests/sec.rs` (CSP ทั้งสองฝั่ง, ไม่มี policy ไม่เปลี่ยน, แถบ → หยุด → จบ renderer, renderer ที่กลับมาได้หน้าเดิม), `host::tests::stop_script_ends_an_endless_loop_and_turns_script_off`, `host::tests::module_scripts_load_their_imports`, `event_loop::tests::script_clock_is_coarse`, `csp::tests`, `watch::tests` |
